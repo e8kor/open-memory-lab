@@ -109,10 +109,10 @@ def sync_detailed(
     request.validation with details.field /, sent as two acts. Journalled as account.profile_set naming
     the act; the new limits hold from the next write. Answers the account's usage under what holds, with
     admin_act. No Idempotency-Key: a change that takes effect at once is idempotent by its replace
-    semantics, and the same raise sent again while it waits answers the pending admin_act (202) and
-    journals nothing. Its confirmation applies the members the act changes, the profile and each
-    override, over the account as it stands then, so a lowering taken meanwhile on another member
-    stands; a member the act changes that has moved since the act is request.validation with
+    semantics, and the same raise sent again by the same admin person over the account as the act found
+    it answers the pending admin_act (202) and journals nothing. Its confirmation applies exactly the
+    change the act shows, and only while the account's profile and every override equal what they were
+    when the act was taken; any move since, a lowering included, is request.validation with
     details.field act and details.reason changed_since.
 
     Args:
@@ -166,10 +166,10 @@ def sync(
     request.validation with details.field /, sent as two acts. Journalled as account.profile_set naming
     the act; the new limits hold from the next write. Answers the account's usage under what holds, with
     admin_act. No Idempotency-Key: a change that takes effect at once is idempotent by its replace
-    semantics, and the same raise sent again while it waits answers the pending admin_act (202) and
-    journals nothing. Its confirmation applies the members the act changes, the profile and each
-    override, over the account as it stands then, so a lowering taken meanwhile on another member
-    stands; a member the act changes that has moved since the act is request.validation with
+    semantics, and the same raise sent again by the same admin person over the account as the act found
+    it answers the pending admin_act (202) and journals nothing. Its confirmation applies exactly the
+    change the act shows, and only while the account's profile and every override equal what they were
+    when the act was taken; any move since, a lowering included, is request.validation with
     details.field act and details.reason changed_since.
 
     Args:
@@ -218,10 +218,10 @@ async def asyncio_detailed(
     request.validation with details.field /, sent as two acts. Journalled as account.profile_set naming
     the act; the new limits hold from the next write. Answers the account's usage under what holds, with
     admin_act. No Idempotency-Key: a change that takes effect at once is idempotent by its replace
-    semantics, and the same raise sent again while it waits answers the pending admin_act (202) and
-    journals nothing. Its confirmation applies the members the act changes, the profile and each
-    override, over the account as it stands then, so a lowering taken meanwhile on another member
-    stands; a member the act changes that has moved since the act is request.validation with
+    semantics, and the same raise sent again by the same admin person over the account as the act found
+    it answers the pending admin_act (202) and journals nothing. Its confirmation applies exactly the
+    change the act shows, and only while the account's profile and every override equal what they were
+    when the act was taken; any move since, a lowering included, is request.validation with
     details.field act and details.reason changed_since.
 
     Args:
@@ -273,10 +273,10 @@ async def asyncio(
     request.validation with details.field /, sent as two acts. Journalled as account.profile_set naming
     the act; the new limits hold from the next write. Answers the account's usage under what holds, with
     admin_act. No Idempotency-Key: a change that takes effect at once is idempotent by its replace
-    semantics, and the same raise sent again while it waits answers the pending admin_act (202) and
-    journals nothing. Its confirmation applies the members the act changes, the profile and each
-    override, over the account as it stands then, so a lowering taken meanwhile on another member
-    stands; a member the act changes that has moved since the act is request.validation with
+    semantics, and the same raise sent again by the same admin person over the account as the act found
+    it answers the pending admin_act (202) and journals nothing. Its confirmation applies exactly the
+    change the act shows, and only while the account's profile and every override equal what they were
+    when the act was taken; any move since, a lowering included, is request.validation with
     details.field act and details.reason changed_since.
 
     Args:

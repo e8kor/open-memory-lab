@@ -548,12 +548,20 @@ where
             AdminActKind::LowerLimits
         };
         let change = profile_json(root, assignment.map(|a| a.profile.as_str()), &overrides);
+        let before = profile_json(root, assigned.as_deref(), &held);
         let prev = self.head_event(tenant_id).await?;
-        // The same raise sent again while it waits answers the pending act
-        // and journals nothing, as a workspace holds one live proposal per
-        // move (ADR-0095 d5; reading of ADR-0097 d15, final-new-5).
-        if raise && let Some(pending) = self.pending_profile_raise(tenant_id, &change).await? {
-            return Ok((self.usage_of(tenant_id, root).await?, pending));
+        // The same raise over the same account by the same admin person,
+        // sent again while it waits, answers the pending act and journals
+        // nothing, as a workspace holds one live proposal per move (ADR-0095
+        // d5; fourth amendment of ADR-0097, final-new-5, r3-new-2).
+        if raise {
+            let person = self.counted_person_of(&caller.key).await?;
+            if let Some(pending) = self
+                .pending_profile_raise(tenant_id, &change, &before, person.as_ref())
+                .await?
+            {
+                return Ok((self.usage_of(tenant_id, root).await?, pending));
+            }
         }
         let act = self
             .begin_admin_act(
@@ -566,7 +574,7 @@ where
                 json!({
                     "profile": {
                         "change": change,
-                        "before": profile_json(root, assigned.as_deref(), &held),
+                        "before": before,
                     },
                 }),
                 prev.as_ref(),
@@ -582,13 +590,20 @@ where
         Ok((self.usage_of(tenant_id, root).await?, record))
     }
 
-    /// The pending profile raise whose change is `change`, if one waits
-    /// (ADR-0097 d15; final-new-5).
+    /// The pending profile raise `person` took whose change is `change` over
+    /// the account as `before` holds it, if one waits (ADR-0097 d15; fourth
+    /// amendment; final-new-5, r3-new-2). An act of a key that counts as no
+    /// person is never answered again.
     async fn pending_profile_raise(
         &self,
         tenant_id: Uuid,
         change: &serde_json::Value,
+        before: &serde_json::Value,
+        person: Option<&Name>,
     ) -> Result<Option<AdminActRecord>, AppError> {
+        let Some(person) = person else {
+            return Ok(None);
+        };
         let now = self.clock.now();
         Ok(self
             .journal
@@ -596,18 +611,20 @@ where
             .await?
             .into_iter()
             .find(|a| {
+                let profile = a.effect.get("profile");
                 a.act == AdminActKind::RaiseLimits
-                    && a.effect.get("profile").and_then(|p| p.get("change")) == Some(change)
+                    && a.actor_person.as_ref() == Some(person)
+                    && profile.and_then(|p| p.get("change")) == Some(change)
+                    && profile.and_then(|p| p.get("before")) == Some(before)
                     && a.state_at(&now) == AdminActState::PendingConfirmation
             }))
     }
 
     /// What a pending profile act's confirmation applies (ADR-0097 d15;
-    /// final-new-4, as core-7 has it for key limits): the members the act
-    /// changes from its recorded `before`, the profile and each override,
-    /// set over the account as it stands now, so a narrowing taken since on
-    /// a member the act leaves alone stands. A member the act changes that
-    /// no longer holds its `before` value refuses the confirmation
+    /// fourth amendment; final-new-4, r3-new-1): exactly the change the act
+    /// showed, and only while the account's profile and every override still
+    /// equal the act's recorded `before`. Any other state, a narrowing taken
+    /// since included, refuses the confirmation
     /// [`AdminActRefusal::ChangedSince`].
     pub(crate) async fn confirmed_profile(
         &self,
@@ -620,34 +637,15 @@ where
         let (_, from_profile, from_overrides) = profile_of(&profile["before"]).ok_or_else(bad)?;
         let now_profile = self.journal.account_profile(tenant_id, root).await?;
         let now_overrides = self.journal.user_quota_overrides(tenant_id, root).await?;
-        let moved = || AppError::AdminAct(AdminActRefusal::ChangedSince);
-        let profile = if to_profile == from_profile {
-            now_profile
-        } else if now_profile == from_profile {
-            to_profile
-        } else {
-            return Err(moved());
-        };
         let of = |o: &[(Quota, u64)], q: Quota| o.iter().find(|(x, _)| *x == q).map(|(_, l)| *l);
-        let mut overrides = Vec::new();
-        for q in Quota::ALL {
-            let (from, to, held) = (
-                of(&from_overrides, q),
-                of(&to_overrides, q),
-                of(&now_overrides, q),
-            );
-            let value = if from == to {
-                held
-            } else if held == from {
-                to
-            } else {
-                return Err(moved());
-            };
-            if let Some(limit) = value {
-                overrides.push((q, limit));
-            }
+        let unmoved = now_profile == from_profile
+            && Quota::ALL
+                .iter()
+                .all(|q| of(&now_overrides, *q) == of(&from_overrides, *q));
+        if !unmoved {
+            return Err(AppError::AdminAct(AdminActRefusal::ChangedSince));
         }
-        Ok(profile_json(root, profile.as_deref(), &overrides))
+        Ok(profile_json(root, to_profile.as_deref(), &to_overrides))
     }
 
     /// The `account.profile_set` a profile act's `change` holds, sealed by
