@@ -3154,6 +3154,37 @@ impl<T: Transport> Client<T> {
         .await
     }
 
+    /// `GET /v2/admin/acts?state=all&act=&limit=`: the newest `limit` acts
+    /// of the kinds in `acts`, in any state, oldest first (ADR-0097 d2).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn admin_acts_of(
+        &self,
+        call: &Call<'_>,
+        acts: &[&str],
+        limit: u32,
+    ) -> Result<AdminActList, Error> {
+        self.get(
+            Some(call),
+            format!(
+                "/v2/admin/acts?state=all&act={}&limit={limit}",
+                encode(&acts.join(","))
+            ),
+        )
+        .await
+    }
+
+    /// `GET /v2/admin/acts?to_confirm=true`: only the acts the caller's
+    /// person may confirm or review, oldest first (ADR-0097 d2, d11, D30).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn admin_acts_to_confirm(&self, call: &Call<'_>) -> Result<AdminActList, Error> {
+        self.get(Some(call), "/v2/admin/acts?to_confirm=true".to_owned())
+            .await
+    }
+
     /// `POST /v2/admin/acts/{act}/confirm {reason}`: a second admin person
     /// confirms a pending act, which takes effect in that commit, with the
     /// reason the act keeps (ADR-0097 d5, d11, d26).

@@ -11285,6 +11285,15 @@ impl JournalStore for PgStore {
         self.read_admin_acts(tenant_id, None, state).await
     }
 
+    async fn admin_acts_filtered(
+        &self,
+        tenant_id: Uuid,
+        filter: oml_app::types::AdminActsFilter,
+    ) -> Result<Vec<oml_app::types::AdminActRecord>, StoreError> {
+        self.read_admin_acts_filtered(tenant_id, None, &filter)
+            .await
+    }
+
     async fn admin_standing(
         &self,
         tenant_id: Uuid,
@@ -13255,13 +13264,34 @@ impl PgStore {
         act_id: Option<Uuid>,
         state: Option<oml_app::domain::admin_act::AdminActState>,
     ) -> Result<Vec<oml_app::types::AdminActRecord>, StoreError> {
+        let filter = oml_app::types::AdminActsFilter {
+            state,
+            ..Default::default()
+        };
+        self.read_admin_acts_filtered(tenant_id, act_id, &filter)
+            .await
+    }
+
+    /// The admin acts `filter` admits, oldest first: the kinds and the time
+    /// box filtered in the read, and with a limit the newest that many
+    /// (ADR-0097 d2; re-review finding client-new-5).
+    async fn read_admin_acts_filtered(
+        &self,
+        tenant_id: Uuid,
+        act_id: Option<Uuid>,
+        filter: &oml_app::types::AdminActsFilter,
+    ) -> Result<Vec<oml_app::types::AdminActRecord>, StoreError> {
         use oml_app::domain::admin_act::{AdminActCause, AdminActKind, AdminActState};
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
+        let kinds: Option<Vec<String>> = (!filter.acts.is_empty())
+            .then(|| filter.acts.iter().map(|k| k.as_str().to_owned()).collect());
+        let limit = filter.limit.map(|l| i64::try_from(l).unwrap_or(i64::MAX));
         let rows = sqlx::query(
-            "SELECT id, act, target, reason, actor_key_id, actor_person::text AS actor_person, \
+            "SELECT * FROM ( \
+             SELECT id, act, target, reason, actor_key_id, actor_person::text AS actor_person, \
                     state, confirmed_by_person::text AS confirmed_by_person, settled_by_key_id, \
-                    confirm_reason, sole_admin, cause, effect, \
+                    confirm_reason, sole_admin, cause, effect, created_at, \
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
                     AS created_at_s, \
                     to_char(settled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
@@ -13269,11 +13299,17 @@ impl PgStore {
                FROM admin_acts \
               WHERE tenant_id = $1 AND ($2::uuid IS NULL OR id = $2) \
                 AND ($3::text IS NULL OR state = $3) \
+                AND ($4::text[] IS NULL OR act = ANY($4)) \
+                AND (NOT $5 OR target ->> 'timebox' = 'true') \
+              ORDER BY created_at DESC, id DESC LIMIT $6) newest \
               ORDER BY created_at, id",
         )
         .bind(tenant_id)
         .bind(act_id)
-        .bind(state.map(AdminActState::as_str))
+        .bind(filter.state.map(AdminActState::as_str))
+        .bind(kinds)
+        .bind(filter.timebox_only)
+        .bind(limit)
         .fetch_all(&mut *tx)
         .await
         .map_err(backend)?;

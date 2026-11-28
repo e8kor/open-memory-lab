@@ -335,7 +335,8 @@ where
             // An unlinked admin key past its 30 days is revoked here as at a
             // start, so its revocation needs no restart (ADR-0097 d21, d22;
             // re-review finding client-new-8).
-            match retry_chain(|| self.app.revoke_lapsed_unlinked_admin_keys(&[tenant])).await {
+            let one = [tenant];
+            match retry_chain(|| self.app.revoke_lapsed_unlinked_admin_keys(&one)).await {
                 Ok(n) => report.revoked_unlinked += n,
                 Err(e) => report
                     .failed

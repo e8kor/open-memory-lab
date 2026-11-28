@@ -233,6 +233,28 @@ impl KeyRecord {
     }
 }
 
+/// A read of a tenant's admin acts narrower than a whole state (ADR-0097
+/// d2; re-review finding client-new-5): `state` when named, only the kinds
+/// in `acts` when any, only time boxes with `timebox_only`, and with
+/// `limit` the newest that many; oldest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AdminActsFilter {
+    pub state: Option<oml_domain::admin_act::AdminActState>,
+    pub acts: Vec<oml_domain::admin_act::AdminActKind>,
+    pub timebox_only: bool,
+    pub limit: Option<usize>,
+}
+
+impl AdminActsFilter {
+    /// Whether `act`, read in `state`'s rows, passes the filter's other
+    /// members.
+    #[must_use]
+    pub fn admits(&self, act: &AdminActRecord) -> bool {
+        (self.acts.is_empty() || self.acts.contains(&act.act))
+            && (!self.timebox_only || act.timebox())
+    }
+}
+
 /// One admin act as its record holds it (ADR-0097 d2): one row per act,
 /// folded from the act's `admin.act` envelopes, the first journalled in the
 /// commit of its effect and each later one, with the same `act_id`, at a

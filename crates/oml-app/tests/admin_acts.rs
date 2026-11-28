@@ -4848,3 +4848,47 @@ async fn the_periodic_sweep_revokes_an_unlinked_admin_key_past_its_thirty_days_w
     assert_eq!(last.envelope.event_type, event_types::KEY_REVOKED);
     assert_eq!(last.envelope.payload["cause"], "upgrade");
 }
+
+/// The admin acts read narrows in the store: by act and to the newest
+/// `limit`, and `to_confirm_only` answers only the acts the caller may
+/// confirm, never the whole list (ADR-0097 d2; re-review finding
+/// client-new-5).
+#[tokio::test]
+async fn the_admin_acts_read_filters_by_act_limit_and_to_confirm() {
+    use oml_app::domain::admin_act::AdminActKind;
+    use oml_app::types::AdminActsFilter;
+    let r = two_admins().await;
+    let alice = r.admin_session("alice").await;
+    let bob = r.admin_session("bob").await;
+    let first = pending_key(&r).await.pending_act.expect("pending");
+    let second = pending_key(&r).await.pending_act.expect("pending");
+    let all = r
+        .app
+        .admin_acts_listed_by(Bearer::Session(&alice), AdminActsFilter::default(), false)
+        .await
+        .expect("all");
+    assert!(all.len() > 2, "the admin flags and the issuances");
+    let issued = r
+        .app
+        .admin_acts_listed_by(
+            Bearer::Session(&alice),
+            AdminActsFilter {
+                acts: vec![AdminActKind::IssueKey],
+                limit: Some(1),
+                ..Default::default()
+            },
+            false,
+        )
+        .await
+        .expect("by act");
+    let ids: Vec<Uuid> = issued.iter().map(|(a, _)| a.act_id).collect();
+    assert_eq!(ids, vec![second], "the newest issuance alone");
+    let to_confirm = r
+        .app
+        .admin_acts_listed_by(Bearer::Session(&bob), AdminActsFilter::default(), true)
+        .await
+        .expect("to confirm");
+    let ids: Vec<Uuid> = to_confirm.iter().map(|(a, _)| a.act_id).collect();
+    assert_eq!(ids, vec![first, second]);
+    assert!(to_confirm.iter().all(|(_, flag)| *flag));
+}

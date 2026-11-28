@@ -3970,12 +3970,15 @@ paths:
       tags: [admin]
       operationId: listAdminActs
       summary: The tenant's admin acts, those waiting on a second admin person by default.
-      description: 'Requires: admin key role. Every admin act outside content review is one record (ADR-0097 d1, d2): its class, fixed by the act (narrowing, erase, widening, consent, against_admin, neutral), its state, the person the acting key counted as, its reason and, for a widening act, what its confirmation applies. state is all, or one state; omitted, pending_confirmation. A pending act seven days old reads expired, and is final (ADR-0097 d23). Oldest first. Journals nothing. Since v0.8.6.'
+      description: 'Requires: admin key role. Every admin act outside content review is one record (ADR-0097 d1, d2): its class, fixed by the act (narrowing, erase, widening, consent, against_admin, neutral), its state, the person the acting key counted as, its reason and, for a widening act, what its confirmation applies. state is all, or one state; omitted, pending_confirmation. act names one or more acts, comma-separated, and limit keeps the newest that many (1 to 1000), each filtered in the store's read. to_confirm=true answers only the acts the caller's person may confirm or review, read from the pending acts and the time boxes in effect, and takes no state. A pending act seven days old reads expired, and is final (ADR-0097 d23). Oldest first. Journals nothing. Since v0.8.6.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
         - { $ref: '#/components/parameters/Traceparent' }
         - { name: state, in: query, required: false, schema: { type: string, enum: [all, effective, pending_confirmation, confirmed, declined, expired, contested, settled], default: pending_confirmation } }
+        - { name: act, in: query, required: false, schema: { type: string }, description: 'One or more acts, comma-separated, such as workspace_public_set,workspace_public_clear; an unknown one is request.validation with details.field act.' }
+        - { name: to_confirm, in: query, required: false, schema: { type: boolean, default: false }, description: 'true: only the acts the caller may confirm or review (to_confirm true), with no state named.' }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 1000 }, description: 'The newest that many acts the other parameters admit, answered oldest first.' }
       responses:
         '200':
           description: The acts.

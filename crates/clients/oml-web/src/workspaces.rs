@@ -633,15 +633,29 @@ impl PublicActs {
     }
 }
 
-/// The tenant's public acts, one read of `GET /v2/admin/acts`, on the
-/// admin side alone.
+/// The most public acts the admin Workspaces page reads: the newest 500
+/// sets and clears, a placeholder, chosen, not measured.
+const PUBLIC_ACTS_READ: u32 = 500;
+
+/// The tenant's public acts, one read of `GET /v2/admin/acts` by kind, on
+/// the admin side alone.
 async fn public_acts(web: &Web, session: &Session, calls: &PageCalls, side: Side) -> PublicActs {
     if side != Side::Admin {
         return PublicActs::None;
     }
     let credential = session.credential(Capacity::Admin);
     let ids = calls.next_ids();
-    match web.api.admin_acts(&call(&credential, &ids), "all").await {
+    // The public acts alone, the newest PUBLIC_ACTS_READ of them, read
+    // by kind (re-review finding client-new-5).
+    match web
+        .api
+        .admin_acts_of(
+            &call(&credential, &ids),
+            &["workspace_public_set", "workspace_public_clear"],
+            PUBLIC_ACTS_READ,
+        )
+        .await
+    {
         Ok(listed) => PublicActs::Read(
             listed
                 .items

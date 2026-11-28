@@ -102,6 +102,10 @@ fn act_id(raw: &str) -> Result<Uuid, ApiError> {
     Uuid::parse_str(raw).map_err(|_| ApiError::not_found())
 }
 
+/// The most acts one `GET /v2/admin/acts?limit=` answers (re-review
+/// finding client-new-5): a placeholder, chosen, not measured.
+pub const ADMIN_ACTS_LIMIT_MAX: usize = 1_000;
+
 impl<J, S, C, I, Sc> ApiState<J, S, C, I, Sc>
 where
     J: JournalStore + ConnectionStore + WebStore + Clone + 'static,
@@ -207,13 +211,34 @@ where
     ) -> Response {
         let inner = async {
             let acting = acting(&headers, None)?;
-            if let Some(other) = params.keys().find(|k| k.as_str() != "state") {
+            if let Some(other) = params
+                .keys()
+                .find(|k| !matches!(k.as_str(), "state" | "act" | "to_confirm" | "limit"))
+            {
                 return Err(
                     ApiError::validation(format!("unknown query parameter {other}"))
                         .with_details(json!({ "field": other })),
                 );
             }
+            // to_confirm=true reads only the acts the caller may confirm or
+            // review, in the states such an act can be in, so no state is
+            // named with it (re-review finding client-new-5).
+            let to_confirm_only = match params.get("to_confirm").map(String::as_str) {
+                None | Some("false") => false,
+                Some("true") if !params.contains_key("state") => true,
+                Some("true") => {
+                    return Err(ApiError::validation(
+                        "to_confirm=true reads the states an act to confirm can be in: name no state with it",
+                    )
+                    .with_details(json!({ "field": "state" })));
+                }
+                Some(_) => {
+                    return Err(ApiError::validation("to_confirm is true or false")
+                        .with_details(json!({ "field": "to_confirm" })));
+                }
+            };
             let state = match params.get("state").map(String::as_str) {
+                None if to_confirm_only => None,
                 None => Some(AdminActState::PendingConfirmation),
                 Some("all") => None,
                 Some(s) => Some(AdminActState::parse(s).ok_or_else(|| {
@@ -224,9 +249,46 @@ where
                     .with_details(json!({ "field": "state" }))
                 })?),
             };
+            let acts_named = match params.get("act") {
+                None => Vec::new(),
+                Some(list) => list
+                    .split(',')
+                    .map(|name| {
+                        oml_app::domain::admin_act::AdminActKind::parse(name.trim()).ok_or_else(
+                            || {
+                                ApiError::validation(format!("{name:?} is not an admin act"))
+                                    .with_details(json!({ "field": "act" }))
+                            },
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            };
+            let limit = match params.get("limit") {
+                None => None,
+                Some(n) => Some(
+                    n.parse::<usize>()
+                        .ok()
+                        .filter(|n| (1..=ADMIN_ACTS_LIMIT_MAX).contains(n))
+                        .ok_or_else(|| {
+                            ApiError::validation(format!(
+                                "limit is a whole number from 1 to {ADMIN_ACTS_LIMIT_MAX}"
+                            ))
+                            .with_details(json!({ "field": "limit" }))
+                        })?,
+                ),
+            };
             let acts = st
                 .app
-                .admin_acts_listed(acting.bearer(), state)
+                .admin_acts_listed_by(
+                    acting.bearer(),
+                    oml_app::types::AdminActsFilter {
+                        state,
+                        acts: acts_named,
+                        timebox_only: false,
+                        limit,
+                    },
+                    to_confirm_only,
+                )
                 .await
                 .map_err(|e| map_app_error(e, ErrorContext::Write))?;
             // Each act says whether the caller's person may confirm or

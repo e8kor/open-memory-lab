@@ -508,20 +508,69 @@ where
         bearer: impl Into<Bearer<'_>>,
         state: Option<AdminActState>,
     ) -> Result<Vec<(AdminActRecord, bool)>, AppError> {
+        self.admin_acts_listed_by(
+            bearer,
+            crate::types::AdminActsFilter {
+                state,
+                ..Default::default()
+            },
+            false,
+        )
+        .await
+    }
+
+    /// [`Self::admin_acts_listed`] narrowed by `filter` in the store's read
+    /// (ADR-0097 d2; re-review finding client-new-5), and with
+    /// `to_confirm_only` only the acts the calling admin person may confirm
+    /// or review, read from the two states such an act can be in, pending
+    /// and a time box in effect, never the whole list.
+    ///
+    /// # Errors
+    /// The caller's authentication and role, and the store's.
+    pub async fn admin_acts_listed_by(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        filter: crate::types::AdminActsFilter,
+        to_confirm_only: bool,
+    ) -> Result<Vec<(AdminActRecord, bool)>, AppError> {
         let admin = self.authenticate_bearer(bearer.into()).await?;
         require_role(&admin, Role::Admin, "admin_acts")?;
         let view = self.confirmer_view(&admin.key).await?;
         let now = self.clock.now();
-        // An expired act is stored pending; it is listed as expired.
-        let stored = match state {
-            Some(AdminActState::Expired) => Some(AdminActState::PendingConfirmation),
-            other => other,
+        let tenant_id = admin.key.tenant_id;
+        let wanted = filter.state;
+        let reads = if to_confirm_only {
+            vec![
+                crate::types::AdminActsFilter {
+                    state: Some(AdminActState::PendingConfirmation),
+                    ..filter.clone()
+                },
+                crate::types::AdminActsFilter {
+                    state: Some(AdminActState::Effective),
+                    timebox_only: true,
+                    ..filter
+                },
+            ]
+        } else {
+            // An expired act is stored pending; it is listed as expired.
+            let stored = match wanted {
+                Some(AdminActState::Expired) => Some(AdminActState::PendingConfirmation),
+                other => other,
+            };
+            vec![crate::types::AdminActsFilter {
+                state: stored,
+                ..filter
+            }]
         };
-        let mut acts = self.journal.admin_acts(admin.key.tenant_id, stored).await?;
+        let mut acts = Vec::new();
+        for read in reads {
+            acts.extend(self.journal.admin_acts_filtered(tenant_id, read).await?);
+        }
+        acts.sort_by(|a, b| (a.at.as_str(), a.act_id).cmp(&(b.at.as_str(), b.act_id)));
         for act in &mut acts {
             act.state = act.state_at(&now);
         }
-        if let Some(wanted) = state {
+        if let Some(wanted) = wanted.filter(|_| !to_confirm_only) {
             acts.retain(|a| a.state == wanted);
         }
         Ok(acts
@@ -530,6 +579,7 @@ where
                 let flag = view.as_ref().is_some_and(|v| to_confirm(v, &act, &now));
                 (act, flag)
             })
+            .filter(|(_, flag)| *flag || !to_confirm_only)
             .collect())
     }
 }

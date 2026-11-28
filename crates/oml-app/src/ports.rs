@@ -1834,6 +1834,30 @@ pub trait JournalStore: Retriever + Send + Sync {
         state: Option<oml_domain::admin_act::AdminActState>,
     ) -> impl Future<Output = Result<Vec<crate::types::AdminActRecord>, StoreError>> + Send;
 
+    /// The tenant's admin acts `filter` admits, oldest first, the newest
+    /// `filter.limit` of them when it names one (ADR-0097 d2; re-review
+    /// finding client-new-5). The default reads [`Self::admin_acts`] and
+    /// filters; a store with the columns indexed filters in its read.
+    fn admin_acts_filtered(
+        &self,
+        tenant_id: Uuid,
+        filter: crate::types::AdminActsFilter,
+    ) -> impl Future<Output = Result<Vec<crate::types::AdminActRecord>, StoreError>> + Send {
+        async move {
+            let mut acts: Vec<crate::types::AdminActRecord> = self
+                .admin_acts(tenant_id, filter.state)
+                .await?
+                .into_iter()
+                .filter(|a| filter.admits(a))
+                .collect();
+            if let Some(limit) = filter.limit {
+                let cut = acts.len().saturating_sub(limit);
+                acts.drain(..cut);
+            }
+            Ok(acts)
+        }
+    }
+
     /// Whether the tenant never had two live admin persons, and its admin
     /// persons with the acceptance of each flag, in one read (ADR-0097 d10,
     /// d11).

@@ -946,6 +946,17 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         timed("admin_acts", self.inner.admin_acts(tenant_id, state))
     }
 
+    fn admin_acts_filtered(
+        &self,
+        tenant_id: Uuid,
+        filter: oml_app::types::AdminActsFilter,
+    ) -> impl Future<Output = Result<Vec<oml_app::types::AdminActRecord>, StoreError>> + Send {
+        timed(
+            "admin_acts_filtered",
+            self.inner.admin_acts_filtered(tenant_id, filter),
+        )
+    }
+
     fn admin_standing(
         &self,
         tenant_id: Uuid,

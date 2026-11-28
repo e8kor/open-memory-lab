@@ -1646,7 +1646,10 @@ pub async fn admin_page(
     let (fixes, investigations, admin_acts) = tokio::join!(
         web.api.admin_fixes(&fix_call),
         web.api.investigations(&investigation_call),
-        web.api.admin_acts(&act_call, "all")
+        // Only the acts this person may confirm or review, read by the
+        // states they can be in, never the tenant's whole list (re-review
+        // finding client-new-5).
+        web.api.admin_acts_to_confirm(&act_call)
     );
     let fixes = match fixes {
         Ok(fixes) => fixes,
@@ -1707,7 +1710,7 @@ pub async fn admin_page(
         (
             "todo-acts",
             "Admin acts to confirm",
-            "Widening acts of another admin person that wait on a second admin person, and acts a sole admin took at once; each opens its confirm screen.",
+            "Widening acts of another admin person that wait on a second admin person, and time boxes to settle; each opens its confirm screen. Acts a sole admin took at once are in the admin acts list, where Decline undoes them.",
             &act_rows,
         ),
         (
