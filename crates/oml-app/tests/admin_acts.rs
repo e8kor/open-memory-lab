@@ -4754,3 +4754,55 @@ async fn declining_a_profile_raise_taken_under_sole_admin_sets_back_the_profile_
         .expect("declined");
     assert_eq!(profile().await.as_deref(), Some("default"));
 }
+
+/// A key the first start already converted, presented again by its current
+/// value, is answered with its record unchanged and journals nothing, so the
+/// deployer's post-step passes on every run (ADR-0097 d18, D27; re-review
+/// finding client-new-2).
+#[tokio::test]
+async fn a_maintenance_key_converting_itself_again_answers_its_record_and_journals_nothing() {
+    let r = rig().await;
+    let first = r
+        .app
+        .convert_self(r.admin(), Role::Maintenance)
+        .await
+        .expect("converted");
+    assert_eq!(first.role, Role::Maintenance);
+    let before = r.journal().await.len();
+    let again = r
+        .app
+        .convert_self(r.admin(), Role::Maintenance)
+        .await
+        .expect("a second conversion is answered");
+    assert_eq!(again.role, Role::Maintenance);
+    assert_eq!(again.key_id, first.key_id);
+    assert_eq!(r.journal().await.len(), before, "nothing is journalled");
+}
+
+/// A key whose link awaits its person's acceptance does not convert: it is
+/// refused `link_pending` until the person answers the link, and journals
+/// nothing (ADR-0097 d18, D27; re-review of finding core-1).
+#[tokio::test]
+async fn an_admin_key_whose_link_awaits_acceptance_does_not_convert_itself() {
+    use oml_app::types::KeyConversionRefusal;
+    let r = rig().await;
+    r.admin_person("alice").await;
+    r.app
+        .link_self(r.admin(), &name("alice"), Some("the person holds this key"))
+        .await
+        .expect("a pending link");
+    let before = r.journal().await.len();
+    let err = r
+        .app
+        .convert_self(r.admin(), Role::Maintenance)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::KeyConversion(KeyConversionRefusal::LinkPending)
+        ),
+        "{err:?}"
+    );
+    assert_eq!(r.journal().await.len(), before, "nothing is journalled");
+}

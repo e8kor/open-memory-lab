@@ -647,6 +647,9 @@ pub enum KeyConversionRefusal {
     NotAdmin,
     /// A session key has no value and converts nothing.
     SessionKey,
+    /// The key's link awaits its person's acceptance: it converts once the
+    /// person has answered the link (ADR-0097 d18, D27).
+    LinkPending,
 }
 
 impl KeyConversionRefusal {
@@ -666,6 +669,7 @@ impl KeyConversionRefusal {
             KeyConversionRefusal::TargetRole => "not_maintenance",
             KeyConversionRefusal::NotAdmin => "not_admin",
             KeyConversionRefusal::SessionKey => "session_key",
+            KeyConversionRefusal::LinkPending => "link_pending",
         }
     }
 
@@ -679,6 +683,9 @@ impl KeyConversionRefusal {
             KeyConversionRefusal::NotAdmin => "only an admin key converts itself (ADR-0097 d18)",
             KeyConversionRefusal::SessionKey => {
                 "a session key has no value and converts nothing (ADR-0097 d18)"
+            }
+            KeyConversionRefusal::LinkPending => {
+                "the key's link awaits its person's acceptance: accept or decline it first (ADR-0097 d18)"
             }
         }
     }
