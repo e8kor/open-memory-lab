@@ -1026,7 +1026,7 @@ Requires: an admin key role in the key's tenant, a person's <user>-admin session
 
 Convert the calling admin key, in place, into a maintenance key that reads counts only.
 
-Requires: an admin key presented by its own current bearer value; any other role is request.validation with details.field key and details.reason not_admin, and a session key details.reason session_key. to is maintenance; anything else is details.field /to and details.reason not_maintenance.
+Requires: an admin key presented by its own current bearer value; any other role is request.validation with details.field key and details.reason not_admin, a session key details.reason session_key, and a key whose link awaits its person's acceptance details.reason link_pending.
 
 **Request body** (`application/json`)
 
@@ -1428,7 +1428,7 @@ Requires: admin key role.
 | `requests_per_minute` | ['integer', 'null'] | no |  |
 | `reason` | ['string', 'null'] | no | The admin's reason. |
 
-**Responses.** `200` The person's row.; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `404` access.not_found — absent or outside read scope, indistinguishable by design.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
+**Responses.** `200` The person's row; every member took effect.; `202` A raise waits on a second admin person, named in admin_act; the row's quotas are the ones that still hold.; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `404` access.not_found — absent or outside read scope, indistinguishable by design.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 
 
 ### `POST /v2/web/users/{user}/disable`
@@ -1760,6 +1760,9 @@ Requires: admin key role.
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|
 | `state` | query | `all` \| `effective` \| `pending_confirmation` \| `confirmed` \| `declined` \| `expired` \| `contested` \| `settled` | no |  |
+| `act` | query | string | no | One or more acts, comma-separated, such as workspace_public_set,workspace_public_clear; an unknown one is request.validation with details.field act. |
+| `to_confirm` | query | boolean | no | true: only the acts the caller may confirm or review (to_confirm true), with no state named. |
+| `limit` | query | integer | no | The newest that many acts the other parameters admit, answered oldest first. |
 
 **Responses.** `200` The acts.; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 
@@ -1929,8 +1932,9 @@ Requires: admin key role. profile names a profile the configuration declares, or
 |---|---|---|---|
 | `profile` | string | yes |  |
 | `overrides` | object | no | A quota's limit for this account alone: memories, text_bytes, writes_per_month, keys, connections, requests_per_minute or workspaces. |
+| `reason` | ['string', 'null'] | no | The admin's reason, which a raise that waits on a second admin person requires, else request.validation with details.field /reason. |
 
-**Responses.** `200` The account's usage under its new limits.; `400` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `404` access.not_found — absent or outside read scope, indistinguishable by design.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
+**Responses.** `200` The account's usage under its new limits.; `202` The raise waits on a second admin person; the usage is under the limits that still hold.; `400` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `404` access.not_found — absent or outside read scope, indistinguishable by design.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 
 
 ### `DELETE /v2/admin/accounts/{account}/profile`
@@ -1942,8 +1946,9 @@ Requires: admin key role; every other role answers access.verb_ceiling.
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|
 | `account` | path | string | yes | The account: its root workspace id or its user name. |
+| `reason` | query | string | no | The admin's reason, which a raise that waits requires. |
 
-**Responses.** `200` The account's usage under the deployment's default.; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `404` access.not_found — absent or outside read scope, indistinguishable by design.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
+**Responses.** `200` The account's usage under the deployment's default.; `202` The clear waits on a second admin person; the usage is under the limits that still hold.; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `404` access.not_found — absent or outside read scope, indistinguishable by design.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 
 
 ### `GET /v2/admin/usage`

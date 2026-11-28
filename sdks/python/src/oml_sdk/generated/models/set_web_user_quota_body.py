@@ -19,9 +19,10 @@ class SetWebUserQuotaBody:
         connections (int | None | Unset):
         requests_per_minute (int | None | Unset):
         reason (None | str | Unset): The admin's reason. A raise above the person's effective limit, or a cleared
-            override whose default is higher, is a widening admin act (raise_limits) that waits on a second admin person
-            outside sole_admin and requires a reason, else request.validation with details.field /reason; a lowering is
-            narrowing (lower_limits) and applies at once (ADR-0097 d15, d26).
+            override whose base is higher (the account's assigned profile, the sign-up profile in the sign-up tenant, or no
+            limits), is a widening admin act (raise_limits) that waits on a second admin person outside sole_admin and
+            requires a reason, else request.validation with details.field /reason; a lowering is narrowing (lower_limits)
+            and applies at once (ADR-0097 d15, d26).
     """
 
     memories: int | None | Unset = UNSET

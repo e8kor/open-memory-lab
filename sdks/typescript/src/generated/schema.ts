@@ -871,7 +871,7 @@ export interface paths {
         put?: never;
         /**
          * Convert the calling admin key, in place, into a maintenance key that reads counts only.
-         * @description Requires: an admin key presented by its own current bearer value; any other role is request.validation with details.field key and details.reason not_admin, and a session key details.reason session_key (ADR-0097 d18). to is maintenance; anything else is details.field /to and details.reason not_maintenance. The key keeps its id, name and hash, takes the maintenance role's request rate, 60 a minute (a placeholder), and from then on reaches only the counts oml doctor reads: GET /v2/whoami, GET and POST /v2/admin/rescan, GET /v2/admin/usage/drift, GET /v2/search, GET /v2/federation with no key listed, GET /v2/workspaces/{workspace}/tree, GET /v2/review/queue, GET /v2/events with the head and no event, and GET /v2/web/users with no key listed and no deletion named; every other route refuses it access.verb_ceiling with details.verb maintenance_counts_only. Journalled as one sealed key.converted {key_id, from: admin, to: maintenance}, never a migration's UPDATE. Since v0.8.6.
+         * @description Requires: an admin key presented by its own current bearer value; any other role is request.validation with details.field key and details.reason not_admin, a session key details.reason session_key, and a key whose link awaits its person's acceptance details.reason link_pending (ADR-0097 d18). A bearer key that is already maintenance, presented by its current value, answers 200 with its record unchanged and journals nothing, so a post-step that converts again passes (D27). to is maintenance; anything else is details.field /to and details.reason not_maintenance. The key keeps its id, name and hash, takes the maintenance role's request rate, 60 a minute (a placeholder), and from then on reaches only the counts oml doctor reads: GET /v2/whoami, GET and POST /v2/admin/rescan, GET /v2/admin/usage/drift, GET /v2/search, GET /v2/federation with no key listed, GET /v2/workspaces/{workspace}/tree, GET /v2/review/queue, GET /v2/events with the head and no event, and GET /v2/web/users with no key listed and no deletion named; every other route refuses it access.verb_ceiling with details.verb maintenance_counts_only. Journalled as one sealed key.converted {key_id, from: admin, to: maintenance}, never a migration's UPDATE. Since v0.8.6.
          */
         post: operations["convertSelf"];
         delete?: never;
@@ -1293,7 +1293,7 @@ export interface paths {
         put?: never;
         /**
          * Set a person's quotas, or return one to the default with null.
-         * @description Requires: admin key role (ADR-0068 d5; ADR-0070 d5). Each quota sent is one web.quota_set; a member sent as null returns that quota to the default, and one not sent is left as it is. A limit is a whole number from 0 to 1000000, else request.validation naming it. A user with no user root answers access.not_found. Answers the person's row as GET /v2/web/users serves it. A resubmission under the same Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again, the key claimed before the act and its outcome recorded after the act's last commit, so a resubmission while the first attempt holds the key waits up to 5 s for its answer, then is idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4). Since v0.6.4.
+         * @description Requires: admin key role (ADR-0068 d5; ADR-0070 d5). Each quota sent is one web.quota_set; a member sent as null returns that quota to the default, and one not sent is left as it is. A limit is a whole number from 0 to 1000000, else request.validation naming it. A user with no user root answers access.not_found. Answers the person's row as GET /v2/web/users serves it, with admin_acts, each member's admin act; 202 with admin_act when a raise waits on a second admin person, in which case the row's quotas are the ones that still hold (ADR-0097 d15, d23). A resubmission under the same Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again, the key claimed before the act and its outcome recorded after the act's last commit, so a resubmission while the first attempt holds the key waits up to 5 s for its answer, then is idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4). Since v0.6.4.
          */
         post: operations["setWebUserQuota"];
         delete?: never;
@@ -1815,7 +1815,7 @@ export interface paths {
         };
         /**
          * The tenant's admin acts, those waiting on a second admin person by default.
-         * @description Requires: admin key role. Every admin act outside content review is one record (ADR-0097 d1, d2): its class, fixed by the act (narrowing, erase, widening, consent, against_admin, neutral), its state, the person the acting key counted as, its reason and, for a widening act, what its confirmation applies. state is all, or one state; omitted, pending_confirmation. A pending act seven days old reads expired, and is final (ADR-0097 d23). Oldest first. Journals nothing. Since v0.8.6.
+         * @description Requires: admin key role. Every admin act outside content review is one record (ADR-0097 d1, d2): its class, fixed by the act (narrowing, erase, widening, consent, against_admin, neutral), its state, the person the acting key counted as, its reason and, for a widening act, what its confirmation applies. state is all, or one state; omitted, pending_confirmation. act names one or more acts, comma-separated, and limit keeps the newest that many (1 to 1000), each filtered in the store's read. to_confirm=true answers only the acts the caller's person may confirm or review, read from the pending acts and the time boxes in effect, and takes no state. A pending act seven days old reads expired, and is final (ADR-0097 d23). Oldest first. Journals nothing. Since v0.8.6.
          */
         get: operations["listAdminActs"];
         put?: never;
@@ -2060,13 +2060,13 @@ export interface paths {
         get?: never;
         /**
          * Set an account's quota profile and its overrides, replacing the ones it had.
-         * @description Requires: admin key role (ADR-0071 d5, d6). profile names a profile the configuration declares, or request.validation with details.field profile; overrides maps a quota to its limit, each from 0 to that quota's maximum (1,000,000, or 1,000,000,000,000 for text_bytes), and an unknown quota is request.validation with details.field overrides. Omitted overrides clear the account's. Journalled as account.profile_set; the new limits hold from the next write. Answers the account's usage under them. Idempotent by its replace semantics; no Idempotency-Key.
+         * @description Requires: admin key role (ADR-0071 d5, d6). profile names a profile the configuration declares, or request.validation with details.field profile; overrides maps a quota to its limit, each from 0 to that quota's maximum (1,000,000, or 1,000,000,000,000 for text_bytes), and an unknown quota is request.validation with details.field overrides. Omitted overrides clear the account's. An admin act (ADR-0097 d2, d15): raise_limits when any quota's effective limit rises, which waits on a second admin person outside sole_admin, requires a reason and journals only admin.act until confirmed (202); lower_limits when none rises, at once; a change that raises one quota and lowers another is request.validation with details.field /, sent as two acts. Journalled as account.profile_set naming the act; the new limits hold from the next write. Answers the account's usage under what holds, with admin_act. Idempotent by its replace semantics; no Idempotency-Key.
          */
         put: operations["setAccountProfile"];
         post?: never;
         /**
          * Take an account's quota profile and its overrides away, so it is on the deployment's default again.
-         * @description Requires: admin key role (ADR-0071 d5); every other role answers access.verb_ceiling. Removes the profile an admin assigned and every override of the account. The account is then on the deployment's default: the sign-up profile in the sign-up tenant, and no limits outside it. Journalled as account.profile_set with a null profile and no overrides, also for an account that had none assigned; the limits hold from the next write. Answers the account's usage under them. Deletes no memory, key or count. Idempotent by its replace semantics; no Idempotency-Key.
+         * @description Requires: admin key role (ADR-0071 d5); every other role answers access.verb_ceiling. Removes the profile an admin assigned and every override of the account. The account is then on the deployment's default: the sign-up profile in the sign-up tenant, and no limits outside it. An admin act classed as the set is (ADR-0097 d15): no limits are above every limit, so leaving a profile outside the sign-up tenant is raise_limits and waits on a second admin person outside sole_admin, with the reason the reason parameter carries. Journalled as account.profile_set with a null profile and no overrides, also for an account that had none assigned; the limits hold from the next write. Answers the account's usage under what holds, with admin_act. Deletes no memory, key or count. Idempotent by its replace semantics; no Idempotency-Key.
          */
         delete: operations["clearAccountProfile"];
         options?: never;
@@ -2447,6 +2447,21 @@ export interface components {
             };
             /** @description Each live admin key whose row names the person's user root, by name: a row no verb makes, which refuses the person's disable with workspace.admin_key_under_root and which oml doctor warns about (ADR-0068 d8, d11). Since v0.7.1. */
             admin_keys?: string[];
+            /** @description In the quota update's answer alone: each quota sent and its admin act, raise_limits or lower_limits (ADR-0097 d15). Since v0.8.6. */
+            admin_acts?: {
+                quota: string;
+                /** Format: uuid */
+                act_id: string;
+                /** @enum {string} */
+                state: "effective" | "pending_confirmation";
+            }[];
+            /** @description In the quota update's 202 alone: the raise that waits on a second admin person, which leaves the row's quotas unchanged until POST /v2/admin/acts/{act}/confirm (ADR-0097 d15, d23). Since v0.8.6. */
+            admin_act?: {
+                /** Format: uuid */
+                act_id: string;
+                /** @enum {string} */
+                state: "effective" | "pending_confirmation";
+            };
         };
         /** @description An allowlist entry (ADR-0045 d2): an email a person may sign in with, the ADR-0044 user it signs in as, and whether it opens the admin page. */
         WebEmail: {
@@ -4645,6 +4660,13 @@ export interface components {
                 /** @enum {string} */
                 state: "ok" | "warning" | "reached";
             }[];
+            /** @description In the profile set's and clear's answers alone: the profile act, raise_limits when any quota rises, else lower_limits; pending_confirmation in a 202, whose usage is under the limits that still hold (ADR-0097 d15). Since v0.8.6. */
+            admin_act?: {
+                /** Format: uuid */
+                act_id: string;
+                /** @enum {string} */
+                state: "effective" | "pending_confirmation";
+            };
         };
         AccountProfileRequest: {
             profile: string;
@@ -4652,6 +4674,8 @@ export interface components {
             overrides?: {
                 [key: string]: number;
             };
+            /** @description The admin's reason, which a raise that waits on a second admin person requires, else request.validation with details.field /reason (ADR-0097 d15, d26). */
+            reason?: string | null;
         };
         UsageLedger: {
             period: string;
@@ -9076,14 +9100,25 @@ export interface operations {
                     keys?: number | null;
                     connections?: number | null;
                     requests_per_minute?: number | null;
-                    /** @description The admin's reason. A raise above the person's effective limit, or a cleared override whose default is higher, is a widening admin act (raise_limits) that waits on a second admin person outside sole_admin and requires a reason, else request.validation with details.field /reason; a lowering is narrowing (lower_limits) and applies at once (ADR-0097 d15, d26). */
+                    /** @description The admin's reason. A raise above the person's effective limit, or a cleared override whose base is higher (the account's assigned profile, the sign-up profile in the sign-up tenant, or no limits), is a widening admin act (raise_limits) that waits on a second admin person outside sole_admin and requires a reason, else request.validation with details.field /reason; a lowering is narrowing (lower_limits) and applies at once (ADR-0097 d15, d26). */
                     reason?: string | null;
                 };
             };
         };
         responses: {
-            /** @description The person's row. */
+            /** @description The person's row; every member took effect. */
             200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebUser"];
+                };
+            };
+            /** @description A raise waits on a second admin person, named in admin_act; the row's quotas are the ones that still hold. Since v0.8.6. */
+            202: {
                 headers: {
                     "X-Request-Id": components["headers"]["XRequestId"];
                     "X-Correlation-Id": components["headers"]["XCorrelationId"];
@@ -10377,6 +10412,12 @@ export interface operations {
         parameters: {
             query?: {
                 state?: "all" | "effective" | "pending_confirmation" | "confirmed" | "declined" | "expired" | "contested" | "settled";
+                /** @description One or more acts, comma-separated, such as workspace_public_set,workspace_public_clear; an unknown one is request.validation with details.field act. */
+                act?: string;
+                /** @description true: only the acts the caller may confirm or review (to_confirm true), with no state named. */
+                to_confirm?: boolean;
+                /** @description The newest that many acts the other parameters admit, answered oldest first. */
+                limit?: number;
             };
             header?: {
                 /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
@@ -10993,6 +11034,17 @@ export interface operations {
                     "application/json": components["schemas"]["AccountUsage"];
                 };
             };
+            /** @description The raise waits on a second admin person; the usage is under the limits that still hold. Since v0.8.6. */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountUsage"];
+                };
+            };
             400: components["responses"]["Error"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -11001,7 +11053,10 @@ export interface operations {
     };
     clearAccountProfile: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The admin's reason, which a raise that waits requires (ADR-0097 d26). Since v0.8.6. */
+                reason?: string;
+            };
             header?: {
                 /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
                 "X-Request-Id"?: components["parameters"]["XRequestId"];
@@ -11020,6 +11075,17 @@ export interface operations {
         responses: {
             /** @description The account's usage under the deployment's default. */
             200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountUsage"];
+                };
+            };
+            /** @description The clear waits on a second admin person; the usage is under the limits that still hold. Since v0.8.6. */
+            202: {
                 headers: {
                     "X-Request-Id": components["headers"]["XRequestId"];
                     "X-Correlation-Id": components["headers"]["XCorrelationId"];

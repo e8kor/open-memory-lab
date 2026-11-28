@@ -13,6 +13,7 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     account: str,
     *,
+    reason: str | Unset = UNSET,
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
@@ -27,11 +28,18 @@ def _get_kwargs(
     if not isinstance(traceparent, Unset):
         headers["traceparent"] = traceparent
 
+    params: dict[str, Any] = {}
+
+    params["reason"] = reason
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
+
     _kwargs: dict[str, Any] = {
         "method": "delete",
         "url": "/v2/admin/accounts/{account}/profile".format(
             account=quote(str(account), safe=""),
         ),
+        "params": params,
     }
 
     _kwargs["headers"] = headers
@@ -45,6 +53,11 @@ def _parse_response(
         response_200 = AccountUsage.from_dict(response.json())
 
         return response_200
+
+    if response.status_code == 202:
+        response_202 = AccountUsage.from_dict(response.json())
+
+        return response_202
 
     if response.status_code == 403:
         response_403 = ErrorEnvelope.from_dict(response.json())
@@ -76,6 +89,7 @@ def sync_detailed(
     account: str,
     *,
     client: AuthenticatedClient | Client,
+    reason: str | Unset = UNSET,
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
@@ -84,13 +98,17 @@ def sync_detailed(
 
      Requires: admin key role (ADR-0071 d5); every other role answers access.verb_ceiling. Removes the
     profile an admin assigned and every override of the account. The account is then on the deployment's
-    default: the sign-up profile in the sign-up tenant, and no limits outside it. Journalled as
-    account.profile_set with a null profile and no overrides, also for an account that had none
-    assigned; the limits hold from the next write. Answers the account's usage under them. Deletes no
-    memory, key or count. Idempotent by its replace semantics; no Idempotency-Key.
+    default: the sign-up profile in the sign-up tenant, and no limits outside it. An admin act classed
+    as the set is (ADR-0097 d15): no limits are above every limit, so leaving a profile outside the
+    sign-up tenant is raise_limits and waits on a second admin person outside sole_admin, with the
+    reason the reason parameter carries. Journalled as account.profile_set with a null profile and no
+    overrides, also for an account that had none assigned; the limits hold from the next write. Answers
+    the account's usage under what holds, with admin_act. Deletes no memory, key or count. Idempotent by
+    its replace semantics; no Idempotency-Key.
 
     Args:
         account (str):
+        reason (str | Unset):
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
@@ -105,6 +123,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         account=account,
+        reason=reason,
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
@@ -121,6 +140,7 @@ def sync(
     account: str,
     *,
     client: AuthenticatedClient | Client,
+    reason: str | Unset = UNSET,
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
@@ -129,13 +149,17 @@ def sync(
 
      Requires: admin key role (ADR-0071 d5); every other role answers access.verb_ceiling. Removes the
     profile an admin assigned and every override of the account. The account is then on the deployment's
-    default: the sign-up profile in the sign-up tenant, and no limits outside it. Journalled as
-    account.profile_set with a null profile and no overrides, also for an account that had none
-    assigned; the limits hold from the next write. Answers the account's usage under them. Deletes no
-    memory, key or count. Idempotent by its replace semantics; no Idempotency-Key.
+    default: the sign-up profile in the sign-up tenant, and no limits outside it. An admin act classed
+    as the set is (ADR-0097 d15): no limits are above every limit, so leaving a profile outside the
+    sign-up tenant is raise_limits and waits on a second admin person outside sole_admin, with the
+    reason the reason parameter carries. Journalled as account.profile_set with a null profile and no
+    overrides, also for an account that had none assigned; the limits hold from the next write. Answers
+    the account's usage under what holds, with admin_act. Deletes no memory, key or count. Idempotent by
+    its replace semantics; no Idempotency-Key.
 
     Args:
         account (str):
+        reason (str | Unset):
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
@@ -151,6 +175,7 @@ def sync(
     return sync_detailed(
         account=account,
         client=client,
+        reason=reason,
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
@@ -161,6 +186,7 @@ async def asyncio_detailed(
     account: str,
     *,
     client: AuthenticatedClient | Client,
+    reason: str | Unset = UNSET,
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
@@ -169,13 +195,17 @@ async def asyncio_detailed(
 
      Requires: admin key role (ADR-0071 d5); every other role answers access.verb_ceiling. Removes the
     profile an admin assigned and every override of the account. The account is then on the deployment's
-    default: the sign-up profile in the sign-up tenant, and no limits outside it. Journalled as
-    account.profile_set with a null profile and no overrides, also for an account that had none
-    assigned; the limits hold from the next write. Answers the account's usage under them. Deletes no
-    memory, key or count. Idempotent by its replace semantics; no Idempotency-Key.
+    default: the sign-up profile in the sign-up tenant, and no limits outside it. An admin act classed
+    as the set is (ADR-0097 d15): no limits are above every limit, so leaving a profile outside the
+    sign-up tenant is raise_limits and waits on a second admin person outside sole_admin, with the
+    reason the reason parameter carries. Journalled as account.profile_set with a null profile and no
+    overrides, also for an account that had none assigned; the limits hold from the next write. Answers
+    the account's usage under what holds, with admin_act. Deletes no memory, key or count. Idempotent by
+    its replace semantics; no Idempotency-Key.
 
     Args:
         account (str):
+        reason (str | Unset):
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
@@ -190,6 +220,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         account=account,
+        reason=reason,
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
@@ -204,6 +235,7 @@ async def asyncio(
     account: str,
     *,
     client: AuthenticatedClient | Client,
+    reason: str | Unset = UNSET,
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
@@ -212,13 +244,17 @@ async def asyncio(
 
      Requires: admin key role (ADR-0071 d5); every other role answers access.verb_ceiling. Removes the
     profile an admin assigned and every override of the account. The account is then on the deployment's
-    default: the sign-up profile in the sign-up tenant, and no limits outside it. Journalled as
-    account.profile_set with a null profile and no overrides, also for an account that had none
-    assigned; the limits hold from the next write. Answers the account's usage under them. Deletes no
-    memory, key or count. Idempotent by its replace semantics; no Idempotency-Key.
+    default: the sign-up profile in the sign-up tenant, and no limits outside it. An admin act classed
+    as the set is (ADR-0097 d15): no limits are above every limit, so leaving a profile outside the
+    sign-up tenant is raise_limits and waits on a second admin person outside sole_admin, with the
+    reason the reason parameter carries. Journalled as account.profile_set with a null profile and no
+    overrides, also for an account that had none assigned; the limits hold from the next write. Answers
+    the account's usage under what holds, with admin_act. Deletes no memory, key or count. Idempotent by
+    its replace semantics; no Idempotency-Key.
 
     Args:
         account (str):
+        reason (str | Unset):
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
@@ -235,6 +271,7 @@ async def asyncio(
         await asyncio_detailed(
             account=account,
             client=client,
+            reason=reason,
             x_request_id=x_request_id,
             x_correlation_id=x_correlation_id,
             traceparent=traceparent,

@@ -13,6 +13,9 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     *,
     state: ListAdminActsState | Unset = ListAdminActsState.PENDING_CONFIRMATION,
+    act: str | Unset = UNSET,
+    to_confirm: bool | Unset = False,
+    limit: int | Unset = UNSET,
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
@@ -34,6 +37,12 @@ def _get_kwargs(
         json_state = state.value
 
     params["state"] = json_state
+
+    params["act"] = act
+
+    params["to_confirm"] = to_confirm
+
+    params["limit"] = limit
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -80,6 +89,9 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     state: ListAdminActsState | Unset = ListAdminActsState.PENDING_CONFIRMATION,
+    act: str | Unset = UNSET,
+    to_confirm: bool | Unset = False,
+    limit: int | Unset = UNSET,
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
@@ -89,11 +101,17 @@ def sync_detailed(
      Requires: admin key role. Every admin act outside content review is one record (ADR-0097 d1, d2):
     its class, fixed by the act (narrowing, erase, widening, consent, against_admin, neutral), its
     state, the person the acting key counted as, its reason and, for a widening act, what its
-    confirmation applies. state is all, or one state; omitted, pending_confirmation. A pending act seven
-    days old reads expired, and is final (ADR-0097 d23). Oldest first. Journals nothing. Since v0.8.6.
+    confirmation applies. state is all, or one state; omitted, pending_confirmation. act names one or
+    more acts, comma-separated, and limit keeps the newest that many (1 to 1000), each filtered in the
+    store's read. to_confirm=true answers only the acts the caller's person may confirm or review, read
+    from the pending acts and the time boxes in effect, and takes no state. A pending act seven days old
+    reads expired, and is final (ADR-0097 d23). Oldest first. Journals nothing. Since v0.8.6.
 
     Args:
         state (ListAdminActsState | Unset):  Default: ListAdminActsState.PENDING_CONFIRMATION.
+        act (str | Unset):
+        to_confirm (bool | Unset):  Default: False.
+        limit (int | Unset):
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
@@ -108,6 +126,9 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         state=state,
+        act=act,
+        to_confirm=to_confirm,
+        limit=limit,
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
@@ -124,6 +145,9 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     state: ListAdminActsState | Unset = ListAdminActsState.PENDING_CONFIRMATION,
+    act: str | Unset = UNSET,
+    to_confirm: bool | Unset = False,
+    limit: int | Unset = UNSET,
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
@@ -133,11 +157,17 @@ def sync(
      Requires: admin key role. Every admin act outside content review is one record (ADR-0097 d1, d2):
     its class, fixed by the act (narrowing, erase, widening, consent, against_admin, neutral), its
     state, the person the acting key counted as, its reason and, for a widening act, what its
-    confirmation applies. state is all, or one state; omitted, pending_confirmation. A pending act seven
-    days old reads expired, and is final (ADR-0097 d23). Oldest first. Journals nothing. Since v0.8.6.
+    confirmation applies. state is all, or one state; omitted, pending_confirmation. act names one or
+    more acts, comma-separated, and limit keeps the newest that many (1 to 1000), each filtered in the
+    store's read. to_confirm=true answers only the acts the caller's person may confirm or review, read
+    from the pending acts and the time boxes in effect, and takes no state. A pending act seven days old
+    reads expired, and is final (ADR-0097 d23). Oldest first. Journals nothing. Since v0.8.6.
 
     Args:
         state (ListAdminActsState | Unset):  Default: ListAdminActsState.PENDING_CONFIRMATION.
+        act (str | Unset):
+        to_confirm (bool | Unset):  Default: False.
+        limit (int | Unset):
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
@@ -153,6 +183,9 @@ def sync(
     return sync_detailed(
         client=client,
         state=state,
+        act=act,
+        to_confirm=to_confirm,
+        limit=limit,
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
@@ -163,6 +196,9 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     state: ListAdminActsState | Unset = ListAdminActsState.PENDING_CONFIRMATION,
+    act: str | Unset = UNSET,
+    to_confirm: bool | Unset = False,
+    limit: int | Unset = UNSET,
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
@@ -172,11 +208,17 @@ async def asyncio_detailed(
      Requires: admin key role. Every admin act outside content review is one record (ADR-0097 d1, d2):
     its class, fixed by the act (narrowing, erase, widening, consent, against_admin, neutral), its
     state, the person the acting key counted as, its reason and, for a widening act, what its
-    confirmation applies. state is all, or one state; omitted, pending_confirmation. A pending act seven
-    days old reads expired, and is final (ADR-0097 d23). Oldest first. Journals nothing. Since v0.8.6.
+    confirmation applies. state is all, or one state; omitted, pending_confirmation. act names one or
+    more acts, comma-separated, and limit keeps the newest that many (1 to 1000), each filtered in the
+    store's read. to_confirm=true answers only the acts the caller's person may confirm or review, read
+    from the pending acts and the time boxes in effect, and takes no state. A pending act seven days old
+    reads expired, and is final (ADR-0097 d23). Oldest first. Journals nothing. Since v0.8.6.
 
     Args:
         state (ListAdminActsState | Unset):  Default: ListAdminActsState.PENDING_CONFIRMATION.
+        act (str | Unset):
+        to_confirm (bool | Unset):  Default: False.
+        limit (int | Unset):
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
@@ -191,6 +233,9 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         state=state,
+        act=act,
+        to_confirm=to_confirm,
+        limit=limit,
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
@@ -205,6 +250,9 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     state: ListAdminActsState | Unset = ListAdminActsState.PENDING_CONFIRMATION,
+    act: str | Unset = UNSET,
+    to_confirm: bool | Unset = False,
+    limit: int | Unset = UNSET,
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
@@ -214,11 +262,17 @@ async def asyncio(
      Requires: admin key role. Every admin act outside content review is one record (ADR-0097 d1, d2):
     its class, fixed by the act (narrowing, erase, widening, consent, against_admin, neutral), its
     state, the person the acting key counted as, its reason and, for a widening act, what its
-    confirmation applies. state is all, or one state; omitted, pending_confirmation. A pending act seven
-    days old reads expired, and is final (ADR-0097 d23). Oldest first. Journals nothing. Since v0.8.6.
+    confirmation applies. state is all, or one state; omitted, pending_confirmation. act names one or
+    more acts, comma-separated, and limit keeps the newest that many (1 to 1000), each filtered in the
+    store's read. to_confirm=true answers only the acts the caller's person may confirm or review, read
+    from the pending acts and the time boxes in effect, and takes no state. A pending act seven days old
+    reads expired, and is final (ADR-0097 d23). Oldest first. Journals nothing. Since v0.8.6.
 
     Args:
         state (ListAdminActsState | Unset):  Default: ListAdminActsState.PENDING_CONFIRMATION.
+        act (str | Unset):
+        to_confirm (bool | Unset):  Default: False.
+        limit (int | Unset):
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
@@ -235,6 +289,9 @@ async def asyncio(
         await asyncio_detailed(
             client=client,
             state=state,
+            act=act,
+            to_confirm=to_confirm,
+            limit=limit,
             x_request_id=x_request_id,
             x_correlation_id=x_correlation_id,
             traceparent=traceparent,
