@@ -46,11 +46,45 @@ def replayed_event_types(sql: str) -> set[str]:
     return set(re.findall(r"'([a-z_.]+)'", found.group(1)))
 
 
-# The folds that write web_emails (oml-pg's apply_fold): an insert, a
-# change, an acceptance, a removal, and the per-user disable and enable.
-WEB_EMAILS_FOLDS = re.compile(
-    r"MetadataFold::(WebEmailAllowed|WebEmailChanged|WebEmailAccepted|WebEmailRemoved"
-    r"|UserDisabled|UserEnabled)\b")
+PG = ROOT / "crates/adapters/oml-pg/src/lib.rs"
+WRITES_WEB_EMAILS = re.compile(r"\b(?:INSERT INTO|UPDATE|DELETE FROM) web_emails\b")
+
+
+def functions(source: str) -> dict[str, str]:
+    """Each top-level or impl-level `fn` of `source` by name, with its body:
+    the text from its signature to the next `fn` at the same or a lower
+    indent."""
+    starts = [(m.start(), m.group(1), m.group(2)) for m in re.finditer(
+        r"^( *)(?:pub(?:\([a-z]+\))? )?(?:async )?fn ([a-z_0-9]+)", source, re.M)]
+    bodies: dict[str, str] = {}
+    for n, (at, indent, name) in enumerate(starts):
+        end = next((a for a, i, _ in starts[n + 1:] if len(i) <= len(indent)), len(source))
+        bodies[name] = source[at:end]
+    return bodies
+
+
+def folds_that_write_web_emails() -> set[str]:
+    """The MetadataFold variants whose arm of oml-pg's apply_fold writes
+    web_emails, by its own SQL or through a function of the file that does."""
+    bodies = functions(PG.read_text())
+    writers = {name for name, body in bodies.items()
+               if name != "apply_fold" and WRITES_WEB_EMAILS.search(body)}
+    # An arm starts at a pattern on the match's indent that does not
+    # continue the arm before it (`| MetadataFold::...`).
+    body = bodies["apply_fold"]
+    starts = [m.start() for m in re.finditer(r"^        MetadataFold::", body, re.M)]
+    folds: set[str] = set()
+    for n, at in enumerate(starts):
+        arm = body[at:starts[n + 1] if n + 1 < len(starts) else len(body)]
+        pattern, _, arm_body = arm.partition("=>")
+        calls = set(re.findall(r"\b([a-z_0-9]+)\(", arm_body))
+        if WRITES_WEB_EMAILS.search(arm_body) or calls & writers:
+            folds.update(re.findall(r"MetadataFold::([A-Za-z]+)", pattern))
+    return folds
+
+
+WEB_EMAILS_FOLDS = folds_that_write_web_emails()
+WEB_EMAILS_FOLD = re.compile(r"MetadataFold::(" + "|".join(sorted(WEB_EMAILS_FOLDS)) + r")\b")
 
 
 def event_types_sealed_with_web_emails_folds() -> dict[str, list[str]]:
@@ -64,7 +98,7 @@ def event_types_sealed_with_web_emails_folds() -> dict[str, list[str]]:
     for path in sorted([app / "app.rs", *(app / "app").rglob("*.rs")]):
         lines = path.read_text().splitlines()
         for i, line in enumerate(lines):
-            if not WEB_EMAILS_FOLDS.search(line) or "=>" in line:
+            if not WEB_EMAILS_FOLD.search(line) or "=>" in line:
                 continue
             for constant in re.findall(r"event_types::([A-Z_]+)", "\n".join(lines[max(0, i - 30):i + 1])):
                 found.setdefault(names[constant], []).append(f"{path.relative_to(ROOT)}:{i + 1}")
@@ -106,6 +140,11 @@ class TheProductionCountsScriptOnlyReads(unittest.TestCase):
     def test_its_sole_admin_replay_is_migration_0079s_text(self):
         migration = (MIGRATIONS / REPLAY_MIGRATION).read_text()
         self.assertEqual(replay(SQL).strip(), replay(migration).strip())
+
+    def test_the_folds_that_write_web_emails_are_read_from_oml_pgs_apply_fold(self):
+        self.assertTrue({"WebEmailAllowed", "WebEmailChanged", "WebEmailAccepted",
+                         "WebEmailRemoved", "UserDisabled", "UserEnabled"} <= WEB_EMAILS_FOLDS,
+                        WEB_EMAILS_FOLDS)
 
     def test_its_replay_reads_every_event_the_app_seals_with_a_fold_that_writes_web_emails(self):
         sealed = event_types_sealed_with_web_emails_folds()
