@@ -945,18 +945,26 @@ where
         reference: &SourceCounts,
     ) -> Result<SearchedSource, AppError> {
         // The path the subtrees already gave, else the node's ancestry: a
-        // scope's `universe` inside a user root (ADR-0044 d10).
-        // A public node searched is served with its private ancestors as
-        // placeholders (ADR-0098, answer 4 of 2026-11-28): its ancestry is
-        // read again whenever the node is public, whatever path the walk
-        // gave.
-        // Boxed: the read sits in every recall's future, which stays small.
-        let ancestry = Box::pin(self.journal.workspace_ancestry(caller.key.tenant_id, node))
-            .await?
-            .ok_or_else(|| StoreError::Backend(format!("searched node {node} has no ancestry")))?;
+        // scope's `universe` inside a user root (ADR-0044 d10). A public
+        // node searched is served with its private ancestors as
+        // placeholders (ADR-0098, answer 4 of 2026-11-28), so its ancestry
+        // is read again whatever path the walk gave; the caller's own list
+        // of the tenant's public nodes says which those are, so a recall
+        // over private sources reads no ancestry the walk already gave
+        // (re-review finding server-new-5).
         let workspace_path = match path {
-            Some(path) if !ancestry.first().is_some_and(|w| w.public) => path.clone(),
-            _ => served_path(caller, &ancestry),
+            Some(path) if !caller.public.contains(&node) => path.clone(),
+            _ => {
+                // Boxed: the read sits in every recall's future, which stays
+                // small.
+                let ancestry =
+                    Box::pin(self.journal.workspace_ancestry(caller.key.tenant_id, node))
+                        .await?
+                        .ok_or_else(|| {
+                            StoreError::Backend(format!("searched node {node} has no ancestry"))
+                        })?;
+                served_path(caller, &ancestry)
+            }
         };
         let counts = kept.of_node(&node);
         let matched_words = match via {
