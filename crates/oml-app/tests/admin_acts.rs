@@ -4277,6 +4277,30 @@ async fn an_admin_grant_into_an_in_progress_subtree_is_refused_by_name() {
         matches!(err, AppError::AdminAct(AdminActRefusal::InProgressSubtree)),
         "{err:?}"
     );
+    // A workspace the issuance itself creates under the in-progress node,
+    // with its default grants, is refused the same way (re-review finding
+    // server-new-4): it does not exist yet, so its ancestry is the
+    // parent's.
+    let before = r.journal().await.len();
+    let err = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &IssueKeyRequest {
+                role: Role::Reviewer,
+                grants: Vec::new(),
+                create_workspaces: vec![new_workspace("lab", "x")],
+                ..agent_req()
+            },
+            Some("an agent in a new lab workspace"),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::InProgressSubtree)),
+        "{err:?}"
+    );
+    assert_eq!(r.journal().await.len(), before, "nothing is journalled");
 }
 
 /// A key whose issuance waits on a second admin person authenticates on no
