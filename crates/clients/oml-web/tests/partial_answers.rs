@@ -934,7 +934,10 @@ async fn the_admin_todo_lists_a_cleared_public_flag_read_by_its_kind() {
         page.body
     );
     assert_eq!(
-        calls_to(&page, "GET /v2/admin/acts?state=all&act=workspace_public_clear&limit=20"),
+        calls_to(
+            &page,
+            "GET /v2/admin/acts?state=all&act=workspace_public_clear&limit=20"
+        ),
         1,
         "{:?}",
         page.calls

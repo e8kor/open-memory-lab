@@ -4933,6 +4933,166 @@ async fn the_periodic_sweep_revokes_an_unlinked_admin_key_past_its_thirty_days_w
     assert_eq!(last.envelope.payload["cause"], "upgrade");
 }
 
+/// The periodic sweep spares, past the 30 days, a suspended key whose link
+/// was requested before then, and a suspended key whose link was accepted;
+/// it never suspends a key, never converts a service key and journals
+/// nothing for either (ADR-0097 d21, d22, D27; final-new-6).
+#[tokio::test]
+async fn the_periodic_sweep_spares_link_pending_linked_and_service_keys_and_never_suspends_or_converts()
+ {
+    // A link requested on day 10, still awaiting alice on day 31.
+    let r = rig().await;
+    r.admin_person("alice").await;
+    r.app
+        .suspend_unlinked_admin_keys(&[r.boot.tenant_id])
+        .await
+        .expect("the start");
+    r.clock.advance(10 * DAY);
+    r.app
+        .link_self(r.admin(), &name("alice"), Some("the person holds this key"))
+        .await
+        .expect("a pending link");
+    r.clock.advance(21 * DAY);
+    let before = r.journal().await.len();
+    assert_eq!(
+        r.app
+            .revoke_lapsed_unlinked_admin_keys(&[r.boot.tenant_id])
+            .await
+            .expect("a pass past the window"),
+        0,
+        "a key whose link is pending"
+    );
+    assert_eq!(r.journal().await.len(), before);
+    let held = r
+        .store
+        .key(r.boot.tenant_id, r.boot.admin_key.key_id)
+        .await
+        .expect("read")
+        .expect("held");
+    assert!(held.revoked_at.is_none() && held.link_pending.is_some());
+
+    // A link accepted on day 2, the key unlink-suspended at the start.
+    let r = rig().await;
+    r.admin_person("alice").await;
+    r.app
+        .suspend_unlinked_admin_keys(&[r.boot.tenant_id])
+        .await
+        .expect("the start");
+    r.clock.advance(2 * DAY);
+    r.app
+        .link_self(r.admin(), &name("alice"), Some("the person holds this key"))
+        .await
+        .expect("a pending link");
+    let web = r.person_session("alice", Capacity::Web).await;
+    r.app
+        .accept_key_link(Bearer::Session(&web), r.boot.admin_key.key_id.into())
+        .await
+        .expect("alice accepts");
+    r.clock.advance(29 * DAY);
+    let before = r.journal().await.len();
+    assert_eq!(
+        r.app
+            .revoke_lapsed_unlinked_admin_keys(&[r.boot.tenant_id])
+            .await
+            .expect("a pass past the window"),
+        0,
+        "a linked key"
+    );
+    assert_eq!(r.journal().await.len(), before);
+    let held = r
+        .store
+        .key(r.boot.tenant_id, r.boot.admin_key.key_id)
+        .await
+        .expect("read")
+        .expect("held");
+    assert!(held.revoked_at.is_none() && held.linked_user.is_some());
+
+    // No start ran: an unsuspended unlinked key, and a service key.
+    for service in [false, true] {
+        let r = rig().await;
+        r.admin_person("alice").await;
+        if service {
+            r.store
+                .seed_key_used_by(r.boot.tenant_id, r.boot.admin_key.key_id, UsedBy::Service);
+        }
+        for days in [0, 31] {
+            r.clock.advance(days * DAY);
+            let before = r.journal().await.len();
+            assert_eq!(
+                r.app
+                    .revoke_lapsed_unlinked_admin_keys(&[r.boot.tenant_id])
+                    .await
+                    .expect("a periodic pass"),
+                0
+            );
+            assert_eq!(
+                r.journal().await.len(),
+                before,
+                "service {service}, day {days}: nothing suspended or converted"
+            );
+        }
+        let held = r
+            .store
+            .key(r.boot.tenant_id, r.boot.admin_key.key_id)
+            .await
+            .expect("read")
+            .expect("held");
+        assert!(held.suspended.is_none(), "service {service}");
+        assert_eq!(held.role, Role::Admin, "service {service}: not converted");
+        assert!(held.revoked_at.is_none(), "service {service}");
+    }
+}
+
+/// The sweep reads the chain head before the keys, so a link request that
+/// commits between a pass's reads is in the keys it reads and the key is
+/// not revoked (ADR-0097 d21, D27; final-new-3, as store-6 reads it). The
+/// request is another replica's, admitted inside the window just before the
+/// pass's clock read past it.
+#[tokio::test]
+async fn a_link_requested_while_the_periodic_sweep_reads_keeps_the_key_from_revocation() {
+    let r = rig().await;
+    r.admin_person("alice").await;
+    r.app
+        .suspend_unlinked_admin_keys(&[r.boot.tenant_id])
+        .await
+        .expect("the start");
+    let replica = FixedClock::new();
+    replica.advance(30 * DAY - 60);
+    r.clock.advance(30 * DAY + 60);
+    let racing = App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        replica,
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    );
+    let value = r.boot.admin_key.value.clone();
+    r.store.before_next_head_read(async move {
+        racing
+            .link_self(
+                value.as_str(),
+                &name("alice"),
+                Some("the person holds this key"),
+            )
+            .await
+            .expect("a pending link, committed between the sweep's reads");
+    });
+    let revoked = r
+        .app
+        .revoke_lapsed_unlinked_admin_keys(&[r.boot.tenant_id])
+        .await
+        .expect("a pass past the window");
+    assert_eq!(revoked, 0, "a key whose link is pending is not revoked");
+    let held = r
+        .store
+        .key(r.boot.tenant_id, r.boot.admin_key.key_id)
+        .await
+        .expect("read")
+        .expect("held");
+    assert!(held.link_pending.is_some(), "the link was requested");
+    assert!(held.revoked_at.is_none(), "and the key stands");
+}
+
 /// The admin acts read narrows in the store: by act and to the newest
 /// `limit`, and `to_confirm_only` answers only the acts the caller may
 /// confirm, never the whole list (ADR-0097 d2; re-review finding
