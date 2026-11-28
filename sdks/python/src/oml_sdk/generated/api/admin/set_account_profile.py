@@ -108,7 +108,12 @@ def sync_detailed(
     (202); lower_limits when none rises, at once; a change that raises one quota and lowers another is
     request.validation with details.field /, sent as two acts. Journalled as account.profile_set naming
     the act; the new limits hold from the next write. Answers the account's usage under what holds, with
-    admin_act. Idempotent by its replace semantics; no Idempotency-Key.
+    admin_act. No Idempotency-Key: a change that takes effect at once is idempotent by its replace
+    semantics, and the same raise sent again while it waits answers the pending admin_act (202) and
+    journals nothing. Its confirmation applies the members the act changes, the profile and each
+    override, over the account as it stands then, so a lowering taken meanwhile on another member
+    stands; a member the act changes that has moved since the act is request.validation with
+    details.field act and details.reason changed_since.
 
     Args:
         account (str):
@@ -160,7 +165,12 @@ def sync(
     (202); lower_limits when none rises, at once; a change that raises one quota and lowers another is
     request.validation with details.field /, sent as two acts. Journalled as account.profile_set naming
     the act; the new limits hold from the next write. Answers the account's usage under what holds, with
-    admin_act. Idempotent by its replace semantics; no Idempotency-Key.
+    admin_act. No Idempotency-Key: a change that takes effect at once is idempotent by its replace
+    semantics, and the same raise sent again while it waits answers the pending admin_act (202) and
+    journals nothing. Its confirmation applies the members the act changes, the profile and each
+    override, over the account as it stands then, so a lowering taken meanwhile on another member
+    stands; a member the act changes that has moved since the act is request.validation with
+    details.field act and details.reason changed_since.
 
     Args:
         account (str):
@@ -207,7 +217,12 @@ async def asyncio_detailed(
     (202); lower_limits when none rises, at once; a change that raises one quota and lowers another is
     request.validation with details.field /, sent as two acts. Journalled as account.profile_set naming
     the act; the new limits hold from the next write. Answers the account's usage under what holds, with
-    admin_act. Idempotent by its replace semantics; no Idempotency-Key.
+    admin_act. No Idempotency-Key: a change that takes effect at once is idempotent by its replace
+    semantics, and the same raise sent again while it waits answers the pending admin_act (202) and
+    journals nothing. Its confirmation applies the members the act changes, the profile and each
+    override, over the account as it stands then, so a lowering taken meanwhile on another member
+    stands; a member the act changes that has moved since the act is request.validation with
+    details.field act and details.reason changed_since.
 
     Args:
         account (str):
@@ -257,7 +272,12 @@ async def asyncio(
     (202); lower_limits when none rises, at once; a change that raises one quota and lowers another is
     request.validation with details.field /, sent as two acts. Journalled as account.profile_set naming
     the act; the new limits hold from the next write. Answers the account's usage under what holds, with
-    admin_act. Idempotent by its replace semantics; no Idempotency-Key.
+    admin_act. No Idempotency-Key: a change that takes effect at once is idempotent by its replace
+    semantics, and the same raise sent again while it waits answers the pending admin_act (202) and
+    journals nothing. Its confirmation applies the members the act changes, the profile and each
+    override, over the account as it stands then, so a lowering taken meanwhile on another member
+    stands; a member the act changes that has moved since the act is request.validation with
+    details.field act and details.reason changed_since.
 
     Args:
         account (str):

@@ -103,8 +103,9 @@ def sync_detailed(
     sign-up tenant is raise_limits and waits on a second admin person outside sole_admin, with the
     reason the reason parameter carries. Journalled as account.profile_set with a null profile and no
     overrides, also for an account that had none assigned; the limits hold from the next write. Answers
-    the account's usage under what holds, with admin_act. Deletes no memory, key or count. Idempotent by
-    its replace semantics; no Idempotency-Key.
+    the account's usage under what holds, with admin_act. Deletes no memory, key or count. No
+    Idempotency-Key: a clear that takes effect at once is idempotent by its replace semantics, and the
+    same clear sent again while it waits answers the pending admin_act (202) and journals nothing.
 
     Args:
         account (str):
@@ -154,8 +155,9 @@ def sync(
     sign-up tenant is raise_limits and waits on a second admin person outside sole_admin, with the
     reason the reason parameter carries. Journalled as account.profile_set with a null profile and no
     overrides, also for an account that had none assigned; the limits hold from the next write. Answers
-    the account's usage under what holds, with admin_act. Deletes no memory, key or count. Idempotent by
-    its replace semantics; no Idempotency-Key.
+    the account's usage under what holds, with admin_act. Deletes no memory, key or count. No
+    Idempotency-Key: a clear that takes effect at once is idempotent by its replace semantics, and the
+    same clear sent again while it waits answers the pending admin_act (202) and journals nothing.
 
     Args:
         account (str):
@@ -200,8 +202,9 @@ async def asyncio_detailed(
     sign-up tenant is raise_limits and waits on a second admin person outside sole_admin, with the
     reason the reason parameter carries. Journalled as account.profile_set with a null profile and no
     overrides, also for an account that had none assigned; the limits hold from the next write. Answers
-    the account's usage under what holds, with admin_act. Deletes no memory, key or count. Idempotent by
-    its replace semantics; no Idempotency-Key.
+    the account's usage under what holds, with admin_act. Deletes no memory, key or count. No
+    Idempotency-Key: a clear that takes effect at once is idempotent by its replace semantics, and the
+    same clear sent again while it waits answers the pending admin_act (202) and journals nothing.
 
     Args:
         account (str):
@@ -249,8 +252,9 @@ async def asyncio(
     sign-up tenant is raise_limits and waits on a second admin person outside sole_admin, with the
     reason the reason parameter carries. Journalled as account.profile_set with a null profile and no
     overrides, also for an account that had none assigned; the limits hold from the next write. Answers
-    the account's usage under what holds, with admin_act. Deletes no memory, key or count. Idempotent by
-    its replace semantics; no Idempotency-Key.
+    the account's usage under what holds, with admin_act. Deletes no memory, key or count. No
+    Idempotency-Key: a clear that takes effect at once is idempotent by its replace semantics, and the
+    same clear sent again while it waits answers the pending admin_act (202) and journals nothing.
 
     Args:
         account (str):

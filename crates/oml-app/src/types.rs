@@ -547,6 +547,11 @@ pub enum AdminActRefusal {
     /// admin alone (review
     /// finding core-9; the fix round's note of 2026-11-28).
     InProgressSubtree,
+    /// A profile raise's confirmation found a member the act changes, the
+    /// profile or an override, moved since the act recorded it: the
+    /// confirmation would apply a change against a state no admin reviewed
+    /// (ADR-0097 d15; final-new-4).
+    ChangedSince,
 }
 
 impl AdminActRefusal {
@@ -568,6 +573,7 @@ impl AdminActRefusal {
             AdminActRefusal::NotFrozen => "not_frozen",
             AdminActRefusal::FreezeTooRecent => "freeze_too_recent",
             AdminActRefusal::InProgressSubtree => "in_progress_subtree",
+            AdminActRefusal::ChangedSince => "changed_since",
         }
     }
 
@@ -609,6 +615,9 @@ impl AdminActRefusal {
             }
             AdminActRefusal::FreezeTooRecent => {
                 "the operator settles a freeze only once it has been open 24 hours"
+            }
+            AdminActRefusal::ChangedSince => {
+                "the account's profile or an override the act changes has moved since the act was taken: decline the act and send the change again"
             }
             AdminActRefusal::InProgressSubtree => {
                 "an admin's grant into an in-progress subtree also waits on a person holding reviewer there, which this build does not take yet: grant outside the subtree, or let the subtree's own people issue the key"

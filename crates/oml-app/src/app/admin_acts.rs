@@ -1289,11 +1289,15 @@ where
                 self.confirmed_code(admin, act, key_id, code, links).await?;
             }
             AdminActKind::RaiseLimits if effect.get("profile").is_some() => {
-                // A profile raise: the assignment the act recorded
-                // (re-review finding server-new-3).
-                let change = &effect["profile"]["change"];
+                // A profile raise: the members the act changes, over the
+                // account as it stands now, so a narrowing since stands, and
+                // refused where one of them has moved since the act's before
+                // (re-review finding server-new-3; final-new-4, as core-7).
+                let change = self
+                    .confirmed_profile(tenant_id, act.act_id, &effect["profile"])
+                    .await?;
                 let prev = last(links);
-                links.push(self.profile_link(admin, &prev, change, act.act_id)?);
+                links.push(self.profile_link(admin, &prev, &change, act.act_id)?);
             }
             AdminActKind::RaiseLimits if effect.get("quota").is_some() => {
                 // A quota raise: the override the act recorded (review

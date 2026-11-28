@@ -18,10 +18,10 @@ use crate::ports::{
     Signer,
 };
 use crate::types::{
-    AccountUsage, AdminActRecord, AppError, Bearer, KeyRecord, LedgerRow, MeterDrift, MeterReading,
-    ProfileAssignment, QuotaProfiles, UserUsage,
+    AccountUsage, AdminActRecord, AdminActRefusal, AppError, Bearer, KeyRecord, LedgerRow,
+    MeterDrift, MeterReading, ProfileAssignment, QuotaProfiles, UserUsage,
 };
-use oml_domain::admin_act::AdminActKind;
+use oml_domain::admin_act::{AdminActKind, AdminActState};
 
 /// The drift report (ADR-0071 d3, d5): each meter whose counter differs
 /// from its rows, and each account on an undeclared profile, with its
@@ -549,6 +549,12 @@ where
         };
         let change = profile_json(root, assignment.map(|a| a.profile.as_str()), &overrides);
         let prev = self.head_event(tenant_id).await?;
+        // The same raise sent again while it waits answers the pending act
+        // and journals nothing, as a workspace holds one live proposal per
+        // move (ADR-0095 d5; reading of ADR-0097 d15, final-new-5).
+        if raise && let Some(pending) = self.pending_profile_raise(tenant_id, &change).await? {
+            return Ok((self.usage_of(tenant_id, root).await?, pending));
+        }
         let act = self
             .begin_admin_act(
                 &caller.key,
@@ -574,6 +580,74 @@ where
         let link = self.profile_link(&caller.key, &act.event, &change, act.act_id())?;
         self.commit_with_act(Some(act), vec![link]).await?;
         Ok((self.usage_of(tenant_id, root).await?, record))
+    }
+
+    /// The pending profile raise whose change is `change`, if one waits
+    /// (ADR-0097 d15; final-new-5).
+    async fn pending_profile_raise(
+        &self,
+        tenant_id: Uuid,
+        change: &serde_json::Value,
+    ) -> Result<Option<AdminActRecord>, AppError> {
+        let now = self.clock.now();
+        Ok(self
+            .journal
+            .admin_acts(tenant_id, Some(AdminActState::PendingConfirmation))
+            .await?
+            .into_iter()
+            .find(|a| {
+                a.act == AdminActKind::RaiseLimits
+                    && a.effect.get("profile").and_then(|p| p.get("change")) == Some(change)
+                    && a.state_at(&now) == AdminActState::PendingConfirmation
+            }))
+    }
+
+    /// What a pending profile act's confirmation applies (ADR-0097 d15;
+    /// final-new-4, as core-7 has it for key limits): the members the act
+    /// changes from its recorded `before`, the profile and each override,
+    /// set over the account as it stands now, so a narrowing taken since on
+    /// a member the act leaves alone stands. A member the act changes that
+    /// no longer holds its `before` value refuses the confirmation
+    /// [`AdminActRefusal::ChangedSince`].
+    pub(crate) async fn confirmed_profile(
+        &self,
+        tenant_id: Uuid,
+        act_id: Uuid,
+        profile: &serde_json::Value,
+    ) -> Result<serde_json::Value, AppError> {
+        let bad = || AppError::StoredResponse(format!("admin act {act_id} profile {profile}"));
+        let (root, to_profile, to_overrides) = profile_of(&profile["change"]).ok_or_else(bad)?;
+        let (_, from_profile, from_overrides) = profile_of(&profile["before"]).ok_or_else(bad)?;
+        let now_profile = self.journal.account_profile(tenant_id, root).await?;
+        let now_overrides = self.journal.user_quota_overrides(tenant_id, root).await?;
+        let moved = || AppError::AdminAct(AdminActRefusal::ChangedSince);
+        let profile = if to_profile == from_profile {
+            now_profile
+        } else if now_profile == from_profile {
+            to_profile
+        } else {
+            return Err(moved());
+        };
+        let of = |o: &[(Quota, u64)], q: Quota| o.iter().find(|(x, _)| *x == q).map(|(_, l)| *l);
+        let mut overrides = Vec::new();
+        for q in Quota::ALL {
+            let (from, to, held) = (
+                of(&from_overrides, q),
+                of(&to_overrides, q),
+                of(&now_overrides, q),
+            );
+            let value = if from == to {
+                held
+            } else if held == from {
+                to
+            } else {
+                return Err(moved());
+            };
+            if let Some(limit) = value {
+                overrides.push((q, limit));
+            }
+        }
+        Ok(profile_json(root, profile.as_deref(), &overrides))
     }
 
     /// The `account.profile_set` a profile act's `change` holds, sealed by

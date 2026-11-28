@@ -1305,6 +1305,26 @@ one event, and five smaller gaps. The coordinator took the readings that follow,
   that entry, so a history the replay cannot read is counted, not skipped. 0079's result replaces
   0078's. `scripts/ops/read_only_counts.sql` carries 0079's text, and the scripts' tests assert
   that the replay reads every event type the app seals with a fold that writes `web_emails`.
+- **A profile raise's confirmation applies what the act changed, against its before (reading;
+  d15).** The confirmation of a pending `PUT` or `DELETE /v2/admin/accounts/{account}/profile`
+  applies only the members the act changes from its recorded `before`, the profile and each
+  override, over the account as it stands at the confirmation, so a lowering taken while it
+  waited on a member the act leaves alone stands, as key limits have it (core-7). A member the act
+  changes that no longer holds its `before` value refuses the confirmation `request.validation`,
+  `details.reason: changed_since`; the act stays pending until it is declined or expires.
+- **The same profile raise sent again answers the pending act (reading; d2, d15).** This record
+  is silent on a retry of a pending raise. Read as ADR-0095 d5 reads a second proposal of the same
+  move: a profile change identical to a raise that waits answers that act, 202 with its
+  `admin_act`, and journals nothing, so a retry adds no second item to confirm. ADR-0095 refuses
+  the duplicate `409 proposal.pending`; here the first answer is returned instead, since the
+  route takes no Idempotency-Key and a client retrying after a timeout should read what it sent.
+  A different raise for the same account is an act of its own.
+- **The administration To do reads the clears it lists (reading; ADR-0098 d6).** Its "Done:
+  public cleared" group reads the newest 20 `workspace_public_clear` acts by kind, since a clear
+  takes effect at once and is never among the acts to confirm.
+- **The unlinked admin key sweep reads the chain head first (reading; d21, D27).** Each pass reads
+  the head before the tenant's admin keys, as the settlement reads it (store-6), so a link
+  committed between the two reads fails the pass's chain and the retry reads the keys again.
 
 ## Rejected alternatives
 
