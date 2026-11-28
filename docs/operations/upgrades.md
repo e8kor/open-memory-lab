@@ -98,13 +98,13 @@ of 2026-11-28, D27).
    `unlinked_admin_keys` is the number of admin keys the first start suspends: bearer keys with
    no accepted link and no link awaiting acceptance, not `used_by: service`.
    `service_admin_keys` is the number of service keys, whose bearer ones the start converts to
-   maintenance keys instead. `sole_admin_after_upgrade` is what migration 0078 leaves: 1 when
+   maintenance keys instead. `sole_admin_after_upgrade` is what migration 0079 leaves: 1 when
    the tenant stays in `sole_admin`, 0 when two distinct users ever held accepted, undisabled
    admin entries at the same time. It replays the tenant's admin-entry events in journal order
-   exactly as 0078 does (the two texts are asserted identical), so a pending admin invitation
+   exactly as 0079 does (the two texts are asserted identical), so a pending admin invitation
    never accepted, an admin entry renamed to another user, and admins who held the flag one after
    another keep 1. `admin_persons_ever` is the distinct users any admin-flagged allowed, changed
-   or accepted event ever named, which 0070 and 0077 counted and 0078 corrects; it is kept to
+   or accepted event ever named, which 0070 and 0077 counted and 0078 and 0079 correct; it is kept to
    show which tenants 0077 would have moved. A tenant at 0 waits on a second admin person for
    every widening act from the upgrade on. That person must hold a live admin flag accepted seven
    days before the act (d10, d11). A tenant at 0 with only one live admin today cannot widen after
@@ -125,8 +125,8 @@ of 2026-11-28, D27).
    release notes carry `<!-- oml-deployer: post-step maintenance-key -->`, and a deployer that
    does not know a marker refuses the release. Upgrade the deployer first, then let it fetch
    v0.8.6.
-4. **Upgrade.** Migrations 0070 to 0078 run in one transaction each
-   ([below](#migrations-0070-to-0073-0077-and-0078-admin-acts-the-create-flag-public-and-suspensions)).
+4. **Upgrade.** Migrations 0070 to 0079 run in one transaction each
+   ([below](#migrations-0070-to-0073-and-0077-to-0079-admin-acts-the-create-flag-public-and-suspensions)).
    At the first start the server does two things, both journalled under the tenant's reserved
    server issuer:
     - It converts each admin key `used_by: service` into a maintenance key in place, with the
@@ -195,7 +195,7 @@ A key that can do neither is replaced: an admin person issues a new admin key to
 from the console's admin key builder (`/web/admin/keys/new`, role admin). In a tenant that has only
 ever had one admin person, that issuance takes effect at once, marked `sole_admin`.
 
-### Migrations 0070 to 0073, 0077 and 0078: admin acts, the create flag, public and suspensions
+### Migrations 0070 to 0073 and 0077 to 0079: admin acts, the create flag, public and suspensions
 
 - **0070** adds `admin_acts`, one row per admin act folded from `admin.act`. It also adds
   `api_keys.pending_act_id`, `web_emails.admin_since` and `tenants.sole_admin` (true by default),
@@ -223,7 +223,15 @@ ever had one admin person, that issuance takes effect at once, marked `sole_admi
   (ADR-0097, amendment of 2026-11-28 (third); D29 is unchanged, since no tenant the live fold
   took out of `sole_admin` gets it back). It sets each accepted admin entry's `admin_since` to the
   fold's value, which a later unchanged re-send no longer moves. It reads each tenant's
-  admin-entry events once. `sole_admin_after_upgrade` in the read-only counts is the same replay.
+  admin-entry events once.
+- **0079** runs that replay again with the one event 0078 left out, `web.signed_up`, which the
+  fold applies as an insert, as it applies `web.email_allowed`; and a `web.email_changed` on an
+  entry no earlier event names inserts it rather than being skipped. 0078's claim that no tenant
+  the live fold took out of `sole_admin` gets it back was false for one case: a person who signed
+  up and was later flagged admin by a change was not counted, so a tenant with two live admin
+  persons went back into `sole_admin`. 0079 replaces 0078's result in every tenant, reading each
+  tenant's admin-entry events once more. `sole_admin_after_upgrade` in the read-only counts is
+  0079's replay.
 
 Each file waits at most five seconds for a lock. While it holds one, reads of the table it
 changes wait for the migration's commit.

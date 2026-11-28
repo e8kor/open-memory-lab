@@ -1289,6 +1289,23 @@ before the code that takes it.
 - **A contest restores the entry's terms and disabled state (reading; d8, answer 3).** The
   restored entry also keeps its `terms_version` and its `disabled_at` from before the act.
 
+## Amendment of 2026-11-28 (fourth): the final review's readings
+
+The final re-review of PR #527 at 65cbabbe found that the replay of the third amendment left out
+one event, and five smaller gaps. The coordinator took the readings that follow, each marked
+**reading**.
+
+- **The replay reads every event whose fold writes the allowlist (reading; d10, d11, D29).** The
+  third amendment's statement that "no tenant the live fold took out of `sole_admin` gets it back"
+  under 0078 is false: 0078's replay left out `web.signed_up`, which the fold applies as an insert
+  (`MetadataFold::WebEmailAllowed`), so a person who signed up and was later flagged admin by a
+  `web.email_changed` was not counted, and 0078 put a tenant with two live admin persons back in
+  `sole_admin`. Migration 0079 replays again with `web.signed_up` as an insert (never admin,
+  accepted, not disabled), and a `web.email_changed` on an entry no earlier event names inserts
+  that entry, so a history the replay cannot read is counted, not skipped. 0079's result replaces
+  0078's. `scripts/ops/read_only_counts.sql` carries 0079's text, and the scripts' tests assert
+  that the replay reads every event type the app seals with a fold that writes `web_emails`.
+
 ## Rejected alternatives
 
 | Alternative | Why not |

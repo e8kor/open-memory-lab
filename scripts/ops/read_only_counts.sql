@@ -26,7 +26,7 @@ SELECT format('SET LOCAL oml.startup_check = %L', ''),
 -- key's root, an accepted link's root, or a session key's user's root.
 -- node_root: the user root a node lies in, the root itself included; none
 -- for a shared node. admin_event, admin_replay and admin_replayed: migration
--- 0078's replay of the admin-entry events, the text between the "replay:"
+-- 0079's replay of the admin-entry events, the text between the "replay:"
 -- markers identical to the migration's (scripts/tests asserts it). Common
 -- table expressions, since a READ ONLY transaction creates nothing, a
 -- temporary view included.
@@ -47,7 +47,7 @@ WITH RECURSIVE key_person AS (
   SELECT id, COALESCE(name::text, id::text) AS name FROM tenants
   WHERE id = current_setting('oml.tenant_id')::uuid
 ),
--- replay: begin (identical in migration 0078 and scripts/ops/read_only_counts.sql)
+-- replay: begin (identical in migration 0079 and scripts/ops/read_only_counts.sql)
 admin_event AS (
   SELECT row_number() OVER (ORDER BY j.seq) AS n, j.event_type, j.at,
          j.payload ->> 'email_digest' AS d, j.payload ->> 'user' AS u,
@@ -56,14 +56,16 @@ admin_event AS (
          coalesce((j.payload ->> 'disabled')::boolean, false) AS dis
   FROM journal j
   WHERE j.tenant_id = current_setting('oml.tenant_id')::uuid
-    AND j.event_type IN ('web.email_allowed', 'web.email_changed', 'web.email_accepted',
-                         'web.email_removed', 'web.user_disabled', 'web.user_enabled')
+    AND j.event_type IN ('web.email_allowed', 'web.signed_up', 'web.email_changed',
+                         'web.email_accepted', 'web.email_removed', 'web.user_disabled',
+                         'web.user_enabled')
 ), admin_replay (n, st, sole) AS (
   SELECT 0::bigint, '{}'::jsonb, true
   UNION ALL
   SELECT e.n, x.st,
          r.sole AND NOT (
-           e.event_type IN ('web.email_allowed', 'web.email_changed', 'web.email_accepted')
+           e.event_type IN ('web.email_allowed', 'web.signed_up', 'web.email_changed',
+                            'web.email_accepted')
            AND (SELECT count(DISTINCT v.value ->> 'user') FROM jsonb_each(x.st) v
                  WHERE (v.value ->> 'admin')::boolean
                    AND NOT (v.value ->> 'pending')::boolean
@@ -71,11 +73,18 @@ admin_event AS (
   FROM admin_replay r
   JOIN admin_event e ON e.n = r.n + 1
   CROSS JOIN LATERAL (SELECT CASE
-    WHEN e.event_type = 'web.email_allowed' THEN
+    -- An entry event that names no entry changes nothing.
+    WHEN e.d IS NULL AND e.event_type NOT IN ('web.user_disabled', 'web.user_enabled')
+      THEN r.st
+    WHEN e.event_type = 'web.signed_up' THEN
+      r.st || jsonb_build_object(e.d, jsonb_build_object(
+        'user', e.u, 'admin', false, 'pending', false, 'disabled', false, 'since', null))
+    WHEN e.event_type = 'web.email_allowed'
+      OR (e.event_type = 'web.email_changed' AND NOT r.st ? e.d) THEN
       r.st || jsonb_build_object(e.d, jsonb_build_object(
         'user', e.u, 'admin', e.adm, 'pending', e.pend, 'disabled', e.dis,
         'since', CASE WHEN e.adm AND NOT e.pend THEN to_jsonb(e.at) END))
-    WHEN e.event_type = 'web.email_changed' AND r.st ? e.d THEN
+    WHEN e.event_type = 'web.email_changed' THEN
       r.st || jsonb_build_object(e.d, jsonb_build_object(
         'user', e.u, 'admin', e.adm, 'pending', e.pend,
         'disabled', r.st -> e.d -> 'disabled',
@@ -89,7 +98,7 @@ admin_event AS (
       r.st || jsonb_build_object(e.d, (r.st -> e.d) || jsonb_build_object(
         'pending', false,
         'since', CASE WHEN (r.st -> e.d ->> 'admin')::boolean THEN to_jsonb(e.at) END))
-    WHEN e.event_type = 'web.email_removed' AND e.d IS NOT NULL THEN r.st - e.d
+    WHEN e.event_type = 'web.email_removed' THEN r.st - e.d
     WHEN e.event_type IN ('web.user_disabled', 'web.user_enabled') THEN
       coalesce((SELECT jsonb_object_agg(v.key, CASE WHEN v.value ->> 'user' = e.u
                   THEN jsonb_set(v.value, '{disabled}', to_jsonb(e.event_type = 'web.user_disabled'))
@@ -175,7 +184,7 @@ GROUP BY t.name
 UNION ALL
 -- 8. Whether the tenant is in sole_admin after the upgrade: 1 when no two
 --    distinct users ever held accepted, undisabled admin entries at the
---    same time, replayed as migration 0078 replays it (ADR-0097 d10).
+--    same time, replayed as migration 0079 replays it (ADR-0097 d10).
 SELECT 'sole_admin_after_upgrade', t.name, (SELECT CASE WHEN sole THEN 1 ELSE 0 END FROM admin_replayed)
 FROM tenant t
 ORDER BY 1, 2
