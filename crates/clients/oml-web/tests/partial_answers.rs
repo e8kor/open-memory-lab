@@ -903,6 +903,50 @@ async fn the_judge_page_draws_a_supersessions_change_in_labelled_blocks() {
     assert_eq!(calls_to(&page, &format!("GET /v1/memories/{SERVED}")), 1);
 }
 
+/// The administration To do draws "Done: public cleared" from a read of the
+/// recent clears by kind, since a clear takes effect at once and is never
+/// among the acts to confirm (ADR-0098 d6; final-new-2, surface-13).
+#[tokio::test]
+async fn the_admin_todo_lists_a_cleared_public_flag_read_by_its_kind() {
+    let script: Script = Arc::new(|_, path| {
+        if path.starts_with("/v2/admin/acts?state=all&act=workspace_public_clear") {
+            let clear = json!({
+                "act_id": "00000000-0000-4000-8000-0000000000c1",
+                "act": "workspace_public_clear", "class": "narrowing", "state": "effective",
+                "target": {"workspace_id": "00000000-0000-4000-8000-0000000000a1"},
+                "grants": [], "actor_person": "bob", "sole_admin": false,
+                "at": "2026-11-28T10:00:00Z",
+            });
+            (200, json!({"items": [clear]}), Vec::new())
+        } else if path.starts_with("/v2/admin/acts") {
+            (200, json!({"items": []}), Vec::new())
+        } else if path.starts_with("/v2/admin/todo/counts") {
+            (200, json!({"truncated": false}), Vec::new())
+        } else {
+            (200, empty_page(), Vec::new())
+        }
+    });
+    let page = send_as(script, get("/web/admin/todo"), true).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains("Done: public cleared · 1"),
+        "{}",
+        page.body
+    );
+    assert_eq!(
+        calls_to(&page, "GET /v2/admin/acts?state=all&act=workspace_public_clear&limit=20"),
+        1,
+        "{:?}",
+        page.calls
+    );
+    assert_eq!(
+        calls_to(&page, "GET /v2/admin/acts?to_confirm=true"),
+        1,
+        "{:?}",
+        page.calls
+    );
+}
+
 /// The admin To do lists nothing yet and draws no verdict, confirmation or
 /// ratification (ADR-0083 d11, d14).
 #[tokio::test]
