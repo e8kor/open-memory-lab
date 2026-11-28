@@ -1613,6 +1613,9 @@ fn cleared_section(acts: &[oml_sdk::AdminAct]) -> String {
 /// The most done acts the administration To do lists, newest first.
 const DONE_MAX: usize = 20;
 
+/// The clears the administration To do reads, `DONE_MAX` of them.
+const DONE_READ: u32 = 20;
+
 /// `GET /web/admin/todo`: the administration To do (ADR-0083 d11; ADR-0096
 /// d5, d7): the tenant's fixes no person has confirmed or reverted, the
 /// guardrail-loosening alerts among them, and the open investigations,
@@ -1636,20 +1639,29 @@ pub async fn admin_page(
         |u| format!("{}-admin", u.name),
     );
     let credential = session.credential(Capacity::Admin);
-    let (fix_ids, investigation_ids, act_ids) =
-        (calls.next_ids(), calls.next_ids(), calls.next_ids());
-    let (fix_call, investigation_call, act_call) = (
+    let (fix_ids, investigation_ids, act_ids, cleared_ids) = (
+        calls.next_ids(),
+        calls.next_ids(),
+        calls.next_ids(),
+        calls.next_ids(),
+    );
+    let (fix_call, investigation_call, act_call, cleared_call) = (
         call(&credential, &fix_ids),
         call(&credential, &investigation_ids),
         call(&credential, &act_ids),
+        call(&credential, &cleared_ids),
     );
-    let (fixes, investigations, admin_acts) = tokio::join!(
+    let (fixes, investigations, admin_acts, cleared) = tokio::join!(
         web.api.admin_fixes(&fix_call),
         web.api.investigations(&investigation_call),
         // Only the acts this person may confirm or review, read by the
         // states they can be in, never the tenant's whole list (re-review
         // finding client-new-5).
-        web.api.admin_acts_to_confirm(&act_call)
+        web.api.admin_acts_to_confirm(&act_call),
+        // The newest clears, read by kind: a clear takes effect at once,
+        // so it is never among the acts to confirm (final-new-2).
+        web.api
+            .admin_acts_of(&cleared_call, &["workspace_public_clear"], DONE_READ)
     );
     let fixes = match fixes {
         Ok(fixes) => fixes,
@@ -1660,6 +1672,10 @@ pub async fn admin_page(
         Err(e) => return outcome::page(&e, &calls, ADMIN_TODO_PATH),
     };
     let admin_acts = match admin_acts {
+        Ok(listed) => listed.items,
+        Err(e) => return outcome::page(&e, &calls, ADMIN_TODO_PATH),
+    };
+    let cleared = match cleared {
         Ok(listed) => listed.items,
         Err(e) => return outcome::page(&e, &calls, ADMIN_TODO_PATH),
     };
@@ -1746,7 +1762,7 @@ pub async fn admin_page(
         }
         body.push_str("</ul></section>");
     }
-    body.push_str(&cleared_section(&admin_acts));
+    body.push_str(&cleared_section(&cleared));
     if empty.len() == 4 {
         body.push_str(r#"<div class="oml-empty"><p>Nothing waits for this account.</p><p class="desc">Admin acts to confirm, admin fixes no person has confirmed or reverted, the alerts among them, and this key's open investigations appear here.</p></div>"#);
     } else if !empty.is_empty() {
