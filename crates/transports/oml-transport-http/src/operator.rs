@@ -159,6 +159,8 @@ pub struct RecoverySweepReport {
     pub completed: u64,
     pub cancelled: u64,
     pub purged: u64,
+    /// Unlinked admin keys revoked past their 30 days (ADR-0097 d21, d22).
+    pub revoked_unlinked: u64,
     /// The tenants whose pass failed, each with its reason; the next pass
     /// runs them again.
     pub failed: Vec<String>,
@@ -329,6 +331,15 @@ where
                     }
                 }
                 Err(e) => report.failed.push(format!("tenant {tenant} recovery: {e}")),
+            }
+            // An unlinked admin key past its 30 days is revoked here as at a
+            // start, so its revocation needs no restart (ADR-0097 d21, d22;
+            // re-review finding client-new-8).
+            match retry_chain(|| self.app.revoke_lapsed_unlinked_admin_keys(&[tenant])).await {
+                Ok(n) => report.revoked_unlinked += n,
+                Err(e) => report
+                    .failed
+                    .push(format!("tenant {tenant} unlinked admin keys: {e}")),
             }
         }
         report

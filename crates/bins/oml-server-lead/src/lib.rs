@@ -2077,13 +2077,14 @@ pub fn spawn_recovery_sweep(state: LeadState, store: PgStore) -> tokio::task::Jo
                 }
             };
             let report = state.recovery_sweep(&tenants).await;
-            if report.completed + report.cancelled + report.purged > 0 {
+            if report.completed + report.cancelled + report.purged + report.revoked_unlinked > 0 {
                 tracing::info!(
                     event = EVENT_RECOVERY_SWEEP,
                     completed = report.completed,
                     cancelled = report.cancelled,
                     purged = report.purged,
-                    "recovery sweep (ADR-0097 d19)"
+                    revoked_unlinked = report.revoked_unlinked,
+                    "recovery sweep (ADR-0097 d19), and unlinked admin keys past their 30 days revoked (d21, d22)"
                 );
             }
             for reason in &report.failed {

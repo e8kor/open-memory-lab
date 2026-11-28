@@ -171,6 +171,36 @@ where
         &self,
         tenants: &[Uuid],
     ) -> Result<UpgradeSweep, AppError> {
+        self.sweep_unlinked_admin_keys(tenants, true).await
+    }
+
+    /// The lead's periodic part of the upgrade window (ADR-0097 d21, d22;
+    /// re-review finding client-new-8): in each of `tenants`, every key
+    /// suspended as unlinked for more than
+    /// [`UNLINKED_ADMIN_KEY_WINDOW_SECS`](crate::types::UNLINKED_ADMIN_KEY_WINDOW_SECS)
+    /// is revoked, `key.revoked {cause: upgrade}`, as the start revokes it,
+    /// so the revocation needs no restart. Nothing is converted or suspended
+    /// here. Answers the count revoked.
+    ///
+    /// # Errors
+    /// The store's.
+    pub async fn revoke_lapsed_unlinked_admin_keys(
+        &self,
+        tenants: &[Uuid],
+    ) -> Result<u64, AppError> {
+        Ok(self
+            .sweep_unlinked_admin_keys(tenants, false)
+            .await?
+            .revoked)
+    }
+
+    /// [`Self::suspend_unlinked_admin_keys`] with `at_start`, or with it
+    /// false only the revocations past the window.
+    async fn sweep_unlinked_admin_keys(
+        &self,
+        tenants: &[Uuid],
+        at_start: bool,
+    ) -> Result<UpgradeSweep, AppError> {
         let now = self.clock.now();
         let mut sweep = UpgradeSweep::default();
         for &tenant_id in tenants {
@@ -186,7 +216,7 @@ where
                     .as_ref()
                     .is_none_or(|s| s.cause == SuspensionCause::Unlinked);
                 if key.used_by == oml_domain::UsedBy::Service {
-                    if unlinked_or_none {
+                    if unlinked_or_none && at_start {
                         sweep.converted += 1;
                         let converted = self.conversion_links(
                             &key,
@@ -204,6 +234,7 @@ where
                     continue;
                 }
                 let (event_type, payload, fold) = match &key.suspended {
+                    None if !at_start => continue,
                     None => {
                         sweep.suspended += 1;
                         (

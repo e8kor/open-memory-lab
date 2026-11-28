@@ -4806,3 +4806,45 @@ async fn an_admin_key_whose_link_awaits_acceptance_does_not_convert_itself() {
     );
     assert_eq!(r.journal().await.len(), before, "nothing is journalled");
 }
+
+/// The periodic sweep revokes an unlinked admin key once its 30 days have
+/// passed, as a start does, and before then converts, suspends and revokes
+/// nothing (ADR-0097 d21, d22; re-review finding client-new-8).
+#[tokio::test]
+async fn the_periodic_sweep_revokes_an_unlinked_admin_key_past_its_thirty_days_without_a_restart() {
+    let r = rig().await;
+    r.admin_person("alice").await;
+    let sweep = r
+        .app
+        .suspend_unlinked_admin_keys(&[r.boot.tenant_id])
+        .await
+        .expect("the start");
+    assert_eq!(sweep.suspended, 1);
+    let before = r.journal().await.len();
+    assert_eq!(
+        r.app
+            .revoke_lapsed_unlinked_admin_keys(&[r.boot.tenant_id])
+            .await
+            .expect("a pass inside the window"),
+        0
+    );
+    assert_eq!(r.journal().await.len(), before, "nothing inside the window");
+    r.clock.advance(31 * DAY);
+    assert_eq!(
+        r.app
+            .revoke_lapsed_unlinked_admin_keys(&[r.boot.tenant_id])
+            .await
+            .expect("a pass past the window"),
+        1
+    );
+    let held = r
+        .store
+        .key(r.boot.tenant_id, r.boot.admin_key.key_id)
+        .await
+        .expect("read")
+        .expect("held");
+    assert!(held.revoked_at.is_some(), "revoked without a restart");
+    let last = r.journal().await.last().cloned().expect("an event");
+    assert_eq!(last.envelope.event_type, event_types::KEY_REVOKED);
+    assert_eq!(last.envelope.payload["cause"], "upgrade");
+}
