@@ -21,7 +21,9 @@ from pathlib import Path
 OPS = Path(__file__).resolve().parents[1] / "ops"
 SQL = (OPS / "read_only_counts.sql").read_text()
 SH = (OPS / "read_only_counts.sh").read_text()
-MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
+ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS = ROOT / "migrations"
+REPLAY_MIGRATION = "0079_sole_admin_replayed_again_with_sign_ups_and_unseen_changes.sql"
 
 
 def replay(sql: str) -> str:
@@ -35,6 +37,38 @@ def admin_event_types(sql: str) -> list[str]:
     found = re.search(r"event_type IN \(([^)]*)\)\s+AND \(j\.payload ?->> ?'admin'\)::boolean", sql)
     assert found, sql
     return re.findall(r"'([a-z_.]+)'", found.group(1))
+
+
+def replayed_event_types(sql: str) -> set[str]:
+    """The event types the replay's admin_event reads."""
+    found = re.search(r"admin_event AS \(.*?event_type IN \(([^)]*)\)", replay(sql), re.S)
+    assert found, sql
+    return set(re.findall(r"'([a-z_.]+)'", found.group(1)))
+
+
+# The folds that write web_emails (oml-pg's apply_fold): an insert, a
+# change, an acceptance, a removal, and the per-user disable and enable.
+WEB_EMAILS_FOLDS = re.compile(
+    r"MetadataFold::(WebEmailAllowed|WebEmailChanged|WebEmailAccepted|WebEmailRemoved"
+    r"|UserDisabled|UserEnabled)\b")
+
+
+def event_types_sealed_with_web_emails_folds() -> dict[str, list[str]]:
+    """Each event type the app seals with a fold that writes web_emails:
+    the event_types constants in the 30 lines before each place the app
+    builds such a fold, mapped to where."""
+    names = dict(re.findall(r'pub const ([A-Z_]+): &str = "([a-z_.]+)";',
+                            (ROOT / "crates/oml-domain/src/envelope.rs").read_text()))
+    found: dict[str, list[str]] = {}
+    app = ROOT / "crates/oml-app/src"
+    for path in sorted([app / "app.rs", *(app / "app").rglob("*.rs")]):
+        lines = path.read_text().splitlines()
+        for i, line in enumerate(lines):
+            if not WEB_EMAILS_FOLDS.search(line) or "=>" in line:
+                continue
+            for constant in re.findall(r"event_types::([A-Z_]+)", "\n".join(lines[max(0, i - 30):i + 1])):
+                found.setdefault(names[constant], []).append(f"{path.relative_to(ROOT)}:{i + 1}")
+    return found
 
 
 def statements(sql: str) -> str:
@@ -69,9 +103,16 @@ class TheProductionCountsScriptOnlyReads(unittest.TestCase):
         for count in COUNTS:
             self.assertIn(f"'{count}'", SQL)
 
-    def test_its_sole_admin_replay_is_migration_0078s_text(self):
-        migration = (MIGRATIONS / "0078_sole_admin_replayed_from_the_admin_entry_events.sql").read_text()
+    def test_its_sole_admin_replay_is_migration_0079s_text(self):
+        migration = (MIGRATIONS / REPLAY_MIGRATION).read_text()
         self.assertEqual(replay(SQL).strip(), replay(migration).strip())
+
+    def test_its_replay_reads_every_event_the_app_seals_with_a_fold_that_writes_web_emails(self):
+        sealed = event_types_sealed_with_web_emails_folds()
+        self.assertIn("web.signed_up", sealed)
+        replayed = replayed_event_types(SQL)
+        missing = {e: at for e, at in sealed.items() if e not in replayed}
+        self.assertEqual(missing, {}, "events whose fold writes web_emails, absent from the replay")
 
     def test_its_admin_persons_ever_reads_the_events_0077_counted(self):
         migration = (MIGRATIONS / "0077_admin_backfill_under_each_tenant.sql").read_text()

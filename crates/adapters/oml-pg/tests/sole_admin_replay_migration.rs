@@ -1,11 +1,13 @@
-//! Migration 0078 (ADR-0097 d10, d11, D29; re-review finding server-new-1):
-//! `sole_admin` and each accepted admin entry's `admin_since` are replayed
-//! from the tenant's admin-entry events in journal order, with the folds'
-//! own semantics, so a tenant leaves `sole_admin` only where two accepted,
-//! undisabled admin persons held entries at the same time. The events are
-//! seeded before 0070 under each tenant's own binding, and the owner role
-//! runs 0070 through 0078 with no tenant bound under forced row security,
-//! as production migrates.
+//! Migrations 0078 and 0079 (ADR-0097 d10, d11, D29; re-review findings
+//! server-new-1 and final-new-1): `sole_admin` and each accepted admin
+//! entry's `admin_since` are replayed from the tenant's admin-entry events in
+//! journal order, with the folds' own semantics, so a tenant leaves
+//! `sole_admin` only where two accepted, undisabled admin persons held
+//! entries at the same time. 0079 replays `web.signed_up` as the insert its
+//! fold is, and a `web.email_changed` on an entry the replay has not seen as
+//! an insert. The events are seeded before 0070 under each tenant's own
+//! binding, and the owner role runs 0070 through 0079 with no tenant bound
+//! under forced row security, as production migrates.
 
 use std::sync::atomic::Ordering;
 
@@ -19,8 +21,8 @@ use uuid::Uuid;
 
 /// The migration that adds `sole_admin` and `admin_since`.
 const ADMIN_ACTS: i64 = 70;
-/// The migration that replays them from the admin-entry events.
-const REPLAY: i64 = 78;
+/// The last migration that replays them from the admin-entry events.
+const REPLAY: i64 = 79;
 
 /// The per-tenant counts statement of `scripts/ops/read_only_counts.sql`,
 /// the text between its `$counts$` quotes, which the script runs for the
@@ -140,7 +142,7 @@ async fn seed_tenant(
 }
 
 /// The tenants of the replay's cases, seeded before 0070, migrated by the
-/// owner role through 0078, and each tenant's `sole_admin` and admin
+/// owner role through 0079, and each tenant's `sole_admin` and admin
 /// entries' `admin_since` afterwards.
 #[tokio::test]
 async fn sole_admin_is_replayed_from_the_admin_entry_events_on_the_owner_role() {
@@ -340,6 +342,79 @@ async fn sole_admin_is_replayed_from_the_admin_entry_events_on_the_owner_role() 
     )
     .await;
 
+    // A self-signed-up person whose entry an admin later flagged: the
+    // change names an entry only web.signed_up inserted (final-new-1).
+    let c = "carol@example.com";
+    let signed_up_promoted = seed_tenant(
+        &mut conn,
+        7,
+        &[
+            ev(
+                "web.signed_up",
+                c,
+                json!({ "user": "carol", "admin": false, "self_signup": true }),
+                "2026-02-01T10:00:00Z",
+            ),
+            ev(
+                "web.email_allowed",
+                a,
+                admin("alice", false),
+                "2026-02-02T10:00:00Z",
+            ),
+            ev(
+                "web.email_changed",
+                c,
+                admin("carol", false),
+                "2026-02-03T10:00:00Z",
+            ),
+        ],
+        &[(a, "alice", true, false), (c, "carol", true, false)],
+    )
+    .await;
+    // A self-signed-up person never flagged: one admin person.
+    let signed_up_only = seed_tenant(
+        &mut conn,
+        8,
+        &[
+            ev(
+                "web.signed_up",
+                c,
+                json!({ "user": "carol", "admin": false, "self_signup": true }),
+                "2026-02-01T10:00:00Z",
+            ),
+            ev(
+                "web.email_allowed",
+                a,
+                admin("alice", false),
+                "2026-02-02T10:00:00Z",
+            ),
+        ],
+        &[(a, "alice", true, false), (c, "carol", false, false)],
+    )
+    .await;
+    // A change to an entry no earlier event names: an unknown history is
+    // counted, not skipped.
+    let unseen_change = seed_tenant(
+        &mut conn,
+        9,
+        &[
+            ev(
+                "web.email_allowed",
+                a,
+                admin("alice", false),
+                "2026-02-01T10:00:00Z",
+            ),
+            ev(
+                "web.email_changed",
+                b,
+                admin("bob", false),
+                "2026-02-04T10:00:00Z",
+            ),
+        ],
+        &[(a, "alice", true, false), (b, "bob", true, false)],
+    )
+    .await;
+
     bind_tenant(&mut conn, None).await;
     let forced: bool =
         sqlx::query_scalar("SELECT relforcerowsecurity FROM pg_class WHERE relname = 'web_emails'")
@@ -405,6 +480,30 @@ async fn sole_admin_is_replayed_from_the_admin_entry_events_on_the_owner_role() 
             false,
             vec![("alice", Some("2026-02-01 10:00:00+00"))],
         ),
+        (
+            "signed up, then promoted",
+            signed_up_promoted,
+            false,
+            vec![
+                ("alice", Some("2026-02-02 10:00:00+00")),
+                ("carol", Some("2026-02-03 10:00:00+00")),
+            ],
+        ),
+        (
+            "signed up only",
+            signed_up_only,
+            true,
+            vec![("alice", Some("2026-02-02 10:00:00+00")), ("carol", None)],
+        ),
+        (
+            "unseen change",
+            unseen_change,
+            false,
+            vec![
+                ("alice", Some("2026-02-01 10:00:00+00")),
+                ("bob", Some("2026-02-04 10:00:00+00")),
+            ],
+        ),
     ] {
         bind_tenant(&mut conn, Some(tenant)).await;
         let sole_admin: bool = sqlx::query_scalar("SELECT sole_admin FROM tenants WHERE id = $1")
@@ -444,7 +543,7 @@ async fn sole_admin_is_replayed_from_the_admin_entry_events_on_the_owner_role() 
     }
     assert!(
         MIGRATOR.iter().any(|m| m.version == REPLAY),
-        "migration 0078 exists"
+        "migration 0079 exists"
     );
     conn.close().await.expect("close");
     drop_db(&db).await;
