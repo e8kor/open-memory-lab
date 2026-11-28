@@ -204,9 +204,12 @@ where
         let now = self.clock.now();
         let mut sweep = UpgradeSweep::default();
         for &tenant_id in tenants {
+            // The chain head is read before the keys, so a link committed
+            // between the two reads fails this commit's chain and the retry
+            // reads the keys again (final-new-3; as store-6 reads it).
+            let mut last = self.head_event(tenant_id).await?;
             let keys = self.journal.live_admin_keys(tenant_id).await?;
             let mut links: Links = Vec::new();
-            let mut last = self.head_event(tenant_id).await?;
             for key in keys {
                 if key.credential != Credential::Bearer {
                     continue;
