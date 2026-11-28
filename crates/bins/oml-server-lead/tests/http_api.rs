@@ -13298,6 +13298,77 @@ async fn the_operator_route_admits_only_the_tenants_token_of_this_start() {
     drop_db(&rig.db_name).await;
 }
 
+/// The lead's minute sweep revokes an unlinked admin key suspended more
+/// than 30 days ago, `key.revoked {cause: upgrade}`, with no restart: the
+/// task `spawn_recovery_sweep` starts calls the revocation on its first pass
+/// (ADR-0097 d21, d22, D27; final-new-6).
+#[tokio::test]
+async fn the_leads_minute_sweep_revokes_an_unlinked_admin_key_past_its_thirty_days() {
+    let Some(rig) = fresh_rig().await else {
+        return;
+    };
+    let (admin, tenant, _) = bootstrap(&rig.router).await;
+    let (status, _, me) = send(&rig.router, "GET", "/v2/whoami", Call::auth(&admin)).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    let key_id = Uuid::parse_str(me["key_id"].as_str().expect("key id")).expect("a uuid");
+    // The key as the first start left it 31 days ago: no accepted link, and
+    // suspended as unlinked. The owner role, under the tenant's binding.
+    let mut owner = PgConnection::connect(&owner_url(&rig.db_name))
+        .await
+        .expect("the owner connects");
+    sqlx::query("SELECT set_config('oml.tenant_id', $1, false)")
+        .bind(tenant.to_string())
+        .execute(&mut owner)
+        .await
+        .expect("bind the tenant");
+    let seeded = sqlx::query(
+        "UPDATE api_keys SET linked_user_id = NULL, suspended_cause = 'unlinked', \
+         suspended_at = now() - interval '31 days' WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant)
+    .bind(key_id)
+    .execute(&mut owner)
+    .await
+    .expect("seed the suspension");
+    assert_eq!(seeded.rows_affected(), 1);
+    let state = lead_state(
+        &rig.store,
+        rig.signing.clone(),
+        pg_ping(rig.store.pool().clone()),
+        true,
+        None,
+    );
+    let sweep = oml_server_lead::spawn_recovery_sweep(state, rig.store.clone());
+    let mut revoked = false;
+    for _ in 0..100 {
+        revoked = sqlx::query_scalar::<_, bool>(
+            "SELECT revoked_at IS NOT NULL FROM api_keys WHERE tenant_id = $1 AND id = $2",
+        )
+        .bind(tenant)
+        .bind(key_id)
+        .fetch_one(&mut owner)
+        .await
+        .expect("the key");
+        if revoked {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    sweep.abort();
+    assert!(revoked, "the sweep's first pass revokes the key");
+    let journal = rig
+        .store
+        .events_range(tenant, 1, 10_000)
+        .await
+        .expect("journal");
+    let last = journal.last().expect("an event");
+    assert_eq!(last.envelope.event_type, "key.revoked");
+    assert_eq!(last.envelope.payload["cause"], "upgrade");
+    assert_eq!(last.envelope.payload["key_id"], key_id.to_string());
+    owner.close().await.expect("close");
+    drop_db(&rig.db_name).await;
+}
+
 /// `oml operator recover`'s route takes the tenant's operator token and no
 /// key, and on a store whose authentication table was installed today it
 /// refuses `operator.recover_refused` with `log_too_short`: a missing row
