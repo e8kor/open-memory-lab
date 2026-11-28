@@ -5035,7 +5035,11 @@ async fn a_profile_change_sent_while_another_admin_lowers_the_account_is_classed
         )
         .await
         .expect("the change");
-    assert_eq!(act.act.as_str(), "raise_limits", "classed against the lowering");
+    assert_eq!(
+        act.act.as_str(),
+        "raise_limits",
+        "classed against the lowering"
+    );
     assert_eq!(act.state, AdminActState::PendingConfirmation);
     assert_eq!(
         r.store
@@ -5094,7 +5098,11 @@ async fn a_quota_override_sent_while_another_admin_lowers_it_is_classed_against_
         )
         .await
         .expect("the change");
-    assert_eq!(act.act.as_str(), "raise_limits", "classed against the lowering");
+    assert_eq!(
+        act.act.as_str(),
+        "raise_limits",
+        "classed against the lowering"
+    );
     assert_eq!(act.state, AdminActState::PendingConfirmation);
     assert_eq!(
         r.store
@@ -5159,7 +5167,11 @@ async fn a_key_limit_sent_while_another_admin_lowers_it_is_classed_against_the_l
         )
         .await
         .expect("the change");
-    assert_eq!(act.act.as_str(), "raise_limits", "classed against the lowering");
+    assert_eq!(
+        act.act.as_str(),
+        "raise_limits",
+        "classed against the lowering"
+    );
     assert_eq!(act.state, AdminActState::PendingConfirmation);
     let held = r
         .store
@@ -5176,7 +5188,7 @@ async fn a_key_limit_sent_while_another_admin_lowers_it_is_classed_against_the_l
 /// once (ADR-0097 d3, d5; r4-new-1).
 #[tokio::test]
 async fn a_federation_policy_sent_while_another_admin_narrows_it_is_classed_against_the_narrowing()
- {
+{
     use oml_app::federation::FederationPolicyChange;
     let r = two_admins().await;
     let alice = r.admin_session("alice").await;
@@ -5196,10 +5208,16 @@ async fn a_federation_policy_sent_while_another_admin_narrows_it_is_classed_agai
     });
     let taken = r
         .app
-        .set_federation_policy_with_reason(Bearer::Session(&alice), sources(4), Some("more sources"))
+        .set_federation_policy_with_reason(
+            Bearer::Session(&alice),
+            sources(4),
+            Some("more sources"),
+        )
         .await
         .expect("the change");
-    let act = taken.pending.expect("classed against the narrowing, the act waits");
+    let act = taken
+        .pending
+        .expect("classed against the narrowing, the act waits");
     assert_eq!(act.act.as_str(), "widen_federation_policy");
     assert_eq!(
         r.store
