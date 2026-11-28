@@ -22,6 +22,17 @@ const ADMIN_ACTS: i64 = 70;
 /// The migration that replays them from the admin-entry events.
 const REPLAY: i64 = 78;
 
+/// The per-tenant counts statement of `scripts/ops/read_only_counts.sql`,
+/// the text between its `$counts$` quotes, which the script runs for the
+/// tenant `oml.tenant_id` names.
+fn counts_statement() -> &'static str {
+    const SCRIPT: &str = include_str!("../../../../scripts/ops/read_only_counts.sql");
+    SCRIPT
+        .split("$counts$")
+        .nth(1)
+        .expect("the script quotes its counts statement in $counts$")
+}
+
 fn db_name(tag: &str) -> String {
     format!(
         "oml_sole_admin_replay_{tag}_{}_{}_{}",
@@ -402,6 +413,22 @@ async fn sole_admin_is_replayed_from_the_admin_entry_events_on_the_owner_role() 
             .await
             .expect("the tenant");
         assert_eq!(sole_admin, sole, "{case}: sole_admin");
+        // The production counts script's replay reads the same, before the
+        // upgrade as after it, since it reads only the journal.
+        let counts: Vec<(String, String, i64)> = sqlx::query_as(counts_statement())
+            .fetch_all(&mut conn)
+            .await
+            .unwrap_or_else(|e| panic!("{case}: the counts statement: {e}"));
+        let after: Vec<i64> = counts
+            .iter()
+            .filter(|(count, _, _)| count == "sole_admin_after_upgrade")
+            .map(|(_, _, value)| *value)
+            .collect();
+        assert_eq!(
+            after,
+            vec![i64::from(sole)],
+            "{case}: sole_admin_after_upgrade"
+        );
         for (user, at) in entries {
             let since: Option<String> = sqlx::query_scalar(
                 "SELECT to_char(admin_since AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') || '+00' \

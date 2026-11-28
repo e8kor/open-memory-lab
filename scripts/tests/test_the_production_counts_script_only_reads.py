@@ -21,11 +21,30 @@ from pathlib import Path
 OPS = Path(__file__).resolve().parents[1] / "ops"
 SQL = (OPS / "read_only_counts.sql").read_text()
 SH = (OPS / "read_only_counts.sh").read_text()
+MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
+
+
+def replay(sql: str) -> str:
+    """The text between the "replay:" markers."""
+    begin = sql.index("-- replay: begin")
+    return sql[sql.index("\n", begin):sql.index("-- replay: end")]
+
+
+def admin_event_types(sql: str) -> list[str]:
+    """The event types the first admin-flag count of `sql` reads."""
+    found = re.search(r"event_type IN \(([^)]*)\)\s+AND \(j\.payload ?->> ?'admin'\)::boolean", sql)
+    assert found, sql
+    return re.findall(r"'([a-z_.]+)'", found.group(1))
 
 
 def statements(sql: str) -> str:
     """The SQL without its comments."""
     return "\n".join(line.split("--", 1)[0] for line in sql.splitlines())
+
+
+COUNTS = ("unlinked_admin_keys", "service_admin_keys", "cross_root_grants",
+          "admin_minted_user_keys", "admin_minted_connect_codes",
+          "open_investigations", "admin_persons_ever", "sole_admin_after_upgrade")
 
 
 class TheProductionCountsScriptOnlyReads(unittest.TestCase):
@@ -47,10 +66,16 @@ class TheProductionCountsScriptOnlyReads(unittest.TestCase):
         self.assertIn("OML_COUNTS_DATABASE_URL", SH)
 
     def test_it_reports_every_count_adr_0097_lists(self):
-        for count in ("unlinked_admin_keys", "service_admin_keys", "cross_root_grants",
-                      "admin_minted_user_keys", "admin_minted_connect_codes",
-                      "open_investigations", "admin_persons_ever"):
+        for count in COUNTS:
             self.assertIn(f"'{count}'", SQL)
+
+    def test_its_sole_admin_replay_is_migration_0078s_text(self):
+        migration = (MIGRATIONS / "0078_sole_admin_replayed_from_the_admin_entry_events.sql").read_text()
+        self.assertEqual(replay(SQL).strip(), replay(migration).strip())
+
+    def test_its_admin_persons_ever_reads_the_events_0077_counted(self):
+        migration = (MIGRATIONS / "0077_admin_backfill_under_each_tenant.sql").read_text()
+        self.assertEqual(admin_event_types(SQL), admin_event_types(migration))
 
     def test_it_lists_the_tenants_under_startup_check_and_counts_each_under_its_tenant_id(self):
         body = statements(SQL)
@@ -108,11 +133,6 @@ class TheWrapperGuardsItsInputAndItsAnswer(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(out, rows)
         self.assertIn("postgres://owner@db/oml", argv)
-
-
-COUNTS = ("unlinked_admin_keys", "service_admin_keys", "cross_root_grants",
-          "admin_minted_user_keys", "admin_minted_connect_codes",
-          "open_investigations", "admin_persons_ever")
 
 
 @unittest.skipUnless(os.environ.get("OML_COUNTS_TEST_DATABASE_URL") and shutil.which("psql"),

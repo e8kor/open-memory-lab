@@ -25,10 +25,14 @@ SELECT format('SET LOCAL oml.startup_check = %L', ''),
 -- key_person: the person a key acts for, as the user root's id: a user
 -- key's root, an accepted link's root, or a session key's user's root.
 -- node_root: the user root a node lies in, the root itself included; none
--- for a shared node. Common table expressions, since a READ ONLY
--- transaction creates nothing, a temporary view included.
-WITH key_person AS (
+-- for a shared node. admin_event, admin_replay and admin_replayed: migration
+-- 0078's replay of the admin-entry events, the text between the "replay:"
+-- markers identical to the migration's (scripts/tests asserts it). Common
+-- table expressions, since a READ ONLY transaction creates nothing, a
+-- temporary view included.
+WITH RECURSIVE key_person AS (
   SELECT k.tenant_id, k.id AS key_id, k.role, k.used_by, k.credential, k.revoked_at,
+         k.link_pending_user_id,
          COALESCE(k.user_root_id, k.linked_user_id, s.id) AS person_root
   FROM api_keys k
   LEFT JOIN workspaces s
@@ -42,16 +46,74 @@ WITH key_person AS (
   -- The tenant this pass reads, so a superuser or BYPASSRLS role prints each tenant once.
   SELECT id, COALESCE(name::text, id::text) AS name FROM tenants
   WHERE id = current_setting('oml.tenant_id')::uuid
+),
+-- replay: begin (identical in migration 0078 and scripts/ops/read_only_counts.sql)
+admin_event AS (
+  SELECT row_number() OVER (ORDER BY j.seq) AS n, j.event_type, j.at,
+         j.payload ->> 'email_digest' AS d, j.payload ->> 'user' AS u,
+         coalesce((j.payload ->> 'admin')::boolean, false) AS adm,
+         coalesce((j.payload ->> 'pending')::boolean, false) AS pend
+  FROM journal j
+  WHERE j.tenant_id = current_setting('oml.tenant_id')::uuid
+    AND j.event_type IN ('web.email_allowed', 'web.email_changed', 'web.email_accepted',
+                         'web.email_removed', 'web.user_disabled', 'web.user_enabled')
+), admin_replay (n, st, sole) AS (
+  SELECT 0::bigint, '{}'::jsonb, true
+  UNION ALL
+  SELECT e.n, x.st,
+         r.sole AND NOT (
+           e.event_type IN ('web.email_allowed', 'web.email_changed', 'web.email_accepted')
+           AND (SELECT count(DISTINCT v.value ->> 'user') FROM jsonb_each(x.st) v
+                 WHERE (v.value ->> 'admin')::boolean
+                   AND NOT (v.value ->> 'pending')::boolean
+                   AND NOT (v.value ->> 'disabled')::boolean) >= 2)
+  FROM admin_replay r
+  JOIN admin_event e ON e.n = r.n + 1
+  CROSS JOIN LATERAL (SELECT CASE
+    WHEN e.event_type = 'web.email_allowed' THEN
+      r.st || jsonb_build_object(e.d, jsonb_build_object(
+        'user', e.u, 'admin', e.adm, 'pending', e.pend, 'disabled', false,
+        'since', CASE WHEN e.adm AND NOT e.pend THEN to_jsonb(e.at) END))
+    WHEN e.event_type = 'web.email_changed' AND r.st ? e.d THEN
+      r.st || jsonb_build_object(e.d, jsonb_build_object(
+        'user', e.u, 'admin', e.adm, 'pending', e.pend,
+        'disabled', r.st -> e.d -> 'disabled',
+        'since', CASE WHEN e.adm AND NOT e.pend THEN
+          CASE WHEN (r.st -> e.d ->> 'admin')::boolean
+                    AND NOT (r.st -> e.d ->> 'pending')::boolean
+                    AND r.st -> e.d ->> 'user' = e.u
+               THEN coalesce(nullif(r.st -> e.d -> 'since', 'null'::jsonb), to_jsonb(e.at))
+               ELSE to_jsonb(e.at) END END))
+    WHEN e.event_type = 'web.email_accepted' AND r.st ? e.d THEN
+      r.st || jsonb_build_object(e.d, (r.st -> e.d) || jsonb_build_object(
+        'pending', false,
+        'since', CASE WHEN (r.st -> e.d ->> 'admin')::boolean THEN to_jsonb(e.at) END))
+    WHEN e.event_type = 'web.email_removed' AND e.d IS NOT NULL THEN r.st - e.d
+    WHEN e.event_type IN ('web.user_disabled', 'web.user_enabled') THEN
+      coalesce((SELECT jsonb_object_agg(v.key, CASE WHEN v.value ->> 'user' = e.u
+                  THEN jsonb_set(v.value, '{disabled}', to_jsonb(e.event_type = 'web.user_disabled'))
+                  ELSE v.value END)
+                FROM jsonb_each(r.st) v), '{}'::jsonb)
+    ELSE r.st END AS st) x
+), admin_replayed AS (
+  -- The replay's last step: each entry's state, and whether the tenant
+  -- stays in sole_admin.
+  SELECT st, sole FROM admin_replay ORDER BY n DESC LIMIT 1
 )
--- 1. Live admin keys linked to no person, session keys aside.
+-- replay: end
+-- 1. The live admin keys the first start suspends as unlinked (ADR-0097
+--    d21, D27): bearer keys linked to no person, with no link awaiting
+--    acceptance, not used by a service (those convert to maintenance).
 SELECT 'unlinked_admin_keys' AS count, t.name AS tenant, count(kp.key_id) AS value
 FROM tenant t
 LEFT JOIN key_person kp
   ON kp.tenant_id = t.id AND kp.role = 'admin' AND kp.revoked_at IS NULL
- AND kp.credential <> 'session' AND kp.person_root IS NULL
+ AND kp.credential = 'bearer' AND kp.used_by <> 'service'
+ AND kp.person_root IS NULL AND kp.link_pending_user_id IS NULL
 GROUP BY t.name
 UNION ALL
--- 2. Live admin keys used by a service.
+-- 2. Live admin keys used by a service: the first start converts the bearer
+--    ones to maintenance.
 SELECT 'service_admin_keys', t.name, count(k.id)
 FROM tenant t
 LEFT JOIN api_keys k
@@ -99,17 +161,22 @@ FROM tenant t
 LEFT JOIN admin_investigations i ON i.tenant_id = t.id AND i.closed_at IS NULL
 GROUP BY t.name
 UNION ALL
--- 7. Whether the tenant ever had two admin persons: the distinct users an
---    admin allowlist entry ever named (allowed, changed or signed up as
---    admin), from the journal; 2 or more means it did (sole_admin, ADR-0097
---    Q2).
+-- 7. The distinct users an admin entry event ever named (allowed, changed
+--    or accepted as admin), from the journal: what 0077 counted. It is not
+--    what the upgrade leaves; count 8 is.
 SELECT 'admin_persons_ever', t.name, count(DISTINCT j.payload->>'user')
 FROM tenant t
 LEFT JOIN journal j
   ON j.tenant_id = t.id
- AND j.event_type IN ('web.email_allowed', 'web.email_changed', 'web.signed_up')
+ AND j.event_type IN ('web.email_allowed', 'web.email_changed', 'web.email_accepted')
  AND (j.payload->>'admin')::boolean
 GROUP BY t.name
+UNION ALL
+-- 8. Whether the tenant is in sole_admin after the upgrade: 1 when no two
+--    distinct users ever held accepted, undisabled admin entries at the
+--    same time, replayed as migration 0078 replays it (ADR-0097 d10).
+SELECT 'sole_admin_after_upgrade', t.name, (SELECT CASE WHEN sole THEN 1 ELSE 0 END FROM admin_replayed)
+FROM tenant t
 ORDER BY 1, 2
 $counts$
 FROM tenants

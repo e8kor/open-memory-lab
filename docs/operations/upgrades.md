@@ -95,16 +95,28 @@ of 2026-11-28, D27).
 
 1. **On v0.8.5, take the read-only counts.** Run `scripts/ops/read_only_counts.sh` as
    [the v0.8.5 section](#the-last-admin-entry-the-denys-reason-and-the-counts-before-v086) shows.
-   `unlinked_admin_keys` is the number of admin keys the first start suspends, and
-   `service_admin_keys` is the number it converts to maintenance keys. `admin_persons_ever` counts
-   the distinct users that any admin-flagged allowlist event ever named, whether allowed, changed
-   or signed up as admin. Migrations 0070 and 0077 read the same predicate: at 2 or more they set
-   the tenant's `sole_admin` to false. From then on every widening act waits on a second admin
-   person. That person must hold a live admin flag accepted seven days before the act (d10, d11).
-   A tenant that reads 2 or more and has only one live admin cannot widen after the upgrade: no
-   new key, grant, admin flag or public set. This happens when an earlier admin entry was renamed,
-   removed or never accepted. Before the upgrade, add a second admin person and let the flag age
-   seven days. Otherwise expect every widening act to wait, and to expire after seven days.
+   `unlinked_admin_keys` is the number of admin keys the first start suspends: bearer keys with
+   no accepted link and no link awaiting acceptance, not `used_by: service`.
+   `service_admin_keys` is the number of service keys, whose bearer ones the start converts to
+   maintenance keys instead. `sole_admin_after_upgrade` is what migration 0078 leaves: 1 when
+   the tenant stays in `sole_admin`, 0 when two distinct users ever held accepted, undisabled
+   admin entries at the same time. It replays the tenant's admin-entry events in journal order
+   exactly as 0078 does (the two texts are asserted identical), so a pending admin invitation
+   never accepted, an admin entry renamed to another user, and admins who held the flag one after
+   another keep 1. `admin_persons_ever` is the distinct users any admin-flagged allowed, changed
+   or accepted event ever named, which 0070 and 0077 counted and 0078 corrects; it is kept to
+   show which tenants 0077 would have moved. A tenant at 0 waits on a second admin person for
+   every widening act from the upgrade on. That person must hold a live admin flag accepted seven
+   days before the act (d10, d11). A tenant at 0 with only one live admin today cannot widen after
+   the upgrade: no new key, grant, admin flag or public set. Before the upgrade, add a second
+   admin person and let the flag age seven days. Otherwise expect every widening act to wait, and
+   to expire after seven days.
+
+   Also check that no deployer file holds the CLI's admin key. Run `oml whoami` under each file
+   the deployer reads (`ADMIN_ENV` and the other key files its README lists) and under the CLI's
+   own credentials, and compare the `key_id`s. Step 5 converts every key a deployer file holds to
+   maintenance, for good, and `link-self` then refuses it. If a file holds the CLI key, issue a
+   separate deployer key on v0.8.5 and put that in the file before upgrading.
 2. **Set the operator token directory and the mail relay.** Set `operator.token_dir` (and
    `OML_OPERATOR__TOKEN_DIR` in root's shell), `mail.host` and `mail.from`, as
    [the operator token section](#the-operator-token-the-host-settlement-and-the-mail-relay) says.
@@ -113,8 +125,8 @@ of 2026-11-28, D27).
    release notes carry `<!-- oml-deployer: post-step maintenance-key -->`, and a deployer that
    does not know a marker refuses the release. Upgrade the deployer first, then let it fetch
    v0.8.6.
-4. **Upgrade.** Migrations 0070 to 0077 run in one transaction each
-   ([below](#migrations-0070-to-0073-and-0077-admin-acts-the-create-flag-public-and-suspensions)).
+4. **Upgrade.** Migrations 0070 to 0078 run in one transaction each
+   ([below](#migrations-0070-to-0073-0077-and-0078-admin-acts-the-create-flag-public-and-suspensions)).
    At the first start the server does two things, both journalled under the tenant's reserved
    server issuer:
     - It converts each admin key `used_by: service` into a maintenance key in place, with the
@@ -128,14 +140,20 @@ of 2026-11-28, D27).
 5. **Convert each service key that still holds an admin key.** The deployer's post-step runs
    `oml keys convert-self --to maintenance` under each admin key its files hold. A suspended key
    may run it, and the conversion lifts the suspension in the same commit
-   (`key.suspension_lifted`, then `key.converted`). The files keep the same value. Any other
-   service that holds an admin key `used_by: person` runs the same command.
+   (`key.suspension_lifted`, then `key.converted`). The files keep the same value. A key the
+   first start already converted answers 200 with its record and journals nothing, so the
+   post-step passes on every run. A key whose link awaits acceptance is refused `link_pending`.
+   Any other admin key a service holds, `used_by: person` or `used_by: agent` (the CLI's default
+   for `oml keys issue --role admin`), is suspended at the start and runs the same command.
+   `convert-self` warns on stderr when the key is the only admin key that can be linked to its
+   person: converting it leaves the person no CLI admin key.
 6. **Link the CLI admin key to the operator, and accept within 30 days.** Under the CLI key, run
    `oml keys link-self --person <operator> --reason <why>`, then accept the link on the console's
    Keys page as that person
    ([the unlinked admin key section](#the-unlinked-admin-key-suspended-at-the-first-start)). The
-   acceptance lifts the suspension. A key still unlinked 30 days after the start is revoked, and
-   `oml doctor`'s `admin.key_unlinked_suspended` shows the days left.
+   acceptance lifts the suspension. A key still unlinked 30 days after its suspension is revoked
+   by the server's minute sweep, and `oml doctor`'s `admin.key_unlinked_suspended` shows the days
+   left.
 7. **Check.** `oml doctor` under the linked CLI key shows no `admin.key_unlinked_suspended` line.
    It also shows `auth.log_coverage` until the authentication table holds 30 days (migration
    0076). `oml admin rescan --record-held` runs under the maintenance key.
@@ -161,8 +179,9 @@ Under such a key every CLI admin act is refused this way, `oml keys issue-agent`
 issue`, `oml deny set` and the `oml-admin:issue-agent-key` skill among them. The console's admin
 pages are unaffected, because they read through `<user>-admin`.
 
-The key is revoked 30 days after the start if it is still unlinked
-(`UNLINKED_ADMIN_KEY_WINDOW_SECS`), and `oml doctor` names it with the days left
+The key is revoked 30 days after its suspension if it is still unlinked
+(`UNLINKED_ADMIN_KEY_WINDOW_SECS`), by the lead's minute sweep, so within a minute of the 30 days
+and without a restart. `oml doctor` names it with the days left
 (`admin.key_unlinked_suspended`). There are two ways out:
 
 - **Link it.** `oml keys link-self --person <name> --reason <why>` under the key, then that person
@@ -175,7 +194,7 @@ A key that can do neither is replaced: an admin person issues a new admin key to
 from the console's admin key builder (`/web/admin/keys/new`, role admin). In a tenant that has only
 ever had one admin person, that issuance takes effect at once, marked `sole_admin`.
 
-### Migrations 0070 to 0073 and 0077: admin acts, the create flag, public and suspensions
+### Migrations 0070 to 0073, 0077 and 0078: admin acts, the create flag, public and suspensions
 
 - **0070** adds `admin_acts`, one row per admin act folded from `admin.act`. It also adds
   `api_keys.pending_act_id`, `web_emails.admin_since` and `tenants.sole_admin` (true by default),
@@ -195,6 +214,15 @@ ever had one admin person, that issuance takes effect at once, marked `sole_admi
   with forced row-level security, 0070's backfills ran with no tenant bound and changed no row.
   0077 fills `admin_since` where it is still NULL and only turns `sole_admin` false, with the same
   predicate as 0070 and as `admin_persons_ever`, so running it twice changes nothing.
+- **0078** replaces that predicate with a replay. Per tenant, it walks the admin-entry events
+  (`web.email_allowed`, `web.email_changed`, `web.email_accepted`, `web.email_removed`,
+  `web.user_disabled`, `web.user_enabled`) in journal order with the folds' own semantics, and
+  sets `sole_admin` false only where two distinct users held accepted, undisabled admin entries at
+  the same time, as the live fold reads it; where 0077 cleared it otherwise, it is true again
+  (ADR-0097, amendment of 2026-11-28 (third); D29 is unchanged, since no tenant the live fold
+  took out of `sole_admin` gets it back). It sets each accepted admin entry's `admin_since` to the
+  fold's value, which a later unchanged re-send no longer moves. It reads each tenant's
+  admin-entry events once. `sole_admin_after_upgrade` in the read-only counts is the same replay.
 
 Each file waits at most five seconds for a lock. While it holds one, reads of the table it
 changes wait for the migration's commit.
