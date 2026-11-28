@@ -463,6 +463,7 @@ pub async fn people_act(
 fn users_notice(fields: &Fields) -> Option<&'static str> {
     match fields.get("done")? {
         "set" => Some("The quota is set."),
+        "pending" => Some("The raise waits on another admin person."),
         "disabled" => Some("Disabled: their sessions ended and their keys are cut off."),
         "closed" => Some("Closed: the person is disabled and their keys are cut off."),
         _ => None,
@@ -576,6 +577,19 @@ pub async fn users_page(
         "Set",
         true,
     ));
+    // The waiting raise's act, linked where the second admin person
+    // confirms it.
+    let body = match fields
+        .get("act")
+        .filter(|_| fields.get("done") == Some("pending"))
+        .filter(|a| crate::todo::is_id(a))
+    {
+        Some(act) => format!(
+            r#"<p class="desc">The raise waits on another admin person: <a href="{}?act={act}">open the act</a>.</p>{body}"#,
+            crate::admin_acts::ACTS_PATH
+        ),
+        None => body,
+    };
     page(&session, "Quotas", USERS_PATH, users_notice(&fields), &body)
 }
 
@@ -699,21 +713,29 @@ pub async fn users_act(
         .map(str::trim)
         .filter(|r| !r.is_empty());
     let done = match (action, quota) {
+        // A raise that waits on a second admin person is said so, with its
+        // act, never "set" (ADR-0097 d15, d23; re-review finding
+        // client-new-1).
         ("set_quota", Some((quota, limit))) => web
             .api
             .set_web_user_quota(&call, &key, user, quota, limit, reason)
             .await
-            .map(|_| "set"),
+            .map(|row| match row.admin_act {
+                Some(act) if crate::todo::is_id(&act.act_id) => {
+                    format!("pending&act={}", act.act_id)
+                }
+                _ => "set".to_owned(),
+            }),
         ("disable_user", _) => web
             .api
             .disable_web_user(&call, &key, user)
             .await
-            .map(|_| "disabled"),
+            .map(|_| "disabled".to_owned()),
         _ => web
             .api
             .close_web_deletion(&call, &key, user)
             .await
-            .map(|_| "closed"),
+            .map(|_| "closed".to_owned()),
     };
     match done {
         Ok(done) => acts::see_other(&format!("{USERS_PATH}?done={done}"), &[]),

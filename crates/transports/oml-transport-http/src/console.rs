@@ -1394,8 +1394,9 @@ where
         let reason = req.reason;
         claim
             .run(async move {
+                let mut acts = Vec::new();
                 for (i, (quota, limit)) in sent.into_iter().enumerate() {
-                    retry_chain(|| {
+                    let act = retry_chain(|| {
                         st.app.set_web_user_quota_with_reason(
                             &caller,
                             &user,
@@ -1419,6 +1420,7 @@ where
                             ActFailure::after(e)
                         }
                     })?;
+                    acts.push((quota, act));
                 }
                 let row = st
                     .app
@@ -1428,10 +1430,32 @@ where
                     .into_iter()
                     .find(|u| u.user == user)
                     .ok_or_else(|| ActFailure::after(ApiError::not_found()))?;
-                Ok(Acted::new(
-                    StatusCode::OK,
-                    crate::web::emails::user_row_json(&row),
-                ))
+                // Each member's admin act; a raise that waits on a second
+                // admin person makes the answer 202 and names it as
+                // `admin_act`, so no caller reads a pending raise as set
+                // (ADR-0097 d15, d23; re-review finding client-new-1).
+                let mut body = crate::web::emails::user_row_json(&row);
+                body["admin_acts"] = json!(
+                    acts.iter()
+                        .map(|(quota, act)| json!({
+                            "quota": quota.as_str(),
+                            "act_id": act.act_id,
+                            "state": act.state.as_str(),
+                        }))
+                        .collect::<Vec<_>>()
+                );
+                let pending = acts.iter().find(|(_, act)| {
+                    act.state == oml_app::domain::admin_act::AdminActState::PendingConfirmation
+                });
+                let status = match pending {
+                    Some((_, act)) => {
+                        body["admin_act"] =
+                            json!({ "act_id": act.act_id, "state": act.state.as_str() });
+                        StatusCode::ACCEPTED
+                    }
+                    None => StatusCode::OK,
+                };
+                Ok(Acted::new(status, body))
             })
             .await
     }

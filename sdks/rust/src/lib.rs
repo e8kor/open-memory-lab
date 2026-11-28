@@ -1362,6 +1362,12 @@ pub struct WebUser {
     /// server before v0.7.1.
     #[serde(default)]
     pub admin_keys: Vec<String>,
+    /// In the answer of `POST /v2/web/users/{user}/quota` alone: the raise
+    /// that waits on a second admin person, which leaves the row's quotas
+    /// unchanged until it is confirmed (ADR-0097 d15, d23). Absent when
+    /// every member took effect.
+    #[serde(default)]
+    pub admin_act: Option<IssuedAct>,
 }
 
 /// A pending deletion request.
@@ -3814,7 +3820,8 @@ impl<T: Transport> Client<T> {
 
     /// `POST /v2/web/users/{user}/quota`: one quota, `None` its default,
     /// with the admin's `reason`, which a raise requires (ADR-0097 d15,
-    /// d26).
+    /// d26). A raise that waits on a second admin person answers 202 with
+    /// the row unchanged and its act in `admin_act`.
     ///
     /// # Errors
     /// The API's refusal, or no usable answer.

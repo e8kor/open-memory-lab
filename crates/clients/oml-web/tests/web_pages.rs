@@ -12852,3 +12852,62 @@ async fn the_admin_key_builder_issues_an_admin_key_for_its_admin_person() {
     let key = key_named(&rig, "boss-cli").await;
     assert_eq!(key.role, Role::Admin);
 }
+
+/// In a tenant that has had two admin persons, a quota raise from the
+/// Quotas page waits on the second one: the page says so and links the act,
+/// never "The quota is set."; a lowering is set at once (ADR-0097 d15, d23;
+/// re-review finding client-new-1).
+#[tokio::test]
+async fn a_quota_raise_from_the_quotas_page_says_it_waits_on_another_admin_and_links_the_act() {
+    let rig = rig_on(MemStore::new(), true).await;
+    rig.allow(EMAIL, "alice", true).await;
+    rig.allow("bob@example.com", "bob", true).await;
+    rig.lead_clock.advance(8 * 86_400);
+    let cookie = signed_in(&rig, "sub-alice", EMAIL).await;
+    let _bob = signed_in(&rig, "sub-bob", "bob@example.com").await;
+    let (status, headers, body) = act(
+        &rig,
+        &cookie,
+        "/web/admin/users",
+        &[
+            ("action", "set_quota"),
+            ("user", "bob"),
+            ("quota", "keys"),
+            ("limit", "999999"),
+            ("reason", "bob runs the team's agents"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let location = headers[header::LOCATION].to_str().expect("a location");
+    assert!(
+        location.starts_with("/web/admin/users?done=pending&act="),
+        "{location}"
+    );
+    let act_id = query_param(location, "act").expect("the act");
+    let (status, _, page) = send(&rig.router, get(location, Some(&cookie))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains("The raise waits on another admin person."),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!("/web/admin/acts?act={act_id}")),
+        "{page}"
+    );
+    assert!(!page.contains("The quota is set."), "{page}");
+    let (status, headers, body) = act(
+        &rig,
+        &cookie,
+        "/web/admin/users",
+        &[
+            ("action", "set_quota"),
+            ("user", "bob"),
+            ("quota", "keys"),
+            ("limit", "0"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(headers[header::LOCATION], "/web/admin/users?done=set");
+}
