@@ -3677,8 +3677,23 @@ where
         let tenant_id = issuer.tenant_id;
         let key_id = record.key_id;
         // An admin's grant into an in-progress subtree waits on its reviewer
-        // person too, not built: refused by name (ADR-0097 d5; core-9).
-        let nodes: Vec<Uuid> = grants.iter().map(|g| g.node).collect();
+        // person too, not built: refused by name (ADR-0097 d5; core-9). A
+        // grant on a workspace this issuance creates is read at the nearest
+        // node that exists, the created chain's parent (server-new-4).
+        let created: std::collections::HashMap<Uuid, Option<Uuid>> = creations
+            .iter()
+            .map(|w| (w.workspace_id, w.parent_id))
+            .collect();
+        let nodes: Vec<Uuid> = grants
+            .iter()
+            .map(|g| {
+                let mut node = g.node;
+                while let Some(Some(parent)) = created.get(&node) {
+                    node = *parent;
+                }
+                node
+            })
+            .collect();
         self.refuse_in_progress_grants(tenant_id, &nodes).await?;
         // The confirm screen flags a principal spelled as a person's name:
         // a user root holds it (ADR-0097 d23).
