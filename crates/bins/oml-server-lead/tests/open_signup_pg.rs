@@ -1009,7 +1009,8 @@ async fn rig_user(rig: &Rig, _id: u64) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn quotas_refuse_past_their_limit_with_limit_quota_and_an_admin_raises_them() {
+async fn quotas_refuse_past_their_limit_with_limit_quota_and_an_admins_raise_waits_on_a_second_admin_person()
+ {
     let Some(rig) = rig(Some(|mut p| {
         p.quotas.keys = 1;
         p.quotas.memories = 1;
@@ -1081,7 +1082,8 @@ async fn quotas_refuse_past_their_limit_with_limit_quota_and_an_admin_raises_the
         );
     }
 
-    // The operator, an admin entry, raises Ada's keys quota on the users page.
+    // The operator, an admin entry, raises Ada's keys quota on the users
+    // page, with a reason.
     let op = operator_session(&rig).await;
     let user = rig_user(&rig, 31).await;
     let (status, _, html) = send(&rig.router, page("/web/admin/users", Some(&op))).await;
@@ -1102,16 +1104,31 @@ async fn quotas_refuse_past_their_limit_with_limit_quota_and_an_admin_raises_the
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     assert_eq!(headers[header::LOCATION], "/web/admin/users?done=set");
-    let (_, set) = events(&rig)
-        .await
-        .into_iter()
-        .find(|(t, _)| t == "web.quota_set")
-        .expect("web.quota_set");
-    assert_eq!(set["quota"], "keys");
-    assert_eq!(set["limit"], 2);
-    let (status, _, html) = follow(
-        &rig,
-        &ada,
+    // The founder added the operator's admin entry, so the tenant has had
+    // two admin persons and is out of `sole_admin`: the raise is a widening
+    // act that waits on a second admin person, with its reason, and sets
+    // nothing yet (ADR-0097 d10, d15, d26).
+    let all = events(&rig).await;
+    let (_, raise) = all
+        .iter()
+        .find(|(t, p)| t == "admin.act" && p["act"] == "raise_limits")
+        .expect("a raise_limits act");
+    assert_eq!(raise["state"], "pending_confirmation", "{raise}");
+    assert_eq!(raise["sole_admin"], false, "{raise}");
+    assert_eq!(raise["reason"], "a second key", "{raise}");
+    assert_eq!(
+        raise["target"],
+        json!({"user": user, "quota": "keys", "limit": 2}),
+        "{raise}"
+    );
+    assert!(
+        all.iter().all(|(t, _)| t != "web.quota_set"),
+        "a pending raise sets no quota"
+    );
+    // Until a second admin person confirms it, a second key stays past the
+    // keys quota.
+    let (status, _, html) = send(
+        &rig.router,
         form(
             "/web/start",
             Some(&ada),
@@ -1119,8 +1136,8 @@ async fn quotas_refuse_past_their_limit_with_limit_quota_and_an_admin_raises_the
         ),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("cred-key"));
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{html}");
+    assert!(html.contains("limit.quota"), "{html}");
     // A person's page refuses the users page.
     let (status, _, _) = send(&rig.router, page("/web/admin/users", Some(&ada))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
