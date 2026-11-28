@@ -199,3 +199,4 @@ branch that reserved later renumbers.
 | migration | 0076 | `bulk086/integrate` |  | key authentications and operator recoveries (ADR-0097 d19; ADR-0042 d8 amendment) | reserved |
 | migration | 0077 | `bulk086/integrate` |  | the admin backfill under each tenant's binding | reserved |
 | migration | 0078 | `bulk086/integrate` |  | sole_admin and admin_since replayed from the admin-entry events (ADR-0097 d10, d11) | reserved |
+| migration | 0079 | `bulk086/integrate` |  | sole_admin and admin_since replayed again, with sign-ups and changes to unseen entries (ADR-0097 d10, d11; final-new-1) | reserved |
