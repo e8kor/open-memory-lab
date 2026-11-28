@@ -1222,6 +1222,71 @@ code, whose life runs from the confirmation), as #538.
   writes the process's unwritten authentication rows again first. While one is still unwritten it
   refuses the completion `log_write_failed`, and the request stays.
 
+## Amendment of 2026-11-28 (third): the re-review's decision and readings
+
+The re-reviews of PR #527 at 6d9cebaa found one finding the fix round left per process and nine
+places where the build fell short of this record. The operator decided the first (D31); the
+coordinator took the readings that follow, each marked **reading**, and each is recorded here
+before the code that takes it.
+
+31. **The recovery sweep's guard is per replica, an accepted residual (decided by the operator,
+    2026-11-28; D31).** The sweep's refusal of a completion while a sign-in row is unwritten
+    (`log_write_failed`, the note above) stays process-local, the same rule answer 26 item 2 sets
+    for `oml operator recover`. **The cost:** in a deployment of more than one lead replica, or
+    after a restart, another process's sweep may complete a recovery while an admin's sign-in row
+    is missing, since that process counted no failure, and the completion then revokes every
+    admin key of the tenant though its admin was not dormant. The upgrade guide and the operations
+    runbook say to check `auth.log_write_failed` on every replica before trusting a pending
+    recovery. A durable marker readable by every replica is not built.
+
+- **`sole_admin` is replayed, not counted (reading; d10, d11, D29).** Migration 0078 recomputes
+  `tenants.sole_admin` and each accepted admin entry's `admin_since` by replaying the tenant's
+  admin-entry events (`web.email_allowed`, `web.email_changed`, `web.email_accepted`,
+  `web.email_removed`, `web.user_disabled`, `web.user_enabled`) in journal order with the folds'
+  own semantics: a tenant leaves `sole_admin` only at an allow, change or acceptance after which
+  two distinct users hold an admin entry that is accepted and not disabled, as `fold_sole_admin`
+  reads the table. A pending admin invitation never accepted, an admin entry moved to another
+  user, and admin persons who held the flag one after another therefore keep `sole_admin`, which
+  0077's count of every user ever named in an admin event cleared. 0078 sets the flag back to true
+  where 0077 cleared it wrongly. This is not `sole_admin` returning (D29): the backfill was wrong,
+  and no tenant the live fold took out of `sole_admin` gets it back. An entry's `admin_since` is
+  the fold's: kept across a change that leaves it admin, accepted and under the same user.
+  `scripts/ops/read_only_counts.sql` carries the identical replay as `sole_admin_after_upgrade`,
+  a per-tenant count the operator reads on production before upgrading.
+- **A quota is classed against the account's effective base (reading; d15).** Clearing a quota
+  override, and assigning or clearing a quota profile, are classed by each quota's effective limit
+  before and after: the account's assigned profile with its overrides, the sign-up profile in the
+  sign-up tenant, or no limit. A clear that leaves the account under a looser base, or under no
+  limit, is `raise_limits`. `PUT` and `DELETE /v2/admin/accounts/{account}/profile` go through the
+  admin-act envelope: `raise_limits` when any quota rises, `lower_limits` when none rises, and a
+  change that raises one quota and lowers another is refused `request.validation` as two acts. A
+  pending assignment waits in the act's effect and applies at confirmation; a decline sets back
+  the previous profile and overrides.
+- **The in-progress refusal covers an issuance's own workspaces (reading; d5, #535).** An admin
+  issuance whose `create_workspaces` names a parent inside an in-progress subtree is refused
+  `in_progress_subtree` on `/grants` wherever it would wait on a second admin person, as a grant on
+  an existing node there is.
+- **A pending quota raise answers 202 (reading; d15, d23, d26).** `POST
+  /v2/web/users/{user}/quota` answers 202 with the user's row and `admin_act {act_id, state}` when
+  the raise waits on a second admin person, as `POST /v2/keys` does, and 200 when it took effect.
+  The console says "The raise waits on another admin person." with a link to the act.
+- **A maintenance key converting itself again is answered, not refused (reading; d18, D27).**
+  `POST /v2/keys/self/convert` from a current-value bearer key that is already `maintenance`
+  answers 200 with the key unchanged and journals nothing, so the deployer's post-step is
+  idempotent after the first start converted its key. A key whose link awaits acceptance is
+  refused `link_pending`: it converts only once the person has answered the link.
+- **The deployer key is not the CLI key (reading; d18, d22).** The upgrade guide checks first that
+  no deployer file holds the operator's CLI admin key, and `oml keys convert-self` warns when the
+  key is the only admin key linkable to its person.
+- **An unlinked admin key is revoked by the minute sweep (reading; d21, d22).** The revocation 30
+  days after the first start runs in the lead's periodic sweep as well as at a start, so a key
+  past its 30 days is revoked within a minute and doctor's days left read true without a restart.
+- **The admin pages read admin acts by filter and page (reading; Bottleneck register).** `GET
+  /v2/admin/acts` takes `act`, `to_confirm` and `limit`, and the admin Workspaces page and the
+  administration To do read only the acts they show.
+- **A contest restores the entry's terms and disabled state (reading; d8, answer 3).** The
+  restored entry also keeps its `terms_version` and its `disabled_at` from before the act.
+
 ## Rejected alternatives
 
 | Alternative | Why not |
