@@ -215,12 +215,15 @@ async fn an_admin_key_converts_itself_into_a_maintenance_key_in_place() {
         .expect("read")
         .expect("held");
     let maint = maintenance_key(&r).await;
-    let err = r
+    // A maintenance key is answered as it stands, so a post-step that
+    // converts again passes (re-review finding client-new-2).
+    let unchanged = r
         .app
         .convert_self(maint.value.as_str(), Role::Maintenance)
         .await
-        .unwrap_err();
-    assert!(matches!(err, AppError::KeyConversion(_)), "{err:?}");
+        .expect("a maintenance key is answered");
+    assert_eq!(unchanged.key_id, maint.key_id);
+    assert_eq!(unchanged.role, Role::Maintenance);
     let err = r.app.convert_self(admin, Role::Reader).await.unwrap_err();
     assert!(matches!(err, AppError::KeyConversion(_)), "{err:?}");
     let converted = r

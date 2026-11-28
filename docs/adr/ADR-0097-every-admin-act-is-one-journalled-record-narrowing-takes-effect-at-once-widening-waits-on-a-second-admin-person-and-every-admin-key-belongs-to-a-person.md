@@ -1277,7 +1277,9 @@ before the code that takes it.
   refused `link_pending`: it converts only once the person has answered the link.
 - **The deployer key is not the CLI key (reading; d18, d22).** The upgrade guide checks first that
   no deployer file holds the operator's CLI admin key, and `oml keys convert-self` warns when the
-  key is the only admin key linkable to its person.
+  key is an admin key used by a person, the one kind `link-self` links. Whether it is that person's
+  only such key is not read: a suspended key reaches only `whoami`, its link and its conversion,
+  and the API serves an admin key no listing of a person's keys.
 - **An unlinked admin key is revoked by the minute sweep (reading; d21, d22).** The revocation 30
   days after the first start runs in the lead's periodic sweep as well as at a start, so a key
   past its 30 days is revoked within a minute and doctor's days left read true without a restart.

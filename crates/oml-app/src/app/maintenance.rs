@@ -28,7 +28,9 @@ where
     /// from: admin, to: maintenance}`, which the fold replays; never a
     /// migration's `UPDATE`. Only `admin → maintenance` under the key itself
     /// is admitted; anything else is [`AppError::KeyConversion`] and
-    /// journals nothing. A key the first start suspended as unlinked still
+    /// journals nothing, a key whose link awaits its person
+    /// (`link_pending`) included. A bearer key that is already
+    /// `maintenance` is answered as it stands and journals nothing. A key the first start suspended as unlinked still
     /// reaches this route inside its upgrade window, as `link_self` does,
     /// and the conversion lifts that suspension in its own commit,
     /// `key.suspension_lifted {cause: unlinked}` before `key.converted`, so
@@ -58,6 +60,14 @@ where
             }
             other => self.authenticate_bearer_admitting(other, true).await?,
         };
+        // A bearer key the first start, or an earlier call, already
+        // converted is answered as it stands and journals nothing, so the
+        // deployer's post-step is idempotent (D27; re-review finding
+        // client-new-2).
+        if caller.key.role == Role::Maintenance && caller.key.credential == Credential::Bearer {
+            caller.require_current_value("convert_self")?;
+            return Ok(caller.key);
+        }
         if caller.key.role != Role::Admin {
             return Err(AppError::KeyConversion(KeyConversionRefusal::NotAdmin));
         }
@@ -65,6 +75,11 @@ where
         let mut key = caller.key;
         if key.credential != Credential::Bearer {
             return Err(AppError::KeyConversion(KeyConversionRefusal::SessionKey));
+        }
+        // A key whose link awaits its person converts once the person has
+        // answered the link, not meanwhile (D27; re-review of core-1).
+        if key.link_pending.is_some() {
+            return Err(AppError::KeyConversion(KeyConversionRefusal::LinkPending));
         }
         let tenant_id = key.tenant_id;
         let prev = self.head_event(tenant_id).await?;

@@ -2239,6 +2239,20 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
             command: KeysCommand::ConvertSelf { to },
         } => {
             let client = resolve(cli, &stored)?;
+            // An admin key used by a person is the one kind link-self takes:
+            // converted, it is never linked to that person again, so the
+            // person may be left with no CLI admin key (ADR-0097 d18, d22;
+            // re-review finding client-new-7). whoami answers a suspended
+            // key too; a failed read warns of nothing and converts as asked.
+            if let Ok(me) = client.whoami()
+                && me["role"] == "admin"
+                && me["used_by"] == "person"
+            {
+                eprintln!(
+                    "warn key {} is an admin key used by a person, the one kind oml keys link-self links: converted, it never links to that person, so issue them another admin key first if this is their only one",
+                    me["name"].as_str().unwrap_or("?")
+                );
+            }
             let (_, response) =
                 client.post("/v2/keys/self/convert", &json!({ "to": to }), &write_opts())?;
             if cli.json {

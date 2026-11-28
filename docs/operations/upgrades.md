@@ -145,8 +145,9 @@ of 2026-11-28, D27).
    post-step passes on every run. A key whose link awaits acceptance is refused `link_pending`.
    Any other admin key a service holds, `used_by: person` or `used_by: agent` (the CLI's default
    for `oml keys issue --role admin`), is suspended at the start and runs the same command.
-   `convert-self` warns on stderr when the key is the only admin key that can be linked to its
-   person: converting it leaves the person no CLI admin key.
+   `convert-self` warns on stderr when the key is an admin key used by a person, the one kind
+   `link-self` links: converted, it never links to that person, so a person whose only CLI admin
+   key it is needs another one first.
 6. **Link the CLI admin key to the operator, and accept within 30 days.** Under the CLI key, run
    `oml keys link-self --person <operator> --reason <why>`, then accept the link on the console's
    Keys page as that person
