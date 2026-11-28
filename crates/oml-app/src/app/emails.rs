@@ -74,6 +74,11 @@ where
         reason: Option<&str>,
     ) -> Result<(WebEntry, WebEmailOutcome), AppError> {
         let admin = self.admin_caller(bearer.into(), "web_emails").await?.key;
+        // The chain head before the entry the change is classed against, so
+        // a flag taken off between the two fails the chain check rather than
+        // leaving a re-flag classed as no widening (ADR-0097 d2, d5;
+        // r4-new-1, as final-new-3).
+        let prev = self.head_event(admin.tenant_id).await?;
         let Some((entry, outcome, event_type, fold, payload)) =
             self.entry_change(&admin, req, keep_an_admin).await?
         else {
@@ -122,7 +127,6 @@ where
                 json!({ "email": req.email.as_str(), "user": req.user.as_str(), "admin": req.admin }),
             ),
         };
-        let prev = self.head_event(tenant_id).await?;
         let act = self
             .begin_admin_act(&admin, kind, target, reason, effect, prev.as_ref())
             .await?;

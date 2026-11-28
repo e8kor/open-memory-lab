@@ -365,7 +365,10 @@ where
         // The effective limit now against the one the change leaves, each
         // over the account's own base: its assigned profile with its
         // overrides, the sign-up profile in the sign-up tenant, or no
-        // limits (ADR-0097 d15; re-review finding server-new-2).
+        // limits (ADR-0097 d15; re-review finding server-new-2). The chain
+        // head is read first, so a commit between it and these reads fails
+        // the chain check (d2; r4-new-1, as final-new-3).
+        let prev = self.head_event(tenant_id).await?;
         let overrides = self.journal.user_quota_overrides(tenant_id, root).await?;
         let found = overrides.iter().find(|(q, _)| *q == quota).map(|(_, l)| *l);
         let mut changed: Vec<(Quota, u64)> = overrides
@@ -395,7 +398,6 @@ where
         } else {
             oml_domain::admin_act::AdminActKind::LowerLimits
         };
-        let prev = self.head_event(tenant_id).await?;
         let act = self
             .begin_admin_act(
                 &admin.key,

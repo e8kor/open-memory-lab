@@ -157,6 +157,10 @@ where
             });
         }
         let tenant_id = admin.tenant_id;
+        // The chain head before the policy the change is classed against, so
+        // a commit between the two fails the chain check (ADR-0097 d2;
+        // r4-new-1, as final-new-3).
+        let prev = self.head_event(tenant_id).await?;
         let from = self.journal.federation_policy(tenant_id).await?;
         let policy = FederationPolicy {
             enabled: change.enabled.unwrap_or(from.enabled),
@@ -185,7 +189,6 @@ where
             } else {
                 AdminActKind::NarrowFederationPolicy
             };
-            let prev = self.head_event(tenant_id).await?;
             let act = self
                 .begin_admin_act(
                     &admin,

@@ -530,6 +530,11 @@ where
     ) -> Result<(AccountUsage, AdminActRecord), AppError> {
         let tenant_id = caller.key.tenant_id;
         let overrides = assignment.map(|a| a.overrides.clone()).unwrap_or_default();
+        // The chain head before the state the change is classed against, so
+        // a commit landing between the two fails the chain check rather than
+        // leaving a lowering classed over a state another admin narrowed
+        // since (ADR-0097 d2, d15; r4-new-1, as final-new-3).
+        let prev = self.head_event(tenant_id).await?;
         let assigned = self.journal.account_profile(tenant_id, root).await?;
         let held = self.journal.user_quota_overrides(tenant_id, root).await?;
         let (raise, lower) = quota_moves(
@@ -549,7 +554,6 @@ where
         };
         let change = profile_json(root, assignment.map(|a| a.profile.as_str()), &overrides);
         let before = profile_json(root, assigned.as_deref(), &held);
-        let prev = self.head_event(tenant_id).await?;
         // The same raise over the same account by the same admin person,
         // sent again while it waits, answers the pending act and journals
         // nothing, as a workspace holds one live proposal per move (ADR-0095

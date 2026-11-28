@@ -194,6 +194,10 @@ where
         )?;
         let tenant_id = admin.tenant_id;
         let key_id = self.resolve(&admin, NamedKind::Key, &key).await?;
+        // The chain head before the key the change is classed against, so a
+        // commit between the two fails the chain check (ADR-0097 d2, d15;
+        // r4-new-1, as final-new-3).
+        let prev = self.head_event(tenant_id).await?;
         let Some(mut target) = self.journal.key(tenant_id, key_id).await? else {
             return Err(AppError::NotFound);
         };
@@ -284,7 +288,6 @@ where
         } else {
             AdminActKind::LowerLimits
         };
-        let prev = self.head_event(tenant_id).await?;
         let act = self
             .begin_admin_act(
                 &admin,
