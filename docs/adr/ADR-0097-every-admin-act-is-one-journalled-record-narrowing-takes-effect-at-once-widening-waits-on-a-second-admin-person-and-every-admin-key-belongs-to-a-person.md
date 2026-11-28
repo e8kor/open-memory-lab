@@ -1222,12 +1222,12 @@ code, whose life runs from the confirmation), as #538.
   writes the process's unwritten authentication rows again first. While one is still unwritten it
   refuses the completion `log_write_failed`, and the request stays.
 
-## Amendment of 2026-11-28 (third): the re-review's decision and readings
+## Amendment of 2026-11-28 (third): the re-review's decision and readings (decided by the operator, 2026-11-28)
 
 The re-reviews of PR #527 at 6d9cebaa found one finding the fix round left per process and nine
 places where the build fell short of this record. The operator decided the first (D31); the
 coordinator took the readings that follow, each marked **reading**, and each is recorded here
-before the code that takes it.
+before the code that takes it. The operator accepted every reading on 2026-11-28.
 
 31. **The recovery sweep's guard is per replica, an accepted residual (decided by the operator,
     2026-11-28; D31).** The sweep's refusal of a completion while a sign-in row is unwritten
@@ -1289,11 +1289,13 @@ before the code that takes it.
 - **A contest restores the entry's terms and disabled state (reading; d8, answer 3).** The
   restored entry also keeps its `terms_version` and its `disabled_at` from before the act.
 
-## Amendment of 2026-11-28 (fourth): the final review's readings
+## Amendment of 2026-11-28 (fourth): the final review's readings (decided by the operator, 2026-11-28)
 
 The final re-review of PR #527 at 65cbabbe found that the replay of the third amendment left out
-one event, and five smaller gaps. The coordinator took the readings that follow, each marked
-**reading**.
+one event, and five smaller gaps; the fourth review round, at 5e1be70c, found that two of the
+readings below fell short and that the completeness test kept its own list. The coordinator took
+the readings that follow, each marked **reading**, and the operator accepted all of them, those of
+the fourth round included, on 2026-11-28.
 
 - **The replay reads every event whose fold writes the allowlist (reading; d10, d11, D29).** The
   third amendment's statement that "no tenant the live fold took out of `sole_admin` gets it back"
@@ -1304,20 +1306,38 @@ one event, and five smaller gaps. The coordinator took the readings that follow,
   accepted, not disabled), and a `web.email_changed` on an entry no earlier event names inserts
   that entry, so a history the replay cannot read is counted, not skipped. 0079's result replaces
   0078's. `scripts/ops/read_only_counts.sql` carries 0079's text, and the scripts' tests assert
-  that the replay reads every event type the app seals with a fold that writes `web_emails`.
-- **A profile raise's confirmation applies what the act changed, against its before (reading;
-  d15).** The confirmation of a pending `PUT` or `DELETE /v2/admin/accounts/{account}/profile`
-  applies only the members the act changes from its recorded `before`, the profile and each
-  override, over the account as it stands at the confirmation, so a lowering taken while it
-  waited on a member the act leaves alone stands, as key limits have it (core-7). A member the act
-  changes that no longer holds its `before` value refuses the confirmation `request.validation`,
-  `details.reason: changed_since`; the act stays pending until it is declined or expires.
+  that the replay reads every event type the app seals with a fold that writes `web_emails`. The
+  tests read which folds write `web_emails` from the match arms of oml-pg's `apply_fold`, those
+  whose body, or a function of that file it calls, inserts, updates or deletes `web_emails` rows,
+  so a new fold of that kind fails them until the replay reads its event (r3-new-3).
+- **A profile raise's confirmation applies exactly what the act showed (reading; d15).** The
+  confirmation of a pending `PUT` or `DELETE /v2/admin/accounts/{account}/profile` applies the
+  act's `change`, the profile and its overrides whole, and only while the account's profile and
+  every override equal the act's recorded `before`. Any other state, a lowering taken while it
+  waited included, refuses the confirmation `request.validation`, `details.reason:
+  changed_since`; the act stays pending until it is declined or expires, and the admin who wants
+  the raise sends it again over the account as it now stands. A per-member merge, which the
+  previous reading took after key limits (core-7), is not kept: an override the act restates
+  under a new profile is part of what the confirmer reviewed, and clearing it while the act
+  waited turned the confirmation into a raise to the new profile's default that nobody reviewed
+  (r3-new-1). Comparing the whole state is the simplest rule that closes that class: the
+  confirmation either applies what was shown, over the state it was shown against, or nothing.
+  **The cost:** an unrelated narrowing taken while a raise waits now voids the raise, which must
+  be sent again.
 - **The same profile raise sent again answers the pending act (reading; d2, d15).** This record
   is silent on a retry of a pending raise. Read as ADR-0095 d5 reads a second proposal of the same
   move: a profile change identical to a raise that waits answers that act, 202 with its
   `admin_act`, and journals nothing, so a retry adds no second item to confirm. ADR-0095 refuses
   the duplicate `409 proposal.pending`; here the first answer is returned instead, since the
   route takes no Idempotency-Key and a client retrying after a timeout should read what it sent.
+  A raise answers the pending act only when its change, its recorded `before` and its acting
+  admin person are all the same as the pending act's (r3-new-2); a raise over an account that
+  has moved since, or one another admin person sends, is an act of its own, so a resend is never
+  answered with an act its confirmation can only refuse, nor credited to another admin. A key
+  that counts as no person is never answered with a pending act. **Accepted residual:** the lookup
+  runs before the act is journalled and is not serialized through the chain head, so two
+  identical sends that race may both journal a pending act; each is a complete act, the second
+  admin sees two items to confirm, and confirming one leaves the other refused `changed_since`.
   A different raise for the same account is an act of its own.
 - **The administration To do reads the clears it lists (reading; ADR-0098 d6).** Its "Done:
   public cleared" group reads the newest 20 `workspace_public_clear` acts by kind, since a clear
