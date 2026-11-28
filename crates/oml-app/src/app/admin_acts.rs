@@ -1289,10 +1289,10 @@ where
                 self.confirmed_code(admin, act, key_id, code, links).await?;
             }
             AdminActKind::RaiseLimits if effect.get("profile").is_some() => {
-                // A profile raise: the members the act changes, over the
-                // account as it stands now, so a narrowing since stands, and
-                // refused where one of them has moved since the act's before
-                // (re-review finding server-new-3; final-new-4, as core-7).
+                // A profile raise: exactly the act's change, refused
+                // changed_since unless the account's profile and every
+                // override still equal the act's before (fourth amendment;
+                // final-new-4, r3-new-1, r4-new-2).
                 let change = self
                     .confirmed_profile(tenant_id, act.act_id, &effect["profile"])
                     .await?;

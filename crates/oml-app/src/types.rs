@@ -617,7 +617,7 @@ impl AdminActRefusal {
                 "the operator settles a freeze only once it has been open 24 hours"
             }
             AdminActRefusal::ChangedSince => {
-                "the account's profile or an override the act changes has moved since the act was taken: decline the act and send the change again"
+                "the account's profile or one of its overrides has moved since the act was taken: decline the act and send the change again"
             }
             AdminActRefusal::InProgressSubtree => {
                 "an admin's grant into an in-progress subtree also waits on a person holding reviewer there, which this build does not take yet: grant outside the subtree, or let the subtree's own people issue the key"
