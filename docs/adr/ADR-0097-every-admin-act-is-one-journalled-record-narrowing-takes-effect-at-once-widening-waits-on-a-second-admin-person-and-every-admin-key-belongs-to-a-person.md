@@ -1151,6 +1151,7 @@ answer is recorded here before the code that takes it.
       and "open investigations opened by a key d16 refuses are closed" are not built in v0.8.6.
       Until then such keys, grants and connections keep serving as they did before the upgrade,
       and such investigations stay open; the production counts (items 4 to 6 and 8) size them.
+      Filed for v0.8.7 as #537.
 28. **The private ancestors of a public node** are recorded in
     [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md),
     answer 4 of 2026-11-28 (decided by the operator, 2026-11-28).
@@ -1168,22 +1169,28 @@ answer is recorded here before the code that takes it.
     "every marked act appears in their To do once their entry is seven days old" to the acts
     list.
 
-## Note of 2026-11-28: the review round's deferrals and readings (proposed, for the operator to confirm)
+## Note of 2026-11-28: the review round's deferrals and readings (decided by the operator, 2026-11-28)
 
 The v0.8.6 fix lane A took these readings where the reviews of PR #527 found the build short of
-this record and building the whole rule did not fit the round. Each fails closed. None is decided
-until the operator confirms it.
+this record and building the whole rule did not fit the round. Each fails closed. The operator
+confirmed them all on 2026-11-28. Each deferral is filed for
+v0.8.7: the in-progress reviewer confirmation as #535, rotation by another admin as #534, the
+restored entry's `admin_since` as #536, answer 27's root-reach and investigation migration rows as
+#537, and the one ADR-named test not yet added,
+`an_admin_connect_code_for_a_key_in_a_persons_root_voids_nothing_until_confirmed` (d6's connect
+code, whose life runs from the confirmation), as #538.
 
 - **d5's in-progress reviewer confirmation is not built; such a grant is refused.** An admin's
   grant, or an issuance's grant, on a node inside an in-progress subtree is refused
   `request.validation` with `details.field: /grants` and `details.reason: in_progress_subtree`
   wherever it would wait on a second admin person, instead of being confirmed by that admin
   person alone. A `sole_admin` tenant takes it at once, marked, as every widening act there (d10). The subtree's own people still issue their keys as persons' own acts. The two-party
-  confirmation (a second admin person and a person holding reviewer there) is deferred to v0.8.7.
+  confirmation (a second admin person and a person holding reviewer there) is deferred to v0.8.7
+  (#535).
 - **d14's v0.8.6 rotation by another admin is not built; it stays refused.** An admin's rotation
   of another admin person's key or of a person's key is still refused `not_admins_key` and
   `in_persons_root`, as in v0.8.5. The pending rotation, whose confirmation journals `key.rotated`,
-  is deferred to v0.8.7.
+  is deferred to v0.8.7 (#534).
 - **d8's containment by the target.** From the contest-only sign-in, below three admin persons,
   the target revokes every live admin key of the act's initiator: its bearer keys, its
   `<user>-admin` session keys, which ends its admin sessions, and the act's own key. Each
@@ -1210,7 +1217,7 @@ until the operator confirms it.
 - **A contest restores the entry accepted (d8, answer 3).** The restored entry keeps its pinned
   provider subjects. Its `admin_since` restarts at the restoration, so the restored admin person
   counts as a second admin person again only after seven days. Keeping the original
-  `admin_since` is deferred.
+  `admin_since` is deferred to v0.8.7 (#536).
 - **A recovery's completion holds while a sign-in row is unwritten (d19, answer 26).** The sweep
   writes the process's unwritten authentication rows again first. While one is still unwritten it
   refuses the completion `log_write_failed`, and the request stays.
