@@ -16348,12 +16348,19 @@ async fn an_account_outside_the_sign_up_tenant_returns_to_no_limits_when_its_pro
         (None, None),
         "no profile, no override, no limit"
     );
+    // The clear is an admin act, a raise taken at once under sole_admin:
+    // `admin.act` and then `account.profile_set` naming it (ADR-0097 d15;
+    // re-review finding server-new-3).
     let events = journal(&store, boot.tenant_id).await;
-    assert_eq!(events.len(), head + 1);
+    assert_eq!(events.len(), head + 2);
+    let act = &events[head].envelope;
+    assert_eq!(act.event_type, "admin.act");
+    assert_eq!(act.payload["act"], "raise_limits");
     let last = &events.last().expect("an event").envelope;
     assert_eq!(last.event_type, "account.profile_set");
     assert_eq!(last.payload["profile"], Value::Null);
     assert_eq!(last.payload["overrides"], json!({}));
+    assert_eq!(last.payload["act_id"], act.payload["act_id"]);
     app.submit_memory(&writer.value, &submit_req("i2", "the fleet follows"))
         .await
         .expect("under no limits again");

@@ -1399,6 +1399,10 @@ async fn a_write_over_any_quota_is_refused_as_limit_quota_naming_it_and_journals
             true,
         ),
     ] {
+        // The last case's override cleared first, a raise, then this
+        // case's, a lowering: one change doing both is two acts (ADR-0097
+        // d15; re-review finding server-new-3).
+        set_profile(&rig, &account, json!({"profile": "free"})).await;
         set_profile(
             &rig,
             &account,
@@ -1697,10 +1701,15 @@ async fn an_admin_unassigns_an_accounts_profile_and_it_is_on_the_deployments_def
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["profile"], "free", "the sign-up profile again: {body}");
     assert_eq!(meter(&body, "memories")["limit"], 5, "and no override");
+    // An admin act, then the assignment naming it (ADR-0097 d15;
+    // re-review finding server-new-3).
     let all = events(&rig).await;
-    assert_eq!(all.len(), journalled + 1);
+    assert_eq!(all.len(), journalled + 2);
+    assert_eq!(all[journalled].0, "admin.act");
+    assert_eq!(body["admin_act"]["state"], "effective", "{body}");
     let (event_type, payload) = all.last().expect("an event");
     assert_eq!(event_type, "account.profile_set");
+    assert_eq!(payload["act_id"], all[journalled].1["act_id"]);
     assert_eq!(payload["user_root"], account.as_str());
     assert_eq!(payload["profile"], Value::Null);
     assert_eq!(payload["overrides"], json!({}));

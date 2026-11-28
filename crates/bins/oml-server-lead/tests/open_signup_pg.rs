@@ -1103,7 +1103,13 @@ async fn quotas_refuse_past_their_limit_with_limit_quota_and_an_admins_raise_wai
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
-    assert_eq!(headers[header::LOCATION], "/web/admin/users?done=set");
+    // The page says the raise waits, never that it is set (re-review
+    // finding client-new-1).
+    let location = headers[header::LOCATION].to_str().expect("a location");
+    assert!(
+        location.starts_with("/web/admin/users?done=pending&act="),
+        "{location}"
+    );
     // The founder added the operator's admin entry, so the tenant has had
     // two admin persons and is out of `sole_admin`: the raise is a widening
     // act that waits on a second admin person, with its reason, and sets
