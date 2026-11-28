@@ -807,6 +807,30 @@ where
                     )?;
                 }
             }
+            AdminActKind::RaiseLimits if effect.get("profile").is_some() => {
+                // A profile raise taken at once: the profile and overrides set
+                // back to the ones the act found, while the account still
+                // holds the act's (re-review finding server-new-3).
+                let profile = &effect["profile"];
+                let change = super::metering::profile_of(&profile["change"]);
+                if let Some((root, sent, sent_overrides)) = change {
+                    let held = self.journal.account_profile(tenant_id, root).await?;
+                    let mut held_overrides =
+                        self.journal.user_quota_overrides(tenant_id, root).await?;
+                    let mut sent_overrides = sent_overrides;
+                    held_overrides.sort_unstable();
+                    sent_overrides.sort_unstable();
+                    if held == sent && held_overrides == sent_overrides {
+                        let prev = links.last().map(|(e, _)| e.clone()).expect("a link");
+                        links.push(self.profile_link(
+                            admin,
+                            &prev,
+                            &profile["before"],
+                            undo.decline_id,
+                        )?);
+                    }
+                }
+            }
             AdminActKind::RaiseLimits if effect.get("quota").is_some() => {
                 // A quota raise taken at once: the override set back to the
                 // one the act found, while the person still holds the act's
@@ -1213,6 +1237,13 @@ where
                     ));
                 }
                 self.confirmed_code(admin, act, key_id, code, links).await?;
+            }
+            AdminActKind::RaiseLimits if effect.get("profile").is_some() => {
+                // A profile raise: the assignment the act recorded
+                // (re-review finding server-new-3).
+                let change = &effect["profile"]["change"];
+                let prev = last(links);
+                links.push(self.profile_link(admin, &prev, change, act.act_id)?);
             }
             AdminActKind::RaiseLimits if effect.get("quota").is_some() => {
                 // A quota raise: the override the act recorded (review

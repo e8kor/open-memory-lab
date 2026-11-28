@@ -332,7 +332,8 @@ where
     /// effective one, or a cleared override whose default is higher, is a
     /// raise, widening, which waits on a second admin person outside
     /// `sole_admin` and then changes nothing yet; anything else is a
-    /// lowering, narrowing, at once. Answers whether the limit applies now.
+    /// lowering, narrowing, at once. Answers the act, whose state says
+    /// whether the limit applies now.
     ///
     /// # Errors
     /// As [`Self::set_web_user_quota`], and a raise that waits sent no
@@ -344,7 +345,7 @@ where
         quota: Quota,
         limit: Option<u64>,
         reason: Option<&str>,
-    ) -> Result<bool, AppError> {
+    ) -> Result<crate::types::AdminActRecord, AppError> {
         require_role(admin, Role::Admin, "web_users")?;
         if limit.is_some_and(|l| l > quota.max_limit()) {
             return Err(AppError::WebField {
@@ -361,13 +362,35 @@ where
             .signup_root(tenant_id, user)
             .await?
             .ok_or(AppError::NotFound)?;
-        // The effective limit now against the one the change leaves: the
-        // override, or with none the default (ADR-0097 d15).
-        let (now, _) = self.quotas_of(tenant_id, root).await?;
+        // The effective limit now against the one the change leaves, each
+        // over the account's own base: its assigned profile with its
+        // overrides, the sign-up profile in the sign-up tenant, or no
+        // limits (ADR-0097 d15; re-review finding server-new-2).
         let overrides = self.journal.user_quota_overrides(tenant_id, root).await?;
         let found = overrides.iter().find(|(q, _)| *q == quota).map(|(_, l)| *l);
-        let after = limit.unwrap_or_else(|| self.default_quotas().get(quota));
-        let kind = if after > now.get(quota) {
+        let mut changed: Vec<(Quota, u64)> = overrides
+            .iter()
+            .copied()
+            .filter(|(q, _)| *q != quota)
+            .collect();
+        if let Some(limit) = limit {
+            changed.push((quota, limit));
+        }
+        let assigned = self.journal.account_profile(tenant_id, root).await?;
+        let before = self.limits_with(tenant_id, assigned.clone(), &overrides);
+        let raise = if before.quotas.is_none() {
+            // An account under no limits holds its overrides until a profile
+            // does: clearing one is a raise, and a set is classed against the
+            // sign-up profile's limits the users listing reads back.
+            match limit {
+                None => found.is_some(),
+                Some(limit) => limit > self.default_quotas().with_overrides(&overrides).get(quota),
+            }
+        } else {
+            super::metering::quota_moves(&before, &self.limits_with(tenant_id, assigned, &changed))
+                .0
+        };
+        let kind = if raise {
             oml_domain::admin_act::AdminActKind::RaiseLimits
         } else {
             oml_domain::admin_act::AdminActKind::LowerLimits
@@ -397,9 +420,10 @@ where
                 prev.as_ref(),
             )
             .await?;
+        let record = act.record.clone();
         if act.pending() {
             self.commit_with_act(Some(act), Vec::new()).await?;
-            return Ok(false);
+            return Ok(record);
         }
         let event = self.seal(
             Some(&act.event),
@@ -432,7 +456,7 @@ where
         if quota == Quota::RequestsPerMinute {
             self.forget_windows();
         }
-        Ok(true)
+        Ok(record)
     }
 
     /// The `web.quota_set` a quota act's effect holds, its limit `limit`,

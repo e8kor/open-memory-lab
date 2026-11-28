@@ -4039,7 +4039,11 @@ async fn raising_a_quota_waits_on_a_second_admin_person_and_lowering_it_takes_ef
         )
         .await
         .expect("a pending raise");
-    assert!(!applied, "a raise waits");
+    assert_eq!(
+        applied.state,
+        AdminActState::PendingConfirmation,
+        "a raise waits"
+    );
     assert!(overrides().await.is_empty(), "nothing changed yet");
     let act = last_act(&r, "raise_limits").await;
     assert_eq!(act.state, AdminActState::PendingConfirmation);
@@ -4053,7 +4057,11 @@ async fn raising_a_quota_waits_on_a_second_admin_person_and_lowering_it_takes_ef
         .set_web_user_quota_with_reason(&alice, &name("bob"), Quota::Keys, Some(2), None)
         .await
         .expect("a lowering at once");
-    assert!(applied, "a lowering applies at once");
+    assert_eq!(
+        applied.state,
+        AdminActState::Effective,
+        "a lowering applies at once"
+    );
     assert_eq!(overrides().await, vec![(Quota::Keys, 2)]);
 }
 
@@ -4444,4 +4452,281 @@ async fn revoking_an_admin_key_breaks_no_sign_in() {
         .admin_acts(Bearer::Session(&again), None)
         .await
         .expect("the admin session still works");
+}
+
+/// `two_admins` with two declared profiles: `default`, ten keys, and
+/// `team`, a thousand keys and a thousand memories (ADR-0071 d5).
+async fn two_admins_with_profiles() -> Rig {
+    with_profiles(two_admins().await)
+}
+
+fn with_profiles(r: Rig) -> Rig {
+    use oml_app::domain::signup::{Quota, Quotas};
+    use oml_app::types::QuotaProfiles;
+    let Rig {
+        app,
+        store,
+        clock,
+        boot,
+    } = r;
+    let profiles = QuotaProfiles {
+        profiles: [
+            (
+                "default".to_owned(),
+                Quotas::default()
+                    .with(Quota::Keys, 10)
+                    .with(Quota::Memories, 10),
+            ),
+            (
+                "team".to_owned(),
+                Quotas::default()
+                    .with(Quota::Keys, 1_000)
+                    .with(Quota::Memories, 1_000),
+            ),
+        ]
+        .into(),
+        signup_profile: "default".to_owned(),
+    };
+    Rig {
+        app: app.with_quota_profiles(profiles),
+        store,
+        clock,
+        boot,
+    }
+}
+
+async fn bob_root(r: &Rig) -> Uuid {
+    r.store
+        .resolve_name(r.boot.tenant_id, NamedKind::Workspace, &name("bob"))
+        .await
+        .expect("read")
+        .expect("bob's root")
+}
+
+fn assignment(
+    profile: &str,
+    overrides: &[(oml_app::domain::signup::Quota, u64)],
+) -> oml_app::types::ProfileAssignment {
+    oml_app::types::ProfileAssignment {
+        profile: profile.to_owned(),
+        overrides: overrides.to_vec(),
+    }
+}
+
+/// Clearing a quota override is classed against the account's assigned
+/// profile, not the sign-up profile: on an account whose profile is looser
+/// than its override, the clear raises the limit and waits on a second
+/// admin person (ADR-0097 d15; re-review finding server-new-2).
+#[tokio::test]
+async fn clearing_a_tight_override_under_a_looser_assigned_profile_is_a_raise_that_waits() {
+    use oml_app::domain::signup::Quota;
+    let r = two_admins_with_profiles().await;
+    let alice = r.admin_session("alice").await;
+    let bob = r.admin_session("bob").await;
+    // From no limits to team with fifty keys lowers every quota: at once.
+    let (_, act) = r
+        .app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&alice),
+            "bob",
+            &assignment("team", &[(Quota::Keys, 50)]),
+            None,
+        )
+        .await
+        .expect("a lowering at once");
+    assert_eq!(act.act.as_str(), "lower_limits");
+    assert_eq!(act.state, AdminActState::Effective);
+    let root = bob_root(&r).await;
+    let overrides = || async {
+        r.store
+            .user_quota_overrides(r.boot.tenant_id, root)
+            .await
+            .expect("read")
+    };
+    assert_eq!(overrides().await, vec![(Quota::Keys, 50)]);
+    let err = r
+        .app
+        .set_web_user_quota_with_reason(&alice, &name("bob"), Quota::Keys, None, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::AdminActReasonRequired), "{err:?}");
+    let act = r
+        .app
+        .set_web_user_quota_with_reason(&alice, &name("bob"), Quota::Keys, None, Some("team size"))
+        .await
+        .expect("a pending raise");
+    assert_eq!(act.act.as_str(), "raise_limits");
+    assert_eq!(act.state, AdminActState::PendingConfirmation);
+    assert_eq!(
+        overrides().await,
+        vec![(Quota::Keys, 50)],
+        "nothing changed yet"
+    );
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("confirmed"))
+        .await
+        .expect("confirmed");
+    assert!(overrides().await.is_empty());
+}
+
+/// `PUT` and `DELETE /v2/admin/accounts/{account}/profile` are admin acts:
+/// a looser profile, or no profile, is a raise that waits on a second
+/// admin person and applies at its confirmation; a tighter one takes effect
+/// at once; a change that raises one quota and lowers another is refused
+/// as two acts (ADR-0097 d2, d15; re-review finding server-new-3).
+#[tokio::test]
+async fn a_looser_profile_waits_on_a_second_admin_person_and_a_tighter_one_takes_effect_at_once() {
+    use oml_app::domain::signup::Quota;
+    let r = two_admins_with_profiles().await;
+    let alice = r.admin_session("alice").await;
+    let bob = r.admin_session("bob").await;
+    let root = bob_root(&r).await;
+    let profile = || async {
+        r.store
+            .account_profile(r.boot.tenant_id, root)
+            .await
+            .expect("read")
+    };
+    let (_, act) = r
+        .app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&alice),
+            "bob",
+            &assignment("default", &[]),
+            None,
+        )
+        .await
+        .expect("a tighter profile at once");
+    assert_eq!(
+        (act.act.as_str(), act.state),
+        ("lower_limits", AdminActState::Effective)
+    );
+    assert_eq!(profile().await.as_deref(), Some("default"));
+    let err = r
+        .app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&alice),
+            "bob",
+            &assignment("team", &[]),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::AdminActReasonRequired), "{err:?}");
+    let before = r.journal().await.len();
+    let (usage, act) = r
+        .app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&alice),
+            "bob",
+            &assignment("team", &[]),
+            Some("bob runs the team's agents"),
+        )
+        .await
+        .expect("a pending raise");
+    assert_eq!(
+        (act.act.as_str(), act.state),
+        ("raise_limits", AdminActState::PendingConfirmation)
+    );
+    assert_eq!(
+        usage.profile.as_deref(),
+        Some("default"),
+        "the usage under what holds now"
+    );
+    assert_eq!(
+        profile().await.as_deref(),
+        Some("default"),
+        "nothing changed yet"
+    );
+    let added: Vec<String> = r.journal().await[before..]
+        .iter()
+        .map(|e| e.envelope.event_type.clone())
+        .collect();
+    assert_eq!(added, [event_types::ADMIN_ACT], "only the act");
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("confirmed"))
+        .await
+        .expect("confirmed");
+    assert_eq!(profile().await.as_deref(), Some("team"));
+    // Team's memories with one key: a raise and a lowering at once.
+    r.app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&alice),
+            "bob",
+            &assignment("default", &[]),
+            None,
+        )
+        .await
+        .expect("back to default");
+    let err = r
+        .app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&alice),
+            "bob",
+            &assignment("team", &[(Quota::Keys, 1)]),
+            Some("mixed"),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, AppError::AdminField { field, .. } if *field == "/"),
+        "{err:?}"
+    );
+    // No profile is no limits: a raise.
+    let (_, act) = r
+        .app
+        .admin_clear_profile_with_reason(Bearer::Session(&alice), "bob", Some("unmetered"))
+        .await
+        .expect("a pending clear");
+    assert_eq!(
+        (act.act.as_str(), act.state),
+        ("raise_limits", AdminActState::PendingConfirmation)
+    );
+    assert_eq!(profile().await.as_deref(), Some("default"));
+    r.app
+        .decline_admin_act(Bearer::Session(&bob), act.act_id, Some("keep the limits"))
+        .await
+        .expect("declined");
+    assert_eq!(profile().await.as_deref(), Some("default"));
+}
+
+/// Under `sole_admin` a looser profile takes effect at once, marked, and a
+/// decline sets back the profile and overrides it replaced (ADR-0097 d10,
+/// d15; re-review finding server-new-3).
+#[tokio::test]
+async fn declining_a_profile_raise_taken_under_sole_admin_sets_back_the_profile_it_replaced() {
+    let r = rig().await;
+    r.admin_person("bob").await;
+    let r = with_profiles(r);
+    let bob = r.admin_session("bob").await;
+    let root = bob_root(&r).await;
+    r.app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&bob),
+            "bob",
+            &assignment("default", &[]),
+            None,
+        )
+        .await
+        .expect("default");
+    let (_, act) = r
+        .app
+        .admin_set_profile_with_reason(Bearer::Session(&bob), "bob", &assignment("team", &[]), None)
+        .await
+        .expect("a raise at once under sole_admin");
+    assert_eq!(act.act.as_str(), "raise_limits");
+    assert_eq!(act.state, AdminActState::Effective);
+    assert!(act.sole_admin);
+    let profile = || async {
+        r.store
+            .account_profile(r.boot.tenant_id, root)
+            .await
+            .expect("read")
+    };
+    assert_eq!(profile().await.as_deref(), Some("team"));
+    r.app
+        .decline_admin_act(Bearer::Session(&bob), act.act_id, Some("too much"))
+        .await
+        .expect("declined");
+    assert_eq!(profile().await.as_deref(), Some("default"));
 }

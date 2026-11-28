@@ -13,10 +13,11 @@ use axum::response::Response;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use oml_app::domain::admin_act::AdminActState;
 use oml_app::domain::signup::Quota;
 use oml_app::domain::usage::{Meter, Month};
 use oml_app::ports::{Clock, ConnectionStore, IdGen, JournalStore, Scanner, Signer, WebStore};
-use oml_app::types::{AccountUsage, ProfileAssignment};
+use oml_app::types::{AccountUsage, AdminActRecord, ProfileAssignment};
 
 use crate::error::{ApiError, ErrorContext, map_app_error};
 use crate::traffic::Rid;
@@ -29,6 +30,24 @@ struct ProfileBody {
     profile: String,
     #[serde(default)]
     overrides: BTreeMap<String, u64>,
+    /// The admin's reason, which a raise that waits on a second admin
+    /// person requires (ADR-0097 d15, d26).
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// An account's usage with the profile act that set it: 202 when the act
+/// waits on a second admin person and nothing changed yet, 200 when it
+/// took effect (ADR-0097 d15; re-review finding server-new-3).
+fn profile_answer(usage: &AccountUsage, act: &AdminActRecord) -> Response {
+    let mut body = usage_json(usage);
+    body["admin_act"] = json!({ "act_id": act.act_id, "state": act.state.as_str() });
+    let status = if act.state == AdminActState::PendingConfirmation {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
+    json_response(status, &body)
 }
 
 /// openapi.yaml `AccountUsage`: each meter against its limit this month.
@@ -120,19 +139,20 @@ where
                     })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let usage = st
+            let (usage, act) = st
                 .app
-                .admin_set_profile(
+                .admin_set_profile_with_reason(
                     &token,
                     &account,
                     &ProfileAssignment {
                         profile: body.profile,
                         overrides,
                     },
+                    body.reason.as_deref(),
                 )
                 .await
                 .map_err(|e| map_app_error(e, ErrorContext::Write))?;
-            Ok(json_response(StatusCode::OK, &usage_json(&usage)))
+            Ok(profile_answer(&usage, &act))
         }
         .await;
         finish(&rid, result)
@@ -143,16 +163,36 @@ where
         rid: Rid,
         headers: HeaderMap,
         Path(account): Path<String>,
+        query: Result<Query<Vec<(String, String)>>, QueryRejection>,
     ) -> Response {
         let result = async {
             st.require_writes_open()?;
             let token = bearer(&headers)?;
-            let usage = st
+            let Query(params) = query.map_err(|e| {
+                ApiError::validation(format!(
+                    "the query string is not this operation's shape: {e}"
+                ))
+            })?;
+            // The admin's reason, which a raise that waits requires
+            // (ADR-0097 d15, d26); no other parameter is taken.
+            let mut reason = None;
+            for (name, value) in params {
+                match name.as_str() {
+                    "reason" if reason.is_none() => reason = Some(value),
+                    _ => {
+                        return Err(ApiError::validation(format!(
+                            "{name:?} is not a parameter of this operation, or is sent twice"
+                        ))
+                        .with_details(json!({ "field": name })));
+                    }
+                }
+            }
+            let (usage, act) = st
                 .app
-                .admin_clear_profile(&token, &account)
+                .admin_clear_profile_with_reason(&token, &account, reason.as_deref())
                 .await
                 .map_err(|e| map_app_error(e, ErrorContext::Write))?;
-            Ok(json_response(StatusCode::OK, &usage_json(&usage)))
+            Ok(profile_answer(&usage, &act))
         }
         .await;
         finish(&rid, result)
