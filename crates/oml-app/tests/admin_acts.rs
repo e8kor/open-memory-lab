@@ -4798,6 +4798,145 @@ async fn a_looser_profile_waits_on_a_second_admin_person_and_a_tighter_one_takes
     assert_eq!(profile().await.as_deref(), Some("default"));
 }
 
+/// A pending profile raise's confirmation applies only the members the act
+/// changes, over the account as it stands then, so a narrowing taken while
+/// it waited stands; and a member the act changes that has moved since the
+/// act's recorded before refuses the confirmation `changed_since` (ADR-0097
+/// d15; final-new-4, as core-7 has it for key limits).
+#[tokio::test]
+async fn a_narrowing_taken_while_a_profile_raise_waits_stands_at_its_confirmation() {
+    use oml_app::domain::signup::Quota;
+    let r = two_admins_with_profiles().await;
+    let alice = r.admin_session("alice").await;
+    let bob = r.admin_session("bob").await;
+    let root = bob_root(&r).await;
+    r.app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&alice),
+            "bob",
+            &assignment("default", &[]),
+            None,
+        )
+        .await
+        .expect("default at once");
+    let (_, raise) = r
+        .app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&alice),
+            "bob",
+            &assignment("team", &[]),
+            Some("bob runs the team's agents"),
+        )
+        .await
+        .expect("a pending raise");
+    assert_eq!(raise.state, AdminActState::PendingConfirmation);
+    let lowered = r
+        .app
+        .set_web_user_quota_with_reason(&bob, &name("bob"), Quota::Memories, Some(5), None)
+        .await
+        .expect("a lowering at once");
+    assert_eq!(lowered.state, AdminActState::Effective);
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), raise.act_id, Some("confirmed"))
+        .await
+        .expect("confirmed");
+    assert_eq!(
+        r.store
+            .account_profile(r.boot.tenant_id, root)
+            .await
+            .expect("read")
+            .as_deref(),
+        Some("team")
+    );
+    assert_eq!(
+        r.store
+            .user_quota_overrides(r.boot.tenant_id, root)
+            .await
+            .expect("read"),
+        vec![(Quota::Memories, 5)],
+        "the narrowing taken while the raise waited stands"
+    );
+
+    // The profile itself moved since the act: the confirmation is refused.
+    let (_, clear) = r
+        .app
+        .admin_clear_profile_with_reason(Bearer::Session(&alice), "bob", Some("unmetered"))
+        .await
+        .expect("a pending clear");
+    assert_eq!(clear.state, AdminActState::PendingConfirmation);
+    r.app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&bob),
+            "bob",
+            &assignment("default", &[(Quota::Memories, 5)]),
+            None,
+        )
+        .await
+        .expect("a tighter profile at once");
+    let before = r.journal().await.len();
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), clear.act_id, Some("confirmed"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::ChangedSince)),
+        "{err:?}"
+    );
+    assert_eq!(r.journal().await.len(), before, "nothing is journalled");
+    assert_eq!(
+        r.store
+            .account_profile(r.boot.tenant_id, root)
+            .await
+            .expect("read")
+            .as_deref(),
+        Some("default")
+    );
+}
+
+/// The same profile raise sent again while it waits answers the pending act
+/// and journals nothing, so a retry adds no second item to confirm; a
+/// different raise is an act of its own (ADR-0097 d2, d15; final-new-5).
+#[tokio::test]
+async fn the_same_profile_raise_sent_again_while_it_waits_answers_the_pending_act() {
+    use oml_app::domain::signup::Quota;
+    let r = two_admins_with_profiles().await;
+    let alice = r.admin_session("alice").await;
+    r.app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&alice),
+            "bob",
+            &assignment("default", &[]),
+            None,
+        )
+        .await
+        .expect("default at once");
+    let send = |overrides: &'static [(Quota, u64)]| {
+        let (r, alice) = (&r, &alice);
+        async move {
+            r.app
+                .admin_set_profile_with_reason(
+                    Bearer::Session(alice),
+                    "bob",
+                    &assignment("team", overrides),
+                    Some("bob runs the team's agents"),
+                )
+                .await
+                .expect("a pending raise")
+                .1
+        }
+    };
+    let first = send(&[]).await;
+    assert_eq!(first.state, AdminActState::PendingConfirmation);
+    let before = r.journal().await.len();
+    let again = send(&[]).await;
+    assert_eq!(again.act_id, first.act_id, "the pending act");
+    assert_eq!(again.state, AdminActState::PendingConfirmation);
+    assert_eq!(r.journal().await.len(), before, "nothing is journalled");
+    let other = send(&[(Quota::Keys, 2_000)]).await;
+    assert_ne!(other.act_id, first.act_id, "a different raise");
+}
+
 /// Under `sole_admin` a looser profile takes effect at once, marked, and a
 /// decline sets back the profile and overrides it replaced (ADR-0097 d10,
 /// d15; re-review finding server-new-3).
