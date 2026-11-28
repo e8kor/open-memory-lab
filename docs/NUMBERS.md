@@ -120,7 +120,6 @@ branch that reserved later renumbers.
 | adr | 0096 | `main` |  | a person builds a key in the console with grants inside the own root a | used |
 | adr | 0097 | `main` |  | every admin act is one journalled record narrowing takes effect at onc | used |
 | adr | 0098 | `bulk086/integrate` |  | A protected or frozen workspace can be marked public, and then every reading key in the tenant reads its approved items | reserved |
-| adr | 0098 | `docs/adr-public-workspaces` |  | A protected or frozen workspace can be marked public, and then every reading key in the tenant reads its approved items | reserved |
 | migration | 0001 | `main` |  | init | used |
 | migration | 0002 | `main` |  | poc adapter | used |
 | migration | 0003 | `main` |  | lead startup | used |
@@ -191,16 +190,11 @@ branch that reserved later renumbers.
 | migration | 0067 | `main` |  | workspaces meter | used |
 | migration | 0068 | `main` |  | imports by importer | used |
 | migration | 0069 | `main` |  | key previous hashes | used |
-| migration | 0070 | `bulk086/core` |  | admin acts, pending keys and admin entry age (ADR-0097 d1, d2, d10, d11, d23) | reserved |
 | migration | 0070 | `bulk086/integrate` |  | admin acts, pending keys and admin entry age (ADR-0097 d1, d2, d10, d11, d23) | reserved |
 | migration | 0071 | `bulk086/integrate` |  | grant create flag (ADR-0097 d31) | reserved |
-| migration | 0071 | `bulk086/issue` |  | grant create flag (ADR-0097 d31) | reserved |
 | migration | 0072 | `bulk086/integrate` |  | workspaces public flag | reserved |
-| migration | 0072 | `bulk086/public` |  | workspaces public flag | reserved |
-| migration | 0073 | `bulk086/core` |  | admin act undo, suspension, contest and shred | reserved |
 | migration | 0073 | `bulk086/integrate` |  | admin act undo, suspension, contest and shred | reserved |
-| migration | 0074 | `bulk086/host` |  | notices, admin read counts, time boxes and the host verbs (ADR-0097 d13, d16, d18, d19, d20) | reserved |
 | migration | 0074 | `bulk086/integrate` | #527 | admin read counts notices and host verbs | open |
 | migration | 0075 | `bulk086/integrate` |  | confirm reason, issuer person, maintenance role and operator host verbs (ADR-0097 d18, d19, d26; #508) | reserved |
 | migration | 0076 | `bulk086/integrate` |  | key authentications and operator recoveries (ADR-0097 d19; ADR-0042 d8 amendment) | reserved |
-| migration | 0077 | `fix086/a` |  | the admin backfill under each tenant's binding | reserved |
+| migration | 0077 | `bulk086/integrate` |  | the admin backfill under each tenant's binding | reserved |
