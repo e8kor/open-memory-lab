@@ -1334,11 +1334,11 @@ the fourth round included, on 2026-11-28.
   admin person are all the same as the pending act's (r3-new-2); a raise over an account that
   has moved since, or one another admin person sends, is an act of its own, so a resend is never
   answered with an act its confirmation can only refuse, nor credited to another admin. A key
-  that counts as no person is never answered with a pending act. **Accepted residual:** the lookup
-  runs before the act is journalled and is not serialized through the chain head, so two
-  identical sends that race may both journal a pending act; each is a complete act, the second
-  admin sees two items to confirm, and confirming one leaves the other refused `changed_since`.
-  A different raise for the same account is an act of its own.
+  that counts as no person is never answered with a pending act. Two identical sends that race
+  journal one act: the lookup runs after the chain head is read, and the act is sealed on that
+  head, so the second of the two fails the chain check and answers `503` chain head contention
+  (r4-new-3); its retry reads the pending act and is answered with it. A different raise for the
+  same account is an act of its own.
 - **The administration To do reads the clears it lists (reading; ADR-0098 d6).** Its "Done:
   public cleared" group reads the newest 20 `workspace_public_clear` acts by kind, since a clear
   takes effect at once and is never among the acts to confirm.
