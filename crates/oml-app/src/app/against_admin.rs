@@ -19,7 +19,7 @@ use uuid::Uuid;
 use oml_domain::admin_act::{AdminActCause, AdminActClass, AdminActKind, AdminActState};
 use oml_domain::name::{Name, NamedKind};
 use oml_domain::web::Email;
-use oml_domain::{Role, SignedEnvelope, event_types};
+use oml_domain::{EventTime, Role, SignedEnvelope, event_types};
 
 use super::admin_acts::{act_payload, with_act_id};
 use super::{App, commit_request, require_role};
@@ -1013,6 +1013,9 @@ where
         if let Some((_, _, event_type, fold, mut payload)) =
             self.entry_change(admin, &req, true).await?
         {
+            // Its terms version and its disabled state come back too
+            // (re-review of core-8).
+            let disabled_at = subject("disabled_at").and_then(|t| EventTime::parse(&t).ok());
             let restore = |entry: &mut WebEntry| {
                 entry.pending = false;
                 if entry.google_subject.is_none() {
@@ -1020,6 +1023,12 @@ where
                 }
                 if entry.github_subject.is_none() {
                     entry.github_subject = subject("github_subject");
+                }
+                if entry.terms_version.is_none() {
+                    entry.terms_version = subject("terms_version");
+                }
+                if entry.disabled_at.is_none() {
+                    entry.disabled_at.clone_from(&disabled_at);
                 }
             };
             let fold = match fold {
@@ -1040,6 +1049,11 @@ where
                 other => other,
             };
             payload["pending"] = json!(false);
+            // A restored entry that was disabled says so, so a replay of
+            // the admin-entry events reads it as the fold does (0078).
+            if disabled_at.is_some() {
+                payload["disabled"] = json!(true);
+            }
             self.push_link(by, act.act_id, links, event_type, payload, fold)?;
         }
         Ok(())

@@ -5196,10 +5196,11 @@ async fn apply_fold(
             sqlx::query(
                 "INSERT INTO web_emails (tenant_id, email_hash, email, user_name, admin, \
                  created_at, added_by, terms_version, pending_since, admin_since, \
-                 google_subject, github_subject) \
+                 google_subject, github_subject, disabled_at) \
                  VALUES ($1, $2, $3, $4, $5, ($6)::timestamptz, $7, $8, \
                          CASE WHEN $9 THEN ($6)::timestamptz END, \
-                         CASE WHEN $5 AND NOT $9 THEN ($6)::timestamptz END, $10, $11)",
+                         CASE WHEN $5 AND NOT $9 THEN ($6)::timestamptz END, $10, $11, \
+                         ($12)::timestamptz)",
             )
             .bind(tenant_id)
             .bind(entry.email.digest().0.to_vec())
@@ -5214,6 +5215,9 @@ async fn apply_fold(
             // (ADR-0097 d8, answer 3); a new entry holds none.
             .bind(entry.google_subject.as_deref())
             .bind(entry.github_subject.as_deref())
+            // A contest restores a removed entry's disabled state (re-review
+            // of core-8); a new entry is not disabled.
+            .bind(entry.disabled_at.as_ref().map(EventTime::as_str))
             .execute(&mut **tx)
             .await
             .map_err(|e| match &e {

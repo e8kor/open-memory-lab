@@ -310,7 +310,10 @@ where
                     "before": { "email": email.as_str(), "user": entry.user.as_str(),
                                 "admin": entry.admin, "disabled": entry.disabled_at.is_some(),
                                 "google_subject": entry.google_subject,
-                                "github_subject": entry.github_subject },
+                                "github_subject": entry.github_subject,
+                                // Restored too (re-review of core-8).
+                                "terms_version": entry.terms_version,
+                                "disabled_at": entry.disabled_at.as_ref().map(|t| t.as_str()) },
                 });
                 Some(act)
             }

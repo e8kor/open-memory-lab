@@ -3806,6 +3806,39 @@ async fn declining_an_accepted_sole_admin_flag_is_an_unflag_against_that_admin()
     r.admin_person("alice").await;
     let alice = r.admin_session("alice").await;
     r.admin_person("bob").await;
+    // A bearer admin key linked to bob, which the un-flag suspends
+    // (re-review of core-3): issued by alice once bob's flag counts, and
+    // confirmed by bob.
+    r.clock.advance(8 * DAY);
+    let bob = r.admin_session("bob").await;
+    let bobs = r
+        .app
+        .issue_key_with_reason(
+            Bearer::Session(&alice),
+            &IssueKeyRequest {
+                role: Role::Admin,
+                grants: Vec::new(),
+                used_by: Some(UsedBy::Person),
+                person: Some(name("bob")),
+                ..agent_req()
+            },
+            Some("bob's CLI key"),
+        )
+        .await
+        .expect("a pending admin key");
+    r.app
+        .confirm_admin_act(
+            Bearer::Session(&bob),
+            bobs.pending_act.expect("pending"),
+            Some("mine"),
+        )
+        .await
+        .expect("confirmed");
+    let web = r.person_session("bob", Capacity::Web).await;
+    r.app
+        .accept_key_link(Bearer::Session(&web), bobs.key_id.into())
+        .await
+        .expect("bob accepts the link");
     let flag = r
         .store
         .admin_acts(r.boot.tenant_id, None)
@@ -3843,6 +3876,36 @@ async fn declining_an_accepted_sole_admin_flag_is_an_unflag_against_that_admin()
         .expect("read")
         .expect("bob's entry");
     assert!(!entry.admin, "the flag is off");
+    let root = r
+        .store
+        .resolve_name(r.boot.tenant_id, NamedKind::Workspace, &name("bob"))
+        .await
+        .expect("read")
+        .expect("bob's root");
+    let admin_keys: Vec<_> = r
+        .store
+        .web_linked_keys(r.boot.tenant_id, root)
+        .await
+        .expect("bob's keys")
+        .into_iter()
+        .filter(|k| {
+            k.role == Role::Admin
+                && k.credential == oml_app::types::Credential::Bearer
+                && k.revoked_at.is_none()
+        })
+        .collect();
+    assert!(
+        admin_keys.iter().any(|k| k.key_id == bobs.key_id),
+        "bob's linked admin key"
+    );
+    for key in admin_keys {
+        assert_eq!(
+            key.suspended.map(|s| s.act_id),
+            Some(Some(unflag.act_id)),
+            "{}: suspended by the un-flag",
+            key.key_id
+        );
+    }
 }
 
 /// An unlinked admin key authenticates as no one: the unlink suspends it as
@@ -4074,11 +4137,27 @@ async fn a_contested_removal_restores_an_entry_its_person_signs_in_with() {
     let (r, _) = three_admins().await;
     let alice = r.admin_session("alice").await;
     let email = entry_of("carol", true).email;
+    let before = r
+        .store
+        .web_entry_by_email(&email.digest())
+        .await
+        .expect("read")
+        .expect("carol's entry");
     r.app
         .remove_web_email_with_reason(Bearer::Session(&alice), &email, true, Some("a dispute"))
         .await
         .expect("alice removes carol's entry");
     let act = last_act(&r, "remove_admin").await;
+    // The act keeps what a restoration sets back (re-review of core-8).
+    let kept = &act.effect["before"];
+    assert_eq!(
+        kept["terms_version"],
+        serde_json::json!(before.terms_version)
+    );
+    assert_eq!(
+        kept["disabled_at"],
+        serde_json::json!(before.disabled_at.as_ref().map(|t| t.as_str()))
+    );
     r.app
         .contest_admin_act_as(r.boot.tenant_id, &name("carol"), act.act_id)
         .await
@@ -4091,6 +4170,11 @@ async fn a_contested_removal_restores_an_entry_its_person_signs_in_with() {
         .expect("carol's entry is back");
     assert!(entry.admin, "with its flag");
     assert!(!entry.pending, "accepted, not waiting on carol");
+    assert_eq!(
+        entry.terms_version, before.terms_version,
+        "its terms version"
+    );
+    assert_eq!(entry.disabled_at, before.disabled_at, "its disabled state");
     r.person_session("carol", Capacity::Web).await;
 }
 

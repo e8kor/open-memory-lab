@@ -52,7 +52,8 @@ admin_event AS (
   SELECT row_number() OVER (ORDER BY j.seq) AS n, j.event_type, j.at,
          j.payload ->> 'email_digest' AS d, j.payload ->> 'user' AS u,
          coalesce((j.payload ->> 'admin')::boolean, false) AS adm,
-         coalesce((j.payload ->> 'pending')::boolean, false) AS pend
+         coalesce((j.payload ->> 'pending')::boolean, false) AS pend,
+         coalesce((j.payload ->> 'disabled')::boolean, false) AS dis
   FROM journal j
   WHERE j.tenant_id = current_setting('oml.tenant_id')::uuid
     AND j.event_type IN ('web.email_allowed', 'web.email_changed', 'web.email_accepted',
@@ -72,7 +73,7 @@ admin_event AS (
   CROSS JOIN LATERAL (SELECT CASE
     WHEN e.event_type = 'web.email_allowed' THEN
       r.st || jsonb_build_object(e.d, jsonb_build_object(
-        'user', e.u, 'admin', e.adm, 'pending', e.pend, 'disabled', false,
+        'user', e.u, 'admin', e.adm, 'pending', e.pend, 'disabled', e.dis,
         'since', CASE WHEN e.adm AND NOT e.pend THEN to_jsonb(e.at) END))
     WHEN e.event_type = 'web.email_changed' AND r.st ? e.d THEN
       r.st || jsonb_build_object(e.d, jsonb_build_object(
