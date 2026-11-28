@@ -646,10 +646,12 @@ pub(crate) fn profile_json(
     })
 }
 
+/// An account, its profile (`None` for none) and its overrides, as a
+/// profile act's effect holds them.
+pub(crate) type ProfileChange = (Uuid, Option<String>, Vec<(Quota, u64)>);
+
 /// [`profile_json`] read back: the account, the profile and the overrides.
-pub(crate) fn profile_of(
-    value: &serde_json::Value,
-) -> Option<(Uuid, Option<String>, Vec<(Quota, u64)>)> {
+pub(crate) fn profile_of(value: &serde_json::Value) -> Option<ProfileChange> {
     let root = Uuid::parse_str(value.get("user_root")?.as_str()?).ok()?;
     let profile = match value.get("profile")? {
         serde_json::Value::Null => None,
