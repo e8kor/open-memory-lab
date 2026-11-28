@@ -4569,15 +4569,25 @@ async fn two_admins_with_profiles() -> Rig {
 }
 
 fn with_profiles(r: Rig) -> Rig {
-    use oml_app::domain::signup::{Quota, Quotas};
-    use oml_app::types::QuotaProfiles;
     let Rig {
         app,
         store,
         clock,
         boot,
     } = r;
-    let profiles = QuotaProfiles {
+    Rig {
+        app: app.with_quota_profiles(quota_profiles()),
+        store,
+        clock,
+        boot,
+    }
+}
+
+/// The two profiles the profile tests assign: `default` (ten keys, ten
+/// memories) and `team` (a thousand of each), `default` the sign-up one.
+fn quota_profiles() -> oml_app::types::QuotaProfiles {
+    use oml_app::domain::signup::{Quota, Quotas};
+    oml_app::types::QuotaProfiles {
         profiles: [
             (
                 "default".to_owned(),
@@ -4594,13 +4604,20 @@ fn with_profiles(r: Rig) -> Rig {
         ]
         .into(),
         signup_profile: "default".to_owned(),
-    };
-    Rig {
-        app: app.with_quota_profiles(profiles),
-        store,
-        clock,
-        boot,
     }
+}
+
+/// A second replica over `r`'s store and clock, with the same profiles: the
+/// app a concurrent request runs on.
+fn replica(r: &Rig) -> TestApp {
+    App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        r.clock.clone(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    )
+    .with_quota_profiles(quota_profiles())
 }
 
 async fn bob_root(r: &Rig) -> Uuid {
@@ -4969,6 +4986,229 @@ async fn clearing_an_override_a_waiting_profile_raise_keeps_refuses_its_confirma
             .await
             .expect("read")
             .is_empty()
+    );
+}
+
+/// A profile change reads the chain head before the account it classes, so
+/// a lowering another admin person commits between the change's reads is in
+/// the state the change is classed against. `default` sent over an account
+/// that was on `team` and was just lowered under `default` is then a raise
+/// that waits, never a lowering at once over the narrower state (ADR-0097
+/// d2, d15; r4-new-1, as final-new-3 for the sweep).
+#[tokio::test]
+async fn a_profile_change_sent_while_another_admin_lowers_the_account_is_classed_against_the_lowering()
+ {
+    use oml_app::domain::signup::Quota;
+    let r = two_admins_with_profiles().await;
+    let alice = r.admin_session("alice").await;
+    let bob = r.admin_session("bob").await;
+    let root = bob_root(&r).await;
+    r.app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&alice),
+            "bob",
+            &assignment("team", &[]),
+            None,
+        )
+        .await
+        .expect("a lowering at once");
+    let racing = replica(&r);
+    r.store.before_next_head_read(async move {
+        let (_, lowered) = racing
+            .admin_set_profile_with_reason(
+                Bearer::Session(&bob),
+                "bob",
+                &assignment("team", &[(Quota::Keys, 5), (Quota::Memories, 5)]),
+                None,
+            )
+            .await
+            .expect("a lowering, committed between the change's reads");
+        assert_eq!(lowered.state, AdminActState::Effective);
+    });
+    let (_, act) = r
+        .app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&alice),
+            "bob",
+            &assignment("default", &[]),
+            Some("bob is back on the default"),
+        )
+        .await
+        .expect("the change");
+    assert_eq!(act.act.as_str(), "raise_limits", "classed against the lowering");
+    assert_eq!(act.state, AdminActState::PendingConfirmation);
+    assert_eq!(
+        r.store
+            .account_profile(r.boot.tenant_id, root)
+            .await
+            .expect("read")
+            .as_deref(),
+        Some("team"),
+        "the lowering stands"
+    );
+    let mut held = r
+        .store
+        .user_quota_overrides(r.boot.tenant_id, root)
+        .await
+        .expect("read");
+    held.sort_by_key(|(q, _)| q.as_str());
+    assert_eq!(held, vec![(Quota::Keys, 5), (Quota::Memories, 5)]);
+}
+
+/// A quota override reads the chain head before the overrides it classes:
+/// a limit of 100 sent while another admin person lowers the account's
+/// memories to 5 is a raise that waits, not a lowering of `team`'s 1000 at
+/// once (ADR-0097 d2, d15; r4-new-1).
+#[tokio::test]
+async fn a_quota_override_sent_while_another_admin_lowers_it_is_classed_against_the_lowering() {
+    use oml_app::domain::signup::Quota;
+    let r = two_admins_with_profiles().await;
+    let alice = r.admin_session("alice").await;
+    let bob = r.admin_session("bob").await;
+    let root = bob_root(&r).await;
+    r.app
+        .admin_set_profile_with_reason(
+            Bearer::Session(&alice),
+            "bob",
+            &assignment("team", &[]),
+            None,
+        )
+        .await
+        .expect("a lowering at once");
+    let racing = replica(&r);
+    r.store.before_next_head_read(async move {
+        let lowered = racing
+            .set_web_user_quota_with_reason(&bob, &name("bob"), Quota::Memories, Some(5), None)
+            .await
+            .expect("a lowering, committed between the override's reads");
+        assert_eq!(lowered.state, AdminActState::Effective);
+    });
+    let act = r
+        .app
+        .set_web_user_quota_with_reason(
+            &alice,
+            &name("bob"),
+            Quota::Memories,
+            Some(100),
+            Some("bob writes more"),
+        )
+        .await
+        .expect("the change");
+    assert_eq!(act.act.as_str(), "raise_limits", "classed against the lowering");
+    assert_eq!(act.state, AdminActState::PendingConfirmation);
+    assert_eq!(
+        r.store
+            .user_quota_overrides(r.boot.tenant_id, root)
+            .await
+            .expect("read"),
+        vec![(Quota::Memories, 5)],
+        "the lowering stands"
+    );
+}
+
+/// A key's limit change reads the chain head before the key it classes: 50
+/// a minute sent while another admin person lowers the key from 100 to 10
+/// is a raise that waits, not a lowering at once (ADR-0097 d2, d15;
+/// r4-new-1).
+#[tokio::test]
+async fn a_key_limit_sent_while_another_admin_lowers_it_is_classed_against_the_lowering() {
+    let r = rig().await;
+    let issued = r
+        .app
+        .issue_key(
+            r.admin(),
+            &IssueKeyRequest {
+                requests_per_minute: Some(100),
+                ..agent_req()
+            },
+        )
+        .await
+        .expect("a key at 100 a minute");
+    r.admin_person("alice").await;
+    r.admin_person("bob").await;
+    r.clock.advance(8 * DAY);
+    let alice = r.admin_session("alice").await;
+    let bob = r.admin_session("bob").await;
+    let racing = replica(&r);
+    let key_id = issued.key_id;
+    r.store.before_next_head_read(async move {
+        let (_, lowered) = racing
+            .set_key_limits_with_reason(
+                Bearer::Session(&bob),
+                key_id.into(),
+                oml_app::types::KeyLimitsChange {
+                    expiry: None,
+                    requests_per_minute: Some(Some(10)),
+                },
+                None,
+            )
+            .await
+            .expect("a lowering, committed between the change's reads");
+        assert_eq!(lowered.state, AdminActState::Effective);
+    });
+    let (_, act) = r
+        .app
+        .set_key_limits_with_reason(
+            Bearer::Session(&alice),
+            issued.key_id.into(),
+            oml_app::types::KeyLimitsChange {
+                expiry: None,
+                requests_per_minute: Some(Some(50)),
+            },
+            Some("a busier agent"),
+        )
+        .await
+        .expect("the change");
+    assert_eq!(act.act.as_str(), "raise_limits", "classed against the lowering");
+    assert_eq!(act.state, AdminActState::PendingConfirmation);
+    let held = r
+        .store
+        .key(r.boot.tenant_id, issued.key_id)
+        .await
+        .expect("read")
+        .expect("held");
+    assert_eq!(held.requests_per_minute, Some(10), "the lowering stands");
+}
+
+/// A federation policy change reads the chain head before the policy it
+/// classes: four sources sent while another admin person narrows the
+/// policy from eight to one is a widening that waits, not a narrowing at
+/// once (ADR-0097 d3, d5; r4-new-1).
+#[tokio::test]
+async fn a_federation_policy_sent_while_another_admin_narrows_it_is_classed_against_the_narrowing()
+ {
+    use oml_app::federation::FederationPolicyChange;
+    let r = two_admins().await;
+    let alice = r.admin_session("alice").await;
+    let bob = r.admin_session("bob").await;
+    let sources = |max_sources| FederationPolicyChange {
+        enabled: None,
+        default_sources: None,
+        max_sources: Some(max_sources),
+    };
+    let racing = replica(&r);
+    r.store.before_next_head_read(async move {
+        let narrowed = racing
+            .set_federation_policy_with_reason(Bearer::Session(&bob), sources(1), None)
+            .await
+            .expect("a narrowing, committed between the change's reads");
+        assert!(narrowed.pending.is_none());
+    });
+    let taken = r
+        .app
+        .set_federation_policy_with_reason(Bearer::Session(&alice), sources(4), Some("more sources"))
+        .await
+        .expect("the change");
+    let act = taken.pending.expect("classed against the narrowing, the act waits");
+    assert_eq!(act.act.as_str(), "widen_federation_policy");
+    assert_eq!(
+        r.store
+            .federation_policy(r.boot.tenant_id)
+            .await
+            .expect("the policy")
+            .max_sources,
+        1,
+        "the narrowing stands"
     );
 }
 
