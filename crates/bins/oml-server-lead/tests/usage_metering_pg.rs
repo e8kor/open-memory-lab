@@ -1435,8 +1435,28 @@ async fn a_write_over_any_quota_is_refused_as_limit_quota_naming_it_and_journals
         }
         assert_eq!(used(&rig, &key).await, counted, "{quota}");
     }
-    // Three account.profile_set events and no submission since.
-    assert_eq!(events(&rig).await.len(), journalled + 3);
+    // Only the profile acts and their account.profile_set events since,
+    // six of those, and no submission (ADR-0097 d15).
+    let since: Vec<String> = events(&rig).await[journalled..]
+        .iter()
+        .map(|(t, _)| t.clone())
+        .collect();
+    assert!(
+        since
+            .iter()
+            .all(|t| t == "admin.act" || t == "account.profile_set"),
+        "{since:?}"
+    );
+    assert_eq!(
+        since.iter().filter(|t| *t == "account.profile_set").count(),
+        6,
+        "{since:?}"
+    );
+    assert_eq!(
+        since.iter().filter(|t| *t == "admin.act").count(),
+        6,
+        "one act for each: {since:?}"
+    );
     assert_eq!(submissions(&rig).await, 1);
     // A sixth key is refused the same way, and the keys meter stays.
     for n in 0..4 {
