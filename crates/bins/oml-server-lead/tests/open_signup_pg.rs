@@ -1094,7 +1094,7 @@ async fn quotas_refuse_past_their_limit_with_limit_quota_and_an_admin_raises_the
             "/web/admin/users",
             Some(&op),
             &format!(
-                "action=set_quota&csrf_token={}&user={user}&quota=keys&limit=2",
+                "action=set_quota&csrf_token={}&user={user}&quota=keys&limit=2&reason=a+second+key",
                 csrf(&op)
             ),
         ),

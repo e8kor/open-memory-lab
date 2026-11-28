@@ -80,7 +80,7 @@ pub const OPERATIONS: [&str; 52] = [
     "removeWebEmail POST /v2/web/emails/remove body:email,keep_an_admin resp:Removed",
     "grantWebCapacities POST /v2/web/users/{user}/capacities body:capacity,workspaces,reason resp:CapacityGranted",
     "listWebUsers GET /v2/web/users resp:WebUsers",
-    "setWebUserQuota POST /v2/web/users/{user}/quota body:memories,keys,connections,requests_per_minute resp:WebUser",
+    "setWebUserQuota POST /v2/web/users/{user}/quota body:memories,keys,connections,requests_per_minute,reason resp:WebUser",
     "disableWebUser POST /v2/web/users/{user}/disable resp:Disabled",
     "closeWebDeletion POST /v2/web/users/{user}/deletion/close body:outcome resp:Closed",
     "exportWebPerson GET /v2/web/export resp:Export",
@@ -3812,7 +3812,9 @@ impl<T: Transport> Client<T> {
         self.get(Some(call), "/v2/web/users".to_owned()).await
     }
 
-    /// `POST /v2/web/users/{user}/quota`: one quota, `None` its default.
+    /// `POST /v2/web/users/{user}/quota`: one quota, `None` its default,
+    /// with the admin's `reason`, which a raise requires (ADR-0097 d15,
+    /// d26).
     ///
     /// # Errors
     /// The API's refusal, or no usable answer.
@@ -3823,9 +3825,13 @@ impl<T: Transport> Client<T> {
         user: &str,
         quota: &str,
         limit: Option<u64>,
+        reason: Option<&str>,
     ) -> Result<WebUser, Error> {
         let mut body = serde_json::Map::new();
         body.insert(quota.to_owned(), limit.map_or(Value::Null, Value::from));
+        if let Some(reason) = reason {
+            body.insert("reason".to_owned(), Value::from(reason));
+        }
         self.post(
             call,
             format!("/v2/web/users/{}/quota", encode(user)),
@@ -4233,7 +4239,7 @@ mod tests {
             decodes(&client.list_web_users(&CALL).await),
             decodes(
                 &client
-                    .set_web_user_quota(&CALL, "idem-15", "alice", "keys", Some(5))
+                    .set_web_user_quota(&CALL, "idem-15", "alice", "keys", Some(5), Some("why"))
                     .await,
             ),
             decodes(&client.disable_web_user(&CALL, "idem-16", "alice").await),

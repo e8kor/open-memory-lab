@@ -559,10 +559,18 @@ pub async fn users_page(
         "set_quota",
         &csrf,
         &format!(
-            "{}{}{}{}",
+            "{}{}{}{}{}",
             input("user", "user", "", true),
             select("quota", "quota", &options),
             input("limit", "limit, empty for the default", "", false),
+            // The reason a raise, which waits on another admin, requires
+            // (ADR-0097 d15, d26); a lowering takes it empty.
+            input(
+                "reason",
+                "reason (a raise waits on another admin)",
+                "",
+                false
+            ),
             acts::nonce_field()
         ),
         "Set",
@@ -634,7 +642,7 @@ pub async fn users_act(
         form,
         USERS_ACTIONS,
         |a, n| match a {
-            "set_quota" => matches!(n, "user" | "quota" | "limit"),
+            "set_quota" => matches!(n, "user" | "quota" | "limit" | "reason"),
             _ => matches!(n, "user" | "confirm"),
         },
         &calls,
@@ -685,10 +693,15 @@ pub async fn users_act(
     let credential = session.credential(Capacity::Admin);
     let ids = calls.next_ids();
     let call = call(&credential, &ids);
+    // A raise carries the admin's reason (ADR-0097 d15, d26).
+    let reason = fields
+        .given("reason")
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
     let done = match (action, quota) {
         ("set_quota", Some((quota, limit))) => web
             .api
-            .set_web_user_quota(&call, &key, user, quota, limit)
+            .set_web_user_quota(&call, &key, user, quota, limit, reason)
             .await
             .map(|_| "set"),
         ("disable_user", _) => web
