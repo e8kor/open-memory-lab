@@ -14,12 +14,16 @@ use oml_domain::binding::{
     Resolution, WorkspaceFacts, change_check, default_binding, moved_pins, resolve, tip_issuance,
 };
 use oml_domain::name::{NamedKind, Reference};
+use oml_domain::release::ReleaseState;
 use oml_domain::{Role, UsedBy, event_types};
 
 use super::{App, Caller};
 use crate::federation::{CutReport, SkippedSource, SourcesReport};
 use crate::ports::{Clock, IdGen, JournalStore, MetadataFold, Scanner, Signer};
-use crate::types::{AppError, Bearer, Credential, IssueKeyRequest, KeyRecord, WorkspaceRecord};
+use crate::types::{
+    AppError, Bearer, Credential, IssueKeyRequest, KeyRecord, MemoryRecord, WorkspaceRecord,
+};
+use oml_domain::{MemoryKind, MemoryStatus};
 
 /// How a read is served across its workspaces once every binding is
 /// resolved: which workspaces fall back to the tip, which are skipped and
@@ -33,6 +37,25 @@ pub struct ServedBinding {
     pub skipped: BTreeSet<Uuid>,
     /// Workspaces served from a release, with it.
     pub released: Vec<(Uuid, NamedRelease)>,
+}
+
+/// The rows a read serves from its released workspaces.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ReleaseRows {
+    /// The workspaces served from a release, whose tips are not served.
+    pub workspaces: BTreeSet<Uuid>,
+    /// The members, promoted still.
+    pub rows: Vec<MemoryRecord>,
+    pub ids: BTreeSet<Uuid>,
+}
+
+impl ReleaseRows {
+    /// Whether a served item is admitted: anything outside a released
+    /// workspace, the caller's own held rows, and a member inside one.
+    #[must_use]
+    pub fn admits(&self, workspace: Uuid, id: Uuid, held: bool) -> bool {
+        !self.workspaces.contains(&workspace) || held || self.ids.contains(&id)
+    }
 }
 
 impl ServedBinding {
@@ -84,15 +107,28 @@ where
             .any(|w| w.in_progress))
     }
 
-    /// The published release `label` names on `workspace`, or `None`. No
-    /// release is published until #414's store answers here.
+    /// The published release `label` names on `workspace`, a withdrawn one
+    /// marked, or `None` for a label no published or withdrawn release of
+    /// the workspace holds (a candidate never has one, D3).
     async fn published_release(
         &self,
-        _tenant_id: Uuid,
-        _workspace: Uuid,
-        _label: &str,
+        tenant_id: Uuid,
+        workspace: Uuid,
+        label: &str,
     ) -> Result<Option<NamedRelease>, AppError> {
-        Ok(None)
+        Ok(self
+            .journal
+            .releases(tenant_id, Some(workspace), None)
+            .await?
+            .into_iter()
+            .find(|r| {
+                r.label.as_deref() == Some(label)
+                    && matches!(r.state, ReleaseState::Published | ReleaseState::Withdrawn)
+            })
+            .map(|r| NamedRelease {
+                release_id: r.release_id,
+                withdrawn: r.state == ReleaseState::Withdrawn,
+            }))
     }
 
     /// Refuses a pin naming a label that is no published release of its
@@ -350,7 +386,7 @@ where
                 universe: record.workspace_id == universe,
                 holds_approved: self.holds_approved(tenant_id, &record).await?,
                 reach: *reach,
-                release: self.named_release(caller, &record).await?,
+                release: self.named_release(caller, &record, *reach).await?,
             };
             match resolve(binding, &facts, read) {
                 Resolution::Tip => {}
@@ -430,6 +466,49 @@ where
             .await
     }
 
+    /// The members a read serves from its released workspaces, of `kinds`
+    /// (every kind when empty): each a promoted version still, never a
+    /// retirement, on a released workspace. A member demoted or erased since
+    /// the cut drops out (d1, O4). One members read per release.
+    pub(crate) async fn release_rows(
+        &self,
+        caller: &Caller,
+        bound: &ServedBinding,
+        kinds: &[MemoryKind],
+    ) -> Result<ReleaseRows, AppError> {
+        let tenant_id = caller.key().tenant_id;
+        let mut out = ReleaseRows::default();
+        let mut read: BTreeSet<Uuid> = BTreeSet::new();
+        for (workspace, release) in &bound.released {
+            out.workspaces.insert(*workspace);
+            if !read.insert(release.release_id) {
+                continue;
+            }
+            let ids: Vec<Uuid> = self
+                .journal
+                .release_members(tenant_id, release.release_id)
+                .await?
+                .into_iter()
+                .filter(|m| kinds.is_empty() || kinds.contains(&m.kind))
+                .map(|m| m.memory_id)
+                .collect();
+            if ids.is_empty() {
+                continue;
+            }
+            out.rows.extend(
+                self.journal
+                    .memories(tenant_id, &ids)
+                    .await?
+                    .into_iter()
+                    .filter(|m| m.status == MemoryStatus::Promoted && !m.retirement),
+            );
+        }
+        out.rows
+            .retain(|m| out.workspaces.contains(&m.workspace_id));
+        out.ids = out.rows.iter().map(|m| m.memory_id).collect();
+        Ok(out)
+    }
+
     /// Whether the workspace's own promoted versions hold a claim (O2).
     async fn holds_approved(
         &self,
@@ -444,26 +523,36 @@ where
 
     /// The release `caller`'s binding names on `workspace`: the pinned one
     /// on the nearest pinned node, or the latest published, not withdrawn
-    /// release whose subtree holds it. No release is published until #414's
-    /// store answers here.
+    /// release whose subtree holds it, an admin re-point followed (d6, d13).
+    /// A federated source reads its latest whatever the binding (O3).
     async fn named_release(
         &self,
         caller: &Caller,
         workspace: &WorkspaceRecord,
+        reach: Reach,
     ) -> Result<Option<NamedRelease>, AppError> {
         let key = caller.key();
-        let ancestry: Vec<Uuid> = self
-            .journal
-            .workspace_ancestry(key.tenant_id, workspace.workspace_id)
-            .await?
-            .unwrap_or_default()
-            .iter()
-            .map(|w| w.workspace_id)
-            .collect();
-        if let Some((node, label)) = key.binding.binding.pin_for(&ancestry) {
-            return self.published_release(key.tenant_id, node, label).await;
+        if reach != Reach::Federated {
+            let ancestry: Vec<Uuid> = self
+                .journal
+                .workspace_ancestry(key.tenant_id, workspace.workspace_id)
+                .await?
+                .unwrap_or_default()
+                .iter()
+                .map(|w| w.workspace_id)
+                .collect();
+            if let Some((node, label)) = key.binding.binding.pin_for(&ancestry) {
+                return self.published_release(key.tenant_id, node, label).await;
+            }
         }
-        Ok(None)
+        Ok(self
+            .journal
+            .latest_published(key.tenant_id, workspace.workspace_id)
+            .await?
+            .map(|r| NamedRelease {
+                release_id: r.release_id,
+                withdrawn: false,
+            }))
     }
 }
 

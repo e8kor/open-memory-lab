@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::ladder::WorkspaceStatus;
 use crate::model::UsedBy;
+use crate::release::Label;
 
 /// What a key reads through (ADR-0085 d6).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,22 +188,13 @@ pub fn default_binding(used_by: UsedBy, in_user_root: bool) -> Binding {
     }
 }
 
-/// The order of two published labels by their semantic version, numeric
-/// `MAJOR.MINOR.PATCH`; `None` when either does not parse, which a change
-/// check reads as a widening, the stricter of the two.
+/// The order of two published labels by [`crate::release::Label`]; `None`
+/// when either does not parse, which a change check reads as a widening, the
+/// stricter of the two.
 #[must_use]
 pub fn label_order(a: &str, b: &str) -> Option<Ordering> {
-    fn parse(s: &str) -> Option<(u64, u64, u64)> {
-        let core = s.split(['-', '+']).next()?;
-        let mut parts = core.split('.');
-        let v = (
-            parts.next()?.parse().ok()?,
-            parts.next()?.parse().ok()?,
-            parts.next()?.parse().ok()?,
-        );
-        parts.next().is_none().then_some(v)
-    }
-    Some(parse(a)?.cmp(&parse(b)?))
+    let (a, b) = (Label::parse(a).ok()?, Label::parse(b).ok()?);
+    Some(a.cmp(&b))
 }
 
 /// Which way a change moves a binding (d7): widening is toward newer
