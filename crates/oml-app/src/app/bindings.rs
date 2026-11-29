@@ -39,6 +39,17 @@ pub struct ServedBinding {
     pub released: Vec<(Uuid, NamedRelease)>,
 }
 
+/// What this process served release-bound keys of one tenant since it
+/// started: the doctor's `binding.fallback` and `release.none_published`
+/// lines (ADR-0085 d12, D2).
+#[derive(Debug, Clone, Default)]
+pub struct BindingReads {
+    /// Keys served at least one item marked `binding_fallback`.
+    pub fallback_keys: BTreeSet<Uuid>,
+    /// Refusals `release.none_published`, by workspace.
+    pub refused: std::collections::BTreeMap<Uuid, u64>,
+}
+
 /// The rows a read serves from its released workspaces.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ReleaseRows {
@@ -404,6 +415,15 @@ where
         }
         if let Some(workspace) = refused {
             self.observer.binding_refused();
+            *self
+                .binding_reads
+                .lock()
+                .expect("binding reads")
+                .entry(tenant_id)
+                .or_default()
+                .refused
+                .entry(workspace)
+                .or_default() += 1;
             return Err(AppError::NonePublished {
                 workspace,
                 binding: binding.kind(),
@@ -411,6 +431,13 @@ where
         }
         if !served.fallback.is_empty() {
             self.observer.binding_fallback();
+            self.binding_reads
+                .lock()
+                .expect("binding reads")
+                .entry(tenant_id)
+                .or_default()
+                .fallback_keys
+                .insert(key.key_id);
         }
         Ok(served)
     }
@@ -447,6 +474,18 @@ where
             });
         }
         Ok(Some(report))
+    }
+
+    /// The tenant's binding reads since this process started (the doctor's
+    /// binding lines; ADR-0085 d12).
+    #[must_use]
+    pub fn binding_reads(&self, tenant_id: Uuid) -> BindingReads {
+        self.binding_reads
+            .lock()
+            .expect("binding reads")
+            .get(&tenant_id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// The skill set's workspaces under the key's binding: each node an

@@ -83,6 +83,30 @@ spellings that a new server refuses, and each refusal names the new spelling.
 Update the plugin with `claude plugin update oml@open-memory-lab`. Then set its `url` and `api_key` with
 `/plugin configure oml@open-memory-lab`. The plugin serves no tools until both are set.
 
+## Upgrading to v0.9.0
+
+### Federated recall reads each source at its latest release
+
+From v0.9.0 a federated source is read at its latest published release, for every key, whatever its
+binding (ADR-0085 O3, decision 20 of 2026-11-29). A source workspace with no published release serves
+nothing through federation and is named in the answer's `search.sources.skipped` with
+`none_published`. No release exists before the upgrade, so every trusted source stops serving
+federated recall until its people publish a release there; `universe` is read at its promoted rows as
+before.
+
+Count what a server loses before upgrading. `scripts/ops/read_only_counts.sh` reports
+`federation_sources_without_release` per tenant: the protected or frozen workspaces other than
+`universe` that hold an approved claim.
+
+### Migration 0081: key bindings
+
+Migration 0081 adds `api_keys.binding` with the default `{"kind":"tip"}`, so every key issued before
+it keeps reading the promoted tip (ADR-0085 d7). Adding the column with a constant default does not
+rewrite a row. A new agent or service key outside a user root defaults to `latest`. Such a key is
+refused `release.none_published` in a protected or frozen workspace that holds approved content and
+has no published release. In an open workspace it is served the tip, and each item is marked
+`binding_fallback: "tip"`.
+
 ## Upgrading to v0.8.6
 
 ### Upgrade in order: one admin, an unlinked CLI admin key

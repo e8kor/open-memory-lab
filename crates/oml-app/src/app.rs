@@ -359,6 +359,10 @@ pub struct App<J, S, C, I, Sc> {
     imports_busy: busy::BusyGate,
     /// One export per tenant and two in the process (ADR-0084 I13).
     exports_busy: busy::BusyGate,
+    /// Per tenant, the reads this process served a release-bound key in
+    /// fallback and refused `release.none_published`, by workspace: the
+    /// doctor's binding lines (ADR-0085 d12, D2; decision 3).
+    binding_reads: std::sync::Mutex<BTreeMap<Uuid, bindings::BindingReads>>,
 }
 
 /// The authenticated key and what its effective access is computed from,
@@ -2152,6 +2156,7 @@ where
             uploads: uploads::UploadConfig::default(),
             imports_busy: busy::BusyGate::new(busy::IMPORTS_AT_ONCE),
             exports_busy: busy::BusyGate::new(busy::EXPORTS_AT_ONCE),
+            binding_reads: std::sync::Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -9961,7 +9966,7 @@ where
         // node outside the scope with none is skipped and named; an open
         // one with none falls back to the tip, marked (ADR-0085 d6, D2, O2;
         // decision 2 of 2026-11-29).
-        let bound = self
+        let mut bound = self
             .served_binding(
                 caller,
                 &binding_reach(&applicable, &hit_nodes, &public),
@@ -9972,7 +9977,7 @@ where
         // A released workspace is searched through its members alone: its
         // tips leave the hit nodes, its members join the candidates by id,
         // and its steering is the manifest's (ADR-0085 d5, d6).
-        let released = self.release_rows(caller, &bound, &[]).await?;
+        let mut released = self.release_rows(caller, &bound, &[]).await?;
         hit_nodes.retain(|n| !released.workspaces.contains(n));
         steering.retain(|m| {
             !released.workspaces.contains(&m.workspace_id) || m.status == MemoryStatus::Held
@@ -10053,7 +10058,7 @@ where
         // and the reference set every BM25 statistic is taken over, fixed
         // before any selection (ADR-0072 d4, d5, d7).
         let expired_at = (!req.include_expired).then_some(now_us);
-        let plan = self
+        let mut plan = self
             .plan_sources(
                 caller,
                 req,
@@ -10067,6 +10072,27 @@ where
                 expired_at,
             )
             .await?;
+        // A federated source is read at its latest published release, for
+        // every key whatever its binding; one with none is skipped and
+        // named, `universe` read at its promoted rows (ADR-0085 d15, O3).
+        if !plan.federated.is_empty() {
+            let sources: Vec<(Uuid, oml_domain::binding::Reach)> = plan
+                .federated
+                .iter()
+                .map(|n| (*n, oml_domain::binding::Reach::Federated))
+                .collect();
+            let at_release = self
+                .served_binding(caller, &sources, ReadKind::Ordinary)
+                .await?;
+            let members = self.release_rows(caller, &at_release, &[]).await?;
+            plan.promoted
+                .retain(|n| !at_release.skipped.contains(n) && !members.workspaces.contains(n));
+            plan.federated.retain(|n| !at_release.skipped.contains(n));
+            bound.skipped.extend(at_release.skipped);
+            released.workspaces.extend(members.workspaces);
+            released.ids.extend(members.ids);
+            released.rows.extend(members.rows);
+        }
         let promoted: BTreeSet<Uuid> = plan.promoted.iter().copied().collect();
         // Under a list, own held rows come from a listed node alone.
         let within = |nodes: &[Uuid]| -> Vec<Uuid> {

@@ -36,6 +36,18 @@ pub fn is_trusted_source(status: WorkspaceStatus, inside_in_progress: bool) -> b
     matches!(status, WorkspaceStatus::Protected | WorkspaceStatus::Frozen) && !inside_in_progress
 }
 
+/// [`is_trusted_source`], and a node inside an in-progress subtree with a
+/// published release whose subtree holds it (ADR-0085 d15, amending d1): a
+/// federated read of it serves that release's members only (O3).
+#[must_use]
+pub fn is_trusted_source_or_released(
+    status: WorkspaceStatus,
+    inside_in_progress: bool,
+    released: bool,
+) -> bool {
+    is_trusted_source(status, inside_in_progress) || (inside_in_progress && released)
+}
+
 /// The non-negative BM25 inverse document frequency over a reference set of
 /// `n` rows of which `df` hold the word: `ln(1 + (n − df + 0.5) / (df + 0.5))`
 /// (d4.4), the form every BM25 statement scores with.

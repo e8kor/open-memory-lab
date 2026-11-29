@@ -880,3 +880,51 @@ async fn a_key_never_changes_its_own_binding() {
         "{err:?}"
     );
 }
+
+#[tokio::test]
+async fn a_federated_source_with_no_published_release_is_skipped_and_named_none_published() {
+    let r = rig().await;
+    r.app
+        .set_federation_policy(
+            r.admin(),
+            FederationPolicyChange {
+                enabled: Some(true),
+                default_sources: None,
+                max_sources: None,
+            },
+        )
+        .await
+        .expect("federation on");
+    // A tip key, a person's, reading `shared` by its grant as a source.
+    let reader = bound_key(
+        &r,
+        "rose",
+        UsedBy::Person,
+        vec![grant("team", Role::Reader), grant("shared", Role::Reader)],
+        None,
+    )
+    .await
+    .expect("issued");
+    let mut req = recall("glossary", Some("team"));
+    req.sources = Some(Sources::List(vec!["shared".to_owned()]));
+    let result = r
+        .app
+        .recall(reader.value.as_str(), &req)
+        .await
+        .expect("served from the scope and the other sources (O3)");
+    assert!(
+        result
+            .hits
+            .iter()
+            .all(|h| h.served.memory.memory_id != r.approved),
+        "a source with no release serves nothing through federation, to any reader"
+    );
+    let sources = result.sources.expect("search.sources");
+    assert!(
+        sources
+            .skipped
+            .iter()
+            .any(|s| s.reason == "none_published" && s.workspace_path.ends_with("shared")),
+        "{sources:?}"
+    );
+}

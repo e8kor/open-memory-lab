@@ -187,6 +187,18 @@ UNION ALL
 --    same time, replayed as migration 0079 replays it (ADR-0097 d10).
 SELECT 'sole_admin_after_upgrade', t.name, (SELECT CASE WHEN sole THEN 1 ELSE 0 END FROM admin_replayed)
 FROM tenant t
+UNION ALL
+-- 9. The trusted federation sources that stop serving federated recall at
+--    the upgrade to v0.9.0: protected or frozen workspaces other than
+--    universe that hold an approved claim, none of which has a published
+--    release before that upgrade (ADR-0085 O3, decision 20 of 2026-11-29).
+SELECT 'federation_sources_without_release', t.name, count(DISTINCT w.id)
+FROM tenant t
+LEFT JOIN (workspaces w
+  JOIN memories m ON m.tenant_id = w.tenant_id AND m.workspace_id = w.id
+                 AND m.status = 'promoted' AND m.is_tip AND NOT m.retirement)
+  ON w.tenant_id = t.id AND w.status IN ('protected', 'frozen') AND w.parent_id IS NOT NULL
+GROUP BY t.name
 ORDER BY 1, 2
 $counts$
 FROM tenants
