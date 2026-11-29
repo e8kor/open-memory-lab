@@ -1304,6 +1304,7 @@ async fn the_allowlist_routes_take_an_admin_key_and_the_email_only_in_a_body() {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -2247,6 +2248,7 @@ async fn stray_admin_under_alice(rig: &Rig) -> uuid::Uuid {
                 requests_per_minute: None,
                 person: Some(Name::parse("operator-2").expect("a name")),
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await

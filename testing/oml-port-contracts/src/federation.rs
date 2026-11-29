@@ -203,6 +203,7 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             };
             let app = &app;
             let admin = admin.clone();
@@ -341,6 +342,7 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
                     requests_per_minute: None,
                     person: None,
                     create_workspaces: Vec::new(),
+                    binding: None,
                 },
             )
             .await
@@ -2103,6 +2105,7 @@ pub async fn the_policies_are_never_an_agents_act<S: WebStore + ConnectionStore 
                         requests_per_minute: None,
                         person: None,
                         create_workspaces: Vec::new(),
+                        binding: None,
                     },
                 )
                 .await

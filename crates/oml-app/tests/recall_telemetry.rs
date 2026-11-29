@@ -105,6 +105,7 @@ async fn a_recall_answers_the_same_when_the_event_queue_is_full() {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await

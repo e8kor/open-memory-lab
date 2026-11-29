@@ -1257,6 +1257,7 @@ fn fold_poc_event(
                     pending_act: None,
                     suspended: None,
                     issuer_person: None,
+                    binding: oml_domain::binding::KeyBinding::default(),
                 },
             );
         }
@@ -2446,6 +2447,18 @@ fn apply_fold(
             };
             key.expiry = expiry;
             key.requests_per_minute = requests_per_minute;
+        }
+        MetadataFold::KeyBindingSet { key_id, binding } => {
+            let Some(key) = state
+                .keys
+                .get_mut(&key_id)
+                .filter(|k| k.revoked_at.is_none())
+            else {
+                return Err(StoreError::Backend(format!(
+                    "key {key_id} is not a live key of this tenant"
+                )));
+            };
+            key.binding = binding;
         }
         MetadataFold::KeyDefaultSet {
             key_id,
@@ -6456,6 +6469,23 @@ impl JournalStore for MemStore {
             subtree.extend(next);
         }
         Ok(subtree)
+    }
+
+    async fn workspace_holds_promoted(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(false);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state.memories.values().any(|m| {
+            m.workspace_id == workspace_id
+                && m.status == MemoryStatus::Promoted
+                && m.is_tip
+                && !m.retirement
+        }))
     }
 
     async fn workspace_children(

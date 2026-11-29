@@ -86,6 +86,7 @@ async fn the_metrics_listener_serves_the_four_families_with_closed_labels_and_no
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -283,6 +284,7 @@ async fn a_mode_change_over_http_is_counted_and_its_request_line_names_the_works
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await

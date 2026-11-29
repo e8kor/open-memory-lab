@@ -488,6 +488,7 @@ where
                 promoted: hit_nodes.to_vec(),
                 public: public.clone(),
                 report: Some(SourcesReport {
+                    skipped: Vec::new(),
                     mode: "scope",
                     considered: searched.len(),
                     searched,
@@ -584,6 +585,7 @@ where
                     held_within: Some(listed.iter().copied().collect()),
                     reference: Some(listed.clone()),
                     report: Some(SourcesReport {
+                        skipped: Vec::new(),
                         mode: "list",
                         considered: listed.len(),
                         searched,
@@ -679,6 +681,7 @@ where
                     held_within: None,
                     reference: Some(r.clone()),
                     report: Some(SourcesReport {
+                        skipped: Vec::new(),
                         mode: "wide",
                         considered: candidates.len(),
                         searched,

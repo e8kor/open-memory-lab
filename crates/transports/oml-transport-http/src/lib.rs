@@ -2216,6 +2216,7 @@ where
                 .map(|p| creation_name("/person", p))
                 .transpose()?,
             create_workspaces: new_workspaces(&req.create_workspaces)?,
+            binding: None,
         };
         // A resubmission under the same key and body replays the answer
         // without the value or the connect code, which are shown once, and

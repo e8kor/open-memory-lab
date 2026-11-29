@@ -3316,7 +3316,7 @@ fn workspace_from_row(row: &PgRow) -> Result<WorkspaceRecord, StoreError> {
 const KEY_COLUMNS: &str = "id, tenant_id, role, principal, used_by, default_workspace_id, \
      issued_by, hash, credential, name, crew_id, user_root_id, session_for, guardrail_scope, \
      profile, requests_per_minute, linked_user_id, link_pending_user_id, pending_act_id, \
-     suspended_cause, suspended_act_id, issuer_person::text AS issuer_person, \
+     suspended_cause, suspended_act_id, issuer_person::text AS issuer_person, binding, \
      to_char(suspended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS suspended_at_signed, \
      to_char(revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
@@ -3515,6 +3515,11 @@ fn key_from_row(row: &PgRow) -> Result<KeyRecord, StoreError> {
         pending_act: row.try_get("pending_act_id").map_err(backend)?,
         suspended: suspension_from_row(row)?,
         issuer_person: stored_name(row, "issuer_person")?,
+        binding: oml_app::domain::binding::KeyBinding::from_json(
+            &row.try_get::<serde_json::Value, _>("binding")
+                .map_err(backend)?,
+        )
+        .map_err(|e| StoreError::Backend(format!("api_keys.binding: {e}")))?,
     })
 }
 
@@ -5629,6 +5634,18 @@ async fn apply_fold(
                 }
                 None => backend(e),
             })?;
+            // A key issued at anything but `tip`, or marked, names its
+            // binding in its own statement, so a schema before 0081 still
+            // takes every other key (ADR-0085 d7).
+            if k.binding != oml_app::domain::binding::KeyBinding::default() {
+                sqlx::query("UPDATE api_keys SET binding = $3 WHERE tenant_id = $1 AND id = $2")
+                    .bind(k.tenant_id)
+                    .bind(k.key_id)
+                    .bind(k.binding.to_json())
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(backend)?;
+            }
             // A key that waits on a widening act names it, so it
             // authenticates nothing until a second admin person confirms
             // it (ADR-0097 d23; 0070). Its own statement, so a schema
@@ -5893,6 +5910,25 @@ async fn apply_fold(
             if set.rows_affected() != 1 {
                 return Err(StoreError::Backend(format!(
                     "key {key_id} is not a live admin bearer key of this tenant"
+                )));
+            }
+        }
+        MetadataFold::KeyBindingSet { key_id, binding } => {
+            // The guard matches only a live key of this tenant, so a change
+            // of anything else aborts the commit (ADR-0085 d7).
+            let set = sqlx::query(
+                "UPDATE api_keys SET binding = $3 \
+                 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL",
+            )
+            .bind(tenant_id)
+            .bind(key_id)
+            .bind(binding.to_json())
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if set.rows_affected() != 1 {
+                return Err(StoreError::Backend(format!(
+                    "key {key_id} is not a live key of this tenant"
                 )));
             }
         }
@@ -6945,6 +6981,7 @@ async fn meter_plan(
         // An expired key stays on its account's keys meter: its date can
         // be moved later (ADR-0079 d3).
         | MetadataFold::KeyLimitsSet { .. }
+        | MetadataFold::KeyBindingSet { .. }
         | MetadataFold::KeyConverted { .. }
         | MetadataFold::KeyDefaultSet { .. }
         | MetadataFold::KeyRotated { .. }
@@ -12340,6 +12377,27 @@ impl JournalStore for PgStore {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         rows.iter().map(workspace_from_row).collect()
+    }
+
+    async fn workspace_holds_promoted(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let holds: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM memories m WHERE m.tenant_id = $1 \
+             AND m.workspace_id = $2 AND m.status = 'promoted' AND m.is_tip \
+             AND NOT m.retirement)",
+        )
+        .bind(tenant_id)
+        .bind(workspace_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(holds)
     }
 
     async fn workspace_children(

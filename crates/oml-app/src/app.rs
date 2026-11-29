@@ -8,6 +8,7 @@
 mod admin_acts;
 mod against_admin;
 mod auth;
+mod bindings;
 pub mod busy;
 pub use against_admin::{Freeze, OPERATOR_PRINCIPAL, OPERATOR_SETTLE_AFTER_US, UpgradeSweep};
 mod emails;
@@ -80,6 +81,7 @@ use oml_domain::access::{
     recall_ancestries_needed, resolve, resolve_verb, tail_visible,
 };
 use oml_domain::anchor::{self as anchor_grammar, Anchor, SourceCheckBody};
+use oml_domain::binding::ReadKind;
 use oml_domain::brief::{brief_cut, brief_order};
 use oml_domain::budget::{budget_tokens, cut};
 use oml_domain::claim_edges::{
@@ -462,6 +464,15 @@ impl Caller {
         &self.key
     }
 
+    /// Whether the key is served other keys' held items where ADR-0030 d3
+    /// and ADR-0080 d10, d16 serve them: a `tip` key only. A `latest` or
+    /// pinned key reads the release, or the promoted tip in fallback, and
+    /// never another key's held item (ADR-0085 d6).
+    #[must_use]
+    pub fn serves_others_held(&self) -> bool {
+        !self.key.binding.binding.release_bound()
+    }
+
     /// Refuses an act that is not a memory read or write to a caller that
     /// authenticated with its key's previous value: the grace keeps a
     /// deployed value working and lets no one holding it rotate the key
@@ -584,6 +595,7 @@ fn served_skill(
         },
         unreviewed: held,
         body_bytes: row.body_bytes,
+        binding_fallback: false,
     })
 }
 
@@ -1726,6 +1738,38 @@ fn term_curie(kind: MemoryKind, claim_key: &str) -> Result<Curie, AppError> {
     Curie::parse(claim_key).map_err(|_| refused())
 }
 
+/// `nodes`, each the key's own scope, for [`App::served_binding`].
+fn scope_reach(nodes: &[Uuid]) -> Vec<(Uuid, oml_domain::binding::Reach)> {
+    nodes
+        .iter()
+        .map(|n| (*n, oml_domain::binding::Reach::Scope))
+        .collect()
+}
+
+/// The workspaces a read resolves under a binding (ADR-0085 d6): the
+/// applicable ancestors and the hit nodes, each by how it entered the read,
+/// a public node outside the scope by its flag (ADR-0098 d3).
+fn binding_reach(
+    applicable: &[Uuid],
+    hit_nodes: &[Uuid],
+    public: &BTreeSet<Uuid>,
+) -> Vec<(Uuid, oml_domain::binding::Reach)> {
+    let mut out: Vec<(Uuid, oml_domain::binding::Reach)> = Vec::new();
+    for node in applicable.iter().chain(hit_nodes) {
+        if out.iter().all(|(w, _)| w != node) {
+            out.push((
+                *node,
+                if public.contains(node) {
+                    oml_domain::binding::Reach::Public
+                } else {
+                    oml_domain::binding::Reach::Scope
+                },
+            ));
+        }
+    }
+    out
+}
+
 /// The nodes a recall at a scope searches for hits: the readable ones and,
 /// inside a user root, `universe` where the key reads it (ADR-0044 d10).
 fn with_universe(
@@ -2804,7 +2848,7 @@ where
             return Ok(false);
         }
         let reader = caller.effective(&ancestry).contains(&Role::Reader);
-        if memory.status == MemoryStatus::Held && reader {
+        if memory.status == MemoryStatus::Held && reader && caller.serves_others_held() {
             // Inside an in-progress subtree a reader reads another author's
             // held version of any kind, never a retirement version (ADR-0030
             // d3; ADR-0080 d16).
@@ -2951,6 +2995,7 @@ where
             anonymous,
             load_warning,
             scan_findings: None,
+            binding_fallback: false,
         })
     }
 
@@ -3118,8 +3163,9 @@ where
         for node in nodes {
             // Inside a root, every node of which is development; a
             // protected or frozen node, and anything under one, never is
-            // (d3).
-            if roots.get(&node).copied().flatten().is_some() {
+            // (d3). A release-bound key is never served another key's held
+            // item, whatever the marks (ADR-0085 d6).
+            if caller.serves_others_held() && roots.get(&node).copied().flatten().is_some() {
                 served.inside.push(node);
             }
             served.nodes.push(node);
@@ -3422,6 +3468,7 @@ where
             pending_act: None,
             suspended: None,
             issuer_person: None,
+            binding: oml_domain::binding::KeyBinding::default(),
         };
         (record, value)
     }
@@ -3462,6 +3509,13 @@ where
         // as no person (ADR-0097, amendment of 2026-11-27, answer 17).
         if let (Some(person), Some(obj)) = (&record.issuer_person, payload.as_object_mut()) {
             obj.insert("issuer_person".to_owned(), json!(person.as_str()));
+        }
+        // The key's binding, absent for `tip` unmarked, which every key
+        // issued before bindings reads (ADR-0085 d7).
+        if record.binding != oml_domain::binding::KeyBinding::default()
+            && let Some(obj) = payload.as_object_mut()
+        {
+            obj.insert("binding".to_owned(), record.binding.to_json());
         }
         payload
     }
@@ -4225,6 +4279,7 @@ where
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         };
         let (record, value) =
             self.mint_key(tenant_id, &issue, Some(root_workspace_id), None, None, None);
@@ -4814,6 +4869,11 @@ where
         // Every admin key belongs to a person, after the issuance's own
         // refusals (ADR-0097 d21).
         let admin_person = self.admin_key_person(&issuer, req, &how).await?;
+        // The key's binding, sent or by default, before anything commits
+        // (ADR-0085 d7; decision 4 of 2026-11-29).
+        let binding = self
+            .issued_binding(tenant_id, req, user.is_some(), default_workspace)
+            .await?;
 
         // Step 7: with `connect_code`, the key can hold a connection — a
         // role other than admin or operator, `used_by` other than service,
@@ -4861,6 +4921,7 @@ where
         // relink of the issuer later moves nothing a fix's settlement reads
         // (ADR-0097, amendment of 2026-11-27, answer 17; #508 N1).
         record.issuer_person = self.counted_person_of(&issuer).await?;
+        record.binding = binding;
         // A maintenance key carries a request rate, its role's when the
         // issuance sends none (ADR-0097 d18).
         if record.role == Role::Maintenance && record.requests_per_minute.is_none() {
@@ -7412,6 +7473,7 @@ where
                     .collect(),
             )
         };
+        let mut listing_bound = bindings::ServedBinding::default();
         let (scope, subtree) = if req.own {
             // The operator never reads content (roles-and-keys.md#own).
             if key.role == Role::Operator {
@@ -7455,6 +7517,11 @@ where
             // The served node set, and inside an in-progress scope every
             // author's held rows on it (ADR-0030 d2, d3).
             let served = self.served_nodes(&caller, scope).await?;
+            // The listing's nodes under the key's binding: every one is the
+            // key's own scope (ADR-0085 d6, D2; decision 2 of 2026-11-29).
+            listing_bound = self
+                .served_binding(&caller, &scope_reach(&served.nodes), ReadKind::Ordinary)
+                .await?;
             (
                 ListingScope::Tips {
                     nodes: served.nodes,
@@ -7554,7 +7621,9 @@ where
                     .as_ref()
                     .is_none_or(|p| m.claim_key.as_bytes().starts_with(p.as_bytes()));
             if admitted && filtered {
-                items.push(self.served(&caller, m).await?);
+                let mut item = self.served(&caller, m).await?;
+                item.binding_fallback = listing_bound.falls_back(item.memory.workspace_id);
+                items.push(item);
             }
         }
         // The catalog's counts, on a scoped read's first page only, capped;
@@ -9856,6 +9925,24 @@ where
         // order, counted once (ADR-0098 d3).
         let mut hit_nodes = with_universe(caller, &readable, &scope_ancestry);
         let public = self.public_hit_nodes(caller, &mut hit_nodes).await?;
+        // Each workspace the recall reads, resolved under the key's binding:
+        // a `protected` or `frozen` one of the key's own scope with approved
+        // content and no published release refuses the whole read; a public
+        // node outside the scope with none is skipped and named; an open
+        // one with none falls back to the tip, marked (ADR-0085 d6, D2, O2;
+        // decision 2 of 2026-11-29).
+        let bound = self
+            .served_binding(
+                caller,
+                &binding_reach(&applicable, &hit_nodes, &public),
+                ReadKind::Ordinary,
+            )
+            .await?;
+        hit_nodes.retain(|n| !bound.skipped.contains(n));
+        let public: BTreeSet<Uuid> = public
+            .into_iter()
+            .filter(|n| !bound.skipped.contains(n))
+            .collect();
         // The hit kinds: those named, or with none named every hit kind but
         // the vocabulary kinds, which join only by a workspace's opt-in,
         // unbuilt (ADR-0092 d1, d12 reading 2). The statistics count the
@@ -10393,10 +10480,11 @@ where
             pruned: ran.pruned,
             timings,
             window,
-            sources: plan.report,
+            sources: self.name_skipped(caller, &bound, plan.report).await?,
             widen,
             federation: plan.record,
-        })
+        }
+        .mark_fallback(&bound))
     }
 
     /// The guardrail read (proposed ADR-0037 d3, d4, d5, d7): reader on the
@@ -10457,12 +10545,18 @@ where
             }
         }
         let listed: Vec<Uuid> = nodes.keys().copied().collect();
+        // The set under the key's binding: exempt from D2's refusal, a
+        // workspace with no published release serves its promoted
+        // guardrails marked (decision 3 of 2026-11-29).
+        let binding = self
+            .served_binding(&caller, &scope_reach(&listed), ReadKind::GuardrailSet)
+            .await?;
         // The chain's nodes inside an in-progress subtree, where every
         // reader is served every author's held guardrail (ADR-0080 d10,
         // d16).
         let inside: Vec<Uuid> = (0..bound)
             .filter(|&i| nodes.get(&ids[i]).is_some_and(|n| n.1))
-            .filter(|&i| in_progress_root_in(&chain[i..]).is_some())
+            .filter(|&i| caller.serves_others_held() && in_progress_root_in(&chain[i..]).is_some())
             .map(|i| ids[i])
             .collect();
         let rows = self
@@ -10604,6 +10698,7 @@ where
                 unreviewed: m.status == MemoryStatus::Held,
                 effect_inside: (m.status == MemoryStatus::Held).then_some(Effect::Ask),
                 fix: m.approval.as_ref().and_then(|a| a.fix),
+                binding_fallback: binding.falls_back(m.workspace_id),
                 promoted_at: m.promoted_at,
                 conflict,
             })
@@ -10678,7 +10773,7 @@ where
         }
         let inside: Vec<Uuid> = (0..bound)
             .filter(|&i| listed.contains(&ids[i]))
-            .filter(|&i| in_progress_root_in(&chain[i..]).is_some())
+            .filter(|&i| caller.serves_others_held() && in_progress_root_in(&chain[i..]).is_some())
             .map(|i| ids[i])
             .collect();
         let rows = self
@@ -10778,7 +10873,7 @@ where
                     served_path(caller, &chain[i..]),
                 ),
             );
-            if in_progress_root_in(&chain[i..]).is_some() {
+            if caller.serves_others_held() && in_progress_root_in(&chain[i..]).is_some() {
                 inside.push(ids[i]);
             }
         }
@@ -10893,6 +10988,7 @@ where
         let (scope, offer, rows) = self
             .offered_skills(&caller, req.workspace.as_ref(), req.include_own_held)
             .await?;
+        let binding = self.skills_binding(&caller, &offer).await?;
         let versions: Vec<(Uuid, u32)> = offer
             .offered
             .iter()
@@ -10907,6 +11003,10 @@ where
                     .is_none_or(|a| (o.candidate.distance, o.command.clone()) > *a)
             })
             .filter_map(|o| served_skill(&scope, o, rows.get(&o.candidate.artifact_id)?))
+            .map(|mut s| {
+                s.binding_fallback = binding.falls_back(s.workspace_id);
+                s
+            })
             .take(SKILL_PAGE.saturating_add(1))
             .collect();
         let more = page.len() > SKILL_PAGE;
@@ -10948,6 +11048,7 @@ where
         let (scope, offer, mut rows) = self
             .offered_skills(&caller, workspace, req.include_own_held)
             .await?;
+        let binding = self.skills_binding(&caller, &offer).await?;
         let found = match &req.workspace_name {
             None => offer.offered.iter().find(|o| o.command == req.command),
             Some(name) => offer.all.iter().find(|o| {
@@ -10971,9 +11072,10 @@ where
         let Some(row) = rows.remove(&found.candidate.artifact_id) else {
             return Ok(None);
         };
-        let Some(skill) = served_skill(&scope, offered, &row) else {
+        let Some(mut skill) = served_skill(&scope, offered, &row) else {
             return Ok(None);
         };
+        skill.binding_fallback = binding.falls_back(skill.workspace_id);
         // The set was read without bodies; the one served is read here
         // (ADR-0080 d11). A row gone since, or one whose state, tip or
         // version moved between the two reads, is not served: the header
@@ -11017,7 +11119,9 @@ where
         let tenant_id = caller.key.tenant_id;
         let inside: Vec<Uuid> = (0..scope_ancestry.len())
             .filter(|&i| applicable.contains(&scope_ancestry[i].workspace_id))
-            .filter(|&i| in_progress_root_in(&scope_ancestry[i..]).is_some())
+            .filter(|&i| {
+                caller.serves_others_held() && in_progress_root_in(&scope_ancestry[i..]).is_some()
+            })
             .map(|i| scope_ancestry[i].workspace_id)
             .collect();
         let filter = |scope: ListingScope| ListingFilter {
@@ -11388,7 +11492,22 @@ where
                 memory_id,
                 Label::Get,
             );
-            self.served(&caller, memory).await
+            // Another key's version is read through the binding: refused
+            // where D2 refuses, marked where it falls back (ADR-0085 d6).
+            let fallback = if caller.owns(memory.author_key_id) {
+                false
+            } else {
+                self.served_binding(
+                    &caller,
+                    &scope_reach(&[memory.workspace_id]),
+                    ReadKind::Ordinary,
+                )
+                .await?
+                .falls_back(memory.workspace_id)
+            };
+            let mut served = self.served(&caller, memory).await?;
+            served.binding_fallback = fallback;
+            Ok(served)
         } else {
             Err(AppError::NotFound)
         }

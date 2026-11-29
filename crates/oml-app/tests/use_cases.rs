@@ -182,6 +182,7 @@ fn issue_req(role: Role, principal: &str, grants: Vec<GrantRequest>) -> IssueKey
         requests_per_minute: None,
         person: None,
         create_workspaces: Vec::new(),
+        binding: None,
     }
 }
 
@@ -6648,6 +6649,7 @@ async fn operator_key(store: &MemStore, tenant: Uuid) -> String {
         pending_act: None,
         suspended: None,
         issuer_person: None,
+        binding: oml_domain::binding::KeyBinding::default(),
     };
     seal_onto(
         store,

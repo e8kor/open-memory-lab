@@ -6862,6 +6862,7 @@ async fn reviewer_pg(
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await
@@ -6901,6 +6902,7 @@ async fn linkable_reviewer_pg(
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await
@@ -12238,6 +12240,7 @@ async fn writer_pg(app: &PgApp, admin: &str, node: Uuid) -> String {
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await
@@ -12500,6 +12503,7 @@ async fn migration_0052_releases_a_lane_claim_a_crew_key_took_before_the_lane() 
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -13324,6 +13328,7 @@ async fn person_reviewer_pg(app: &PgApp, admin: &str, key_name: &str, node: Uuid
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await

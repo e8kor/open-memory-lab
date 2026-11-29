@@ -253,6 +253,7 @@ fn agent_req() -> IssueKeyRequest {
         requests_per_minute: None,
         person: None,
         create_workspaces: Vec::new(),
+        binding: None,
     }
 }
 
@@ -1926,6 +1927,7 @@ fn creating_req(child: &str) -> IssueKeyRequest {
     IssueKeyRequest {
         grants: Vec::new(),
         create_workspaces: vec![new_workspace("crew", child)],
+        binding: None,
         ..agent_req()
     }
 }
@@ -4374,6 +4376,7 @@ async fn an_admin_grant_into_an_in_progress_subtree_is_refused_by_name() {
                 role: Role::Reviewer,
                 grants: Vec::new(),
                 create_workspaces: vec![new_workspace("lab", "x")],
+                binding: None,
                 ..agent_req()
             },
             Some("an agent in a new lab workspace"),

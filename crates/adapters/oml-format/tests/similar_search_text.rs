@@ -88,6 +88,7 @@ async fn writer(app: &TestApp) -> String {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -153,6 +154,7 @@ async fn the_verdict_event_covers_the_format_the_version_was_signed_with() {
         requests_per_minute: None,
         person: None,
         create_workspaces: Vec::new(),
+        binding: None,
     };
     let admin = &boot.admin_key.value;
     let w = app

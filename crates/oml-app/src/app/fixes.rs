@@ -1460,6 +1460,7 @@ where
             pending_act: None,
             suspended: None,
             issuer_person: None,
+            binding: oml_domain::binding::KeyBinding::default(),
         }
     }
 

@@ -1,0 +1,494 @@
+//! A key's binding (ADR-0085 d5, d6, d7): what it reads through, `tip`,
+//! `latest` or a pin, set at issuance and changed by `key.binding_set` only,
+//! widened by the key's issuer or its own person, narrowed by an admin, never
+//! by the key itself; and how each workspace of a read resolves under it.
+
+use std::collections::BTreeSet;
+
+use serde_json::json;
+use uuid::Uuid;
+
+use oml_domain::admin_act::AdminActKind;
+use oml_domain::binding::{
+    Binding, BindingActor, BindingRefusal, Direction, KeyBinding, NamedRelease, Reach, ReadKind,
+    Resolution, WorkspaceFacts, change_check, default_binding, moved_pins, resolve, tip_issuance,
+};
+use oml_domain::name::{NamedKind, Reference};
+use oml_domain::{Role, UsedBy, event_types};
+
+use super::{App, Caller};
+use crate::federation::{CutReport, SkippedSource, SourcesReport};
+use crate::ports::{Clock, IdGen, JournalStore, MetadataFold, Scanner, Signer};
+use crate::types::{AppError, Bearer, Credential, IssueKeyRequest, KeyRecord, WorkspaceRecord};
+
+/// How a read is served across its workspaces once every binding is
+/// resolved: which workspaces fall back to the tip, which are skipped and
+/// which are served from a release.
+#[derive(Debug, Clone, Default)]
+pub struct ServedBinding {
+    /// Workspaces served the promoted tip, each hit marked
+    /// `binding_fallback: tip`, and never another key's held item.
+    pub fallback: BTreeSet<Uuid>,
+    /// Workspaces left out of the read and named `none_published`.
+    pub skipped: BTreeSet<Uuid>,
+    /// Workspaces served from a release, with it.
+    pub released: Vec<(Uuid, NamedRelease)>,
+}
+
+impl ServedBinding {
+    /// Whether a hit in `workspace` is marked `binding_fallback: tip`.
+    #[must_use]
+    pub fn falls_back(&self, workspace: Uuid) -> bool {
+        self.fallback.contains(&workspace)
+    }
+}
+
+impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
+where
+    J: JournalStore,
+    S: Signer,
+    C: Clock,
+    I: IdGen,
+    Sc: Scanner,
+{
+    /// The tenant's persons: its user roots, one per person (ADR-0044 d2),
+    /// counted for decision 4 of 2026-11-29.
+    pub(crate) async fn tenant_persons(&self, tenant_id: Uuid) -> Result<u64, AppError> {
+        let universe = self.universe(tenant_id).await?;
+        Ok(self
+            .journal
+            .workspace_children(tenant_id, universe)
+            .await?
+            .iter()
+            .filter(|w| w.user_root)
+            .count() as u64)
+    }
+
+    /// Whether `node` lies inside an in-progress root or at an ancestor of
+    /// one: the audience of ADR-0080 d16, where d7 admits an agent key at
+    /// `tip` outside a user root.
+    async fn in_progress_audience(&self, tenant_id: Uuid, node: Uuid) -> Result<bool, AppError> {
+        let ancestry = self
+            .journal
+            .workspace_ancestry(tenant_id, node)
+            .await?
+            .unwrap_or_default();
+        if ancestry.iter().any(|w| w.in_progress) {
+            return Ok(true);
+        }
+        Ok(self
+            .journal
+            .workspace_subtree(tenant_id, node)
+            .await?
+            .iter()
+            .any(|w| w.in_progress))
+    }
+
+    /// The published release `label` names on `workspace`, or `None`. No
+    /// release is published until #414's store answers here.
+    async fn published_release(
+        &self,
+        _tenant_id: Uuid,
+        _workspace: Uuid,
+        _label: &str,
+    ) -> Result<Option<NamedRelease>, AppError> {
+        Ok(None)
+    }
+
+    /// Refuses a pin naming a label that is no published release of its
+    /// workspace: a pin names only a published label, never a candidate
+    /// (D3).
+    async fn check_pins(&self, tenant_id: Uuid, binding: &Binding) -> Result<(), AppError> {
+        if let Binding::Pin(pins) = binding {
+            for (workspace, label) in pins {
+                if self
+                    .published_release(tenant_id, *workspace, label)
+                    .await?
+                    .is_none()
+                {
+                    return Err(AppError::Binding {
+                        reason: "pin_unpublished",
+                        message: format!(
+                            "a pin names a published release: workspace {workspace} has none labelled {label}"
+                        ),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The binding an issuance gives its key (d7; decision 4): the one it
+    /// sends, or the default by `used_by` and the user root. An agent or
+    /// service key at `tip` outside a user root is admitted inside or above
+    /// an in-progress root, or, marked `one_person`, while the tenant has
+    /// one person; any other is refused `request.validation`,
+    /// `details.reason: tip_outside_in_progress`.
+    pub(super) async fn issued_binding(
+        &self,
+        tenant_id: Uuid,
+        req: &IssueKeyRequest,
+        user_key: bool,
+        scope: Option<Uuid>,
+    ) -> Result<KeyBinding, AppError> {
+        let used_by = req.used_by.unwrap_or(UsedBy::Agent);
+        let default = default_binding(used_by, user_key);
+        let Some(sent) = &req.binding else {
+            return Ok(default.into());
+        };
+        self.check_pins(tenant_id, sent).await?;
+        if *sent == Binding::Tip && default != Binding::Tip {
+            let audience = match scope {
+                Some(node) => self.in_progress_audience(tenant_id, node).await?,
+                None => false,
+            };
+            let persons = self.tenant_persons(tenant_id).await?;
+            return match tip_issuance(audience, persons) {
+                Some(one_person) => Ok(KeyBinding {
+                    binding: Binding::Tip,
+                    one_person,
+                }),
+                None => Err(AppError::Binding {
+                    reason: "tip_outside_in_progress",
+                    message: "an agent or service key is issued at tip outside a user root only inside or above an in-progress workspace, or while the tenant has one person".to_owned(),
+                }),
+            };
+        }
+        Ok(sent.clone().into())
+    }
+
+    /// Classes `caller` against `target` for a binding change (d7, O7).
+    async fn binding_actor(
+        &self,
+        caller: &Caller,
+        target: &KeyRecord,
+        from: &Binding,
+        to: &Binding,
+    ) -> Result<BindingActor, AppError> {
+        let key = caller.key();
+        if key.key_id == target.key_id {
+            return Ok(BindingActor::Itself);
+        }
+        if key.role == Role::Admin {
+            return Ok(BindingActor::Admin);
+        }
+        if key.used_by != UsedBy::Person {
+            return Ok(BindingActor::Other);
+        }
+        if target.issued_by == Some(key.key_id) {
+            return Ok(BindingActor::Issuer);
+        }
+        // The workspaces the change reaches: the pins it moves, or the
+        // target's grant nodes.
+        let affected: Vec<Uuid> = match moved_pins(from, to) {
+            pins if !pins.is_empty() => pins,
+            _ => self
+                .journal
+                .key_access(target.tenant_id, target.key_id)
+                .await?
+                .map(|a| a.grants.into_iter().map(|g| g.grant.node).collect())
+                .unwrap_or_default(),
+        };
+        let mut reviews_all = !affected.is_empty();
+        for node in &affected {
+            if self
+                .require_access(caller, *node, Role::Reviewer, "set_key_binding")
+                .await
+                .is_err()
+            {
+                reviews_all = false;
+                break;
+            }
+        }
+        let same_person = match (
+            key.user.or(key.linked_user),
+            target.user.or(target.linked_user),
+        ) {
+            (Some(a), Some(b)) => a == b,
+            _ => target.used_by == UsedBy::Person && key.principal == target.principal,
+        };
+        Ok(match (same_person, reviews_all) {
+            (true, true) => BindingActor::OwnPerson,
+            (false, true) if matches!(from, Binding::Pin(_)) => BindingActor::PinReviewer,
+            _ => BindingActor::Other,
+        })
+    }
+
+    /// `POST /v2/keys/{key}/binding` (ADR-0085 d7, d12): the key's binding
+    /// becomes `to`, journalled `key.binding_set {key_id, from, to,
+    /// by_kind}`. An admin narrowing is an `admin.act` `narrow_binding` of
+    /// class narrowing, at once (ADR-0097 d3); a person's widening or
+    /// narrowing journals `key.binding_set` alone. The key itself, an
+    /// admin's widening and every other key are refused
+    /// `request.validation`, `details.field: binding`, by reason; a key the
+    /// tenant does not hold is absent; a revoked or session key is refused.
+    pub async fn set_key_binding(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        key: Reference,
+        to: Binding,
+        reason: Option<&str>,
+    ) -> Result<KeyRecord, AppError> {
+        let caller = self
+            .key_act_caller(bearer.into(), "set_key_binding")
+            .await?;
+        let actor_key = caller.key().clone();
+        let tenant_id = actor_key.tenant_id;
+        let key_id = self.resolve(&actor_key, NamedKind::Key, &key).await?;
+        // The chain head before the key the change is classed against, so a
+        // commit between the two fails the chain check (ADR-0097 d2).
+        let prev = self.head_event(tenant_id).await?;
+        let Some(mut target) = self.journal.key(tenant_id, key_id).await? else {
+            return Err(AppError::NotFound);
+        };
+        if target.revoked_at.is_some() {
+            return Err(AppError::Binding {
+                reason: "revoked",
+                message: "a revoked key's binding does not change".to_owned(),
+            });
+        }
+        if target.credential == Credential::Session {
+            return Err(AppError::Binding {
+                reason: "session_key",
+                message: "a session key reads at tip and its binding does not change".to_owned(),
+            });
+        }
+        let from = target.binding.binding.clone();
+        let actor = self.binding_actor(&caller, &target, &from, &to).await?;
+        let direction = change_check(&from, &to, actor).map_err(binding_refused)?;
+        self.check_pins(tenant_id, &to).await?;
+        let by_kind = match actor {
+            BindingActor::Admin => "admin",
+            BindingActor::Issuer => "issuer",
+            BindingActor::OwnPerson => "own_person",
+            BindingActor::PinReviewer => "pin_reviewer",
+            BindingActor::Itself | BindingActor::Other => unreachable!("refused above"),
+        };
+        let binding = KeyBinding {
+            binding: to,
+            one_person: target.binding.one_person,
+        };
+        let payload = json!({
+            "key_id": key_id.to_string(),
+            "from": target.binding.to_json(),
+            "to": binding.to_json(),
+            "by_kind": by_kind,
+        });
+        let fold = MetadataFold::KeyBindingSet {
+            key_id,
+            binding: binding.clone(),
+        };
+        let act = if actor == BindingActor::Admin {
+            debug_assert_eq!(direction, Direction::Narrow);
+            Some(
+                self.begin_admin_act(
+                    &actor_key,
+                    AdminActKind::NarrowBinding,
+                    json!({
+                        "key_id": key_id.to_string(),
+                        "name": target.name.as_ref().map(|n| n.as_str()),
+                    }),
+                    reason,
+                    json!({
+                        "key_id": key_id.to_string(),
+                        "from": target.binding.to_json(),
+                        "to": binding.to_json(),
+                    }),
+                    prev.as_ref(),
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let event = self.seal(
+            act.as_ref().map_or(prev.as_ref(), |a| Some(&a.event)),
+            tenant_id,
+            event_types::KEY_BINDING_SET,
+            &actor_key.principal,
+            Some(actor_key.key_id),
+            match &act {
+                Some(a) => super::admin_acts::with_act_id(payload, a.act_id()),
+                None => payload,
+            },
+        )?;
+        self.commit_with_act(act, vec![(event, fold)]).await?;
+        target.binding = binding;
+        Ok(target)
+    }
+
+    /// How each of `workspaces` is served to `caller` under its binding,
+    /// for a read of `read` kind: [`AppError::NonePublished`] naming the
+    /// first workspace the key's own scope serves that is `protected` or
+    /// `frozen`, holds an approved claim and has no published release
+    /// (D2, O2); skipped and fallback workspaces otherwise named (O3;
+    /// decisions 2 and 3).
+    pub(crate) async fn served_binding(
+        &self,
+        caller: &Caller,
+        workspaces: &[(Uuid, Reach)],
+        read: ReadKind,
+    ) -> Result<ServedBinding, AppError> {
+        let key = caller.key();
+        let binding = &key.binding.binding;
+        let mut served = ServedBinding::default();
+        // A tip key reads its scope and the public nodes as before; only a
+        // federated source resolves for it (O3), which the federation
+        // planner asks for apart.
+        if !binding.release_bound() && workspaces.iter().all(|(_, r)| *r != Reach::Federated) {
+            return Ok(served);
+        }
+        let tenant_id = key.tenant_id;
+        let universe = self.universe(tenant_id).await?;
+        let mut refused: Option<Uuid> = None;
+        for (workspace, reach) in workspaces {
+            let Some(record) = self.journal.workspace(tenant_id, *workspace).await? else {
+                continue;
+            };
+            let facts = WorkspaceFacts {
+                status: record.status,
+                universe: record.workspace_id == universe,
+                holds_approved: self.holds_approved(tenant_id, &record).await?,
+                reach: *reach,
+                release: self.named_release(caller, &record).await?,
+            };
+            match resolve(binding, &facts, read) {
+                Resolution::Tip => {}
+                Resolution::Release(r) => served.released.push((*workspace, r)),
+                Resolution::Fallback => {
+                    served.fallback.insert(*workspace);
+                }
+                Resolution::Skip => {
+                    served.skipped.insert(*workspace);
+                }
+                Resolution::Refuse => {
+                    refused.get_or_insert(*workspace);
+                }
+            }
+        }
+        if let Some(workspace) = refused {
+            self.observer.binding_refused();
+            return Err(AppError::NonePublished {
+                workspace,
+                binding: binding.kind(),
+            });
+        }
+        if !served.fallback.is_empty() {
+            self.observer.binding_fallback();
+        }
+        Ok(served)
+    }
+
+    /// `search.sources` with each skipped workspace named `none_published`
+    /// (O3; decision 2 of 2026-11-29); a scope read with none skipped keeps
+    /// its report as it was.
+    pub(crate) async fn name_skipped(
+        &self,
+        caller: &Caller,
+        bound: &ServedBinding,
+        report: Option<SourcesReport>,
+    ) -> Result<Option<SourcesReport>, AppError> {
+        if bound.skipped.is_empty() {
+            return Ok(report);
+        }
+        let mut report = report.unwrap_or(SourcesReport {
+            mode: "scope",
+            considered: 0,
+            searched: Vec::new(),
+            cut: CutReport::default(),
+            skipped: Vec::new(),
+        });
+        for workspace in &bound.skipped {
+            let ancestry = self
+                .journal
+                .workspace_ancestry(caller.key().tenant_id, *workspace)
+                .await?
+                .unwrap_or_default();
+            report.skipped.push(SkippedSource {
+                workspace_id: *workspace,
+                workspace_path: super::served_path(caller, &ancestry),
+                reason: "none_published",
+            });
+        }
+        Ok(Some(report))
+    }
+
+    /// The skill set's workspaces under the key's binding: each node an
+    /// offered skill comes from, the key's own scope (ADR-0085 d6, D2).
+    pub(crate) async fn skills_binding(
+        &self,
+        caller: &Caller,
+        offer: &oml_domain::skills::Offer,
+    ) -> Result<ServedBinding, AppError> {
+        let mut nodes: Vec<(Uuid, Reach)> = Vec::new();
+        for o in &offer.all {
+            if nodes.iter().all(|(n, _)| *n != o.candidate.node) {
+                nodes.push((o.candidate.node, Reach::Scope));
+            }
+        }
+        self.served_binding(caller, &nodes, ReadKind::Ordinary)
+            .await
+    }
+
+    /// Whether the workspace's own promoted versions hold a claim (O2).
+    async fn holds_approved(
+        &self,
+        tenant_id: Uuid,
+        workspace: &WorkspaceRecord,
+    ) -> Result<bool, AppError> {
+        Ok(self
+            .journal
+            .workspace_holds_promoted(tenant_id, workspace.workspace_id)
+            .await?)
+    }
+
+    /// The release `caller`'s binding names on `workspace`: the pinned one
+    /// on the nearest pinned node, or the latest published, not withdrawn
+    /// release whose subtree holds it. No release is published until #414's
+    /// store answers here.
+    async fn named_release(
+        &self,
+        caller: &Caller,
+        workspace: &WorkspaceRecord,
+    ) -> Result<Option<NamedRelease>, AppError> {
+        let key = caller.key();
+        let ancestry: Vec<Uuid> = self
+            .journal
+            .workspace_ancestry(key.tenant_id, workspace.workspace_id)
+            .await?
+            .unwrap_or_default()
+            .iter()
+            .map(|w| w.workspace_id)
+            .collect();
+        if let Some((node, label)) = key.binding.binding.pin_for(&ancestry) {
+            return self.published_release(key.tenant_id, node, label).await;
+        }
+        Ok(None)
+    }
+}
+
+/// The refusal of a binding change, by the domain's reason.
+fn binding_refused(refusal: BindingRefusal) -> AppError {
+    AppError::Binding {
+        reason: refusal.reason(),
+        message: refusal.to_string(),
+    }
+}
+
+impl crate::types::RecallResult {
+    /// Every steering row and hit from a fallback workspace marked
+    /// `binding_fallback: tip` (D2: on every hit, not only the answer).
+    #[must_use]
+    pub(crate) fn mark_fallback(mut self, bound: &ServedBinding) -> Self {
+        if bound.fallback.is_empty() {
+            return self;
+        }
+        for served in &mut self.steering {
+            served.binding_fallback = bound.falls_back(served.memory.workspace_id);
+        }
+        for hit in &mut self.hits {
+            hit.served.binding_fallback = bound.falls_back(hit.served.memory.workspace_id);
+        }
+        self
+    }
+}

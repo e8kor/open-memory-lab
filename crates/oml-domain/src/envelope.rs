@@ -65,6 +65,10 @@ pub mod event_types {
     /// An admin key set another key's expiry and request rate: both values
     /// as they stand after the change (ADR-0079 d5).
     pub const KEY_LIMITS_SET: &str = "key.limits_set";
+    /// A key's binding changed: `{key_id, from, to, by_kind}`, widened by
+    /// its issuer or its own person, narrowed by an admin, never by the key
+    /// itself (ADR-0085 d7).
+    pub const KEY_BINDING_SET: &str = "key.binding_set";
     /// An admin key converted itself into a `maintenance` key in place,
     /// keeping its id and hash: `{key_id, from: admin, to: maintenance}`
     /// (ADR-0097 d18).

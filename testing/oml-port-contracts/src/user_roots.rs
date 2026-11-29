@@ -152,6 +152,7 @@ impl<S: JournalStore + Clone> RootsWorld<S> {
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         };
         let ada = app
             .issue_key(
@@ -431,6 +432,7 @@ impl<S: JournalStore + Clone> RootsWorld<S> {
                     requests_per_minute: None,
                     person: None,
                     create_workspaces: Vec::new(),
+                    binding: None,
                 },
             )
             .await
@@ -614,6 +616,7 @@ async fn tenant_key<S: JournalStore + Clone>(
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await

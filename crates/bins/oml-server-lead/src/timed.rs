@@ -1346,6 +1346,17 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn workspace_holds_promoted(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        timed(
+            "workspace_holds_promoted",
+            self.inner.workspace_holds_promoted(tenant_id, workspace_id),
+        )
+    }
+
     fn workspace_children(
         &self,
         tenant_id: Uuid,

@@ -96,6 +96,7 @@ async fn key(
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await
@@ -1995,6 +1996,7 @@ async fn a_tip_key_at_an_in_progress_ancestor_is_offered_the_held_skill_below_it
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await

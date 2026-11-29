@@ -476,6 +476,7 @@ async fn issue<S: WebStore + ConnectionStore + Clone>(
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await
@@ -1402,6 +1403,7 @@ async fn user_key<S: WebStore + ConnectionStore + Clone>(
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await

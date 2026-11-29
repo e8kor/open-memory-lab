@@ -325,6 +325,13 @@ pub enum MetadataFold {
         expiry: Option<EventTime>,
         requests_per_minute: Option<u32>,
     },
+    /// `key.binding_set`: the live key's binding becomes `binding` from this
+    /// commit on. The store refuses a key it does not hold and a revoked
+    /// key (event-catalog.md `key.binding_set`; ADR-0085 d7).
+    KeyBindingSet {
+        key_id: Uuid,
+        binding: oml_domain::binding::KeyBinding,
+    },
     /// `key.converted`: the live admin bearer key becomes a `maintenance`
     /// key from this commit on, keeping its id and hash. The store refuses
     /// any other key (ADR-0097 d18).
@@ -2215,6 +2222,15 @@ pub trait JournalStore: Retriever + Send + Sync {
         workspace_id: Uuid,
     ) -> impl Future<Output = Result<Vec<WorkspaceRecord>, StoreError>> + Send;
 
+    /// Whether the workspace's own promoted tips, of any kind, hold at least
+    /// one claim: what ADR-0085 O2 reads before D2 refuses a release-bound
+    /// read there. One indexed existence check.
+    fn workspace_holds_promoted(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
     /// The node's immediate children, ordered by name in byte order: the
     /// order the workspace read serves them in (ADR-0025 d14). Names are
     /// unique in the tenant, so no two children tie (ADR-0026 d1).
@@ -3308,6 +3324,15 @@ pub trait RequestObserver: Send + Sync {
     fn federated_hits(&self, n: u64) {
         let _ = n;
     }
+
+    /// A release-bound read served the promoted tip, marked
+    /// `binding_fallback: tip` (`oml_binding_fallback_total`; ADR-0085
+    /// d12).
+    fn binding_fallback(&self) {}
+
+    /// A release-bound read refused `release.none_published`
+    /// (`oml_binding_refused_total`; ADR-0085 D2).
+    fn binding_refused(&self) {}
 
     /// A curator key committed an act: `reject`, `retire`, `flag` or
     /// `write` (ADR-0030 d5, d9).

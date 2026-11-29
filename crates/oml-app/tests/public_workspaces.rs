@@ -78,6 +78,7 @@ fn key_req(role: Role, principal: &str, grants: Vec<GrantRequest>) -> IssueKeyRe
         requests_per_minute: None,
         person: None,
         create_workspaces: Vec::new(),
+        binding: None,
     }
 }
 

@@ -326,6 +326,19 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
         AppError::KeyRotation(refusal) => ApiError::validation(refusal.message()).with_details(
             json!({ "field": refusal.field(), "reason": refusal.reason() }),
         ),
+        AppError::Binding { reason, message } => ApiError::validation(message)
+            .with_details(json!({ "field": "binding", "reason": reason })),
+        // A release-bound read with no published release where D2 refuses
+        // one: 409, not retryable (ADR-0085 D2; errors.md `release`).
+        AppError::NonePublished { workspace, binding } => ApiError::new(
+            StatusCode::CONFLICT,
+            "release.none_published",
+            "A production reader never reads a set no second person published (ADR-0085 D2).",
+            format!(
+                "workspace {workspace} has no published release, and the key is bound {binding}"
+            ),
+        )
+        .with_details(json!({ "workspace": workspace.to_string(), "binding": binding })),
         AppError::KeyLimits(refusal) => {
             let mut details = serde_json::Map::new();
             if let Some(field) = refusal.field() {
