@@ -12,7 +12,7 @@ taken with the request (d1, d3, d6) and twelve answers the same day, every one a
 recommendation (d11) · proposed the same day · amended 2026-11-18 (d12: the readings the
 build took, recorded before the code and marked for the operator's batch, #443) · amended
 2026-11-19 (d12: reading 4 restated as built, readings 6 to 8, and the note that this record does
-not amend ADR-0086) · built in v0.8.3, except `binding`, which waits for ADR-0085's releases
+not amend ADR-0086; decided by the operator 2026-11-29, O5) · built in v0.8.3, except `binding`, which waits for ADR-0085's releases
 
 **Note, 2026-11-19.** This record does not amend
 [ADR-0086](ADR-0086-a-workspaces-tests-are-reviewed-claims-the-server-runs-under-the-callers-key-and-a-release-is-published-only-through-ordered-gates.md)
@@ -20,7 +20,10 @@ d1, which is accepted: a test case is never served as a hit, a prompt or a resou
 record says "the ten kinds" or counts `test` among the hit kinds (d1, d4, Consequences), recall
 reads nine: `kinds` naming `test` is refused (`request.validation`, `details.field: /kinds`), a
 test gets no postings and never counts in the statistics, and the catalog still lists tests (d6).
-The coordinator took this reading on the review of #443 by the accepted record.
+The coordinator took this reading on the review of #443 by the accepted record; it is
+**decided by the operator, 2026-11-29** (O5 of the v0.9.0 release plan, recorded in
+[ADR-0085](ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)'s
+decisions of 2026-11-29).
 
 **Release:** built in v0.8.3; `binding` waits for ADR-0085
 

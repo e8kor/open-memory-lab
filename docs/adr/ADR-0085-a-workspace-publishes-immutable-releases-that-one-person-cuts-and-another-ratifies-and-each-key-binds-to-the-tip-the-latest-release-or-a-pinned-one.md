@@ -8,7 +8,7 @@ answers: what a workspace release is, when its manifest is fixed and what it may
 # ADR-0085 — A workspace publishes immutable releases that one person cuts and another ratifies, and each key binds to the tip, the latest release or a pinned one
 
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its three questions decided at their
-recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; the decisions of 2026-11-29 at the end of this record)
+recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record)
 
 **Release:** not scheduled; the first record of the workspace lifecycle
 ([review](https://github.com/e8kor/open-memory-lab/blob/main/design/workspace-lifecycle.md)), before
@@ -38,10 +38,9 @@ twin note and ADR-0090 d18 class it. The build names each column's class under A
   - d5: a federated source is read at its latest release, for every key whatever its binding
     (confirmed 2026-11-19 by the operator, O3 at the end of this record), except `universe`, read
     at its promoted rows **[operator batch; confirmed 2026-11-29]**.
-- On their branches:
-  - ADR-0047 (d10, proposed);
-  - ADR-0080 (d3: a withdrawal may stop a person-approved skill being offered, d9; d10:
-    release-bound keys are not served held skills).
+- ADR-0080 (d3: a withdrawal may stop a person-approved skill being offered, d9; d10:
+  release-bound keys are not served held skills).
+- On its branch: ADR-0047 (d10, proposed).
 
 ## Context
 
@@ -735,7 +734,7 @@ rejected. This record holds decisions 3, 4, 5, 13, 16 and 20. The others are in
 (14) and
 [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md)
 (19). Decision 18 found that O5 and O9 of the 2026-11-18 release plan are recorded nowhere; the
-note after the decisions says what they asked, and both are put to the operator again. Where a
+operator answered both on 2026-11-29, in the note after the decisions. Where a
 sentence above contradicts a decision, it stays as written, marked, and the decision below
 governs. Nothing here is built; the v0.9.0 lanes build it.
 
@@ -804,10 +803,26 @@ governs. Nothing here is built; the v0.9.0 lanes build it.
   serving sources at their tip, which the operator did not ask for and which would let a source
   with no published release keep reaching readers.
 
-**O5 and O9, asked again.** The release plan of 2026-11-18 (the planning lane's report, which put
+**O5 and O9, asked again and answered.** The release plan of 2026-11-18 (the planning lane's report, which put
 O1 to O9 to the coordinator) asked O5 whether recall served `test` claims as hits, which ADR-0086
 d1 forbids, and O9 whether v0.9.0 held the release work only, with eleven roadmap issues moved to
 Later. Neither was put to the operator with O1 to O4 and O6 to O8. O5 was settled by the
 coordinator under ADR-0086 d1 (ADR-0092's note of 2026-11-19; built in v0.8.3, #443), and O9's
-moves were made by the triage of 2026-11-27. Both are put to the operator again with the v0.9.0
-decisions, and this record changes for neither until the operator answers.
+moves were made by the triage of 2026-11-27. Both were put to the operator again, who answered on
+2026-11-29:
+
+- **O5 — A `test` claim stays out of recall entirely (decided by the operator, 2026-11-29).** It
+  is never a hit, a prompt or a resource; `kinds` naming `test` is refused; it gets no postings
+  and never counts in the statistics; the catalog still lists it. ADR-0092's note of 2026-11-19
+  records the rule, now the operator's decision. *Rejected:* serving tests as hits behind an
+  explicit `kinds: test`, which hands an agent the expected answers its suite checks; leaving
+  tests out of the catalog too, which hides a workspace's suite from the persons who review it.
+- **O9 — v0.9.0 holds the release and import tracks only (decided by the operator, 2026-11-29).**
+  Its scope is the sixteen release and import issues and the release-mode export issue of
+  ADR-0084's decision 11. The moves of 2026-11-27 are confirmed: the eleven roadmap issues
+  (#121 to #125, #138, #142 to #144, #148, #160) left v0.9.0, and #469 and #472 joined it. #419 to
+  #421 stay Stretch under ADR-0086's decision 1. The release and binding helpers #427 named,
+  unbuilt when #427 closed in v0.8.0, join v0.9.0 and are built with its one SDK regeneration on
+  the integration branch, under an issue of their own. *Rejected:* reopening #427, which closed
+  with its other half delivered; leaving the helpers to a later release, which ships routes the
+  SDKs do not wrap; pulling any of the eleven roadmap issues back into v0.9.0.

@@ -570,8 +570,8 @@ these on 2026-11-18, and the code follows them. Each is marked **[operator batch
 until the operator confirms or reverses it with the other decisions of the batch. The operator
 confirmed I10 to I20 on 2026-11-29 (decision 17 at the end of this record), each now marked
 **[operator batch; confirmed 2026-11-29]**; I16 is confirmed as built and as superseded since by
-D4's new target created `standard`. The two I6 readings are not among them and stay for the
-batch.
+D4's new target created `standard`. The operator confirmed the two I6 readings the same day,
+each marked the same way.
 
 - **I10 — An import runs after its request answers. [operator batch; confirmed 2026-11-29]** `POST /v2/imports`, not
   a dry run, verifies the bundle, plans it, binds the upload and starts the run in a task that
@@ -623,7 +623,7 @@ batch.
 - **I18 — A crew key never exports (d10, I1). [operator batch; confirmed 2026-11-29]** The export rule excludes a key
   that belongs to a crew, as it excludes an agent key: `access.verb_ceiling`, `details.reason:
   export_person_only`.
-- **I6 as written (replacing the build's reading of 2026-11-18). [operator batch]** For any key
+- **I6 as written (replacing the build's reading of 2026-11-18). [operator batch; confirmed 2026-11-29]** For any key
   acting for a person, the own set is that person's key set: the person's web keys, the person's
   own agent keys, and the key itself; not the calling key's own set alone. A bearer person key
   exports its person's console writes.
@@ -639,7 +639,7 @@ batch.
   unreviewed with `effect_inside: ask` (ADR-0080 d10, d16). The format is unreleased, so no
   reader of an earlier form exists. *Rejected:* leaving guardrails out of bundles, which an
   import refused by name and a person could not tell from a scan veto.
-- **I6, a linked key (2026-11-18, the re-verify of bulk B). [operator batch]** A tenant key linked to
+- **I6, a linked key (2026-11-18, the re-verify of bulk B). [operator batch; confirmed 2026-11-29]** A tenant key linked to
   a person (ADR-0085 d16) owns itself alone in an export: the own set widens to a person's keys only
   for a user key or a session key of that person, never through `linked_user`, so a linked key
   exports none of the person's other keys' held, rejected or withdrawn rows (R3).
@@ -757,7 +757,9 @@ builds it.
   *Rejected:* equivalence on the text alone, which would drop a changed guardrail severity or
   valid time as no change.
 
-- **Decision 17 — I10 to I20 are confirmed (decided by the operator, 2026-11-29).** The fix
+- **Decision 17 — I10 to I20, and the two I6 readings, are confirmed (decided by the operator,
+  2026-11-29).** The fix
   readings of 2026-11-18 above, built in v0.8.2 and v0.8.3, stood for the operator's batch; PR #495
-  accepted only #429's sections. The operator confirmed I10 to I20, each now marked **[operator
-  batch; confirmed 2026-11-29]**. I16 is confirmed as built and as superseded since by D4.
+  accepted only #429's sections. The operator confirmed I10 to I20 and the two I6 readings ("I6
+  as written" and "I6, a linked key"), each now marked **[operator batch; confirmed
+  2026-11-29]**. I16 is confirmed as built and as superseded since by D4.
