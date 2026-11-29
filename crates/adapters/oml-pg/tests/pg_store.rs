@@ -6478,10 +6478,7 @@ async fn a_v0_5_1_database_whose_root_is_stored_development_upgrades_through_001
             .await
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
-    assert_eq!(
-        applied, 79,
-        "every migration through 0079_sole_admin_replayed_again_with_sign_ups_and_unseen_changes"
-    );
+    assert_eq!(applied, 80, "every migration through 0080_releases");
     drop(conn);
     drop_dbs(&created).await;
 }
@@ -8031,10 +8028,7 @@ async fn a_v0_5_4_database_with_memories_migrates_through_0020_storing_every_row
             .await
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
-    assert_eq!(
-        applied, 79,
-        "every migration through 0079_sole_admin_replayed_again_with_sign_ups_and_unseen_changes"
-    );
+    assert_eq!(applied, 80, "every migration through 0080_releases");
     drop(conn);
 
     let fresh = fresh_search_store(&created).await;
@@ -9038,10 +9032,7 @@ async fn a_v0_5_5_database_migrated_through_0021_ranks_as_one_written_after_it()
             .await
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
-    assert_eq!(
-        applied, 79,
-        "every migration through 0079_sole_admin_replayed_again_with_sign_ups_and_unseen_changes"
-    );
+    assert_eq!(applied, 80, "every migration through 0080_releases");
     drop(conn);
 
     let fresh = fresh_search_store(&created).await;
@@ -10411,6 +10402,18 @@ async fn imports_pass_the_suite() {
     }
     let created = Mutex::new(Vec::new());
     oml_port_contracts::imports::run_import_suite(|| fresh_store(&created)).await;
+    drop_dbs(&created).await;
+}
+
+/// The release ports on PostgreSQL as the serving role, exactly as the
+/// double passes them (migration 0080; ADR-0085 d1, d6, d9, d13; D3).
+#[tokio::test]
+async fn release_ports_pass_the_suite() {
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    oml_port_contracts::releases::run_release_suite(|| fresh_store(&created)).await;
     drop_dbs(&created).await;
 }
 
@@ -13793,10 +13796,7 @@ async fn migrations_0059_and_0060_apply_over_0058_with_a_document_row_and_count_
             .fetch_one(&mut conn)
             .await
             .expect("versions");
-    assert_eq!(
-        applied, 79,
-        "every migration through 0079_sole_admin_replayed_again_with_sign_ups_and_unseen_changes"
-    );
+    assert_eq!(applied, 80, "every migration through 0080_releases");
     let (partitions, attached, valid, carries, validated): (i64, i64, bool, bool, bool) =
         sqlx::query_as(
             "SELECT (SELECT count(*) FROM pg_inherits WHERE inhparent = 'search_postings'::regclass), \

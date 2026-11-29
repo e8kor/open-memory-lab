@@ -565,3 +565,10 @@ async fn workspace_export_double_passes_the_suite() {
 async fn imports_double_passes_the_suite() {
     contracts::imports::run_import_suite(|| async { MemStore::new() }).await;
 }
+
+/// The release ports over the double (migration 0080; ADR-0085 d1, d6, d9,
+/// d13; D3).
+#[tokio::test]
+async fn release_ports_double_pass_the_suite() {
+    contracts::releases::run_release_suite(|| async { MemStore::new() }).await;
+}

@@ -1,0 +1,508 @@
+//! Workspace releases in PostgreSQL (migration 0080; ADR-0085 d1-d4, d9,
+//! d13; D3): the four release folds, the re-point fold and the reads the
+//! release ports answer. The `latest` resolution walks the node's ancestors
+//! in one statement and resolves per node as
+//! [`oml_app::domain::release::resolve_latest`] does.
+
+use oml_app::domain::EventTime;
+use oml_app::domain::MemoryKind;
+use oml_app::domain::name::Name;
+use oml_app::domain::release::{
+    LatestBy, LatestPointer, ReleaseMember, ReleaseRecord, ReleaseState, resolve_latest,
+};
+use oml_app::ports::StoreError;
+use serde_json::Value;
+use sqlx::{Postgres, Row, Transaction};
+use uuid::Uuid;
+
+use super::{backend, set_tenant};
+
+const TS: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'";
+
+fn release_columns() -> String {
+    let t = |c: &str| format!("to_char({c} AT TIME ZONE 'UTC', {TS})");
+    format!(
+        "id, workspace_id, state, label, manifest_digest, member_count, breaking, \
+         proposer_key_id, proposer_person, {}, proposed_seq, publisher_key_id, \
+         publisher_person, {}, published_seq, withdrawn_by_key_id, withdrawn_by_person, {}, \
+         withdraw_reason, loosens_guardrail, acknowledged_by_key_id, acknowledged_by_person, {}",
+        t("proposed_at"),
+        t("published_at"),
+        t("withdrawn_at"),
+        t("acknowledged_at"),
+    )
+}
+
+fn time(s: Option<String>) -> Result<Option<EventTime>, StoreError> {
+    s.map(|s| EventTime::parse(&s).map_err(backend)).transpose()
+}
+
+fn name(s: Option<String>) -> Result<Option<Name>, StoreError> {
+    s.map(|s| Name::parse(&s).map_err(backend)).transpose()
+}
+
+fn seq(v: Option<i64>) -> Result<Option<u64>, StoreError> {
+    v.map(|v| u64::try_from(v).map_err(backend)).transpose()
+}
+
+fn release_from_row(
+    tenant_id: Uuid,
+    row: &sqlx::postgres::PgRow,
+) -> Result<ReleaseRecord, StoreError> {
+    let state: String = row.try_get(2).map_err(backend)?;
+    let breaking: Value = row.try_get(6).map_err(backend)?;
+    let member_count: i32 = row.try_get(5).map_err(backend)?;
+    let proposed_seq: i64 = row.try_get(10).map_err(backend)?;
+    Ok(ReleaseRecord {
+        release_id: row.try_get(0).map_err(backend)?,
+        tenant_id,
+        workspace_id: row.try_get(1).map_err(backend)?,
+        state: ReleaseState::parse(&state)
+            .ok_or_else(|| StoreError::Backend(format!("release state {state}")))?,
+        label: row.try_get(3).map_err(backend)?,
+        manifest_digest: row.try_get(4).map_err(backend)?,
+        member_count: u32::try_from(member_count).map_err(backend)?,
+        breaking: match breaking {
+            Value::Array(items) => items,
+            _ => Vec::new(),
+        },
+        proposer_key_id: row.try_get(7).map_err(backend)?,
+        proposer_person: name(row.try_get(8).map_err(backend)?)?,
+        proposed_at: time(row.try_get(9).map_err(backend)?)?
+            .ok_or_else(|| StoreError::Backend("release with no proposed_at".to_owned()))?,
+        proposed_seq: u64::try_from(proposed_seq).map_err(backend)?,
+        publisher_key_id: row.try_get(11).map_err(backend)?,
+        publisher_person: name(row.try_get(12).map_err(backend)?)?,
+        published_at: time(row.try_get(13).map_err(backend)?)?,
+        published_seq: seq(row.try_get(14).map_err(backend)?)?,
+        withdrawn_by_key_id: row.try_get(15).map_err(backend)?,
+        withdrawn_by_person: name(row.try_get(16).map_err(backend)?)?,
+        withdrawn_at: time(row.try_get(17).map_err(backend)?)?,
+        withdraw_reason: row.try_get(18).map_err(backend)?,
+        loosens_guardrail: row.try_get(19).map_err(backend)?,
+        acknowledged_by_key_id: row.try_get(20).map_err(backend)?,
+        acknowledged_by_person: name(row.try_get(21).map_err(backend)?)?,
+        acknowledged_at: time(row.try_get(22).map_err(backend)?)?,
+    })
+}
+
+/// Refuses the commit unless `release_id` is the tenant's and in `wanted`,
+/// locking its row; answers its workspace.
+async fn locked_in(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    release_id: Uuid,
+    wanted: ReleaseState,
+) -> Result<(Uuid, bool, bool), StoreError> {
+    let row: Option<(Uuid, String, bool, bool)> = sqlx::query_as(
+        "SELECT workspace_id, state, loosens_guardrail, acknowledged_at IS NOT NULL \
+           FROM releases WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .bind(release_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(backend)?;
+    let Some((workspace_id, state, loosens, acknowledged)) = row else {
+        return Err(StoreError::Backend(format!(
+            "release {release_id} is not this tenant's"
+        )));
+    };
+    if state != wanted.as_str() {
+        return Err(StoreError::Backend(format!(
+            "release {release_id} is {state}, not {}",
+            wanted.as_str()
+        )));
+    }
+    Ok((workspace_id, loosens, acknowledged))
+}
+
+/// `workspace.release_proposed` (ADR-0085 d1, D3).
+pub(super) async fn fold_proposed(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    seq: i64,
+    at: &EventTime,
+    record: &ReleaseRecord,
+    members: &[ReleaseMember],
+) -> Result<(), StoreError> {
+    if record.state != ReleaseState::Proposed || record.label.is_some() {
+        return Err(StoreError::Backend(format!(
+            "release {} is proposed with no label",
+            record.release_id
+        )));
+    }
+    if usize::try_from(record.member_count).ok() != Some(members.len()) {
+        return Err(StoreError::Backend(format!(
+            "release {}'s member count is not its manifest's",
+            record.release_id
+        )));
+    }
+    sqlx::query(
+        "INSERT INTO releases (tenant_id, id, workspace_id, state, label, manifest_digest, \
+         member_count, breaking, proposer_key_id, proposer_person, proposed_at, proposed_seq) \
+         VALUES ($1, $2, $3, 'proposed', NULL, $4, $5, $6, $7, $8, $9::timestamptz, $10)",
+    )
+    .bind(tenant_id)
+    .bind(record.release_id)
+    .bind(record.workspace_id)
+    .bind(&record.manifest_digest)
+    .bind(i32::try_from(record.member_count).map_err(backend)?)
+    .bind(Value::Array(record.breaking.clone()))
+    .bind(record.proposer_key_id)
+    .bind(record.proposer_person.as_ref().map(Name::as_str))
+    .bind(at.as_str())
+    .bind(seq)
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
+    for m in members {
+        sqlx::query(
+            "INSERT INTO release_members (tenant_id, release_id, memory_id, workspace_id, \
+             claim_key, version, kind, digest, severity) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(tenant_id)
+        .bind(record.release_id)
+        .bind(m.memory_id)
+        .bind(m.workspace_id)
+        .bind(&m.claim_key)
+        .bind(i32::try_from(m.version).map_err(backend)?)
+        .bind(m.kind.as_str())
+        .bind(&m.digest)
+        .bind(m.severity.as_deref())
+        .execute(&mut **tx)
+        .await
+        .map_err(backend)?;
+    }
+    Ok(())
+}
+
+/// `workspace.release_ratified` (d4, D3, d13).
+pub(super) async fn fold_ratified(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    seq: i64,
+    at: &EventTime,
+    release_id: Uuid,
+    label: &str,
+    publisher_key_id: Uuid,
+    publisher_person: Option<&Name>,
+) -> Result<(), StoreError> {
+    let (workspace_id, _, _) = locked_in(tx, tenant_id, release_id, ReleaseState::Proposed).await?;
+    sqlx::query(
+        "UPDATE releases SET state = 'published', label = $3, publisher_key_id = $4, \
+                publisher_person = $5, published_at = $6::timestamptz, published_seq = $7 \
+          WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(release_id)
+    .bind(label)
+    .bind(publisher_key_id)
+    .bind(publisher_person.map(Name::as_str))
+    .bind(at.as_str())
+    .bind(seq)
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
+    sqlx::query("DELETE FROM release_pointers WHERE tenant_id = $1 AND workspace_id = $2")
+        .bind(tenant_id)
+        .bind(workspace_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(backend)?;
+    Ok(())
+}
+
+/// `workspace.release_withdrawn` (d9).
+pub(super) async fn fold_withdrawn(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    at: &EventTime,
+    release_id: Uuid,
+    by_key_id: Uuid,
+    by_person: Option<&Name>,
+    reason: Option<&str>,
+    loosens_guardrail: bool,
+) -> Result<(), StoreError> {
+    locked_in(tx, tenant_id, release_id, ReleaseState::Published).await?;
+    sqlx::query(
+        "UPDATE releases SET state = 'withdrawn', withdrawn_by_key_id = $3, \
+                withdrawn_by_person = $4, withdrawn_at = $5::timestamptz, withdraw_reason = $6, \
+                loosens_guardrail = $7 \
+          WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(release_id)
+    .bind(by_key_id)
+    .bind(by_person.map(Name::as_str))
+    .bind(at.as_str())
+    .bind(reason)
+    .bind(loosens_guardrail)
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
+    sqlx::query("DELETE FROM release_pointers WHERE tenant_id = $1 AND release_id = $2")
+        .bind(tenant_id)
+        .bind(release_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(backend)?;
+    Ok(())
+}
+
+/// `workspace.release_withdrawal_acknowledged` (d9).
+pub(super) async fn fold_acknowledged(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    at: &EventTime,
+    release_id: Uuid,
+    by_key_id: Uuid,
+    by_person: Option<&Name>,
+) -> Result<(), StoreError> {
+    let (_, loosens, acknowledged) =
+        locked_in(tx, tenant_id, release_id, ReleaseState::Withdrawn).await?;
+    if !loosens || acknowledged {
+        return Err(StoreError::Backend(format!(
+            "release {release_id} has no loosening withdrawal to acknowledge"
+        )));
+    }
+    sqlx::query(
+        "UPDATE releases SET acknowledged_by_key_id = $3, acknowledged_by_person = $4, \
+                acknowledged_at = $5::timestamptz \
+          WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(release_id)
+    .bind(by_key_id)
+    .bind(by_person.map(Name::as_str))
+    .bind(at.as_str())
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
+    Ok(())
+}
+
+/// An admin's re-point of `latest` (d13).
+pub(super) async fn fold_pointer_set(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    pointer: &LatestPointer,
+) -> Result<(), StoreError> {
+    let (workspace_id, _, _) =
+        locked_in(tx, tenant_id, pointer.release_id, ReleaseState::Published).await?;
+    if workspace_id != pointer.workspace_id {
+        return Err(StoreError::Backend(format!(
+            "release {} is not a release of workspace {}",
+            pointer.release_id, pointer.workspace_id
+        )));
+    }
+    sqlx::query(
+        "INSERT INTO release_pointers (tenant_id, workspace_id, release_id, latest_by, act_id, \
+                set_at) VALUES ($1, $2, $3, $4, $5, $6::timestamptz) \
+         ON CONFLICT (tenant_id, workspace_id) DO UPDATE \
+            SET release_id = EXCLUDED.release_id, latest_by = EXCLUDED.latest_by, \
+                act_id = EXCLUDED.act_id, set_at = EXCLUDED.set_at",
+    )
+    .bind(tenant_id)
+    .bind(pointer.workspace_id)
+    .bind(pointer.release_id)
+    .bind(pointer.latest_by.as_str())
+    .bind(pointer.act_id)
+    .bind(pointer.at.as_str())
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
+    Ok(())
+}
+
+/// The ancestor walk the release reads share: the node and every ancestor.
+const ANCESTRY: &str = "WITH RECURSIVE up AS ( \
+        SELECT id, parent_id FROM workspaces WHERE tenant_id = $1 AND id = $2 \
+        UNION ALL \
+        SELECT w.id, w.parent_id FROM workspaces w JOIN up ON w.id = up.parent_id \
+         WHERE w.tenant_id = $1)";
+
+impl super::PgStore {
+    pub(super) async fn pg_release(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Option<ReleaseRecord>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let row = sqlx::query(&format!(
+            "SELECT {} FROM releases WHERE tenant_id = $1 AND id = $2",
+            release_columns()
+        ))
+        .bind(tenant_id)
+        .bind(release_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        row.map(|r| release_from_row(tenant_id, &r)).transpose()
+    }
+
+    pub(super) async fn pg_releases(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+        state: Option<ReleaseState>,
+    ) -> Result<Vec<ReleaseRecord>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows = sqlx::query(&format!(
+            "SELECT {} FROM releases WHERE tenant_id = $1 \
+                AND ($2::uuid IS NULL OR workspace_id = $2) \
+                AND ($3::text IS NULL OR state = $3) \
+              ORDER BY proposed_seq, id",
+            release_columns()
+        ))
+        .bind(tenant_id)
+        .bind(workspace_id)
+        .bind(state.map(ReleaseState::as_str))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.iter()
+            .map(|r| release_from_row(tenant_id, r))
+            .collect()
+    }
+
+    pub(super) async fn pg_release_members(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Vec<ReleaseMember>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows: Vec<(Uuid, Uuid, String, i32, String, String, Option<String>)> = sqlx::query_as(
+            "SELECT memory_id, workspace_id, claim_key, version, kind, digest, severity \
+                   FROM release_members WHERE tenant_id = $1 AND release_id = $2 \
+                  ORDER BY workspace_id, claim_key COLLATE \"C\", version",
+        )
+        .bind(tenant_id)
+        .bind(release_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.into_iter()
+            .map(
+                |(memory_id, workspace_id, claim_key, version, kind, digest, severity)| {
+                    Ok(ReleaseMember {
+                        memory_id,
+                        workspace_id,
+                        claim_key,
+                        version: u32::try_from(version).map_err(backend)?,
+                        kind: MemoryKind::parse(&kind)
+                            .ok_or_else(|| StoreError::Backend(format!("member kind {kind}")))?,
+                        digest,
+                        severity,
+                    })
+                },
+            )
+            .collect()
+    }
+
+    pub(super) async fn pg_latest_published(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<Option<ReleaseRecord>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows = sqlx::query(&format!(
+            "{ANCESTRY} SELECT {} FROM releases \
+              WHERE tenant_id = $1 AND state = 'published' \
+                AND workspace_id IN (SELECT id FROM up)",
+            release_columns()
+        ))
+        .bind(tenant_id)
+        .bind(workspace_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        let pointers: Vec<(Uuid, Uuid, Option<Uuid>, String)> = sqlx::query_as(&format!(
+            "{ANCESTRY} SELECT workspace_id, release_id, act_id, \
+                    to_char(set_at AT TIME ZONE 'UTC', {TS}) \
+               FROM release_pointers \
+              WHERE tenant_id = $1 AND workspace_id IN (SELECT id FROM up)"
+        ))
+        .bind(tenant_id)
+        .bind(workspace_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        let releases: Vec<ReleaseRecord> = rows
+            .iter()
+            .map(|r| release_from_row(tenant_id, r))
+            .collect::<Result<_, _>>()?;
+        let pointers: Vec<LatestPointer> = pointers
+            .into_iter()
+            .map(|(workspace_id, release_id, act_id, at)| {
+                Ok(LatestPointer {
+                    workspace_id,
+                    release_id,
+                    latest_by: LatestBy::AdminFix,
+                    act_id,
+                    at: EventTime::parse(&at).map_err(backend)?,
+                })
+            })
+            .collect::<Result<_, StoreError>>()?;
+        Ok(resolve_latest(&releases, &pointers).cloned())
+    }
+
+    pub(super) async fn pg_has_release(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let held: bool = sqlx::query_scalar(&format!(
+            "{ANCESTRY} SELECT EXISTS (SELECT 1 FROM releases \
+              WHERE tenant_id = $1 AND state IN ('published', 'withdrawn') \
+                AND workspace_id IN (SELECT id FROM up))"
+        ))
+        .bind(tenant_id)
+        .bind(workspace_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(held)
+    }
+
+    pub(super) async fn pg_release_pointer(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<Option<LatestPointer>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let row: Option<(Uuid, Option<Uuid>, String)> = sqlx::query_as(&format!(
+            "SELECT release_id, act_id, to_char(set_at AT TIME ZONE 'UTC', {TS}) \
+               FROM release_pointers WHERE tenant_id = $1 AND workspace_id = $2"
+        ))
+        .bind(tenant_id)
+        .bind(workspace_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        row.map(|(release_id, act_id, at)| {
+            Ok(LatestPointer {
+                workspace_id,
+                release_id,
+                latest_by: LatestBy::AdminFix,
+                act_id,
+                at: EventTime::parse(&at).map_err(backend)?,
+            })
+        })
+        .transpose()
+    }
+}

@@ -14,6 +14,7 @@ pub mod as_of;
 pub mod exports;
 pub mod federation;
 pub mod imports;
+pub mod releases;
 pub mod uploads;
 pub mod user_roots;
 

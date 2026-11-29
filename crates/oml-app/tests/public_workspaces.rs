@@ -1281,3 +1281,47 @@ async fn a_public_nodes_private_ancestors_are_placeholders_never_names() {
         "an admin key reads every name"
     );
 }
+
+/// A set reads the chain head before its already-pending and
+/// already-public checks, so a set another admin person commits between the
+/// reads is found pending and the second is refused, never left as a second
+/// pending act ADR-0098 d6 refuses (ADR-0097 d2; #539, r5-new-2).
+#[tokio::test]
+async fn a_set_sent_while_another_admin_sets_the_same_node_is_refused_pending() {
+    let r = two_admins().await;
+    let racing = App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        r.clock.clone(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    );
+    let bob = r.admin_session("bob").await;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    r.store.before_next_head_read(async move {
+        let outcome = racing
+            .set_workspace_public(
+                Bearer::Session(&bob),
+                by_name("shared"),
+                true,
+                Some("every agent reads the glossary"),
+            )
+            .await
+            .expect("a pending set, committed between the other's reads");
+        let _ = tx.send(outcome.act_id);
+    });
+    let alice = r.admin_session("alice").await;
+    let err = r.mark(&alice, "shared", true).await.unwrap_err();
+    let first = rx.await.expect("the racing set ran");
+    assert!(
+        matches!(
+            err,
+            AppError::WorkspacePublicRefused {
+                reason: PublicRefusal::Pending,
+                act_id: Some(id),
+                ..
+            } if id == first
+        ),
+        "{err:?}"
+    );
+}
