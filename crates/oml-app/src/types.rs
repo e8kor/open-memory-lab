@@ -4836,6 +4836,15 @@ pub enum AppError {
         reason: PublicRefusal,
         act_id: Option<Uuid>,
     },
+    /// A cut or a publish refused for what the subtree, the candidate or the
+    /// label is (ADR-0085 d1, d3, d4, d10; D3): `workspace.release_refused`
+    /// with `details.reason` and the members it names.
+    #[error("the release is refused: {}", .reason.reason())]
+    ReleaseRefused {
+        workspace_id: Uuid,
+        reason: oml_domain::release::ReleaseRefusal,
+        members: Vec<Uuid>,
+    },
     /// Only an admin person sets or clears `public`: a linked admin key or
     /// `<user>-admin` (ADR-0098 d6): `access.verb_ceiling` with
     /// `details.reason: public_is_admin_only`.

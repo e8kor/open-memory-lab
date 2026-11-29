@@ -23,6 +23,8 @@ mod metering;
 mod notices;
 mod pages;
 mod public;
+mod releases;
+pub use releases::ReleaseView;
 mod rescan;
 mod revocation;
 mod rotation;

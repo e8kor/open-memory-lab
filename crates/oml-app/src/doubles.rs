@@ -939,6 +939,24 @@ impl MemStore {
         }
     }
 
+    /// Marks a stored row's approval `same_user`, journalling nothing: the
+    /// approval a fix confirmed by the author's own person under
+    /// development rules leaves (ADR-0089 d8), which takes an investigation
+    /// and a fix to reach through the ports. A row the tenant does not hold,
+    /// or one with no approval, is left as it is.
+    pub fn mark_approval_same_user(&self, tenant_id: Uuid, memory_id: Uuid) {
+        if let Some(tenant) = self.tenant_existing(tenant_id)
+            && let Some(approval) = tenant
+                .lock()
+                .expect("tenant lock")
+                .memories
+                .get_mut(&memory_id)
+                .and_then(|m| m.approval.as_mut())
+        {
+            approval.same_user = Some(true);
+        }
+    }
+
     /// Holds a pending transition proposal, journalling nothing: one a build
     /// before ADR-0085 d17 left inside a user root, which no proposal through
     /// the port now produces. The proposal's fold checks it as a journalled

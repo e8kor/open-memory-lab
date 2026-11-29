@@ -99,6 +99,9 @@ struct Observed {
     curation: Option<&'static str>,
     /// An admin fix's act and whether it loosens a guardrail (ADR-0089 d6).
     admin_fix: Option<(&'static str, bool)>,
+    /// A release withdrawal and whether it loosened a guardrail (ADR-0085
+    /// d9).
+    release_withdrawn: Option<bool>,
     /// A write's similar check: the best relation named, `on_similar`, and
     /// its seconds (ADR-0050 d1; ADR-0054 d1).
     similar: Option<(&'static str, &'static str, f64)>,
@@ -339,6 +342,10 @@ impl RequestObserver for ScopeObserver {
 
     fn admin_fix(&self, act: &'static str, loosens_guardrail: bool) {
         in_scope(|scope| scope.update(|o, _| o.admin_fix = Some((act, loosens_guardrail))));
+    }
+
+    fn release_withdrawn(&self, loosens_guardrail: bool) {
+        in_scope(|scope| scope.update(|o, _| o.release_withdrawn = Some(loosens_guardrail)));
     }
 
     fn similar_checked(&self, relation: &'static str, on_similar: &'static str, seconds: f64) {
@@ -757,6 +764,9 @@ pub(crate) async fn layer(
     }
     if let Some((act, loosens)) = observed.admin_fix {
         traffic.metrics.admin_fix(act, loosens);
+    }
+    if let Some(loosens) = observed.release_withdrawn {
+        traffic.metrics.release_withdrawn(loosens);
     }
     response
 }

@@ -909,6 +909,23 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             refusal.message().to_owned(),
         )
         .with_details(json!({ "reason": refusal.reason() })),
+        // What the subtree, the candidate or the label is refuses a cut or
+        // a publish (ADR-0085 d1, d3, d4, d10; D3).
+        AppError::ReleaseRefused {
+            workspace_id,
+            reason,
+            members,
+        } => ApiError::new(
+            StatusCode::CONFLICT,
+            "workspace.release_refused",
+            "A release is cut from a subtree inside one in-progress root, outside every user root, of members a person other than their author approved and no unconfirmed fix serves, and published with a label above the latest that raises the major number for a breaking change.",
+            format!("the release is refused: {}", reason.reason()),
+        )
+        .with_details(json!({
+            "workspace_id": workspace_id.to_string(),
+            "reason": reason.reason(),
+            "members": members.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        })),
         // What the node is or holds refuses the flag (ADR-0098 d5, d6).
         AppError::WorkspacePublicRefused {
             workspace_id,
