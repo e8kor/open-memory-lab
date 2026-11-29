@@ -8538,7 +8538,7 @@ fn flagged_creates_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 30] = [
+    const LINES: [(&str, &str, &str); 32] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -10098,6 +10098,8 @@ mod tests {
                 "admin.key_suspended: not read; an admin key reads it".to_owned(),
                 "admin.key_unlinked_suspended: not read; an admin key reads it".to_owned(),
                 "admin.dispute_open: not read; an admin key reads it".to_owned(),
+                "release.degraded: not read; an admin key reads it".to_owned(),
+                "release.withdrawal_unacknowledged: not read; an admin key reads it".to_owned(),
                 "operator.settlement_due: not read; an admin key reads it".to_owned(),
                 "key.issuer_unexpected_shape: not read; an admin key reads it".to_owned(),
                 "notice.mail_unconfigured: not read; an admin key reads it".to_owned(),
