@@ -113,6 +113,10 @@ class RescanReport:
             settles: doctor's admin.dispute_open, critical (ADR-0097 d8). Since v0.8.6.
         operator_settlements_due (int | Unset): Freezes open at least 24 hours, a placeholder, which the operator may
             settle from the host with oml operator settle: doctor's operator.settlement_due (ADR-0097 d19). Since v0.8.6.
+        releases_degraded (int | Unset): Published releases a member dropped out of since the cut, by a demotion, an
+            erasure or an admin retire fix: doctor's release.degraded (ADR-0085 d1, d12, O4). Since v0.9.0.
+        release_withdrawals_unacknowledged (int | Unset): Withdrawals that loosened a guardrail and no other person has
+            acknowledged: doctor's release.withdrawal_unacknowledged (ADR-0085 d9, d12). Since v0.9.0.
         key_issuer_unexpected_shape (int | Unset): Keys the tenant's server issuer issued that are not one of the four
             session-key shapes (<user>-web, <user>-review, <user>-curate, <user>-admin): doctor's
             key.issuer_unexpected_shape, critical (ADR-0097 d18). Since v0.8.6.
@@ -169,6 +173,8 @@ class RescanReport:
     admin_unlinked_days_left: int | Unset = UNSET
     admin_disputes_open: int | Unset = UNSET
     operator_settlements_due: int | Unset = UNSET
+    releases_degraded: int | Unset = UNSET
+    release_withdrawals_unacknowledged: int | Unset = UNSET
     key_issuer_unexpected_shape: int | Unset = UNSET
     mail_unconfigured: int | Unset = UNSET
     mail_delivery_failures: int | Unset = UNSET
@@ -288,6 +294,10 @@ class RescanReport:
 
         operator_settlements_due = self.operator_settlements_due
 
+        releases_degraded = self.releases_degraded
+
+        release_withdrawals_unacknowledged = self.release_withdrawals_unacknowledged
+
         key_issuer_unexpected_shape = self.key_issuer_unexpected_shape
 
         mail_unconfigured = self.mail_unconfigured
@@ -394,6 +404,12 @@ class RescanReport:
             field_dict["admin_disputes_open"] = admin_disputes_open
         if operator_settlements_due is not UNSET:
             field_dict["operator_settlements_due"] = operator_settlements_due
+        if releases_degraded is not UNSET:
+            field_dict["releases_degraded"] = releases_degraded
+        if release_withdrawals_unacknowledged is not UNSET:
+            field_dict["release_withdrawals_unacknowledged"] = (
+                release_withdrawals_unacknowledged
+            )
         if key_issuer_unexpected_shape is not UNSET:
             field_dict["key_issuer_unexpected_shape"] = key_issuer_unexpected_shape
         if mail_unconfigured is not UNSET:
@@ -565,6 +581,12 @@ class RescanReport:
 
         operator_settlements_due = d.pop("operator_settlements_due", UNSET)
 
+        releases_degraded = d.pop("releases_degraded", UNSET)
+
+        release_withdrawals_unacknowledged = d.pop(
+            "release_withdrawals_unacknowledged", UNSET
+        )
+
         key_issuer_unexpected_shape = d.pop("key_issuer_unexpected_shape", UNSET)
 
         mail_unconfigured = d.pop("mail_unconfigured", UNSET)
@@ -625,6 +647,8 @@ class RescanReport:
             admin_unlinked_days_left=admin_unlinked_days_left,
             admin_disputes_open=admin_disputes_open,
             operator_settlements_due=operator_settlements_due,
+            releases_degraded=releases_degraded,
+            release_withdrawals_unacknowledged=release_withdrawals_unacknowledged,
             key_issuer_unexpected_shape=key_issuer_unexpected_shape,
             mail_unconfigured=mail_unconfigured,
             mail_delivery_failures=mail_delivery_failures,
