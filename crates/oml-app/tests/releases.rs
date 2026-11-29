@@ -250,10 +250,10 @@ async fn rig() -> Rig {
                 "will",
                 vec![grant("team", Role::Reader), grant("team", Role::Submitter)],
             ),
-            Some("a writer"),
+            Some("a contributor key"),
         )
         .await
-        .expect("writer");
+        .expect("a contributor key");
     Rig {
         app,
         store,
