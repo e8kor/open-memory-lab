@@ -10,7 +10,7 @@ answers: which acts an admin key may take on a workspace's content, on which tar
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its five questions decided at their
 recommendations and every other default as drafted, and its amendment of ADR-0001 d5 accepted with
 it · proposed the same day · amended 2026-11-17 by the operator (d16: demote's targets, the
-fix route as the one surface for demote and erase, erase's claim-wide scope, a fix's events; as-of reads skip a demoted version) · readings of 2026-11-18 recorded for the operator's batch (d17) · amendments of d8 of 2026-11-18, from the operator's batch (strict confirmation wherever the fixed version is served to production and for any target outside the admin's own root; a cut refuses a `same_user`-only member; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator (d16, O8: a claim whose approved versions are all demoted is written again, continuing its numbers; #474) · amended 2026-11-19 by the operator after the review of #498 (an admin key is linked to its person; the settlement fails closed; a revert checks R2 by person; proposed for the record, see the decision at the end) · amended 2026-11-19 by the operator after the second review of #498 (a link of an admin or reviewer key takes effect only once its person accepts it; each fix records its admin's person, which the settlement compares; see the second decision at the end) · reading of 2026-11-19 in d17 (a fix whose mark a later fix takes over is settled `superseded`) · amended 2026-11-19 by the operator after the third review of #498 (a sign-in email an admin adds for an existing person waits on that person; a key's link set only through an acceptance; see the third decision at the end) · amended 2026-11-20 by the operator after the fourth review of #498 (a user key counts as its issuer's person; what one admin can still do is recorded in the third decision; see the decision of 2026-11-20 at the end) · reading of 2026-11-20 after the fifth review of #498, for the operator (a settler counts as the fix's admin on either reading; in the third decision) · reading of 2026-11-20 after the sixth review of #498, for the operator (a key whose counting walk passes through the fix's admin key settles as that admin's person; the doctor count reads the settlement's predicate; R2 by person over a lineage reads the settler on both readings; in the third decision) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d2, d14, d16, and the decisions of 2026-11-19 and 2026-11-20, 2026-11-25, decided by the operator)
+fix route as the one surface for demote and erase, erase's claim-wide scope, a fix's events; as-of reads skip a demoted version) · readings of 2026-11-18 recorded for the operator's batch (d17) · amendments of d8 of 2026-11-18, from the operator's batch (strict confirmation wherever the fixed version is served to production and for any target outside the admin's own root; a cut refuses a `same_user`-only member; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator (d16, O8: a claim whose approved versions are all demoted is written again, continuing its numbers; #474) · amended 2026-11-19 by the operator after the review of #498 (an admin key is linked to its person; the settlement fails closed; a revert checks R2 by person; proposed for the record, see the decision at the end) · amended 2026-11-19 by the operator after the second review of #498 (a link of an admin or reviewer key takes effect only once its person accepts it; each fix records its admin's person, which the settlement compares; see the second decision at the end) · reading of 2026-11-19 in d17 (a fix whose mark a later fix takes over is settled `superseded`) · amended 2026-11-19 by the operator after the third review of #498 (a sign-in email an admin adds for an existing person waits on that person; a key's link set only through an acceptance; see the third decision at the end) · amended 2026-11-20 by the operator after the fourth review of #498 (a user key counts as its issuer's person; what one admin can still do is recorded in the third decision; see the decision of 2026-11-20 at the end) · reading of 2026-11-20 after the fifth review of #498, for the operator (a settler counts as the fix's admin on either reading; in the third decision) · reading of 2026-11-20 after the sixth review of #498, for the operator (a key whose counting walk passes through the fix's admin key settles as that admin's person; the doctor count reads the settlement's predicate; R2 by person over a lineage reads the settler on both readings; in the third decision) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d2, d14, d16, and the decisions of 2026-11-19 and 2026-11-20, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (a loosening release rollback stays narrowing with d6's alert; an import rollback skips and names a member that moved on; the decisions of 2026-11-29 at the end of this record)
 
 **Release:** built in v0.8.4, except the release overlays (d5), which wait for ADR-0085
 
@@ -85,7 +85,7 @@ Decided, not built.
   | **edit** | A supersession written by the admin key becomes the tip at once, under d4. |
   | **retire** | A retirement by the admin key takes effect at once. |
   | **roll back a release** | Withdraw the release, or re-point a workspace's `latest` to an earlier published release until a person publishes again (ADR-0085 d13). |
-  | **roll back an import** | For one `workspace.imported` event ([ADR-0084](ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md) d11), each promoted version it brought in is demoted, restoring the tip it replaced, and each claim key it created is retired. Its held versions are marked `import_rolled_back`. |
+  | **roll back an import** | For one `workspace.imported` event ([ADR-0084](ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md) d11), each promoted version it brought in is demoted, restoring the tip it replaced, and each claim key it created is retired. Its held versions are marked `import_rolled_back`. A member whose claim has since moved to a later promoted version is skipped and named `superseded` (decision 7 of 2026-11-29, at the end of this record). |
   | **erase** | A crypto-shred, as a legal act ([ADR-0005](ADR-0005-erasure-by-crypto-shredding.md) d2). |
 
 - **d3 — Every fix is break-glass.**
@@ -122,6 +122,8 @@ Decided, not built.
   - holds a doctor alert open until a person confirms or reverts the fix.
 
   This amends ADR-0037 d10 and ADR-0080 d3, which made every change to what binds a ratified act.
+  *(Made precise 2026-11-29 by the operator, decision 6 at the end of this record: a release
+  rollback that loosens a guardrail stays narrowing and raises this alert.)*
 
 - **d7 — Readers see the mark.**
   - ADR-0077 d2's `approver` gains `act`: `verdict` for a version promoted by review, `admin_fix`
@@ -730,3 +732,39 @@ Decided by the operator on 2026-11-25 (the break-glass and key-access questions)
   the reviewer grant such a person needs on a production workspace is widening.
 - **The decisions of 2026-11-20** stand; their counting is what ADR-0097 d12 requires of
   instruction verdicts, fix settlements and ladder ratifications.
+
+## The operator's decisions of 2026-11-29 (the v0.9.0 build plan)
+
+The v0.9.0 build plan left twenty decisions for the operator, who accepted every recommendation on
+2026-11-29; [ADR-0085](ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)'s
+section of that date lists where each is recorded. This record holds decisions 6 and 7, each
+**decided by the operator, 2026-11-29**. Nothing here is built; the release and import rollbacks
+are built in v0.9.0 (#414, #472).
+
+- **Decision 6 — An admin's release rollback that loosens a guardrail stays narrowing, with d6's
+  alert (amends d6; ADR-0097 d3; decided by the operator, 2026-11-29).**
+  - ADR-0097 d3 classes a release rollback as narrowing, so it takes effect at once. Withdrawing a
+    release, or re-pointing `latest` to an earlier one, can still serve an older guardrail set: one
+    that lacks a guardrail, holds it at a lower severity or lacks a skill.
+  - The rollback keeps its class. Its `admin.act` carries `loosens_guardrail: true` when the
+    served set loosens, computed as ADR-0085 d9 computes it for a person's withdrawal, and d6's
+    alert is raised: `oml_admin_fixes_total{act, loosens_guardrail="true"}` and a doctor alert that
+    stays open until a person confirms or reverts the rollback.
+  - *Rejected:* classing a loosening rollback as widening, which makes the containment of a bad
+    publish wait for a second admin person, the opposite of what this record was decided for.
+
+- **Decision 7 — An import rollback is built as d2 says, and a member whose claim has moved on is
+  skipped and named (a reading of d2; ADR-0084 d11; decided by the operator, 2026-11-29).**
+  - The rollback demotes each promoted version the import brought in, restoring the tip it
+    replaced; retires each claim key the import created; and marks the import's held versions
+    `import_rolled_back`, as d2's table says.
+  - A member whose claim has since moved to a later promoted version, by any write after the
+    import, is left alone and named in the outcome as `superseded`, for the reason a revert of a
+    fix whose claim moved on is refused `admin.fix_superseded` (d8): a person fixes that claim
+    forward. The rest of the rollback still takes effect.
+  - #472's wording (a rollback that retires or withdraws what is still held and untouched, and
+    refuses where a later write depends on it) is not built: ADR-0084 d11 makes the developer's
+    rollback a manual review of the held versions, and the admin's rollback is this fix.
+  - *Rejected:* #472's person-run rollback, which ADR-0084 d11 already gives to review; refusing
+    the whole rollback when one member moved, which blocks containment for the members that did
+    not.

@@ -9,7 +9,9 @@ answers: what a workspace test case is and how it is reviewed; who runs a suite,
 
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its two questions decided at their
 recommendations, the override route added (#384), and every other default as drafted · proposed
-the same day
+the same day · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (gates 3
+and 4 recorded `not_built` while unbuilt; the retention, caps and gate list; the decisions of
+2026-11-29 at the end of this record)
 
 **Release:** not scheduled; after ADR-0085
 
@@ -71,10 +73,10 @@ release is held to, so it is reviewed content) and R3 (a run reads only what its
   run id, the target digest, the read-scope digest, the server version, and per case the claim key,
   the version and `pass` or `fail`. No query text, hit, tool input or decision text goes into the
   journal; the full result is served to the caller and kept for the release page for a retention set at the build.
+  *(Set 2026-11-29 by the operator, decision 15 at the end of this record: 90 days.)*
 
 - **d4 — A guardrail case is judged against the signed `effect`, never the in-progress downgrade.**
-  Inside an in-progress workspace a held rule is served with `effect_inside: "ask"` (ADR-0080 d10,
-  proposed), and a test of it reads the signed `effect`, so a suite passes or fails on what the
+  Inside an in-progress workspace a held rule is served with `effect_inside: "ask"` (ADR-0080 d10), and a test of it reads the signed `effect`, so a suite passes or fails on what the
   rule will do once published, not on its development-time softening.
 
 - **d5 — Gate runs count only against the candidate manifest; runs on in-progress content are
@@ -110,6 +112,8 @@ release is held to, so it is reviewed content) and R3 (a run reads only what its
   3 and 4 apply; gates 2 and 5 always apply. The default is all of them where a suite exists, and
   gates 1 and 4 everywhere. Changing the list is a two-person act: one person's reviewer key on the
   node proposes it and another person's ratifies it, journalled as `workspace.gates_set`.
+  *(Read 2026-11-29 by the operator, decision 1 at the end of this record: until gates 3 and 4
+  are built, a publish records them `not_built`; decision 15 sets the list's pattern.)*
 
 - **d7 — CI runs tests and attaches results; it never proposes, ratifies or overrides.** A CI
   service key learns of a proposal from the releases listing or the events tail (ADR-0085 d4),
@@ -131,7 +135,9 @@ release is held to, so it is reviewed content) and R3 (a run reads only what its
 - Metrics: `oml_test_run_seconds` (a histogram), `oml_test_cases_failed_total`,
   `oml_gate_overrides_total{gate}`.
 - Each run costs one recall per `recall` case and one decision per `guardrail` case; a cap on cases
-  per suite and runs per hour is set at the build, unmeasured until then.
+  per suite and runs per hour is set at the build, unmeasured until then. *(Set 2026-11-29 by the
+  operator, decision 15 at the end of this record: 200 cases per suite, 30 runs per hour per
+  workspace, both unmeasured.)*
 - The operator's answers of 2026-11-14, each the recommendation: the ratifier overrides a failing
   test or a blocking finding with a reason (d6), through the route d6 names; test cases are
   reviewed claims (d1).
@@ -146,3 +152,43 @@ release is held to, so it is reviewed content) and R3 (a run reads only what its
 | **Gate on runs against in-progress content** | A held item could pass a test and then be rejected, so the gate would certify content that is never published. |
 | **Test cases as unreviewed configuration** | Whoever writes the cases decides what a release is held to; unreviewed, one author could make any change pass. |
 | **The commit as the gate point (ADR-0030 d6)** | The operator decided a release may be cut while in progress (ADR-0085 d3); the publish is the act that changes what agents receive. |
+
+## The operator's decisions of 2026-11-29 (the v0.9.0 build plan)
+
+The v0.9.0 build plan left twenty decisions for the operator, who accepted every recommendation on
+2026-11-29; [ADR-0085](ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)'s
+section of that date lists where each is recorded. This record holds decisions 1 and 15, each
+**decided by the operator, 2026-11-29**. Where a sentence above contradicts one, it stays as
+written, marked, and the decision below governs. Nothing here is built.
+
+- **Decision 1 — If the test, impact and gate work misses v0.9.0, publish enforces gates 1, 2 and 5
+  and records gates 3 and 4 as `not_built` (a reading of d6; decided by the operator,
+  2026-11-29).**
+  - The release core (ADR-0085) may ship before test runs (d1 to d5, #419), the impact report
+    (ADR-0087, #421) and the gate records (d6, d7, #420), which the milestone marks Stretch.
+  - Until they are built, a publish enforces gate 1, the re-scan at the proposal, gate 2, review,
+    which the manifest guarantees, and gate 5, the person's publish under ADR-0085 d4.
+  - Gates 3 and 4 are written on the release record as `not_built`, with the server version, and
+    the release page and the release read say so. No override is recorded for them, because none
+    was given: `not_built` names a gate the server could not run, never one a person waived.
+  - Once #419 to #421 are built, the release that builds them enforces d6 as written for every
+    later proposal. A release published under this reading keeps its `not_built` record.
+  - *Rejected:* holding every release until the gates land, which delays the whole release track
+    for its Stretch items; skipping the gates silently, which contradicts d6's accepted text and
+    leaves no record that a release was published without them.
+
+- **Decision 15 — The build-time values: 90 days of full results, 200 cases per suite, 30 runs per
+  hour per workspace, and the gate list in the review policy (d3, d6, Consequences; decided by the
+  operator, 2026-11-29).**
+  - **Retention.** A run's full result is kept for 90 days and then dropped. The journal's
+    `workspace.test_run` keeps the run id, the digests and each case's outcome for good (d3).
+  - **Caps.** At most 200 `test` cases per suite, a suite being the promoted cases of one release
+    subtree; and at most 30 runs per hour per workspace, gate and advisory runs together. A run
+    over either cap is refused by name before any case runs. All three values are unmeasured, and
+    each gets a bottleneck row with the build.
+  - **The gate list** lives in the workspace's review policy object (ADR-0012 d3), as d6 says.
+    `workspace.gates_set` follows the propose-and-ratify pattern of a ladder move (ADR-0009 d3):
+    one person's reviewer key on the node proposes, another person's ratifies.
+  - *Rejected:* no caps, which leaves a run-cost denial of service open to any key that may start a
+    run; keeping full results for good, which keeps every case's query text and hits beyond the
+    release page's use for them.

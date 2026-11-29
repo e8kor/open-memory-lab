@@ -8,7 +8,7 @@ answers: what a workspace release is, when its manifest is fixed and what it may
 # ADR-0085 — A workspace publishes immutable releases that one person cuts and another ratifies, and each key binds to the tip, the latest release or a pinned one
 
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its three questions decided at their
-recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator)
+recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; the decisions of 2026-11-29 at the end of this record)
 
 **Release:** not scheduled; the first record of the workspace lifecycle
 ([review](https://github.com/e8kor/open-memory-lab/blob/main/design/workspace-lifecycle.md)), before
@@ -37,7 +37,7 @@ twin note and ADR-0090 d18 class it. The build names each column's class under A
   - d1: a released in-progress workspace is a federation source at its latest release, d15;
   - d5: a federated source is read at its latest release, for every key whatever its binding
     (confirmed 2026-11-19 by the operator, O3 at the end of this record), except `universe`, read
-    at its promoted rows **[operator batch]**.
+    at its promoted rows **[operator batch; confirmed 2026-11-29]**.
 - On their branches:
   - ADR-0047 (d10, proposed);
   - ADR-0080 (d3: a withdrawal may stop a person-approved skill being offered, d9; d10:
@@ -198,7 +198,9 @@ Decided, not built.
   - **Development agent keys.** An admin, or the person issuing a key in their own root, may issue
     an agent key at `tip` outside a user root only when the key's scope node lies inside, or at an
     ancestor of, an in-progress root, the audience of ADR-0080 d16. The
-    development agents of `payments.dev` are issued that way.
+    development agents of `payments.dev` are issued that way. *(Widened 2026-11-29 by the
+    operator, decision 4 at the end of this record: in a tenant with one person, the admin may
+    issue an agent key at `tip` on any workspace, marked, with a doctor warning.)*
   - **Directions.** Widening means toward newer content: `latest` or a pin to `tip`, or a pin to a
     newer label. Narrowing means the reverse.
   - **Who may widen:**
@@ -221,6 +223,8 @@ Decided, not built.
   - A person with reviewer on the node reads the counts and scopes. An admin key also reads key
     names.
   - The ratifier is shown the counts before publishing.
+  - *(Made precise 2026-11-29 by the operator, decision 5 at the end of this record: the counts
+    carry the public reach as a bucket of its own, `via_public`.)*
 
 - **d9 — Withdrawing returns readers to the previous release, deletes nothing, and takes one
   person, with an alert when it loosens a guardrail.**
@@ -252,10 +256,10 @@ Decided, not built.
   - **Confirming breaking items.** The proposer must confirm each breaking item. The label must
     raise its major number, or the proposal is refused, reason `label_not_major`. *(Superseded in
     part 2026-11-18, accepted 2026-11-19, D3 below: the label, and so this check, comes at publish.)*
-  - **Storage.** The notes are stored as the release's own document claim (ADR-0081, proposed).
+  - **Storage.** The notes are stored as the release's own document claim (ADR-0081).
     *(Made precise 2026-11-19 by the operator, O6 at the end of this record: the server writes
     `doc/releases/<label>` at publish, promoted by the publisher's verdict in the same transaction
-    **[operator batch]**.)*
+    **[operator batch; confirmed 2026-11-29]**.)*
 
 - **d11 — The change set is computed review UI, and a revert drafts the inverse.**
   - A change set is the subtree's versions since the latest published release, shown with a line
@@ -266,7 +270,8 @@ Decided, not built.
     - held supersessions back to that release's text;
     - held retirements of keys that release did not have.
 
-    They are reviewed and cut like any change.
+    They are reviewed and cut like any change. *(Renamed 2026-11-29 by the operator, decision 13
+    at the end of this record: the command is `oml workspaces restore --to <label>`.)*
 
 - **d12 — Surfaces, events, doctor lines and metrics.**
   - **HTTP:**
@@ -280,7 +285,8 @@ Decided, not built.
     - `POST /v2/keys/{key}/binding`.
   - **CLI:**
     - `oml workspaces release propose|publish|withdraw|acknowledge|list|show`;
-    - `oml workspaces revert`;
+    - `oml workspaces revert` *(renamed `oml workspaces restore` 2026-11-29, decision 13 at the
+      end of this record)*;
     - `oml keys bind`.
   - **Console:** a Releases section on a workspace's personal page. No MCP tool (R1).
   - *(Amended 2026-11-18, accepted 2026-11-19, D3 below: until it is published a candidate is
@@ -516,7 +522,10 @@ the operator confirmed them with the rest of the batch, on 2026-11-19.
     `protected` or `frozen` one with no published, not withdrawn release whose subtree holds it is
     refused, and nothing is served from it, so a production reader never reads a set no second
     person published. *(Narrowed 2026-11-19 by the operator, O2 below: `universe` is not
-    release-governed, and a workspace that holds no approved claim is not refused.)* A workspace
+    release-governed, and a workspace that holds no approved claim is not refused.)* *(Narrowed again 2026-11-29 by the operator,
+    decisions 2 and 3 of 2026-11-29: a public node reached `via: public` is skipped and named
+    rather than refused, as ADR-0098 records, and the guardrail-set read is served marked, not
+    refused.)* A workspace
     whose every release is withdrawn has none published **[operator batch]**. A pin without an entry for the workspace follows the same rule, since d6
     resolves it as `latest`.
   - **In an open workspace, the tip, marked on every hit.** The key is served the promoted tip,
@@ -535,7 +544,10 @@ the operator confirmed them with the rest of the batch, on 2026-11-19.
     `release.none_published`, by workspace.
   - **A reading for the operator's batch [operator batch].** A read that spans several workspaces,
     one of them `protected` with no published release, is refused whole rather than served
-    without that workspace, because a partial answer would look complete.
+    without that workspace, because a partial answer would look complete. *(Confirmed 2026-11-19,
+    and narrowed 2026-11-29 by the operator: the whole-read refusal holds for the workspaces the
+    key's own scope serves; a public node outside that scope is skipped and named, decision 2 of
+    2026-11-29 in ADR-0098.)*
   - **Superseded:** d6's "No release yet" bullet, for a `protected` or `frozen` workspace.
 
 - **D3 — A candidate has an id, and its label is bound at publish (amends d2, d10; d1 and d12
@@ -595,8 +607,10 @@ The release plan for v0.9.0 left nine questions, O1 to O9, for the operator, who
 2026-11-18 and 2026-11-19. O1 accepted the amendments of 2026-11-18 above, every **[operator
 batch]** item included. O2, O3, O4, O6 and O7 are this record's, and each records the operator's
 decision. Where a sentence above contradicts one, it stays as written, marked superseded, and the
-decision below governs. The eight items marked **[operator batch]** are readings this record takes
-beside a decision, for the operator to confirm or reverse.
+decision below governs. The eight items marked **[operator batch]** were readings this record took
+beside a decision, for the operator to confirm or reverse; the operator confirmed all eight on
+2026-11-29 (decision 16 at the end of this record), and each now reads **[operator batch;
+confirmed 2026-11-29]**.
 
 - **O2 — D2 refuses only a workspace that holds approved content and has no published release
   (amends D2).**
@@ -608,7 +622,7 @@ beside a decision, for the operator to confirm or reverse.
   - **A `protected` workspace that holds no approved claim is not refused.** Nothing unpublished
     would be served from it. The test is the workspace's own promoted versions, of any kind; each
     child is judged on its own, as d6 resolves a binding per workspace. A `frozen` workspace that
-    holds no approved claim is read the same way **[operator batch]**, since D2 treats the two
+    holds no approved claim is read the same way **[operator batch; confirmed 2026-11-29]**, since D2 treats the two
     states alike.
   - **What still refuses.** Only a `protected` workspace with approved content and no published,
     not withdrawn release refuses a `latest` read, with `release.none_published`, and a `frozen`
@@ -626,13 +640,13 @@ beside a decision, for the operator to confirm or reverse.
     any reader. A source workspace's people must publish a release there before any federated
     reader sees its content. At the upgrade, every trusted source without a published release
     stops serving federated recall until a release is published there.
-  - **What the reader gets [operator batch].** Recommended: the source is named in the answer's
+  - **What the reader gets [operator batch; confirmed 2026-11-29].** Recommended: the source is named in the answer's
     `search.sources` (ADR-0072 d8) with `none_published` and skipped, and the read is served from
     the scope and the other sources. Rejected: refusing the read whole, because the server chooses
     a federated source per query and the key's scope does not name it, so one source without a
     release would fail every federated recall in its tenant. D2's whole-read refusal still holds
     for the workspaces the key's own scope serves.
-  - **`universe` as a source **[operator batch]**.** O2 leaves `universe` outside release governance, so where ADR-0072
+  - **`universe` as a source **[operator batch; confirmed 2026-11-29]**.** O2 leaves `universe` outside release governance, so where ADR-0072
     d1 makes it a source it is read as today, at its promoted rows.
 
 - **O4 — A reviewed retirement waits for the next cut; only an admin's fix changes a published
@@ -653,11 +667,11 @@ beside a decision, for the operator to confirm or reverse.
   promotes (amends d10's storage).**
   - At publish, the server's own identity, the one that authors a revert (ADR-0089 d8), writes the
     notes as the release's document claim `doc/releases/<label>` in the release's workspace
-    (ADR-0081). The publisher's verdict promotes it in the same transaction **[operator batch]**. Its author
-    is the server and its reviewer the publishing person, so R2 holds **[operator batch]**.
+    (ADR-0081). The publisher's verdict promotes it in the same transaction **[operator batch; confirmed 2026-11-29]**. Its author
+    is the server and its reviewer the publishing person, so R2 holds **[operator batch; confirmed 2026-11-29]**.
   - Until publish a candidate has no label (D3), so its notes are generated on read and the
-    ratifier reads them before publishing **[operator batch]**. The manifest is fixed at the cut (d1), so the notes are
-    never a member of the release they describe **[operator batch]**; the next cut lists them like any
+    ratifier reads them before publishing **[operator batch; confirmed 2026-11-29]**. The manifest is fixed at the cut (d1), so the notes are
+    never a member of the release they describe **[operator batch; confirmed 2026-11-29]**; the next cut lists them like any
     promoted document.
   - A person may edit the notes afterwards. An edit is a held supersession of the document,
     reviewed as any document is in that workspace.
@@ -672,7 +686,7 @@ beside a decision, for the operator to confirm or reverse.
     as written its pin could never move, and each release would mean a key rotation.
   - Widening a pin to `latest` still needs the admin. Since d7 lets an admin set a binding at
     issuance and never widen one afterwards, the admin does it by issuing a key at `latest`
-    **[operator batch]**.
+    **[operator batch; confirmed 2026-11-29]**.
   - Every other widening stays as d7 says.
 
 ## Operator decisions of 2026-11-20 (d16, #498 fourth review)
@@ -700,3 +714,100 @@ session (ADR-0097 d7). Every admin key belongs to a person, and the bootstrap cl
 (ADR-0097 d21). One self-link is admitted in v0.8.6, decided by the operator on 2026-11-25 (ADR-0097 d22): called
 under the admin key itself, it names a person and waits on that person's acceptance, so a
 one-admin tenant can link its CLI key. Every other link stays console-only with no self-link.
+
+## The operator's decisions of 2026-11-29 (the v0.9.0 build plan)
+
+The v0.9.0 build plan (releases and imports, read at `main` 017145f4) left twenty decisions for the
+operator, who accepted every recommendation on 2026-11-29. Each is recorded in the record it
+belongs to, marked **decided by the operator, 2026-11-29**, with the alternatives the plan
+rejected. This record holds decisions 3, 4, 5, 13, 16 and 20. The others are in
+[ADR-0086](ADR-0086-a-workspaces-tests-are-reviewed-claims-the-server-runs-under-the-callers-key-and-a-release-is-published-only-through-ordered-gates.md)
+(1, 15),
+[ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md)
+(2),
+[ADR-0089](ADR-0089-an-admin-fixes-a-production-workspace-at-once-by-a-marked-break-glass-act-that-a-person-confirms-or-reverts-afterwards.md)
+(6, 7),
+[ADR-0084](ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md)
+(8, 10, 11, 12, 17),
+[ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md)
+(9),
+[ADR-0083](ADR-0083-the-memories-page-is-one-cockpit-with-approved-to-review-and-submitted-views-and-held-rows-never-appear-as-approved.md)
+(14) and
+[ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md)
+(19). Decision 18 found that O5 and O9 of the 2026-11-18 release plan are recorded nowhere; the
+note after the decisions says what they asked, and both are put to the operator again. Where a
+sentence above contradicts a decision, it stays as written, marked, and the decision below
+governs. Nothing here is built; the v0.9.0 lanes build it.
+
+- **Decision 3 — The guardrail-set read is exempt from D2's refusal (amends D2; decided by the
+  operator, 2026-11-29).**
+  - A `latest` or pinned key whose guardrail set would come from a `protected` or `frozen`
+    workspace with approved content and no published release is served that workspace's promoted
+    guardrails, each marked `binding_fallback: tip`. The doctor names each such key and workspace,
+    beside D2's line of keys refused `release.none_published`.
+  - Skills, MCP prompts and resources, the listing, get and recall keep D2's refusal.
+  - Why: since #519 (ADR-0037 d9, amended 2026-11-26) a guardrail load that fails lets every tool
+    call through, so refusing the load would run the agent with no guardrails. A guardrail only
+    narrows what an agent may do, so serving the promoted set is the tighter of the two outcomes.
+  - *Rejected:* refusing the guardrail read, which loosens more than serving rules no second
+    person published; the hook denying every call on `none_published`, which is the session freeze
+    #519 removed.
+
+- **Decision 4 — In a tenant with one person, the admin may issue an agent key at `tip` on any
+  workspace (amends d7; decided by the operator, 2026-11-29).**
+  - d4 needs two persons to publish, and d7 lets an admin issue an agent key at `tip` outside a user
+    root only inside or above an in-progress root. In a tenant with one person, no release can ever
+    be published, so under D2 a new agent key on a `protected` workspace with content could never
+    be served.
+  - While the tenant has exactly one person, the admin may issue an agent key at `tip` on any
+    workspace. The key and its `key.binding_set` carry the mark `one_person`, and the doctor warns
+    with the key's name for as long as the tenant has one person and the key stays at `tip`. Once a
+    second person exists the mark stays on the key, and the doctor line names it as a key to narrow.
+  - This mirrors ADR-0097 d10's `sole_admin`: an act a second person would otherwise check is
+    taken at once, marked and named.
+  - *Rejected:* d7 as written, which leaves production unusable for every new agent key there;
+    `tip` for every agent key, which drops d7's staging default for every tenant.
+
+- **Decision 5 — The consumers read and the impact report count the public reach as its own
+  bucket (amends d8; ADR-0087 d2; decided by the operator, 2026-11-29).**
+  - A publish in a public workspace (ADR-0098) reaches every reading key of the tenant. d8's counts
+    and ADR-0087 d2's receiving scopes gain a bucket, `via_public`: the number of the tenant's
+    reading keys that read the node only through its public flag, counted by binding as the other
+    buckets are. An admin's read names those keys as it names the others.
+  - The ratifier is shown the bucket beside the grant counts before publishing.
+  - *Rejected:* counting grant scopes only, which understates a tenant-wide widening at the moment
+    a person decides it.
+
+- **Decision 13 — The command that drafts the inverse of a release is `restore --to` (amends d11,
+  d12; decided by the operator, 2026-11-29).** `oml workspaces restore --to <label>` writes what
+  d11 says `revert --to` writes: held supersessions back to that release's text and held
+  retirements of keys it did not have, as the calling person's writes, reviewed and cut like any
+  change. The console names the act Restore. Why: an admin fix already has a Revert (ADR-0089 d8)
+  on the same pages, and the two acts differ in who acts, what they write and whether review comes
+  first. *Rejected:* keeping `revert`, which gives two acts one name on one page.
+
+- **Decision 16 — The eight readings of 2026-11-19 are confirmed (decided by the operator,
+  2026-11-29).** O2's empty `frozen` workspace, O3's skip-and-name of a source with no release,
+  O3's `universe` as a source at its promoted rows, O6's four (the notes promoted in the publish's
+  own transaction; the server as author and the publishing person as reviewer; a candidate's notes
+  generated on read; the notes never a member of the release they describe) and O7's admin
+  widening by issuing a key at `latest`. Each is marked **[operator batch; confirmed 2026-11-29]**
+  above.
+
+- **Decision 20 — O3 stands at the upgrade, with a note and a count before it (decided by the
+  operator, 2026-11-29).** Every trusted federated source without a published release stops
+  serving federated recall at the upgrade to the release that builds d15 and O3, until a release
+  is published there. The build adds the change to the upgrade notes
+  ([upgrades](../operations/upgrades.md)), and a pre-upgrade count of trusted federation sources
+  with approved content and no release to `scripts/ops/read_only_counts.sh`, so an operator knows
+  what federated recall a server loses before upgrading. *Rejected:* a grace flag that keeps
+  serving sources at their tip, which the operator did not ask for and which would let a source
+  with no published release keep reaching readers.
+
+**O5 and O9, asked again.** The release plan of 2026-11-18 (the planning lane's report, which put
+O1 to O9 to the coordinator) asked O5 whether recall served `test` claims as hits, which ADR-0086
+d1 forbids, and O9 whether v0.9.0 held the release work only, with eleven roadmap issues moved to
+Later. Neither was put to the operator with O1 to O4 and O6 to O8. O5 was settled by the
+coordinator under ADR-0086 d1 (ADR-0092's note of 2026-11-19; built in v0.8.3, #443), and O9's
+moves were made by the triage of 2026-11-27. Both are put to the operator again with the v0.9.0
+decisions, and this record changes for neither until the operator answers.
