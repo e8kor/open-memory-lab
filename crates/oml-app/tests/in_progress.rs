@@ -127,6 +127,8 @@ async fn world() -> World {
         MarkerScanner::default(),
     );
     let boot = bootstrap(&app, "acme").await;
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = boot.admin_key.value.clone();
     let crew = workspace(&app, &admin, "crew", boot.root_workspace_id).await;
     let proj = workspace(&app, &admin, "proj", crew).await;

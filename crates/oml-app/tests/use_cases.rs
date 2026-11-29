@@ -2584,6 +2584,8 @@ async fn issuance_journals_the_key_then_each_grant_with_its_own_seq_as_its_epoch
             "user": null,
             // Sent none, the issuance default (ADR-0037 d4).
             "guardrail_scope": "ancestors",
+            // An agent key's default binding (ADR-0085 d7).
+            "binding": {"kind": "latest"},
         })
     );
     for record in &issued.access.grants {
@@ -12480,8 +12482,11 @@ async fn a_validated_workspaces_crew_record_can_still_be_updated() {
 /// frozen is not read-only-dead).
 #[tokio::test]
 async fn a_validated_workspace_still_serves_recall_and_get_of_its_promoted_claims() {
-    let app = app();
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    let store = MemStore::new();
+    let app = app_over(store.clone());
     let (boot, crew) = tenant(&app).await;
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = &boot.admin_key.value;
     let writer = agent(&app, admin, "crew/agent-7", crew).await;
     let rhea = issue(&app, admin, Role::Reader, "rhea", crew).await;
@@ -18008,8 +18013,11 @@ async fn the_author_key_reads_its_own_held_guardrail_with_include_own_held() {
 /// keeps its own effect (ADR-0080 d10, d16).
 #[tokio::test]
 async fn a_held_guardrail_inside_an_in_progress_root_is_served_marked_and_asks() {
-    let app = app();
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    let store = MemStore::new();
+    let app = app_over(store.clone());
     let (boot, crew, _team, writer, reviewer) = guardrail_tenant(&app).await;
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = &boot.admin_key.value;
     put_in_progress(&app, &reviewer.value, crew).await;
     let rail = promoted(
@@ -18052,8 +18060,11 @@ async fn a_held_guardrail_inside_an_in_progress_root_is_served_marked_and_asks()
 /// not served, so the promoted rule stays in force (ADR-0080 d10).
 #[tokio::test]
 async fn a_held_edit_never_loosens_the_promoted_rule() {
-    let app = app();
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    let store = MemStore::new();
+    let app = app_over(store.clone());
     let (boot, crew, _team, writer, reviewer) = guardrail_tenant(&app).await;
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = &boot.admin_key.value;
     put_in_progress(&app, &reviewer.value, crew).await;
     let strict = promoted(
@@ -18112,8 +18123,11 @@ async fn a_held_edit_never_loosens_the_promoted_rule() {
 /// (ADR-0080 d10, d16).
 #[tokio::test]
 async fn held_steering_follows_the_promoted_rows_prefixed_unreviewed() {
-    let app = app();
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    let store = MemStore::new();
+    let app = app_over(store.clone());
     let (boot, crew, _team, writer, reviewer) = guardrail_tenant(&app).await;
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = &boot.admin_key.value;
     let approved = promoted(
         &app,
@@ -18686,8 +18700,11 @@ async fn an_admin_key_is_not_offered_another_keys_held_skill() {
 /// dropped first, and the approved rule keeps its line (ADR-0080 d10).
 #[tokio::test]
 async fn held_guardrails_never_hide_an_approved_rule_over_the_cap() {
-    let app = app();
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    let store = MemStore::new();
+    let app = app_over(store.clone());
     let (boot, crew, _team, writer, reviewer) = guardrail_tenant(&app).await;
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = &boot.admin_key.value;
     put_in_progress(&app, &reviewer.value, crew).await;
     let rail = promoted(
@@ -18725,8 +18742,11 @@ async fn held_guardrails_never_hide_an_approved_rule_over_the_cap() {
 /// inside an in-progress root too (ADR-0030 d4).
 #[tokio::test]
 async fn include_unreviewed_false_leaves_held_steering_out_inside_an_in_progress_root() {
-    let app = app();
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    let store = MemStore::new();
+    let app = app_over(store.clone());
     let (boot, crew, _team, writer, reviewer) = guardrail_tenant(&app).await;
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = &boot.admin_key.value;
     put_in_progress(&app, &reviewer.value, crew).await;
     let held = app

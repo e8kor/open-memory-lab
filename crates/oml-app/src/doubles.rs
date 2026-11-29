@@ -356,6 +356,11 @@ struct UnnamedWorkspace {
 
 #[derive(Debug, Default, Clone)]
 struct TenantState {
+    /// Every key this tenant issues folds at `tip`, unmarked, as migration
+    /// 0081 left every key issued before it: a fixture for suites that test
+    /// the reads of `tip` keys (ADR-0085 d7, "keys issued before this record
+    /// keep tip").
+    keys_at_tip: bool,
     /// Upload sessions, with whether their objects were recorded removed
     /// (ADR-0004 d3, as amended 2026-11-17).
     uploads: BTreeMap<Uuid, (crate::types::UploadSession, bool)>,
@@ -640,6 +645,15 @@ impl MemStore {
     /// workspace for a timing law, built in one step (ADR-0072 d13 test 7).
     /// A held template's copies wait in the review queue, as a large queue
     /// for a count's bound. Answers the copies' ids.
+    /// From now on every key `tenant_id` issues folds at `tip`, as a key
+    /// issued before migration 0081 reads (ADR-0085 d7): a fixture for the
+    /// suites written for `tip` keys before bindings.
+    pub fn keep_keys_at_tip(&self, tenant_id: Uuid) {
+        if let Some(tenant) = self.tenant_existing(tenant_id) {
+            tenant.lock().expect("tenant lock").keys_at_tip = true;
+        }
+    }
+
     pub fn seed_copies(&self, tenant_id: Uuid, memory_id: Uuid, n: u32) -> Vec<Uuid> {
         let Some(tenant) = self.tenant_existing(tenant_id) else {
             return Vec::new();
@@ -2388,7 +2402,10 @@ fn apply_fold(
         MetadataFold::NamesAssigned(naming) => {
             assign_names_fold(state, tenant_id, &naming)?;
         }
-        MetadataFold::KeyIssued(key) => {
+        MetadataFold::KeyIssued(mut key) => {
+            if state.keys_at_tip {
+                key.binding = oml_domain::binding::KeyBinding::default();
+            }
             // api_keys_connector_has_no_hash (ADR-0031 d7).
             if key.credential == Credential::Connection && key.key_hash.is_some() {
                 return Err(StoreError::Backend(format!(

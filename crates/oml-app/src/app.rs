@@ -3163,9 +3163,8 @@ where
         for node in nodes {
             // Inside a root, every node of which is development; a
             // protected or frozen node, and anything under one, never is
-            // (d3). A release-bound key is never served another key's held
-            // item, whatever the marks (ADR-0085 d6).
-            if caller.serves_others_held() && roots.get(&node).copied().flatten().is_some() {
+            // (d3).
+            if roots.get(&node).copied().flatten().is_some() {
                 served.inside.push(node);
             }
             served.nodes.push(node);
@@ -7531,7 +7530,12 @@ where
                         .into_iter()
                         .filter(|n| !listing_released.workspaces.contains(n))
                         .collect(),
-                    held: served.inside,
+                    // Every author's held rows for a `tip` key alone (d6).
+                    held: if caller.serves_others_held() {
+                        served.inside
+                    } else {
+                        Vec::new()
+                    },
                     current_scanner: self.scanner.version().map(str::to_owned),
                 },
                 None,
@@ -10111,7 +10115,13 @@ where
                 // The key's own held rows on every served node, and every
                 // author's on the nodes inside (ADR-0030 d3; ADR-0080 d16).
                 nodes: own_nodes.clone(),
-                any_author_nodes: inside.clone(),
+                // A release-bound key is never served another key's held
+                // item, whatever the marks (ADR-0085 d6).
+                any_author_nodes: if caller.serves_others_held() {
+                    inside.clone()
+                } else {
+                    Vec::new()
+                },
                 current_scanner: self.scanner.version().map(str::to_owned),
             }),
             // An ended version is outside the scope unless asked for: a
@@ -10216,7 +10226,8 @@ where
                     include_unreviewed
                         && recorded(m)
                         && ((own.contains(&m.author_key_id) && own_nodes.contains(&m.workspace_id))
-                            || (served_unreviewed(m, self.scanner.version())
+                            || (caller.serves_others_held()
+                                && served_unreviewed(m, self.scanner.version())
                                 && inside.contains(&m.workspace_id)))
                 }
                 _ => false,
