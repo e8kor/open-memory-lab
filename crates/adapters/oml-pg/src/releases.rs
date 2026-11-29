@@ -17,6 +17,15 @@ use uuid::Uuid;
 
 use super::{backend, set_tenant};
 
+/// The key and person an act on a release ran as.
+pub(super) struct Actor<'a> {
+    pub key_id: Uuid,
+    pub person: Option<&'a Name>,
+}
+
+/// One `release_members` row as read.
+type MemberRow = (Uuid, Uuid, String, i32, String, String, Option<String>);
+
 const TS: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'";
 
 fn release_columns() -> String {
@@ -186,8 +195,7 @@ pub(super) async fn fold_ratified(
     at: &EventTime,
     release_id: Uuid,
     label: &str,
-    publisher_key_id: Uuid,
-    publisher_person: Option<&Name>,
+    by: Actor<'_>,
 ) -> Result<(), StoreError> {
     let (workspace_id, _, _) = locked_in(tx, tenant_id, release_id, ReleaseState::Proposed).await?;
     sqlx::query(
@@ -198,8 +206,8 @@ pub(super) async fn fold_ratified(
     .bind(tenant_id)
     .bind(release_id)
     .bind(label)
-    .bind(publisher_key_id)
-    .bind(publisher_person.map(Name::as_str))
+    .bind(by.key_id)
+    .bind(by.person.map(Name::as_str))
     .bind(at.as_str())
     .bind(seq)
     .execute(&mut **tx)
@@ -220,11 +228,11 @@ pub(super) async fn fold_withdrawn(
     tenant_id: Uuid,
     at: &EventTime,
     release_id: Uuid,
-    by_key_id: Uuid,
-    by_person: Option<&Name>,
+    by: Actor<'_>,
     reason: Option<&str>,
     loosens_guardrail: bool,
 ) -> Result<(), StoreError> {
+    let (by_key_id, by_person) = (by.key_id, by.person);
     locked_in(tx, tenant_id, release_id, ReleaseState::Published).await?;
     sqlx::query(
         "UPDATE releases SET state = 'withdrawn', withdrawn_by_key_id = $3, \
@@ -378,7 +386,7 @@ impl super::PgStore {
     ) -> Result<Vec<ReleaseMember>, StoreError> {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
-        let rows: Vec<(Uuid, Uuid, String, i32, String, String, Option<String>)> = sqlx::query_as(
+        let rows: Vec<MemberRow> = sqlx::query_as(
             "SELECT memory_id, workspace_id, claim_key, version, kind, digest, severity \
                    FROM release_members WHERE tenant_id = $1 AND release_id = $2 \
                   ORDER BY workspace_id, claim_key COLLATE \"C\", version",
