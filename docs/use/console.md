@@ -17,7 +17,8 @@ its own inverted bar.
 ## To do: what waits for a verdict
 
 1. **Read the badge.** Every page carries **To do · N** beside the account name: the held versions
-   `<user>-review` may judge, across every workspace.
+   `<user>-review` may judge, the brief proposals it may ratify and the notices not dismissed,
+   across every workspace.
 2. **Open To do** (`/web/todo`). Its **To review** group lists them oldest first. Each row names
    the decision (New memory, New skill, Edit of v2, Retirement of v1), the kind, workspace and
    author, `same user` where a key of the person wrote it inside their own root, and how long it
@@ -30,6 +31,16 @@ its own inverted bar.
 
 With nothing to judge, To do says "Nothing waits for this account." What to check before
 approving is in [review held memories](../guides/reviewing.md#check-the-memory).
+
+## Notices
+
+An admin act this account must be told about waits in To do's **Notices**, whatever the workspace,
+and counts in the badge: an act against an admin, an act that narrows a person's or a workspace's
+access (a production fix that loosens a guardrail, disabling a person, revoking a person's key,
+denying a reviewer person's key), or a key, grant or connect code a sole admin took at once inside
+this account's own root. Each row names what it tells about, the act, the admin person who took
+it and when. **Dismiss** removes it from To do; the journal keeps the notice and the act
+([ADR-0097](../adr/ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) d20, d24).
 
 ## Brief proposals to ratify
 
@@ -67,13 +78,27 @@ one, made when and by which key. A user root takes no status move
 2. **Shape it.** Name the key after the `<user>-` prefix and pick its role: contributor (recall
    and write), reader (recall only) or submitter (write without recall). Each grant row names a
    workspace in the root, reader or submitter, the workspace and below or the workspace only, and
-   the workspaces below it to leave out. **Add a grant** adds a row. A date works through that day
-   in every time zone, and a rate caps the key's requests a minute.
+   the workspaces below it to leave out. **Add a grant** adds a row. A grant's **Creates child
+   workspaces here** box lets the key create workspaces where the grant reaches. **Add a new
+   workspace** adds a row that creates a workspace inside the root with the key, granted to it by
+   its role. A date works through that day in every time zone, and a rate caps the key's requests
+   a minute.
 3. **Review it.** The review restates the access in words, marks the root's tree and shows the
    exact request. A refusal the page can decide, such as a session key's name or a grant outside
    the root, is listed at the top with its code and a link to the field.
 4. **Issue key.** The value, or the connect code for a connector, is shown once. Only an admin
    changes the key's date or rate afterwards.
+
+The admin console has the same builder at `/web/admin/keys/new`, under the admin Keys page's
+**New key**. It works over the tenant's whole tree, takes a reviewer key, the user the key acts
+for, who holds it, its principal and crew, and needs a reason. With the admin role it issues an
+admin key that names its admin person, held by that person, with no grant or limit, as `oml keys
+issue --role admin --person` does; it authenticates nothing until that person accepts its link on
+the Keys page (d21). Outside a tenant that has only ever
+had one admin, its key waits on another admin's confirmation: the value is shown once, and the key
+works nowhere, and its new workspaces are not created, until a second admin confirms it. The admin
+Workspaces page creates a workspace anywhere in the tenant at once
+([ADR-0097](../adr/ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) d29 to d31).
 
 ## Rotate a key
 

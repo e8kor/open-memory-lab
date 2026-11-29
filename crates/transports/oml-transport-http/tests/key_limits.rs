@@ -51,6 +51,8 @@ struct World {
     tenant: uuid::Uuid,
     admin: String,
     admin_name: &'static str,
+    /// A second admin key, bob's (ADR-0097 d21).
+    second: String,
 }
 
 async fn world() -> World {
@@ -72,8 +74,11 @@ async fn world() -> World {
         })
         .await
         .expect("bootstrap");
+    let second =
+        support::linked_admin_key(&app, &boot.admin_key.value, "bob", "second-admin").await;
     World {
         router: state(&store, app).into_router(),
+        second,
         clock,
         tenant: boot.tenant_id,
         admin: boot.admin_key.value,
@@ -546,13 +551,31 @@ async fn an_admin_key_sets_and_clears_another_keys_limits_and_each_change_is_one
     w.clock.advance(600);
     let (status, _, _) = w.get("/v2/whoami", key).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // A change that raises one limit and lowers the other is two acts
+    // (ADR-0097 d15, note of 2026-11-28): the rate first, then the date.
+    let (status, _, both) = w
+        .post(
+            "/v2/keys/reviewer/limits",
+            &w.admin,
+            &json!({ "expiry": "2026-10-29T12:40:00+00:00", "requests_per_minute": 60 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{both}");
+    let (status, _, lowered) = w
+        .post(
+            "/v2/keys/reviewer/limits",
+            &w.admin,
+            &json!({ "requests_per_minute": 60 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{lowered}");
     let head = w.head_seq().await;
 
     let (status, _, set) = w
         .post(
             "/v2/keys/reviewer/limits",
             &w.admin,
-            &json!({ "expiry": "2026-10-29T12:40:00+00:00", "requests_per_minute": 60 }),
+            &json!({ "expiry": "2026-10-29T12:40:00+00:00" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{set}");
@@ -564,6 +587,9 @@ async fn an_admin_key_sets_and_clears_another_keys_limits_and_each_change_is_one
             "expiry": "2026-10-29T12:40:00.000000Z",
             "expired": false,
             "requests_per_minute": 60,
+            // A later expiry is widening, at once in a tenant of one admin
+            // person (ADR-0097 d10, d15).
+            "admin_act": { "act_id": set["admin_act"]["act_id"], "state": "effective" },
         })
     );
     let (status, _, me) = w.get("/v2/whoami", key).await;
@@ -580,12 +606,17 @@ async fn an_admin_key_sets_and_clears_another_keys_limits_and_each_change_is_one
     assert_eq!(cleared["expiry"], "2026-10-29T12:40:00.000000Z", "kept");
     assert_eq!(cleared["requests_per_minute"], Value::Null, "cleared");
 
-    assert_eq!(w.head_seq().await, head + 2);
-    let events = w
+    // Each change is its admin act and its key.limits_set (ADR-0097 d2).
+    assert_eq!(w.head_seq().await, head + 4);
+    let events: Vec<_> = w
         .store
-        .events_range(w.tenant, head + 1, 2)
+        .events_range(w.tenant, head + 1, 4)
         .await
-        .expect("events");
+        .expect("events")
+        .into_iter()
+        .filter(|e| e.envelope.event_type != event_types::ADMIN_ACT)
+        .collect();
+    assert_eq!(events.len(), 2);
     for event in &events {
         assert_eq!(event.envelope.event_type, event_types::KEY_LIMITS_SET);
         assert_eq!(event.envelope.payload["key_id"], issued["key_id"]);
@@ -708,16 +739,11 @@ async fn an_admin_key_is_issued_with_no_limit_and_given_none_by_another_admin_ke
     }
     assert_eq!(w.head_seq().await, head, "nothing journalled");
 
-    let (status, _, second) = w
-        .post(
-            "/v2/keys",
-            &w.admin,
-            &admin_key_body("second-admin", &json!({})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{second}");
+    // The second admin key, bob's (ADR-0097 d21), carries no limit.
+    let (_, _, second) = w.get("/v2/keys/second-admin", &w.admin).await;
     assert_eq!(second["expiry"], Value::Null);
     assert_eq!(second["requests_per_minute"], Value::Null);
+    let second = json!({ "value": w.second });
     let head = w.head_seq().await;
     for (caller, target, change) in [
         // The second key clears the first's limits.

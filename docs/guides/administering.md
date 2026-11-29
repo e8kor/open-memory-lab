@@ -21,7 +21,7 @@ An unclaimed server that only the administrator can reach and the `oml` CLI ([in
        --person dana --email dana@example.com
    ```
 
-   `--person` and `--email` are optional and go together: the claim makes the administrator's own user root, links the admin key to it, which an admin fix requires, and records the address as their admin sign-in for the console. An address an admin adds for that person later waits until the person accepts it.
+   `--person` and `--email` are required: every admin key belongs to a person (ADR-0097 d21). The claim makes the administrator's own user root, links the admin key to it, and records the address as their admin sign-in for the console. A claim without them is refused and leaves no tenant. An address an admin adds for that person later waits until the person accepts it.
 
 3. **Check it** with `oml doctor`, which exits `1` on any failure.
 4. **Create a crew and a workspace for it.**
@@ -65,6 +65,8 @@ Verbs: `oml workspaces create <parent> <name> [--crew <crew>]`, `tree`, `show`, 
 
 A new workspace starts in `development` and climbs to `protected` and `frozen` with `oml workspaces status`; one key proposes each step and another ratifies it. An admin key reads every workspace's structure, never a memory, except through the journaled [admin read](../api/http-api.md) routes.
 
+An admin person marks a `protected` or `frozen` workspace public with `oml workspaces public set <workspace> --reason <text>`. Every reader, contributor and reviewer key of the tenant, a person's own keys included, then reads its approved items without a grant and recalls them in every default recall, each hit marked `via: "public"`. The mark covers that workspace alone, never its children, and a `development` workspace or anything in a person's own root is refused. Setting it waits on a second admin person, who confirms it with `oml admin confirm <act>`, unless the tenant has only ever had one admin person; `oml workspaces public clear <workspace>` takes effect at once. A global deny still cuts one key off it. `oml doctor` lists each public workspace with the rows it adds to every recall ([ADR-0098](../adr/ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md)).
+
 Workspaces, crews, keys and tenants carry a **name**: unique in the tenant, never changed or released ([names](../concepts.md)). Every verb accepts a name where it accepts an id.
 
 ## Crews
@@ -96,7 +98,7 @@ oml deny set <key> <workspace> [--reason <text>]
 It is journaled as `key.denied`; on an admin key it is refused.
 
 - **Cut off or end every connection:** `oml deny set <key> universe`.
-- **Rotate:** `oml keys rotate <key> [--grace <dur>] [--out <file>]` gives the key a new value and keeps its name, grants, denials and limits; with a grace of up to 24 hours the previous value keeps working until then. An admin key rotates itself and a tenant key that names no person; another admin's key (`not_admins_key`) and a person's key (`in_persons_root`) are refused until v0.8.6. Inside its grace the previous value still runs memory reads and writes, verdicts, edge proposals and ratifications, settling a fix, withdraw, uploads, imports into an existing workspace and export; it is refused every admin act and every act that creates a credential or changes structure or authority (`access.verb_ceiling`, `details.reason: previous_value`).
+- **Rotate:** `oml keys rotate <key> [--grace <dur>] [--out <file>]` gives the key a new value and keeps its name, grants, denials and limits; with a grace of up to 24 hours the previous value keeps working until then. An admin key rotates itself and a tenant key that names no person; another admin's key (`not_admins_key`) and a person's key (`in_persons_root`) are refused: rotating them under a second admin's confirmation is not built in v0.8.6 (ADR-0097 d14). Inside its grace the previous value still runs memory reads and writes, verdicts, edge proposals and ratifications, settling a fix, withdraw, uploads, imports into an existing workspace and export; it is refused every admin act and every act that creates a credential or changes structure or authority (`access.verb_ceiling`, `details.reason: previous_value`).
 - **Read one key:** `oml keys show <key>` shows grants, denials, crew, epoch, expiry, rate and connections, never the value.
 - **Move or clear a key's expiry or rate:** `oml keys limit <key> --expires <instant>` or `--no-expiry`, `--requests-per-minute <n>` or `--no-rate-limit`, with an admin key other than the key itself. An admin key takes neither limit, so naming one is refused. An expired key whose date is moved later works again.
 - **End one connection:** `oml keys disconnect <key> <connection-id> [--reason <text>]`.
@@ -138,7 +140,7 @@ Apply asks for confirmation first ([ADR-0045](../adr/ADR-0045-people-sign-in-to-
 
 An admin key gives no verdict: its verdict is refused, and a verdict from any key in a memory's lineage is refused as `review.author_in_lineage` ([roles and keys](../architecture/roles-and-keys.md#review-independence)). A person who administers and reviews holds two keys.
 
-No verb promotes, demotes, erases or deletes a memory. There is no `oml promote` and no `oml delete`: only a different reviewer's verdict approves, a memory leaves recall only by an approved retirement, and rejected and retired memories keep their bytes. Demotion and erasure are designed and not built ([admin limits](../architecture/roles-and-keys.md#admin-limits)). Names are permanent, and the server reads the tenant off the key.
+No verb promotes, demotes, erases or deletes a memory. There is no `oml promote` and no `oml delete`: only a different reviewer's verdict approves, a memory leaves recall only by an approved retirement, and rejected and retired memories keep their bytes. Demotion and erasure are acts of an admin fix, `POST /v2/admin/fixes` with `act: demote` or `erase`, marked and confirmed or reverted by a person afterwards; an erase demotes at once and shreds only once a second admin person confirms it ([admin limits](../architecture/roles-and-keys.md#admin-limits)). Names are permanent, and the server reads the tenant off the key.
 
 An admin key does read memory text. The [admin read](../architecture/roles-and-keys.md#the-admin-read) serves every memory of the tenant with its text and attribution, held ones included, and journals each read as `memory.admin_read`. Every read names an open investigation, which carries the reason once for all reads made under it: `oml admin investigate --reason "<why>"` prints its id for `oml admin read --investigation <id>`, `oml admin investigate` lists the key's open ones, and `oml admin investigate --close <id>` ends one. The console asks for the reason the first time an admin page shows text, and its admin pages carry a **Close investigation** control.
 

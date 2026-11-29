@@ -18,7 +18,8 @@
 # row per tenant and count:
 #   unlinked_admin_keys, service_admin_keys, cross_root_grants,
 #   admin_minted_user_keys, admin_minted_connect_codes, open_investigations,
-#   admin_persons_ever (2 or more: the tenant had two admin persons).
+#   admin_persons_ever (the users 0077 counted),
+#   sole_admin_after_upgrade (1: the tenant stays in sole_admin, 0079's replay).
 # It exits non-zero, printing nothing on stdout, when the role sees no
 # tenant: a count of nothing would read as a clean tenant.
 # The HTTP API serves no tenant-wide key or grant listing to an admin key,

@@ -108,11 +108,18 @@ fn state_of(location: &str) -> String {
 
 async fn tenant(store: &PgStore, key: &SigningKey, name: &str) -> BootstrapResult {
     lead_app(store, key.clone())
-        .bootstrap_tenant(&BootstrapRequest {
-            tenant_name: Name::parse(name).expect("a name"),
-            admin_key_name: Name::parse("root-admin").expect("a name"),
-            admin_principal: format!("{name}-admin"),
-        })
+        .bootstrap_tenant_for(
+            &BootstrapRequest {
+                tenant_name: Name::parse(name).expect("a name"),
+                admin_key_name: Name::parse("root-admin").expect("a name"),
+                admin_principal: format!("{name}-admin"),
+            },
+            Some(&oml_app::types::BootstrapPerson {
+                user: Name::parse("founder").expect("a name"),
+                email: oml_app::domain::web::Email::parse(&format!("founder@{name}.example"))
+                    .expect("an email"),
+            }),
+        )
         .await
         .expect("bootstrap")
 }
@@ -123,7 +130,7 @@ fn policy(tenant_id: uuid::Uuid) -> SignupPolicy {
     SignupPolicy {
         mode: SignupMode::Open,
         tenant_id,
-        issuer: Name::parse("root-admin").expect("a name"),
+        issuer: Some(Name::parse("root-admin").expect("a name")),
         terms_version: TERMS.to_owned(),
         terms_url: "https://example.com/terms".to_owned(),
         privacy_url: "https://example.com/privacy".to_owned(),
@@ -1392,6 +1399,10 @@ async fn a_write_over_any_quota_is_refused_as_limit_quota_naming_it_and_journals
             true,
         ),
     ] {
+        // The last case's override cleared first, a raise, then this
+        // case's, a lowering: one change doing both is two acts (ADR-0097
+        // d15; re-review finding server-new-3).
+        set_profile(&rig, &account, json!({"profile": "free"})).await;
         set_profile(
             &rig,
             &account,
@@ -1424,8 +1435,28 @@ async fn a_write_over_any_quota_is_refused_as_limit_quota_naming_it_and_journals
         }
         assert_eq!(used(&rig, &key).await, counted, "{quota}");
     }
-    // Three account.profile_set events and no submission since.
-    assert_eq!(events(&rig).await.len(), journalled + 3);
+    // Only the profile acts and their account.profile_set events since,
+    // six of those, and no submission (ADR-0097 d15).
+    let since: Vec<String> = events(&rig).await[journalled..]
+        .iter()
+        .map(|(t, _)| t.clone())
+        .collect();
+    assert!(
+        since
+            .iter()
+            .all(|t| t == "admin.act" || t == "account.profile_set"),
+        "{since:?}"
+    );
+    assert_eq!(
+        since.iter().filter(|t| *t == "account.profile_set").count(),
+        6,
+        "{since:?}"
+    );
+    assert_eq!(
+        since.iter().filter(|t| *t == "admin.act").count(),
+        6,
+        "one act for each: {since:?}"
+    );
     assert_eq!(submissions(&rig).await, 1);
     // A sixth key is refused the same way, and the keys meter stays.
     for n in 0..4 {
@@ -1690,10 +1721,15 @@ async fn an_admin_unassigns_an_accounts_profile_and_it_is_on_the_deployments_def
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["profile"], "free", "the sign-up profile again: {body}");
     assert_eq!(meter(&body, "memories")["limit"], 5, "and no override");
+    // An admin act, then the assignment naming it (ADR-0097 d15;
+    // re-review finding server-new-3).
     let all = events(&rig).await;
-    assert_eq!(all.len(), journalled + 1);
+    assert_eq!(all.len(), journalled + 2);
+    assert_eq!(all[journalled].0, "admin.act");
+    assert_eq!(body["admin_act"]["state"], "effective", "{body}");
     let (event_type, payload) = all.last().expect("an event");
     assert_eq!(event_type, "account.profile_set");
+    assert_eq!(payload["act_id"], all[journalled].1["act_id"]);
     assert_eq!(payload["user_root"], account.as_str());
     assert_eq!(payload["profile"], Value::Null);
     assert_eq!(payload["overrides"], json!({}));

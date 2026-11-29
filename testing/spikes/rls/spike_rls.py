@@ -114,6 +114,11 @@ SEEDED_TABLES: set[str] = set()
 # privilege alone (ADR-0034 d6). The DDL is sqlx-postgres 0.8.6's (src/migrate.rs,
 # ensure_migrations_table), the version Cargo.lock pins.
 SQLX_MIGRATIONS = "_sqlx_migrations"
+# Deployment tables: fenced like every table (ENABLE, FORCE, a policy) but holding no tenant
+# column and no tenant data, so the per-tenant row probes skip them. key_authentications_installed
+# is one row, the time the authentication table was installed, read by every role to bound its
+# coverage (ADR-0097, answer 24; migration 0076).
+DEPLOYMENT_TABLES: frozenset[str] = frozenset({"key_authentications_installed"})
 SQLX_MIGRATIONS_DDL = """CREATE TABLE IF NOT EXISTS _sqlx_migrations (
     version BIGINT PRIMARY KEY,
     description TEXT NOT NULL,
@@ -419,7 +424,7 @@ def tenant_tables(conn: psycopg.Connection) -> dict[str, str]:
         " WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relname <> %s "
         "   AND has_table_privilege(current_user, c.oid, 'SELECT') ORDER BY c.relname",
         [SQLX_MIGRATIONS]).fetchall()
-    return dict(rows)
+    return {t: col for t, col in rows if t not in DEPLOYMENT_TABLES}
 
 
 def unreadable_tables(conn: psycopg.Connection) -> list[str]:
@@ -551,7 +556,12 @@ def s3_1(owner_ci: str, a: Tenant, b: Tenant, owner_name: str) -> Scenario:
             " WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relname <> %s ORDER BY 1",
             [SQLX_MIGRATIONS]).fetchall()
         lacking = [r[0] for r in rls if not (r[1] and r[2] and r[3] > 0)]
-        s.check(not lacking and len(rls) == len(tables),
+        deployment = [r[0] for r in rls if r[0] in DEPLOYMENT_TABLES]
+        tenantless = [t for t in deployment if conn.execute(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+            "AND table_name = %s AND column_name = 'tenant_id'", [t]).fetchone()]
+        s.check(not tenantless, f"no deployment table carries a tenant column (carrying: {tenantless or 'none'})")
+        s.check(not lacking and len(rls) == len(tables) + len(deployment),
                 f"every one of the {len(rls)} tables has ENABLE and FORCE ROW LEVEL SECURITY and a policy"
                 + (f"; lacking: {lacking}" if lacking else ""))
         owners = {r[4] for r in rls}

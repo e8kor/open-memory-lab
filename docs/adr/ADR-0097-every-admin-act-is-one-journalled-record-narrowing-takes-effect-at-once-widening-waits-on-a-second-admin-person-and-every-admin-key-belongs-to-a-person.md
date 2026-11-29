@@ -13,14 +13,20 @@ brief's recommendations, and this record re-derives every rule that rested on th
 recommendations (marked **re-derived** where it appears). The operator answered the five tensions
 those answers created, and three readings, the same day; each answer is recorded where it applies
 and marked **decided by the operator, 2026-11-25**. Readings this record takes beyond the answers
-are marked **reading, for the operator to confirm**.
+were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator).
 
-**Release:** v0.8.6, not built. Four pieces are built in v0.8.5 (d27).
+**Release:** built in v0.8.6; four pieces were built in v0.8.5 (d27). Not built in v0.8.6: the
+production migration's root-reach rows (keys, grants and connections in another person's root made
+pending, and investigations opened by keys d16 refuses closed), deferred to v0.8.7 by the
+operator's decision of 2026-11-28 (D27); and d14's rotation of another admin's key or a person's
+key under a confirmation, which stays refused (`not_admins_key`, `in_persons_root`).
 
 **Amends:** [ADR-0001](ADR-0001-the-constitution.md) (d5, kept: exception 3 reads with two
 changes), [ADR-0009](ADR-0009-status-ladder.md) (d3),
 [ADR-0010](ADR-0010-roles-and-keys.md) (d1, d3),
 [ADR-0031](ADR-0031-oauth-connections-by-connect-code.md) (d7, d8),
+[ADR-0042](ADR-0042-every-request-logs-one-line-under-an-id-the-caller-may-name-and-metrics-stay-off-the-public-port.md)
+(d8, for authentication counts only, by answer 24 of 2026-11-28),
 [ADR-0044](ADR-0044-every-user-works-under-a-root-of-their-own-and-universe-serves-curated-claims-without-their-source.md)
 (d3, d7; d6 by d31),
 [ADR-0045](ADR-0045-people-sign-in-to-a-user-page-and-an-admin-page-on-the-servers-own-origin.md)
@@ -96,7 +102,7 @@ rotates `api_keys.hash`, sets and accepts a pending link and clears `web_emails.
 In-tenant two-person rules bind tenant admins, never the host. Against the host the controls are
 journal tamper evidence and out-of-band notice.
 
-Decided, not built.
+Decided, and built in v0.8.6 except as the Release line says.
 
 ## Decision
 
@@ -132,9 +138,9 @@ Decided, not built.
   (ADR-0096 d4, kept); `cut_off`; `disable_user` of a non-admin person; `close_deletion`, where the
   person's request is the consent; key revocation of a non-admin key (d14); connection revocation;
   ending sessions; lowering a limit or quota (d15); narrowing a binding or the federation policy;
-  declining a pending or `sole_admin` act. Content fixes keep ADR-0089's settlement by another
-  person, unchanged; every other narrowing act is listed in the admin's To do as done and counted
-  by doctor. *Rejected:* a timer that reverts narrowing (model C), which re-serves a leaked key the
+  declining a pending or `sole_admin` act; lifting a denial (decided by the operator,
+  2026-11-27). Content fixes keep ADR-0089's settlement by another person, unchanged; every other
+  narrowing act is listed in the admin's To do as done and counted by doctor. *Rejected:* a timer that reverts narrowing (model C), which re-serves a leaked key the
   moment nobody ratifies its demotion.
 
 - **d4 — Erase demotes at once, and the shred waits on a second admin person (Q8).** Erase becomes
@@ -172,7 +178,7 @@ Decided, not built.
   confirm screen names the root's person. A pending connect code is shown once at the mint, voids
   none of the person's own codes and redeems nothing until confirmed; the void that
   `mint_connect_code` performs today (`app.rs:11884-11890`) happens at confirmation, and ADR-0031
-  d8's ten-minute life runs from the confirmation (**reading, for the operator to confirm**: from
+  d8's ten-minute life runs from the confirmation (decided by the operator, 2026-11-26: from
   the mint, a code would nearly always expire before a second admin saw it). This reverses ADR-0044 d3 and d7, ADR-0045 d10
   and ADR-0031 d7 and d8 only as far as adding the second admin's confirmation: an admin still
   issues a reviewer user key in another person's root once confirmed, and no consent class covers
@@ -205,7 +211,9 @@ Decided, not built.
 
 - **d8 — An act against another admin takes effect at once, is contestable, and suspends the
   target's admin keys (Q5).** The class: revoking a key of another admin person; un-flagging,
-  removing, disabling, or changing the entry of another admin person.
+  removing, disabling, or changing the entry of another admin person. *Amended by answer 2 of
+  2026-11-27:* revoking another admin's key is final and suspends, contests and freezes nothing;
+  the rest of this decision covers the flag, entry and disable acts.
   - **Revocation is final.** No value comes back, and that is the containment.
   - **Flag, entry and disable acts take effect at once and are contestable** through a
     contest-only sign-in: the target's provider sign-in still opens it when their entry is
@@ -301,7 +309,7 @@ Decided, not built.
   (d18), so revoking an admin key breaks no sign-in. The console offers one button on the admin
   one-key page and on the person's Keys page, and nothing else. Who: an admin person (a linked
   admin key or `<user>-admin`) on any key of the tenant, against another admin person's key d8's
-  act and otherwise narrowing; and a person's `<user>-web` on the person's own keys, those that
+  act (final, with no dispute or freeze, by answer 2 of 2026-11-27) and otherwise narrowing; and a person's `<user>-web` on the person's own keys, those that
   count as the person, as a person's own act and not an admin act (decided by the operator,
   2026-11-25).
   Refused: a session key (`session_key`; a session ends with its entry), a reserved key (it
@@ -342,8 +350,8 @@ Decided, not built.
 - **d17 — Admins stay on the status ladder, and the ratifier must count as a person other than the
   proposer (Q12, re-derived).** ADR-0009 d3's two identities become two persons at ratification:
   the ratifier counts as a person (d12), and that person differs from the proposer's. Proposers
-  stay as ADR-0095 d5 has them: an admin, a reviewer, or an agent reviewer key over MCP. **Reading,
-  for the operator to confirm:** when the proposing key counts as no person, the ratifier must also
+  stay as ADR-0095 d5 has them: an admin, a reviewer, or an agent reviewer key over MCP. **Decided by
+  the operator, 2026-11-26:** when the proposing key counts as no person, the ratifier must also
   differ from the `actor_person` of the admin act that issued the proposing key, so one admin
   cannot propose through an agent key they issued and ratify through their own session. A ladder
   move is not an admin act: it keeps its own two-person flow whoever takes it, and ADR-0089 d2's
@@ -460,7 +468,7 @@ Decided, not built.
   by the operator, 2026-11-25; the precondition of d21).** ADR-0085 d16 refuses a self-link (`self_link`,
   the operator, 2026-11-17) and admits links only from a console admin session. A one-admin tenant
   whose CLI key is not the ceremony's linked key then has no way to link it: the only admin is the
-  one who would self-link. This record admits one case: `POST /v2/keys/self/link {person}`,
+  one who would self-link. This record admits one case: `POST /v2/keys/self/link {user}`,
   called under the admin key itself (possession), names a person and sets a pending link that
   takes effect only when that person accepts from their own console session (consent, d7). Both
   proofs together give no reach the holder lacks: the holder already holds the key, and another
@@ -592,6 +600,9 @@ Decided, not built.
     2026-11-25:** a child in the shared tree counts against the account of the person the creating
     key counts as (d12), and, for a key that counts as no person (a tenant agent key belongs to no
     account, ADR-0071 d1), against the account of the admin person whose act granted the flag.
+    **Amended by the operator, 2026-11-27 (answer 8 of the second amendment of that date):** a
+    flagged child in the shared tree is charged to no account; only the key's request rate bounds
+    it, and doctor's `workspace.flagged_creates` counts it.
   - **Rate.** The key's `requests_per_minute` bounds how fast it creates, as for every create.
 
   This reverses ADR-0095 d3's "own root only" for flagged grants and its answer Q5 (2026-11-24),
@@ -721,7 +732,8 @@ step cannot lock the operator out of a one-admin tenant:
   counts as a confirmed admin flag. Every admin act the console serves, the acceptance included,
   works while the CLI key is suspended.
 - **The guard counts persons.** Suspending admin keys removes no admin person, so d25 is untouched.
-- **The suspended key keeps its one route** for 30 days (a placeholder), and doctor's
+- **The suspended key keeps three routes**, `GET /v2/whoami`, `POST /v2/keys/self/link` and
+  `POST /v2/keys/self/convert`, for 30 days (a placeholder), and doctor's
   `admin.key_unlinked_suspended` names it with the days left. Until the link is accepted, the
   issue-agent-key skill answers `auth.invalid` with `details.reason: suspended`, and keys are
   issued from no CLI. A key revoked after the 30 days is replaced by a new admin key issued to the
@@ -828,7 +840,7 @@ Each red first, named after the sentence it proves:
 `a_key_creates_a_child_only_under_a_grant_that_carries_create`,
 `a_child_under_a_node_grant_carries_the_same_grant_and_no_wider_role`,
 `creating_a_child_under_a_frozen_parent_is_refused`,
-`a_flagged_child_counts_against_the_workspaces_quota`,
+`a_flagged_child_in_the_shared_tree_is_charged_to_no_account` (answer 8 of 2026-11-27),
 `oml_write_create_workspace_reaches_a_shared_parent_only_through_the_create_flag`.
 
 ### The operator's answers of 2026-11-25 to the tensions
@@ -851,8 +863,8 @@ answered each on 2026-11-25. Each answer is recorded where it applies.
    revokes their own keys (d14); under `sole_admin` the founder can still invent a fix settler,
    marked (d11).
 
-Two readings stay open for the operator: the connect code's life running from the confirmation
-(d6) and the ratifier differing from the admin who issued an agent proposer (d17).
+7. **Readings decided on 2026-11-26:** the connect code's life runs from the confirmation (d6), and
+   the ratifier differs from the admin who issued an agent proposer (d17).
 
 ### Pages, API and issues
 
@@ -875,8 +887,9 @@ Two readings stay open for the operator: the connect code's life running from th
   `key.converted`, `key.suspended`, `operator.recovery`, `operator.settlement`).
 - **The CLI and the skill:** `oml keys issue` prints the value once and then "waits on another
   admin" for a pending act; `oml bootstrap claim` and `oml quickstart` require `--person` and
-  `--email`; `oml keys issue` and `issue-agent` take `--create-workspace <parent>/<name>` and
-  `--grant <workspace>:<role>:create` (d30, d31).
+  `--email`; `oml keys issue` and `issue-agent` take `--create-workspace <parent>/<name>`, `oml
+  keys issue` takes `--grant <workspace>:<role>:create` and `issue-agent` `--create` on its one
+  write grant (d30, d31); both take `--reason` and ask for one on a terminal (d26).
 - **Issues:** the build is tracked in milestone v0.8.6; the v0.8.5 pieces in milestone v0.8.5.
 - **The cost:** a multi-admin tenant's widening waits on a second person, who counts only after
   seven days; erase no longer destroys at once; a recovered tenant whose dormant admins never
@@ -902,6 +915,437 @@ rule this record makes:
 - **Rotation by an admin of another admin's key or a person's** waits on d6 and d8, as d14's note
   says; v0.8.5 refuses both by name.
 
+## Amendment of 2026-11-27: the core lane's questions (decided by the operator)
+
+Decided by the operator on 2026-11-27, answering the questions the v0.8.6 core lane (PR #524)
+left. Each answer is recorded here before the code that takes it.
+
+- **(a) Lifting a denial is narrowing (d3).** It takes effect at once and waits on no one, as the
+  denial it lifts did. The class table carries it as `lift_denial`; no admin verb lifts a denial
+  yet (the start's rule 5 lift of ADR-0026 d15 is the server's, not an admin act).
+- **(b) Declining a `sole_admin` widening act undoes it (d10, d23).** The decline is its own
+  narrowing act (`decline_act`), and in its commit it applies the matching narrowing effect, each
+  event naming the decline's `act_id`: an issued key is revoked (`key.revoked`); an added grant or
+  capacity is revoked (`grant.revoked`, new); a connect code is voided (`connection.code_voided`,
+  new) unless already redeemed, when the connection it opened is revoked; a raised limit is set
+  back to the limits recorded in the act's target at the act (`key.limits_set`); an admin flag is
+  taken off the entry (`web.email_changed` with `admin: false`), under the last-admin guard
+  (d25). `not_declinable` is gone: every widening act is declinable while pending or taken at once
+  under `sole_admin`.
+- **(c) The core lane's six readings are accepted:**
+  1. a state change re-journals `admin.act` with the same `act_id`, and the `admin_acts` row is
+     the one record of the act;
+  2. a decline is its own narrowing act, `decline_act`, journalled before the declined act's
+     envelope in one commit;
+  3. expiry is computed on read (`state_at`) and not journalled;
+  4. pending grants live in `admin_acts.effect`, the table of their own d23 asks for;
+  5. an admin's issuance (the act, the key, its grants and its connect code) is one atomic chain;
+  6. `<user>-curate` acts count as admin acts.
+
+## Amendment of 2026-11-27 (second): the core2 and issue lanes' questions (decided by the operator)
+
+Decided by the operator on 2026-11-27, answering the questions the v0.8.6 core2 lane (PR #524) and
+issue lane (PR #526) left. Each answer is recorded here before the code that takes it. Answers 1 to
+7 and 9 are the lanes' recommendations; answer 8 is not, and amends d31's quota sentence.
+
+1. **d8's "three or more admin persons" counts the live admin persons plus every open act's
+   target.** A person un-flagged, removed or disabled by an act still open counts toward the three,
+   so the act against them does not drop the tenant into the freeze by itself.
+2. **Revoking another admin's key is final (d8, d14).** It suspends nothing and opens no dispute or
+   freeze: the revocation is the containment, and the target keeps their flag, their entry and their
+   other keys.
+3. **A removed admin entry keeps its identity in the act's effect (d8).** The `remove_admin` act
+   records the entry as it was (email digest, user, admin flag) in its effect, and the contest-only
+   sign-in looks the act up by the signing-in address's email digest when no entry matches, so a
+   removed admin can contest. A contest of a removal restores the entry with its flag and sign-in,
+   as a contest of an un-flag or a disable does.
+4. **An admin person disabling themselves is still refused (d8, d21).** A person ends their own
+   admin standing by un-flagging or removing their own entry, which revokes their admin keys at
+   once; a self-disable is refused, as before.
+5. **d4's erase of a target that is not a promoted version records only the pending shred act,
+   with no fix record.** The demotion half applies only to a promoted version; anything else has
+   nothing to demote, and the act waits on its shred alone.
+6. **d21: the person on an admin key must hold an admin flag.** An admin issuance names a person
+   whose web entry is live and carries the admin flag; any other person is refused
+   `request.validation` with `details.reason: admin_key_requires_admin_person`, naming the person.
+   This holds at issuance and at the link's acceptance: a person whose flag came off before they
+   accept the link cannot accept it, refused as a link is, `details.reason: not_admin_person`.
+7. **A pending key whose default is a workspace the act creates gets the default at confirmation
+   (d30).** The pending issuance names no default it creates (the key is read with no default
+   while it waits). The confirmation's commit journals a new effect, `key.default_set {key_id,
+   default_workspace_id, act_id}`, after the creations, so the key starts with the default its
+   issuance asked for. A `sole_admin` issuance sets the default in its own commit, as before.
+8. **A flagged (d31 `create`) child in the shared tree is not charged to any account's
+   `workspaces` meter; only the request rate bounds it (not the lanes' recommendation).** A child
+   inside a person's root counts on that person's meter as before. This replaces d31's quota
+   sentence of 2026-11-25 for the shared tree. **Cost:** a tenant agent key holding the flag on a
+   shared node is bounded only by its `requests_per_minute` (ADR-0079): at the default rate it can
+   add a node a request, without limit over time, and the meter that bounds a person's own tree
+   does not see it. The admin who grants the flag accepts that bound, and the doctor counts what
+   flagged grants created: `workspace.flagged_creates` (info) lists, per creating key, the
+   workspaces created in the shared tree under a `create` grant, so an admin sees the growth the
+   meter does not.
+9. **Every `create_workspaces[]` parent must already exist (d30).** No creation in one request
+   nests under another creation of the same request; a parent the tenant does not hold, a
+   creation of the same request among them, is refused as any unknown workspace is
+   (`access.not_found`), before anything is journalled.
+
+## Amendment of 2026-11-27 (third): the host and finish lanes' questions (decided by the operator)
+
+Decided by the operator on 2026-11-27, answering the questions the v0.8.6 host lane (PR #529) and
+finish lane (PR #530) left. Each answer is recorded here before the code that takes it. Answers 13
+to 15, 17 and 18 are the lanes' recommendations; 16 and 19 accept every reading those lanes took.
+
+13. **d19's token (decided by the operator, 2026-11-27).** At each start the server writes one
+    operator token per tenant to a 0600 file only root reads, bound to the tenant id and that
+    process start; a restart replaces it, so a token outlives no process. `oml operator recover`
+    and `oml operator settle`, run as root, read the token and call an operator-only route, which
+    refuses any bearer key and any other token. No admin key is involved, and the token is never
+    printed, logged or journalled.
+14. **d20's mail (decided by the operator, 2026-11-27).** Mail is plain SMTP to one local relay
+    configured on the host, which handles TLS and authentication; the server holds no mail
+    credential. The settings name the relay's host and port and the sender address. With no relay
+    set, a recovery or settlement journals its notice and doctor reports
+    `notice.mail_unconfigured`; a relay that refuses or cannot be reached is reported as
+    `notice.mail_delivery_failed`, and the act it tells about stands.
+15. **d7's link is a consent admin act (decided by the operator, 2026-11-27).** In v0.8.6 a link
+    of a key to a person is journalled as an `admin.act` of class `consent` with a required
+    reason (d26). The console's link form, the HTTP link body and every link caller send a reason;
+    a link without one is refused `request.validation` with `details: {field: /reason, reason: required}`, as any admin act missing its reason is.
+16. **The host lane's readings are accepted (decided by the operator, 2026-11-27).**
+    - d12's check covers approvals only, so any reviewer may still reject an instruction.
+    - A d13 renewal allows at most a first box and one renewal per person per workspace.
+    - "The workspace concerned" in d24 is the denied node for a denial and the fix's workspace for
+      a fix. Disabling a person or revoking a person's key notifies only admin persons.
+    - The refusal names are `counts_as_no_person`, `issued_the_proposer`,
+      `admin.read_requires_person` and the `/timebox` reasons.
+17. **#508 N1: the issuer's person (decided by the operator, 2026-11-27).** At issuance the key
+    record keeps the person the issuing key counted as, `issuer_person`, recorded the way
+    `author_person` is at a write (#448). A key issued by a linked key counts as that person when
+    it settles a fix, so a person cannot confirm a fix through a key their own other key issued.
+18. **The confirm reason (decided by the operator, 2026-11-27).** `POST
+    /v2/admin/acts/{act}/confirm` requires a reason, stored with the act (d26) as
+    `confirm_reason`, so the console's confirm screen requires one too. A confirmation without
+    one is refused `request.validation` with `details: {field: /reason, reason: required}`, as any admin act missing its reason is.
+19. **The finish lane's readings are accepted (decided by the operator, 2026-11-27).**
+    - A pending shred never expires.
+    - A federation policy change that both widens and narrows is refused (`request.validation`)
+      and must be sent as two acts.
+    - Erase demotes every promoted version except a retirement, and a vocabulary claim's erase is
+      refused with `lifecycle.demote_kind_unsupported`.
+    - A held successor is not demoted while the shred waits.
+
+## Amendment of 2026-11-27 (fourth): the host verbs and mail ship in v0.8.6 (decided by the operator)
+
+Decided by the operator on 2026-11-27, the third batch of that day. Each answer is recorded here
+before the code that takes it. Answers 21 and 22 are not the lanes' recommendations.
+
+20. **v0.8.6 ships complete (decided by the operator, 2026-11-27).** d19, the host verbs, and d20,
+    the mail, are built before the review.
+21. **d19's dormancy is read from the request log (decided by the operator, 2026-11-27; not the
+    recommendation, which was a `last_authenticated_at` the key row keeps).** `oml operator
+    recover` is admitted only when the request log shows no admin key of the tenant authenticated
+    in the last 30 days. Its costs, recorded:
+    - The request log keeps 30 days (ADR-0042 d8), so the window equals the retention. The check
+      fails closed when the log does not reach back the full 30 days, from a fresh install, purged
+      rows or a gap: it refuses with a named reason, `operator.recover_refused` with
+      `log_too_short`, and never reads a missing log as dormancy.
+    - The log is read tenant-bound. Where its rows carry no tenant, the tenant is derived through
+      the key id.
+    - Doctor gets a line for the log coverage the check depends on.
+22. **d19's completion is a background sweep (decided by the operator, 2026-11-27; not the
+    recommendation, which was a second run of the verb).** The server completes a requested
+    recovery once 72 hours pass with no admin sign-in, and any admin sign-in in the window cancels
+    it. Its costs, recorded: the server holds a timer; the sweep is idempotent across replicas and
+    restart-safe through one journalled completion per request; and doctor reports a request past
+    its 72 hours that is not completed.
+23. **The last lane's readings, all accepted (decided by the operator, 2026-11-27).**
+    - A `maintenance` key carries no `used_by` constraint.
+    - A conversion keeps the key's person link.
+    - The server issuer is a reserved key of its own, apart from the revert key.
+    - `link_self` is a consent act and needs a reason.
+    - A pending or disabled entry gets no session keys.
+    - `check_signup_policy` checks only that the tenant exists.
+
+## Amendment of 2026-11-28: recovery's dormancy is read from a server authentication table (decided by the operator)
+
+Decided by the operator on 2026-11-28, answering the question the v0.8.6 operator lane left on
+answer 21: the request log ([ADR-0042](ADR-0042-every-request-logs-one-line-under-an-id-the-caller-may-name-and-metrics-stay-off-the-public-port.md))
+is stderr JSON lines the server never stores, so nothing the server holds could show recover's
+30 days. Each answer is recorded here before the code that takes it. Answer 24 is the lane's
+recommendation; answer 25 accepts every reading that lane took, and answer 26 every reading the
+recover lane took.
+
+24. **The request log d19's dormancy reads is a server authentication table (decided by the
+    operator, 2026-11-28).** It refines answer 21: "the request log" there is this table.
+    - **Rows.** One row per tenant, key and UTC day, with a count: written at most once per key per
+      day, the authentications of that day coalesced in memory, so the write costs one upsert per
+      key per day. Rows are kept 30 days and a sweep purges older ones.
+    - **Coverage** is the oldest retained row, bounded below by the install or migration time.
+      `oml operator recover` fails closed with a named reason, `operator.recover_refused` with
+      `log_too_short`, when coverage is under 30 days, and never reads a missing row as dormancy.
+    - **Doctor** reads the coverage on every deployment.
+    - **ADR-0042 d8.** This reverses d8's "the server holds no log" for authentication counts only;
+      the request log itself stays stderr JSON lines. ADR-0042 carries the amendment note.
+    - **The cost:** a new migration, whose number is reserved; one upsert per key per day, coalesced
+      in memory, which joins the bottleneck register; and 30 days of tenant, key and day rows in the
+      database.
+25. **The operator lane's readings, all accepted (decided by the operator, 2026-11-28).**
+    - The operator token files are 0600, owned by the server's user, in a 0700 directory.
+    - The host verbs take a tenant id.
+    - A tenant created after a start gets its token at the next start.
+    - A freeze's 24 hours are measured from the act's `at`.
+    - A settlement's recipients are every admin person and both parties, and its email goes to
+      their entries' addresses and to a removed target's earlier address.
+    - The mail relay's failure count is in memory, so a restart clears it.
+26. **The recover lane's nine readings, all accepted (decided by the operator, 2026-11-28).**
+    1. **The count.** Each process writes a key's row once a UTC day, at the key's first
+       authentication that day, so a row's `count` is the writes that day, one per process that saw
+       the key, and not the authentications. Dormancy reads only whether a row exists.
+    2. **A row the server could not write.** The request it rode on goes on, the failure is counted
+       in memory and the key's next authentication writes the row again. While the process counts
+       any such failure since its start, `oml operator recover` is refused by name,
+       `operator.recover_refused` with `log_write_failed`, since a missing row would read as
+       dormancy. The count is the process's own, so the refusal is per replica: a replica that
+       counted no failure admits the request, and a restart clears the count.
+    3. **Coverage is deployment wide**, the oldest day any tenant's row holds. A day on which no key
+       of any tenant authenticated, at the table's oldest end, shortens the coverage, and recover
+       then refuses `log_too_short`. **A known limit, deferred to v0.8.7:** on a quiet deployment
+       this can keep recovery refused; the fix, such as gap tracking against the install marker,
+       is tracked as an issue for v0.8.7.
+    4. **Cancellation.** Any admin authentication of the tenant on the request's day or after, an
+       admin person's sign-in or an admin key's, cancels a requested recovery, as d19's dormancy
+       reads both.
+    5. **A live dispute.** Recover is refused `dispute_open` while an act against an admin is open
+       (Consequences: Q5(a) with Q14).
+    6. **The emails.** A recovery is emailed, and noticed in To do, at its request and at its
+       completion; a cancellation journals `operator.recovery_cancelled` and writes no notice or
+       email.
+    7. **A completion that cannot add its person.** When the person's name or the address is taken
+       while the request waits, the sweep refuses the completion by name (`person_taken`,
+       `email_taken`), the request stays requested, and doctor reports it `admin.recovery_overdue`
+       once its 72 hours pass.
+    8. **The events.** `operator.recovery_requested` at the request, `operator.recovery_cancelled`
+       at a cancellation, and `operator.recovery`, with the window and the revoked keys, at the
+       completion.
+    9. **The tests** arrived with the code rather than committed red before it.
+
+## Amendment of 2026-11-28 (second): the review round's decisions (decided by the operator)
+
+Decided by the operator on 2026-11-28, answering the four independent reviews of PR #527. Each
+answer is recorded here before the code that takes it.
+
+27. **The first-start migration rows in v0.8.6 (decided by the operator, 2026-11-28).**
+    - **Built.** At the first start, before the unlinked sweep, the server's reserved key converts
+      every admin key `used_by: service` to `maintenance` (`key.converted {from: admin, to:
+      maintenance, cause: upgrade}`), so `signup.issuer`'s key and every other service key keep
+      their hash and keep working as counts-only keys. A conversion lifts a suspension whose cause
+      is `unlinked` in its own commit (`key.suspension_lifted {cause: unlinked}`), so a key the
+      first start suspended still converts itself with `POST /v2/keys/self/convert` and then reads
+      counts; a suspension against an admin (d8) is not lifted and still refuses the conversion.
+      A key whose link awaits the person's acceptance (`link_pending`) is not swept: it is neither
+      suspended as unlinked nor revoked after the 30 days, since its own pending link already keeps
+      it from authenticating.
+    - **Deferred to v0.8.7, with this note.** The migration table's rows "admin-issued keys,
+      capacity grants and connections in another person's root become `pending_confirmation`"
+      and "open investigations opened by a key d16 refuses are closed" are not built in v0.8.6.
+      Until then such keys, grants and connections keep serving as they did before the upgrade,
+      and such investigations stay open; the production counts (items 4 to 6 and 8) size them.
+      Filed for v0.8.7 as #537.
+28. **The private ancestors of a public node** are recorded in
+    [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md),
+    answer 4 of 2026-11-28 (decided by the operator, 2026-11-28).
+29. **`sole_admin` never returns (decided by the operator, 2026-11-28).** Kept as decided at T5:
+    no code sets `sole_admin` back to true. This is an **accepted limit** that narrows d10's
+    "sticky" sentence and d19's "the way out with one dormant admin": after a settled drop to one
+    admin person, or a departing person's own drop, the tenant stays out of `sole_admin`, and the
+    one remaining admin person's widening waits on a second admin person who counts (d11). A
+    recovered tenant whose one dormant admin is settled away therefore widens again only once a
+    new admin person, flagged by a confirmed act, has counted for seven days.
+30. **`sole_admin` acts in To do (decided by the operator, 2026-11-28).** A widening act taken at
+    once under `sole_admin` is left out of "Admin acts to confirm" and out of the To do count, for
+    every admin person. It stays in the admin acts list (`GET /v2/admin/acts`), where Decline is
+    still offered and still undoes it (amendment of 2026-11-27, answer (b)). This narrows d10's
+    "every marked act appears in their To do once their entry is seven days old" to the acts
+    list.
+
+## Note of 2026-11-28: the review round's deferrals and readings (decided by the operator, 2026-11-28)
+
+The v0.8.6 fix lane A took these readings where the reviews of PR #527 found the build short of
+this record and building the whole rule did not fit the round. Each fails closed. The operator
+confirmed them all on 2026-11-28. Each deferral is filed for
+v0.8.7: the in-progress reviewer confirmation as #535, rotation by another admin as #534, the
+restored entry's `admin_since` as #536, answer 27's root-reach and investigation migration rows as
+#537, and the one ADR-named test not yet added,
+`an_admin_connect_code_for_a_key_in_a_persons_root_voids_nothing_until_confirmed` (d6's connect
+code, whose life runs from the confirmation), as #538.
+
+- **d5's in-progress reviewer confirmation is not built; such a grant is refused.** An admin's
+  grant, or an issuance's grant, on a node inside an in-progress subtree is refused
+  `request.validation` with `details.field: /grants` and `details.reason: in_progress_subtree`
+  wherever it would wait on a second admin person, instead of being confirmed by that admin
+  person alone. A `sole_admin` tenant takes it at once, marked, as every widening act there (d10). The subtree's own people still issue their keys as persons' own acts. The two-party
+  confirmation (a second admin person and a person holding reviewer there) is deferred to v0.8.7
+  (#535).
+- **d14's v0.8.6 rotation by another admin is not built; it stays refused.** An admin's rotation
+  of another admin person's key or of a person's key is still refused `not_admins_key` and
+  `in_persons_root`, as in v0.8.5. The pending rotation, whose confirmation journals `key.rotated`,
+  is deferred to v0.8.7 (#534).
+- **d8's containment by the target.** From the contest-only sign-in, below three admin persons,
+  the target revokes every live admin key of the act's initiator: its bearer keys, its
+  `<user>-admin` session keys, which ends its admin sessions, and the act's own key. Each
+  revocation is final, is sealed as the target with no key acting, and names the act. It is a form
+  on the contest-only page (`POST /web/contest` with `act=contain`), not a route of its own, and
+  it is never reached through an admin key. Ending the initiator's other sessions is not built.
+- **A limit change that raises one limit and lowers the other is two acts (d15).** It is refused
+  `request.validation`, as answer 19 refuses a federation policy change that does both. A
+  confirmation applies only the members the act sent, over the key's limits as they stand then,
+  and a decline sets back only those members where the key still holds the act's value.
+- **A quota change is `raise_limits` or `lower_limits` (d15).** It is classed by the person's
+  effective limit before and after, and `POST /v2/web/users/{user}/quota` takes an optional
+  `reason`.
+- **Declining an accepted `sole_admin` admin flag is an un-flag (d8, d10, d21).** The decline
+  journals `unflag_admin` against that person, which is contestable and suspends their admin
+  keys, or `unflag_own` for the decliner's own flag, which revokes theirs. It requires a reason.
+- **An admin entry does not move to another user with its flag (d5, d8).** That change is refused
+  on the `user` field and is sent as an un-flag, then a new admin entry.
+- **An unlinked admin key is suspended (d21, d22).** `POST /v2/keys/{key}/unlink` on a bearer
+  admin key suspends it as unlinked in the unlink's own commit, as the first start suspends an
+  unlinked key. It then reaches only `/v2/whoami`, its self-link and its conversion. An accepted
+  link lifts the suspension, and after 30 days the start revokes it. The unlink is not journalled
+  as an admin act.
+- **A contest restores the entry accepted (d8, answer 3).** The restored entry keeps its pinned
+  provider subjects. Its `admin_since` restarts at the restoration, so the restored admin person
+  counts as a second admin person again only after seven days. Keeping the original
+  `admin_since` is deferred to v0.8.7 (#536).
+- **A recovery's completion holds while a sign-in row is unwritten (d19, answer 26).** The sweep
+  writes the process's unwritten authentication rows again first. While one is still unwritten it
+  refuses the completion `log_write_failed`, and the request stays.
+
+## Amendment of 2026-11-28 (third): the re-review's decision and readings (decided by the operator, 2026-11-28)
+
+The re-reviews of PR #527 at 6d9cebaa found one finding the fix round left per process and nine
+places where the build fell short of this record. The operator decided the first (D31); the
+coordinator took the readings that follow, each marked **reading**, and each is recorded here
+before the code that takes it. The operator accepted every reading on 2026-11-28.
+
+31. **The recovery sweep's guard is per replica, an accepted residual (decided by the operator,
+    2026-11-28; D31).** The sweep's refusal of a completion while a sign-in row is unwritten
+    (`log_write_failed`, the note above) stays process-local, the same rule answer 26 item 2 sets
+    for `oml operator recover`. **The cost:** in a deployment of more than one lead replica, or
+    after a restart, another process's sweep may complete a recovery while an admin's sign-in row
+    is missing, since that process counted no failure, and the completion then revokes every
+    admin key of the tenant though its admin was not dormant. The upgrade guide and the operations
+    runbook say to check `auth.log_write_failed` on every replica before trusting a pending
+    recovery. A durable marker readable by every replica is not built.
+
+- **`sole_admin` is replayed, not counted (reading; d10, d11, D29).** Migration 0078 recomputes
+  `tenants.sole_admin` and each accepted admin entry's `admin_since` by replaying the tenant's
+  admin-entry events (`web.email_allowed`, `web.email_changed`, `web.email_accepted`,
+  `web.email_removed`, `web.user_disabled`, `web.user_enabled`) in journal order with the folds'
+  own semantics: a tenant leaves `sole_admin` only at an allow, change or acceptance after which
+  two distinct users hold an admin entry that is accepted and not disabled, as `fold_sole_admin`
+  reads the table. A pending admin invitation never accepted, an admin entry moved to another
+  user, and admin persons who held the flag one after another therefore keep `sole_admin`, which
+  0077's count of every user ever named in an admin event cleared. 0078 sets the flag back to true
+  where 0077 cleared it wrongly. This is not `sole_admin` returning (D29): the backfill was wrong,
+  and no tenant the live fold took out of `sole_admin` gets it back. An entry's `admin_since` is
+  the fold's: kept across a change that leaves it admin, accepted and under the same user.
+  `scripts/ops/read_only_counts.sql` carries the identical replay as `sole_admin_after_upgrade`,
+  a per-tenant count the operator reads on production before upgrading.
+- **A quota is classed against the account's effective base (reading; d15).** Clearing a quota
+  override, and assigning or clearing a quota profile, are classed by each quota's effective limit
+  before and after: the account's assigned profile with its overrides, the sign-up profile in the
+  sign-up tenant, or no limit. A clear that leaves the account under a looser base, or under no
+  limit, is `raise_limits`. `PUT` and `DELETE /v2/admin/accounts/{account}/profile` go through the
+  admin-act envelope: `raise_limits` when any quota rises, `lower_limits` when none rises, and a
+  change that raises one quota and lowers another is refused `request.validation` as two acts. A
+  pending assignment waits in the act's effect and applies at confirmation; a decline sets back
+  the previous profile and overrides.
+- **The in-progress refusal covers an issuance's own workspaces (reading; d5, #535).** An admin
+  issuance whose `create_workspaces` names a parent inside an in-progress subtree is refused
+  `in_progress_subtree` on `/grants` wherever it would wait on a second admin person, as a grant on
+  an existing node there is.
+- **A pending quota raise answers 202 (reading; d15, d23, d26).** `POST
+  /v2/web/users/{user}/quota` answers 202 with the user's row and `admin_act {act_id, state}` when
+  the raise waits on a second admin person, as `POST /v2/keys` does, and 200 when it took effect.
+  The console says "The raise waits on another admin person." with a link to the act.
+- **A maintenance key converting itself again is answered, not refused (reading; d18, D27).**
+  `POST /v2/keys/self/convert` from a current-value bearer key that is already `maintenance`
+  answers 200 with the key unchanged and journals nothing, so the deployer's post-step is
+  idempotent after the first start converted its key. A key whose link awaits acceptance is
+  refused `link_pending`: it converts only once the person has answered the link.
+- **The deployer key is not the CLI key (reading; d18, d22).** The upgrade guide checks first that
+  no deployer file holds the operator's CLI admin key, and `oml keys convert-self` warns when the
+  key is an admin key used by a person, the one kind `link-self` links. Whether it is that person's
+  only such key is not read: a suspended key reaches only `whoami`, its link and its conversion,
+  and the API serves an admin key no listing of a person's keys.
+- **An unlinked admin key is revoked by the minute sweep (reading; d21, d22).** The revocation 30
+  days after the first start runs in the lead's periodic sweep as well as at a start, so a key
+  past its 30 days is revoked within a minute and doctor's days left read true without a restart.
+- **The admin pages read admin acts by filter and page (reading; Bottleneck register).** `GET
+  /v2/admin/acts` takes `act`, `to_confirm` and `limit`, and the admin Workspaces page and the
+  administration To do read only the acts they show.
+- **A contest restores the entry's terms and disabled state (reading; d8, answer 3).** The
+  restored entry also keeps its `terms_version` and its `disabled_at` from before the act.
+
+## Amendment of 2026-11-28 (fourth): the final review's readings (decided by the operator, 2026-11-28)
+
+The final re-review of PR #527 at 65cbabbe found that the replay of the third amendment left out
+one event, and five smaller gaps; the fourth review round, at 5e1be70c, found that two of the
+readings below fell short and that the completeness test kept its own list. The coordinator took
+the readings that follow, each marked **reading**, and the operator accepted all of them, those of
+the fourth round included, on 2026-11-28.
+
+- **The replay reads every event whose fold writes the allowlist (reading; d10, d11, D29).** The
+  third amendment's statement that "no tenant the live fold took out of `sole_admin` gets it back"
+  under 0078 is false: 0078's replay left out `web.signed_up`, which the fold applies as an insert
+  (`MetadataFold::WebEmailAllowed`), so a person who signed up and was later flagged admin by a
+  `web.email_changed` was not counted, and 0078 put a tenant with two live admin persons back in
+  `sole_admin`. Migration 0079 replays again with `web.signed_up` as an insert (never admin,
+  accepted, not disabled), and a `web.email_changed` on an entry no earlier event names inserts
+  that entry, so a history the replay cannot read is counted, not skipped. 0079's result replaces
+  0078's. `scripts/ops/read_only_counts.sql` carries 0079's text, and the scripts' tests assert
+  that the replay reads every event type the app seals with a fold that writes `web_emails`. The
+  tests read which folds write `web_emails` from the match arms of oml-pg's `apply_fold`, those
+  whose body, or a function of that file it calls, inserts, updates or deletes `web_emails` rows,
+  so a new fold of that kind fails them until the replay reads its event (r3-new-3).
+- **A profile raise's confirmation applies exactly what the act showed (reading; d15).** The
+  confirmation of a pending `PUT` or `DELETE /v2/admin/accounts/{account}/profile` applies the
+  act's `change`, the profile and its overrides whole, and only while the account's profile and
+  every override equal the act's recorded `before`. Any other state, a lowering taken while it
+  waited included, refuses the confirmation `request.validation`, `details.reason:
+  changed_since`; the act stays pending until it is declined or expires, and the admin who wants
+  the raise sends it again over the account as it now stands. A per-member merge, which the
+  previous reading took after key limits (core-7), is not kept: an override the act restates
+  under a new profile is part of what the confirmer reviewed, and clearing it while the act
+  waited turned the confirmation into a raise to the new profile's default that nobody reviewed
+  (r3-new-1). Comparing the whole state is the simplest rule that closes that class: the
+  confirmation either applies what was shown, over the state it was shown against, or nothing.
+  **The cost:** an unrelated narrowing taken while a raise waits now voids the raise, which must
+  be sent again.
+- **The same profile raise sent again answers the pending act (reading; d2, d15).** This record
+  is silent on a retry of a pending raise. Read as ADR-0095 d5 reads a second proposal of the same
+  move: a profile change identical to a raise that waits answers that act, 202 with its
+  `admin_act`, and journals nothing, so a retry adds no second item to confirm. ADR-0095 refuses
+  the duplicate `409 proposal.pending`; here the first answer is returned instead, since the
+  route takes no Idempotency-Key and a client retrying after a timeout should read what it sent.
+  A raise answers the pending act only when its change, its recorded `before` and its acting
+  admin person are all the same as the pending act's (r3-new-2); a raise over an account that
+  has moved since, or one another admin person sends, is an act of its own, so a resend is never
+  answered with an act its confirmation can only refuse, nor credited to another admin. A key
+  that counts as no person is never answered with a pending act. Two identical sends that race
+  journal one act: the lookup runs after the chain head is read, and the act is sealed on that
+  head, so the second of the two fails the chain check and answers `503` chain head contention
+  (r4-new-3); its retry reads the pending act and is answered with it. A different raise for the
+  same account is an act of its own.
+- **The administration To do reads the clears it lists (reading; ADR-0098 d6).** Its "Done:
+  public cleared" group reads the newest 20 `workspace_public_clear` acts by kind, since a clear
+  takes effect at once and is never among the acts to confirm.
+- **The unlinked admin key sweep reads the chain head first (reading; d21, D27).** Each pass reads
+  the head before the tenant's admin keys, as the settlement reads it (store-6), so a link
+  committed between the two reads fails the pass's chain and the retry reads the keys again.
+
 ## Rejected alternatives
 
 | Alternative | Why not |
@@ -915,3 +1359,13 @@ rule this record makes:
 | **A zero-person `sole_admin` with an unlinked bootstrap key (Q2(a) as recommended)** | A bootstrap now names a person (d21). |
 | **Cascading revocation now** | The operator asked for one plain verb with room to add it later (d14). |
 | **A timer that settles a two-admin dispute** | It reverts a fair containment when nobody acts; a freeze with host settlement fails closed (d8, d19). |
+
+## Amendment of 2026-11-26: the public flag joins the widening and narrowing lists (amends d3, d5; ADR-0098)
+
+Decided by the operator on 2026-11-26; recorded in [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md). Built in v0.8.6.
+
+- **d5.** Marking a `protected` or `frozen` workspace public (`workspace_public_set`) is widening:
+  it takes effect only when a second admin person who counts confirms it, and at once, marked,
+  under `sole_admin` (ADR-0098 d6).
+- **d3.** Clearing the flag (`workspace_public_clear`) is narrowing: at once, never reverting by
+  itself, and it declines a pending set.

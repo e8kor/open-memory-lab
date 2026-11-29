@@ -55,6 +55,11 @@ def _parse_response(
 
         return response_200
 
+    if response.status_code == 202:
+        response_202 = WebUser.from_dict(response.json())
+
+        return response_202
+
     if response.status_code == 403:
         response_403 = ErrorEnvelope.from_dict(response.json())
 
@@ -96,9 +101,11 @@ def sync_detailed(
      Requires: admin key role (ADR-0068 d5; ADR-0070 d5). Each quota sent is one web.quota_set; a member
     sent as null returns that quota to the default, and one not sent is left as it is. A limit is a
     whole number from 0 to 1000000, else request.validation naming it. A user with no user root answers
-    access.not_found. Answers the person's row as GET /v2/web/users serves it. A resubmission under the
-    same Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing
-    again, the key claimed before the act and its outcome recorded after the act's last commit, so a
+    access.not_found. Answers the person's row as GET /v2/web/users serves it, with admin_acts, each
+    member's admin act; 202 with admin_act when a raise waits on a second admin person, in which case
+    the row's quotas are the ones that still hold (ADR-0097 d15, d23). A resubmission under the same
+    Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again,
+    the key claimed before the act and its outcome recorded after the act's last commit, so a
     resubmission while the first attempt holds the key waits up to 5 s for its answer, then is
     idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3
     layer 4). Since v0.6.4.
@@ -150,9 +157,11 @@ def sync(
      Requires: admin key role (ADR-0068 d5; ADR-0070 d5). Each quota sent is one web.quota_set; a member
     sent as null returns that quota to the default, and one not sent is left as it is. A limit is a
     whole number from 0 to 1000000, else request.validation naming it. A user with no user root answers
-    access.not_found. Answers the person's row as GET /v2/web/users serves it. A resubmission under the
-    same Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing
-    again, the key claimed before the act and its outcome recorded after the act's last commit, so a
+    access.not_found. Answers the person's row as GET /v2/web/users serves it, with admin_acts, each
+    member's admin act; 202 with admin_act when a raise waits on a second admin person, in which case
+    the row's quotas are the ones that still hold (ADR-0097 d15, d23). A resubmission under the same
+    Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again,
+    the key claimed before the act and its outcome recorded after the act's last commit, so a
     resubmission while the first attempt holds the key waits up to 5 s for its answer, then is
     idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3
     layer 4). Since v0.6.4.
@@ -199,9 +208,11 @@ async def asyncio_detailed(
      Requires: admin key role (ADR-0068 d5; ADR-0070 d5). Each quota sent is one web.quota_set; a member
     sent as null returns that quota to the default, and one not sent is left as it is. A limit is a
     whole number from 0 to 1000000, else request.validation naming it. A user with no user root answers
-    access.not_found. Answers the person's row as GET /v2/web/users serves it. A resubmission under the
-    same Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing
-    again, the key claimed before the act and its outcome recorded after the act's last commit, so a
+    access.not_found. Answers the person's row as GET /v2/web/users serves it, with admin_acts, each
+    member's admin act; 202 with admin_act when a raise waits on a second admin person, in which case
+    the row's quotas are the ones that still hold (ADR-0097 d15, d23). A resubmission under the same
+    Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again,
+    the key claimed before the act and its outcome recorded after the act's last commit, so a
     resubmission while the first attempt holds the key waits up to 5 s for its answer, then is
     idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3
     layer 4). Since v0.6.4.
@@ -251,9 +262,11 @@ async def asyncio(
      Requires: admin key role (ADR-0068 d5; ADR-0070 d5). Each quota sent is one web.quota_set; a member
     sent as null returns that quota to the default, and one not sent is left as it is. A limit is a
     whole number from 0 to 1000000, else request.validation naming it. A user with no user root answers
-    access.not_found. Answers the person's row as GET /v2/web/users serves it. A resubmission under the
-    same Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing
-    again, the key claimed before the act and its outcome recorded after the act's last commit, so a
+    access.not_found. Answers the person's row as GET /v2/web/users serves it, with admin_acts, each
+    member's admin act; 202 with admin_act when a raise waits on a second admin person, in which case
+    the row's quotas are the ones that still hold (ADR-0097 d15, d23). A resubmission under the same
+    Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again,
+    the key claimed before the act and its outcome recorded after the act's last commit, so a
     resubmission while the first attempt holds the key waits up to 5 s for its answer, then is
     idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3
     layer 4). Since v0.6.4.

@@ -7,6 +7,7 @@
 use serde_json::json;
 use uuid::Uuid;
 
+use oml_domain::admin_act::AdminActKind;
 use oml_domain::name::{NamedKind, Reference};
 use oml_domain::{EventTime, Role, event_types};
 
@@ -35,6 +36,40 @@ where
     /// [`AppError::KeyExpired`], which only a caller that presented the
     /// key's own credential is answered (ADR-0079 d2).
     pub fn require_unexpired(&self, key: &KeyRecord) -> Result<(), AppError> {
+        self.check_key(key, false)
+    }
+
+    /// [`Self::require_unexpired`], admitting with `unlinked` an admin key
+    /// suspended as unlinked at the upgrade, or waiting on its person's
+    /// acceptance of its link (ADR-0097 d21, d22).
+    pub(crate) fn check_key(&self, key: &KeyRecord, unlinked: bool) -> Result<(), AppError> {
+        // A key whose widening act waits on a second admin person
+        // authenticates nothing on any path, read from the row the lookup
+        // already read (ADR-0097 d23).
+        if key.pending_act.is_some() {
+            return Err(AppError::KeyPendingConfirmation);
+        }
+        // A suspended key authenticates nothing; one suspended as unlinked
+        // at the upgrade still reaches its one route (d8, d21).
+        // The unlinked key's one route lasts the upgrade window's thirty
+        // days, read off the row (the production migration).
+        if let Some(suspension) = &key.suspended
+            && !(unlinked
+                && suspension.cause == crate::types::SuspensionCause::Unlinked
+                && self.clock.now().unix_micros() - suspension.at.unix_micros()
+                    < crate::types::UNLINKED_ADMIN_KEY_WINDOW_SECS * 1_000_000)
+        {
+            return Err(AppError::KeySuspended);
+        }
+        // An admin key authenticates nothing until its person accepts its
+        // link (d21, d7).
+        if key.role == Role::Admin
+            && key.credential == crate::types::Credential::Bearer
+            && key.link_pending.is_some()
+            && !unlinked
+        {
+            return Err(AppError::KeyLinkPending);
+        }
         match &key.expiry {
             Some(expiry) if key.expired_at(&self.clock.now()) => Err(AppError::KeyExpired {
                 expiry: expiry.clone(),
@@ -126,6 +161,27 @@ where
         key: Reference,
         change: KeyLimitsChange,
     ) -> Result<KeyRecord, AppError> {
+        Ok(self
+            .set_key_limits_with_reason(bearer, key, change, None)
+            .await?
+            .0)
+    }
+
+    /// [`Self::set_key_limits`] as an admin act with its reason (ADR-0097
+    /// d15): a raise, a cleared limit or a later expiry is widening, which
+    /// waits on a second admin person outside `sole_admin` and then changes
+    /// nothing yet; a lower rate or an earlier expiry is narrowing, at once.
+    /// The answer is the key as it stands and the act.
+    ///
+    /// # Errors
+    /// As [`Self::set_key_limits`], and a widening change sent no reason.
+    pub async fn set_key_limits_with_reason(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        key: Reference,
+        change: KeyLimitsChange,
+        reason: Option<&str>,
+    ) -> Result<(KeyRecord, crate::types::AdminActRecord), AppError> {
         let admin = self.key_act_caller(bearer.into(), "set_key_limits").await?;
         require_role(&admin, Role::Admin, "set_key_limits")?;
         let admin = admin.key;
@@ -138,6 +194,10 @@ where
         )?;
         let tenant_id = admin.tenant_id;
         let key_id = self.resolve(&admin, NamedKind::Key, &key).await?;
+        // The chain head before the key the change is classed against, so a
+        // commit between the two fails the chain check (ADR-0097 d2, d15;
+        // r4-new-1, as final-new-3).
+        let prev = self.head_event(tenant_id).await?;
         let Some(mut target) = self.journal.key(tenant_id, key_id).await? else {
             return Err(AppError::NotFound);
         };
@@ -153,32 +213,131 @@ where
         if target.role == Role::Admin {
             return Err(AppError::KeyLimits(KeyLimitsRefusal::AdminKey));
         }
+        // A pending key takes no limit change (ADR-0097 d23; review finding
+        // core-13).
+        if target.pending_act.is_some() {
+            return Err(AppError::AdminAct(
+                crate::types::AdminActRefusal::KeyPending,
+            ));
+        }
+        let before = target.clone();
+        let (sent_expiry, sent_rate) = (
+            change.expiry.is_some(),
+            change.requests_per_minute.is_some(),
+        );
         if let Some(expiry) = change.expiry {
             target.expiry = expiry;
         }
         if let Some(rate) = change.requests_per_minute {
             target.requests_per_minute = rate;
         }
-        let prev = self.head_event(tenant_id).await?;
+        // The strictest part decides: any raise makes the change widening
+        // (ADR-0097 d15).
+        let later = |a: &Option<EventTime>, b: &Option<EventTime>| match (a, b) {
+            (Some(_), None) => true,
+            (Some(a), Some(b)) => b.unix_micros() > a.unix_micros(),
+            _ => false,
+        };
+        let raised = |a: Option<u32>, b: Option<u32>| match (a, b) {
+            (Some(_), None) => true,
+            (Some(a), Some(b)) => b > a,
+            _ => false,
+        };
+        let raise = later(&before.expiry, &target.expiry)
+            || raised(before.requests_per_minute, target.requests_per_minute);
+        // A change that raises one limit and lowers the other is two acts
+        // of two classes, refused as a federation policy change that both
+        // widens and narrows is (ADR-0097 d15; amendment of 2026-11-27,
+        // answer 19; review finding core-7).
+        let lower = later(&target.expiry, &before.expiry)
+            || raised(target.requests_per_minute, before.requests_per_minute);
+        if raise && lower {
+            return Err(AppError::AdminField {
+                field: "/",
+                message: "a change that raises one limit and lowers the other is two acts: send the lowering first, then the raise".to_owned(),
+            });
+        }
+        // The members the change sent, and the values they replace: a
+        // confirmation applies only these over the key as it stands then,
+        // and a decline sets back only these, where the key still holds the
+        // act's value (review finding core-7).
+        let mut sent = serde_json::Map::new();
+        let mut found = serde_json::Map::new();
+        if sent_expiry {
+            sent.insert(
+                "expiry".to_owned(),
+                json!(target.expiry.as_ref().map(EventTime::as_str)),
+            );
+            found.insert(
+                "expiry".to_owned(),
+                json!(before.expiry.as_ref().map(EventTime::as_str)),
+            );
+        }
+        if sent_rate {
+            sent.insert(
+                "requests_per_minute".to_owned(),
+                json!(target.requests_per_minute),
+            );
+            found.insert(
+                "requests_per_minute".to_owned(),
+                json!(before.requests_per_minute),
+            );
+        }
+        let kind = if raise {
+            AdminActKind::RaiseLimits
+        } else {
+            AdminActKind::LowerLimits
+        };
+        let act = self
+            .begin_admin_act(
+                &admin,
+                kind,
+                json!({
+                    "key_id": key_id.to_string(),
+                    "name": target.name.as_ref().map(|n| n.as_str()),
+                    "expiry": target.expiry.as_ref().map(EventTime::as_str),
+                    "requests_per_minute": target.requests_per_minute,
+                }),
+                reason,
+                // The members the change sent and the limits they replace,
+                // which a confirmation applies and a decline of a raise
+                // taken at once under `sole_admin` sets back (ADR-0097 d10,
+                // the operator's decision of 2026-11-27).
+                json!({
+                    "key_id": key_id.to_string(),
+                    "change": sent,
+                    "before": found,
+                }),
+                prev.as_ref(),
+            )
+            .await?;
+        if act.pending() {
+            let record = act.record.clone();
+            self.commit_with_act(Some(act), Vec::new()).await?;
+            return Ok((before, record));
+        }
         let event = self.seal(
-            prev.as_ref(),
+            Some(&act.event),
             tenant_id,
             event_types::KEY_LIMITS_SET,
             &admin.principal,
             Some(admin.key_id),
-            limits_set_payload(&target, admin.key_id),
+            super::admin_acts::with_act_id(limits_set_payload(&target, admin.key_id), act.act_id()),
         )?;
-        self.commit(
-            event,
-            MetadataFold::KeyLimitsSet {
-                key_id,
-                expiry: target.expiry.clone(),
-                requests_per_minute: target.requests_per_minute,
-            },
-            None,
+        let record = act.record.clone();
+        self.commit_with_act(
+            Some(act),
+            vec![(
+                event,
+                MetadataFold::KeyLimitsSet {
+                    key_id,
+                    expiry: target.expiry.clone(),
+                    requests_per_minute: target.requests_per_minute,
+                },
+            )],
         )
         .await?;
-        Ok(target)
+        Ok((target, record))
     }
 }
 

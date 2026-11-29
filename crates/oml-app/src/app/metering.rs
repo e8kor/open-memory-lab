@@ -18,9 +18,10 @@ use crate::ports::{
     Signer,
 };
 use crate::types::{
-    AccountUsage, AppError, Bearer, KeyRecord, LedgerRow, MeterDrift, MeterReading,
-    ProfileAssignment, QuotaProfiles, UserUsage,
+    AccountUsage, AdminActRecord, AdminActRefusal, AppError, Bearer, KeyRecord, LedgerRow,
+    MeterDrift, MeterReading, ProfileAssignment, QuotaProfiles, UserUsage,
 };
+use oml_domain::admin_act::{AdminActKind, AdminActState};
 
 /// The drift report (ADR-0071 d3, d5): each meter whose counter differs
 /// from its rows, and each account on an undeclared profile, with its
@@ -105,10 +106,57 @@ where
         root: Uuid,
     ) -> Result<AccountLimits, AppError> {
         let assigned = self.journal.account_profile(tenant_id, root).await?;
+        let (profile, declared, base) = self.base_of(tenant_id, assigned);
+        // The overrides are read only for a declared profile, which they
+        // apply to.
+        let quotas = match base {
+            Some(base) if declared => Some(
+                base.with_overrides(&self.journal.user_quota_overrides(tenant_id, root).await?),
+            ),
+            other => other,
+        };
+        Ok(AccountLimits {
+            profile,
+            declared,
+            quotas,
+        })
+    }
+
+    /// The limits an account of `tenant_id` assigned `assigned` with
+    /// `overrides` is held to, as [`Self::account_limits`] reads them: an
+    /// act on a quota or a profile classes itself by these before and after
+    /// (ADR-0097 d15; re-review finding server-new-2).
+    pub(crate) fn limits_with(
+        &self,
+        tenant_id: Uuid,
+        assigned: Option<String>,
+        overrides: &[(Quota, u64)],
+    ) -> AccountLimits {
+        let (profile, declared, base) = self.base_of(tenant_id, assigned);
+        let quotas = match base {
+            Some(base) if declared => Some(base.with_overrides(overrides)),
+            other => other,
+        };
+        AccountLimits {
+            profile,
+            declared,
+            quotas,
+        }
+    }
+
+    /// An account's base before its overrides: its assigned profile, the
+    /// sign-up profile in the sign-up tenant, an undeclared profile's
+    /// writes refused, or no limits; with the profile's name and whether
+    /// the configuration declares it (ADR-0071 d5).
+    fn base_of(
+        &self,
+        tenant_id: Uuid,
+        assigned: Option<String>,
+    ) -> (Option<String>, bool, Option<Quotas>) {
         let in_signup_tenant = self
             .signup_policy()
             .is_some_and(|p| p.tenant_id == tenant_id);
-        let (profile, declared, base) = match assigned {
+        match assigned {
             Some(name) => match self.profiles.get(&name) {
                 Some(quotas) => (Some(name), true, Some(quotas)),
                 None => (Some(name), false, Some(self.undeclared_quotas())),
@@ -124,18 +172,7 @@ where
                 )
             }
             None => (None, true, None),
-        };
-        let quotas = match base {
-            Some(base) if declared => Some(
-                base.with_overrides(&self.journal.user_quota_overrides(tenant_id, root).await?),
-            ),
-            other => other,
-        };
-        Ok(AccountLimits {
-            profile,
-            declared,
-            quotas,
-        })
+        }
     }
 
     /// What an account on an undeclared profile is held to: no write, and
@@ -363,8 +400,8 @@ where
         &self,
         bearer: impl Into<Bearer<'_>>,
     ) -> Result<UsageDriftReport, AppError> {
-        let caller = self.authenticate_bearer(bearer.into()).await?;
-        require_role(&caller, Role::Admin, "usage_drift")?;
+        // An admin key's or a maintenance key's (ADR-0097 d18).
+        let caller = self.counts_caller(bearer, "usage_drift").await?;
         let tenant_id = caller.key.tenant_id;
         let month = Month::of(&self.clock.now());
         let name_of = |root: Uuid| async move {
@@ -398,6 +435,29 @@ where
         account: &str,
         assignment: &ProfileAssignment,
     ) -> Result<AccountUsage, AppError> {
+        self.admin_set_profile_with_reason(bearer, account, assignment, None)
+            .await
+            .map(|(usage, _)| usage)
+    }
+
+    /// [`Self::admin_set_profile`] as an admin act with its reason
+    /// (ADR-0097 d2, d15; re-review finding server-new-3): classed by every
+    /// quota's effective limit before and after, a raise when any rises,
+    /// which waits on a second admin person outside `sole_admin` and then
+    /// changes nothing yet, and a lowering at once when none does. Answers
+    /// the account's usage under what holds now, and the act.
+    ///
+    /// # Errors
+    /// As [`Self::admin_set_profile`]; a change that raises one quota and
+    /// lowers another, [`AppError::AdminField`] on `/`; a raise that waits
+    /// sent no reason.
+    pub async fn admin_set_profile_with_reason(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        account: &str,
+        assignment: &ProfileAssignment,
+        reason: Option<&str>,
+    ) -> Result<(AccountUsage, AdminActRecord), AppError> {
         let caller = self.authenticate_bearer(bearer.into()).await?;
         require_role(&caller, Role::Admin, "account_profile")?;
         if self.profiles.get(&assignment.profile).is_none() {
@@ -417,7 +477,8 @@ where
             });
         }
         let root = self.account_named(caller.key.tenant_id, account).await?;
-        self.journal_profile(&caller, root, Some(assignment)).await
+        self.journal_profile(&caller, root, Some(assignment), reason)
+            .await
     }
 
     /// `DELETE /v2/admin/accounts/{account}/profile` (ADR-0071 d5): the
@@ -431,51 +492,252 @@ where
         bearer: impl Into<Bearer<'_>>,
         account: &str,
     ) -> Result<AccountUsage, AppError> {
+        self.admin_clear_profile_with_reason(bearer, account, None)
+            .await
+            .map(|(usage, _)| usage)
+    }
+
+    /// [`Self::admin_clear_profile`] as an admin act with its reason,
+    /// classed as [`Self::admin_set_profile_with_reason`] classes a change
+    /// (ADR-0097 d15).
+    ///
+    /// # Errors
+    /// As [`Self::admin_set_profile_with_reason`].
+    pub async fn admin_clear_profile_with_reason(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        account: &str,
+        reason: Option<&str>,
+    ) -> Result<(AccountUsage, AdminActRecord), AppError> {
         let caller = self.authenticate_bearer(bearer.into()).await?;
         require_role(&caller, Role::Admin, "account_profile")?;
         let root = self.account_named(caller.key.tenant_id, account).await?;
-        self.journal_profile(&caller, root, None).await
+        self.journal_profile(&caller, root, None, reason).await
     }
 
-    /// One `account.profile_set` by `caller`, an admin key: `assignment`
-    /// replaces the profile and overrides of `root`'s account, and `None`
-    /// removes both. Then the account's usage under what holds now.
+    /// One `account.profile_set` by `caller`, an admin key, as an admin act
+    /// (ADR-0097 d15): `assignment` replaces the profile and overrides of
+    /// `root`'s account, and `None` removes both. A raise outside
+    /// `sole_admin` journals only the act, whose effect holds the change and
+    /// the profile and overrides it replaces. Then the account's usage under
+    /// what holds now, and the act.
     async fn journal_profile(
         &self,
         caller: &Caller,
         root: Uuid,
         assignment: Option<&ProfileAssignment>,
-    ) -> Result<AccountUsage, AppError> {
+        reason: Option<&str>,
+    ) -> Result<(AccountUsage, AdminActRecord), AppError> {
         let tenant_id = caller.key.tenant_id;
         let overrides = assignment.map(|a| a.overrides.clone()).unwrap_or_default();
+        // The chain head before the state the change is classed against, so
+        // a commit landing between the two fails the chain check rather than
+        // leaving a lowering classed over a state another admin narrowed
+        // since (ADR-0097 d2, d15; r4-new-1, as final-new-3).
         let prev = self.head_event(tenant_id).await?;
+        let assigned = self.journal.account_profile(tenant_id, root).await?;
+        let held = self.journal.user_quota_overrides(tenant_id, root).await?;
+        let (raise, lower) = quota_moves(
+            &self.limits_with(tenant_id, assigned.clone(), &held),
+            &self.limits_with(tenant_id, assignment.map(|a| a.profile.clone()), &overrides),
+        );
+        if raise && lower {
+            return Err(AppError::AdminField {
+                field: "/",
+                message: "a profile change that raises one quota and lowers another is two acts: send the lowering first, then the raise".to_owned(),
+            });
+        }
+        let kind = if raise {
+            AdminActKind::RaiseLimits
+        } else {
+            AdminActKind::LowerLimits
+        };
+        let change = profile_json(root, assignment.map(|a| a.profile.as_str()), &overrides);
+        let before = profile_json(root, assigned.as_deref(), &held);
+        // The same raise over the same account by the same admin person,
+        // sent again while it waits, answers the pending act and journals
+        // nothing, as a workspace holds one live proposal per move (ADR-0095
+        // d5; fourth amendment of ADR-0097, final-new-5, r3-new-2).
+        if raise {
+            let person = self.counted_person_of(&caller.key).await?;
+            if let Some(pending) = self
+                .pending_profile_raise(tenant_id, &change, &before, person.as_ref())
+                .await?
+            {
+                return Ok((self.usage_of(tenant_id, root).await?, pending));
+            }
+        }
+        let act = self
+            .begin_admin_act(
+                &caller.key,
+                kind,
+                change.clone(),
+                reason,
+                // What a confirmation applies and what a decline of a raise
+                // taken at once under `sole_admin` sets back.
+                json!({
+                    "profile": {
+                        "change": change,
+                        "before": before,
+                    },
+                }),
+                prev.as_ref(),
+            )
+            .await?;
+        let record = act.record.clone();
+        if act.pending() {
+            self.commit_with_act(Some(act), Vec::new()).await?;
+            return Ok((self.usage_of(tenant_id, root).await?, record));
+        }
+        let link = self.profile_link(&caller.key, &act.event, &change, act.act_id())?;
+        self.commit_with_act(Some(act), vec![link]).await?;
+        Ok((self.usage_of(tenant_id, root).await?, record))
+    }
+
+    /// The pending profile raise `person` took whose change is `change` over
+    /// the account as `before` holds it, if one waits (ADR-0097 d15; fourth
+    /// amendment; final-new-5, r3-new-2). An act of a key that counts as no
+    /// person is never answered again.
+    async fn pending_profile_raise(
+        &self,
+        tenant_id: Uuid,
+        change: &serde_json::Value,
+        before: &serde_json::Value,
+        person: Option<&Name>,
+    ) -> Result<Option<AdminActRecord>, AppError> {
+        let Some(person) = person else {
+            return Ok(None);
+        };
+        let now = self.clock.now();
+        Ok(self
+            .journal
+            .admin_acts(tenant_id, Some(AdminActState::PendingConfirmation))
+            .await?
+            .into_iter()
+            .find(|a| {
+                let profile = a.effect.get("profile");
+                a.act == AdminActKind::RaiseLimits
+                    && a.actor_person.as_ref() == Some(person)
+                    && profile.and_then(|p| p.get("change")) == Some(change)
+                    && profile.and_then(|p| p.get("before")) == Some(before)
+                    && a.state_at(&now) == AdminActState::PendingConfirmation
+            }))
+    }
+
+    /// What a pending profile act's confirmation applies (ADR-0097 d15;
+    /// fourth amendment; final-new-4, r3-new-1): exactly the change the act
+    /// showed, and only while the account's profile and every override still
+    /// equal the act's recorded `before`. Any other state, a narrowing taken
+    /// since included, refuses the confirmation
+    /// [`AdminActRefusal::ChangedSince`].
+    pub(crate) async fn confirmed_profile(
+        &self,
+        tenant_id: Uuid,
+        act_id: Uuid,
+        profile: &serde_json::Value,
+    ) -> Result<serde_json::Value, AppError> {
+        let bad = || AppError::StoredResponse(format!("admin act {act_id} profile {profile}"));
+        let (root, to_profile, to_overrides) = profile_of(&profile["change"]).ok_or_else(bad)?;
+        let (_, from_profile, from_overrides) = profile_of(&profile["before"]).ok_or_else(bad)?;
+        let now_profile = self.journal.account_profile(tenant_id, root).await?;
+        let now_overrides = self.journal.user_quota_overrides(tenant_id, root).await?;
+        let of = |o: &[(Quota, u64)], q: Quota| o.iter().find(|(x, _)| *x == q).map(|(_, l)| *l);
+        let unmoved = now_profile == from_profile
+            && Quota::ALL
+                .iter()
+                .all(|q| of(&now_overrides, *q) == of(&from_overrides, *q));
+        if !unmoved {
+            return Err(AppError::AdminAct(AdminActRefusal::ChangedSince));
+        }
+        Ok(profile_json(root, to_profile.as_deref(), &to_overrides))
+    }
+
+    /// The `account.profile_set` a profile act's `change` holds, sealed by
+    /// `admin` on `prev` naming `act_id` (ADR-0097 d15).
+    pub(crate) fn profile_link(
+        &self,
+        admin: &KeyRecord,
+        prev: &SignedEnvelope,
+        change: &serde_json::Value,
+        act_id: Uuid,
+    ) -> Result<(SignedEnvelope, MetadataFold), AppError> {
+        let (root, profile, overrides) = profile_of(change).ok_or_else(|| {
+            AppError::StoredResponse(format!("admin act {act_id} profile {change}"))
+        })?;
         let event = self.seal(
-            prev.as_ref(),
-            tenant_id,
+            Some(prev),
+            admin.tenant_id,
             event_types::ACCOUNT_PROFILE_SET,
-            &caller.key.principal,
-            Some(caller.key.key_id),
-            json!({
-                "user_root": root.to_string(),
-                "profile": assignment.map(|a| a.profile.as_str()),
-                "overrides": overrides
-                    .iter()
-                    .map(|(q, l)| (q.as_str().to_owned(), json!(l)))
-                    .collect::<serde_json::Map<String, serde_json::Value>>(),
-            }),
+            &admin.principal,
+            Some(admin.key_id),
+            super::admin_acts::with_act_id(
+                profile_json(root, profile.as_deref(), &overrides),
+                act_id,
+            ),
         )?;
-        self.commit(
+        Ok((
             event,
             MetadataFold::AccountProfileSet {
                 user_root: root,
-                profile: assignment.map(|a| a.profile.clone()),
+                profile,
                 overrides,
             },
-            None,
-        )
-        .await?;
-        self.usage_of(tenant_id, root).await
+        ))
     }
+}
+
+/// Whether moving an account's limits from `before` to `after` raises any
+/// quota, and whether it lowers any (ADR-0097 d15): an account under no
+/// limits is above every limit, so leaving them lowers and reaching them
+/// raises.
+pub(crate) fn quota_moves(before: &AccountLimits, after: &AccountLimits) -> (bool, bool) {
+    let limit = |l: &AccountLimits, q: Quota| {
+        l.quotas
+            .map_or(oml_domain::signup::UNLIMITED, |quotas| quotas.get(q))
+    };
+    let mut raise = false;
+    let mut lower = false;
+    for q in Quota::ALL {
+        let (b, a) = (limit(before, q), limit(after, q));
+        raise |= a > b;
+        lower |= a < b;
+    }
+    (raise, lower)
+}
+
+/// `account.profile_set`'s payload: the account, its profile (`None` for
+/// none) and its overrides.
+pub(crate) fn profile_json(
+    root: Uuid,
+    profile: Option<&str>,
+    overrides: &[(Quota, u64)],
+) -> serde_json::Value {
+    json!({
+        "user_root": root.to_string(),
+        "profile": profile,
+        "overrides": overrides
+            .iter()
+            .map(|(q, l)| (q.as_str().to_owned(), json!(l)))
+            .collect::<serde_json::Map<String, serde_json::Value>>(),
+    })
+}
+
+/// An account, its profile (`None` for none) and its overrides, as a
+/// profile act's effect holds them.
+pub(crate) type ProfileChange = (Uuid, Option<String>, Vec<(Quota, u64)>);
+
+/// [`profile_json`] read back: the account, the profile and the overrides.
+pub(crate) fn profile_of(value: &serde_json::Value) -> Option<ProfileChange> {
+    let root = Uuid::parse_str(value.get("user_root")?.as_str()?).ok()?;
+    let profile = match value.get("profile")? {
+        serde_json::Value::Null => None,
+        p => Some(p.as_str()?.to_owned()),
+    };
+    let mut overrides = Vec::new();
+    for (name, limit) in value.get("overrides")?.as_object()? {
+        overrides.push((Quota::parse(name)?, limit.as_u64()?));
+    }
+    Some((root, profile, overrides))
 }
 
 /// An account's meters against its limits, in [`Meter::ALL`]'s order.

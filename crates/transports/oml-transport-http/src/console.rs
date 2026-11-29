@@ -96,6 +96,12 @@ pub(crate) fn act_digest(user: &str, body: &Bytes) -> String {
     oml_app::domain::Sha256Hash::digest(&bytes).to_prefixed()
 }
 
+/// Whether `caller` is a person's `<user>-admin` session key, which issues
+/// keys as an admin key does (ADR-0097 d29).
+pub(crate) fn is_admin_session(caller: &Caller) -> bool {
+    is_admin_session_key(caller)
+}
+
 /// Whether `caller` is a person's `<user>-admin` session key (ADR-0083
 /// d11).
 fn is_admin_session_key(caller: &Caller) -> bool {
@@ -148,6 +154,7 @@ fn grant_json(grant: &GrantRecord) -> Value {
         "workspace_node_id": grant.grant.node,
         "role": grant.grant.role.as_str(),
         "covers": grant.grant.covers.as_str(),
+        "create": grant.grant.create,
         "epoch": grant.epoch,
     })
 }
@@ -157,6 +164,11 @@ fn grant_json(grant: &GrantRecord) -> Value {
 struct CapacitiesBody {
     capacity: String,
     workspaces: Vec<String>,
+    /// The admin's reason, scanned and journalled in each grant's
+    /// `admin.act`; required when the grant waits on a second admin person
+    /// (ADR-0097 d5, d26).
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -170,6 +182,10 @@ struct QuotaBody {
     connections: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
     requests_per_minute: Option<Option<u64>>,
+    /// The admin's reason, which a raise that waits on a second admin
+    /// person requires (ADR-0097 d15, d26).
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 /// A member sent as `null` is `Some(None)`, the default again; one not
@@ -186,7 +202,12 @@ where
 /// refused, never dropped.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DisableBody {}
+struct DisableBody {
+    /// The admin's reason, which disabling another admin person requires
+    /// (ADR-0097 d8, d26).
+    #[serde(default)]
+    reason: Option<String>,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -706,6 +727,7 @@ where
                     "path": path,
                     // Read off the grant row already read (ADR-0096 d8).
                     "covers": g.grant.covers.as_str(),
+                    "create": g.grant.create,
                 }));
             }
             items.push(json!({
@@ -756,7 +778,13 @@ where
     /// oldest per workspace, tenant-wide, by path, and no content
     /// (ADR-0045 d10; ADR-0080 d16, #435).
     async fn review_queue_inner(st: &Self, headers: &HeaderMap) -> Result<Response, ApiError> {
-        let caller = st.console_caller(headers).await?;
+        // A maintenance key reads these counts too (ADR-0097 d18).
+        let acting = acting(headers, None)?;
+        let caller = st
+            .app
+            .counts_caller(acting.bearer(), "review_queue")
+            .await
+            .map_err(|e| map_app_error(e, ErrorContext::Write))?;
         let rows = st
             .app
             .review_queue(&caller)
@@ -835,6 +863,7 @@ where
             &json!({
                 "review": counts.review,
                 "briefs": counts.briefs,
+                "notices": counts.notices,
                 "truncated": counts.truncated,
             }),
         ))
@@ -887,7 +916,11 @@ where
             .map_err(|e| map_app_error(e, ErrorContext::Write))?;
         Ok(json_response(
             StatusCode::OK,
-            &json!({ "alerts": counts.alerts, "truncated": counts.truncated }),
+            &json!({
+                "alerts": counts.alerts,
+                "acts_to_confirm": counts.acts_to_confirm,
+                "truncated": counts.truncated,
+            }),
         ))
     }
 
@@ -1030,26 +1063,43 @@ where
             .map(|(i, w)| reference(&format!("/workspaces/{i}"), w))
             .collect::<Result<_, _>>()?;
         let st = st.clone();
+        let reason = req.reason.clone();
         claim
             .run(async move {
                 let mut key = None;
                 let mut added = Vec::new();
+                let reason = reason.as_deref();
                 for workspace in workspaces {
                     let granted = retry_chain(|| async {
                         match capacity {
                             "curate" => {
                                 st.app
-                                    .grant_curation_capacity(&caller, &user, workspace.clone())
+                                    .grant_curation_capacity_with_reason(
+                                        &caller,
+                                        &user,
+                                        workspace.clone(),
+                                        reason,
+                                    )
                                     .await
                             }
                             "read" => {
                                 st.app
-                                    .grant_read_capacity(&caller, &user, workspace.clone())
+                                    .grant_read_capacity_with_reason(
+                                        &caller,
+                                        &user,
+                                        workspace.clone(),
+                                        reason,
+                                    )
                                     .await
                             }
                             _ => {
                                 st.app
-                                    .grant_review_capacity(&caller, &user, workspace.clone())
+                                    .grant_review_capacity_with_reason(
+                                        &caller,
+                                        &user,
+                                        workspace.clone(),
+                                        reason,
+                                    )
                                     .await
                             }
                         }
@@ -1341,27 +1391,36 @@ where
             ));
         }
         let st = st.clone();
+        let reason = req.reason;
         claim
             .run(async move {
+                let mut acts = Vec::new();
                 for (i, (quota, limit)) in sent.into_iter().enumerate() {
-                    retry_chain(|| st.app.set_web_user_quota(&caller, &user, quota, limit))
-                        .await
-                        .map_err(|e| {
-                            let e = match e {
-                                AppError::WebField { message, .. } => ApiError::validation(message)
-                                    .with_details(
-                                        json!({ "field": format!("/{}", quota.as_str()) }),
-                                    ),
-                                e => map_app_error(e, ErrorContext::Write),
-                            };
-                            // A quota refused after an earlier one was set
-                            // leaves the earlier one standing.
-                            if i == 0 {
-                                ActFailure::first(e)
-                            } else {
-                                ActFailure::after(e)
-                            }
-                        })?;
+                    let act = retry_chain(|| {
+                        st.app.set_web_user_quota_with_reason(
+                            &caller,
+                            &user,
+                            quota,
+                            limit,
+                            reason.as_deref(),
+                        )
+                    })
+                    .await
+                    .map_err(|e| {
+                        let e = match e {
+                            AppError::WebField { message, .. } => ApiError::validation(message)
+                                .with_details(json!({ "field": format!("/{}", quota.as_str()) })),
+                            e => map_app_error(e, ErrorContext::Write),
+                        };
+                        // A quota refused after an earlier one was set
+                        // leaves the earlier one standing.
+                        if i == 0 {
+                            ActFailure::first(e)
+                        } else {
+                            ActFailure::after(e)
+                        }
+                    })?;
+                    acts.push((quota, act));
                 }
                 let row = st
                     .app
@@ -1371,10 +1430,32 @@ where
                     .into_iter()
                     .find(|u| u.user == user)
                     .ok_or_else(|| ActFailure::after(ApiError::not_found()))?;
-                Ok(Acted::new(
-                    StatusCode::OK,
-                    crate::web::emails::user_row_json(&row),
-                ))
+                // Each member's admin act; a raise that waits on a second
+                // admin person makes the answer 202 and names it as
+                // `admin_act`, so no caller reads a pending raise as set
+                // (ADR-0097 d15, d23; re-review finding client-new-1).
+                let mut body = crate::web::emails::user_row_json(&row);
+                body["admin_acts"] = json!(
+                    acts.iter()
+                        .map(|(quota, act)| json!({
+                            "quota": quota.as_str(),
+                            "act_id": act.act_id,
+                            "state": act.state.as_str(),
+                        }))
+                        .collect::<Vec<_>>()
+                );
+                let pending = acts.iter().find(|(_, act)| {
+                    act.state == oml_app::domain::admin_act::AdminActState::PendingConfirmation
+                });
+                let status = match pending {
+                    Some((_, act)) => {
+                        body["admin_act"] =
+                            json!({ "act_id": act.act_id, "state": act.state.as_str() });
+                        StatusCode::ACCEPTED
+                    }
+                    None => StatusCode::OK,
+                };
+                Ok(Acted::new(status, body))
             })
             .await
     }
@@ -1417,15 +1498,21 @@ where
             Claimed::Act(claim) => claim,
         };
         let user = user_param(user)?;
-        if !body.is_empty() {
-            let _: DisableBody = parse_json(headers, body)?;
-        }
+        let reason = if body.is_empty() {
+            None
+        } else {
+            let req: DisableBody = parse_json(headers, body)?;
+            req.reason
+        };
         let st = st.clone();
         claim
             .run(async move {
-                let done = retry_chain(|| st.app.disable_web_user(&caller, &user))
-                    .await
-                    .map_err(|e| ActFailure::first(map_app_error(e, ErrorContext::Write)))?;
+                let done = retry_chain(|| {
+                    st.app
+                        .disable_web_user_with_reason(&caller, &user, reason.as_deref())
+                })
+                .await
+                .map_err(|e| ActFailure::first(map_app_error(e, ErrorContext::Write)))?;
                 Ok(Acted::new(
                     StatusCode::OK,
                     json!({ "keys_cut_off": done.keys_cut_off, "journal_seq": done.journal_seq }),
@@ -1558,6 +1645,7 @@ where
             guardrail_scope: parse_guardrail_scope(req.guardrail_scope.as_deref())?,
             expiry,
             requests_per_minute: req.requests_per_minute,
+            create_workspaces: crate::new_workspaces(&req.create_workspaces)?,
         };
         let user = caller
             .key()

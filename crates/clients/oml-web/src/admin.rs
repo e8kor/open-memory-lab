@@ -170,9 +170,13 @@ pub async fn people_page(
                 "set_admin",
                 &csrf,
                 &format!(
-                    "{}{}{}",
+                    "{}{}{}{}",
                     hidden("email", &e.email),
                     hidden("admin", flip),
+                    // An admin flag set outside sole_admin, or taken off
+                    // another admin person, carries a reason (ADR-0097 d8,
+                    // d26).
+                    input("reason", "reason", "", false),
                     acts::nonce_field()
                 ),
                 if e.admin {
@@ -198,10 +202,18 @@ pub async fn people_page(
         "allow_email",
         &csrf,
         &format!(
-            "{}{}{}{}",
+            "{}{}{}{}{}",
             input("email", "email", "", true),
             input("user", "user", "", true),
             select("admin", "admin", &[("no", "no"), ("yes", "yes")]),
+            // A new admin person outside sole_admin carries a reason
+            // (ADR-0097 d5, d26).
+            input(
+                "reason",
+                "reason (a new admin waits on another admin)",
+                "",
+                false
+            ),
             acts::nonce_field()
         ),
         "Add",
@@ -222,9 +234,13 @@ pub async fn people_page(
             action,
             &csrf,
             &format!(
-                "{}{}{}",
+                "{}{}{}{}",
                 input("user", "user", "", true),
                 input("workspace", label, "", true),
+                // The reason a grant that waits on another admin requires
+                // (ADR-0097 d5, d26); a tenant that has only ever had one
+                // admin person takes it empty.
+                input("reason", "reason (waits on another admin)", "", false),
                 acts::nonce_field()
             ),
             button,
@@ -282,9 +298,12 @@ async fn removal_confirmation(
         "remove_email",
         &csrf,
         &format!(
-            "{}{}{}",
+            "{}{}{}{}",
             hidden("email", &entry.email),
             hidden("confirm", "yes"),
+            // Removing another admin person's entry carries a reason
+            // (ADR-0097 d8, d26).
+            input("reason", "reason", "", false),
             acts::nonce_field()
         ),
         "Remove the address",
@@ -296,9 +315,9 @@ async fn removal_confirmation(
 
 fn people_defined(action: &str, name: &str) -> bool {
     match action {
-        "allow_email" => matches!(name, "email" | "user" | "admin"),
-        "set_admin" => matches!(name, "email" | "admin"),
-        "remove_email" => matches!(name, "email" | "confirm"),
+        "allow_email" => matches!(name, "email" | "user" | "admin" | "reason"),
+        "set_admin" => matches!(name, "email" | "admin" | "reason"),
+        "remove_email" => matches!(name, "email" | "confirm" | "reason"),
         _ => matches!(name, "user" | "workspace"),
     }
 }
@@ -373,6 +392,12 @@ pub async fn people_act(
     };
     let _in_flight = acts::hold(&key).await;
     let ids = calls.next_ids();
+    // An act against another admin person, and a new one outside
+    // sole_admin, carries the admin's reason (ADR-0097 d8, d26).
+    let reason = fields
+        .given("reason")
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
     let call = call(&credential, &ids);
     let done = match action {
         "allow_email" => web
@@ -383,6 +408,7 @@ pub async fn people_act(
                 email,
                 fields.given("user").unwrap_or_default().trim(),
                 yes(&fields, "admin"),
+                reason,
             )
             .await
             // An address for a person who signs in already waits on them
@@ -397,6 +423,7 @@ pub async fn people_act(
                     &entry.email,
                     &entry.user,
                     yes(&fields, "admin"),
+                    reason,
                 )
                 .await
                 .map(|_| "changed")
@@ -404,7 +431,7 @@ pub async fn people_act(
         "remove_email" => {
             let entry = entry.expect("read above");
             web.api
-                .remove_web_email(&call, &key, &entry.email)
+                .remove_web_email(&call, &key, &entry.email, reason)
                 .await
                 .map(|_| "removed")
         }
@@ -421,6 +448,7 @@ pub async fn people_act(
                     fields.given("user").unwrap_or_default().trim(),
                     capacity,
                     fields.given("workspace").unwrap_or_default().trim(),
+                    reason,
                 )
                 .await
                 .map(|_| "granted")
@@ -435,6 +463,7 @@ pub async fn people_act(
 fn users_notice(fields: &Fields) -> Option<&'static str> {
     match fields.get("done")? {
         "set" => Some("The quota is set."),
+        "pending" => Some("The raise waits on another admin person."),
         "disabled" => Some("Disabled: their sessions ended and their keys are cut off."),
         "closed" => Some("Closed: the person is disabled and their keys are cut off."),
         _ => None,
@@ -531,15 +560,36 @@ pub async fn users_page(
         "set_quota",
         &csrf,
         &format!(
-            "{}{}{}{}",
+            "{}{}{}{}{}",
             input("user", "user", "", true),
             select("quota", "quota", &options),
             input("limit", "limit, empty for the default", "", false),
+            // The reason a raise, which waits on another admin, requires
+            // (ADR-0097 d15, d26); a lowering takes it empty.
+            input(
+                "reason",
+                "reason (a raise waits on another admin)",
+                "",
+                false
+            ),
             acts::nonce_field()
         ),
         "Set",
         true,
     ));
+    // The waiting raise's act, linked where the second admin person
+    // confirms it.
+    let body = match fields
+        .get("act")
+        .filter(|_| fields.get("done") == Some("pending"))
+        .filter(|a| crate::todo::is_id(a))
+    {
+        Some(act) => format!(
+            r#"<p class="desc">The raise waits on another admin person: <a href="{}?act={act}">open the act</a>.</p>{body}"#,
+            crate::admin_acts::ACTS_PATH
+        ),
+        None => body,
+    };
     page(&session, "Quotas", USERS_PATH, users_notice(&fields), &body)
 }
 
@@ -606,7 +656,7 @@ pub async fn users_act(
         form,
         USERS_ACTIONS,
         |a, n| match a {
-            "set_quota" => matches!(n, "user" | "quota" | "limit"),
+            "set_quota" => matches!(n, "user" | "quota" | "limit" | "reason"),
             _ => matches!(n, "user" | "confirm"),
         },
         &calls,
@@ -657,22 +707,35 @@ pub async fn users_act(
     let credential = session.credential(Capacity::Admin);
     let ids = calls.next_ids();
     let call = call(&credential, &ids);
+    // A raise carries the admin's reason (ADR-0097 d15, d26).
+    let reason = fields
+        .given("reason")
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
     let done = match (action, quota) {
+        // A raise that waits on a second admin person is said so, with its
+        // act, never "set" (ADR-0097 d15, d23; re-review finding
+        // client-new-1).
         ("set_quota", Some((quota, limit))) => web
             .api
-            .set_web_user_quota(&call, &key, user, quota, limit)
+            .set_web_user_quota(&call, &key, user, quota, limit, reason)
             .await
-            .map(|_| "set"),
+            .map(|row| match row.admin_act {
+                Some(act) if crate::todo::is_id(&act.act_id) => {
+                    format!("pending&act={}", act.act_id)
+                }
+                _ => "set".to_owned(),
+            }),
         ("disable_user", _) => web
             .api
             .disable_web_user(&call, &key, user)
             .await
-            .map(|_| "disabled"),
+            .map(|_| "disabled".to_owned()),
         _ => web
             .api
             .close_web_deletion(&call, &key, user)
             .await
-            .map(|_| "closed"),
+            .map(|_| "closed".to_owned()),
     };
     match done {
         Ok(done) => acts::see_other(&format!("{USERS_PATH}?done={done}"), &[]),
