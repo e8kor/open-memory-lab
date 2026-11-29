@@ -74,6 +74,9 @@ where
             });
         }
         let tenant_id = caller.tenant_id;
+        // The chain head before the state the act decides from, so a commit
+        // landing between the two fails the chain check (ADR-0097 d2; #539).
+        let prev = self.head_event(tenant_id).await?;
         let key_id = self.resolve(&caller, NamedKind::Key, &key).await?;
         let Some(target) = self.journal.key(tenant_id, key_id).await? else {
             return Err(AppError::NotFound);
@@ -121,7 +124,6 @@ where
         }
         // An admin's rotation is a neutral admin act, its envelope first in
         // the rotation's chain (ADR-0097 d9, d14's note).
-        let prev = self.head_event(tenant_id).await?;
         let act = self
             .admin_act_of(
                 &caller,

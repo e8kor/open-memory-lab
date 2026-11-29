@@ -282,6 +282,9 @@ where
     ) -> Result<(WebEntry, u64, Uuid), AppError> {
         let admin = self.admin_caller(bearer.into(), "web_emails").await?.key;
         let tenant_id = admin.tenant_id;
+        // The chain head before the state the act decides from, so a commit
+        // landing between the two fails the chain check (ADR-0097 d2; #539).
+        let prev = self.head_event(tenant_id).await?;
         let email_hash = email.digest();
         let entry = self
             .journal
@@ -294,7 +297,6 @@ where
         // against an admin that suspends them (ADR-0097 d3, d8, d21).
         let standing = self.standing_act(&admin, Some(&entry), None).await?;
         let kind = standing.unwrap_or(AdminActKind::RemovePerson);
-        let prev = self.head_event(tenant_id).await?;
         let act = self
             .admin_act_of(
                 &admin,

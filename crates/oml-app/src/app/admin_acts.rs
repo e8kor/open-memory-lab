@@ -620,6 +620,9 @@ where
         require_role(&admin, Role::Admin, "decline_admin_act")?;
         let admin = admin.key;
         let tenant_id = admin.tenant_id;
+        // The chain head before the state the act decides from, so a commit
+        // landing between the two fails the chain check (ADR-0097 d2; #539).
+        let prev = self.head_event(tenant_id).await?;
         let mut act = self
             .journal
             .admin_act(tenant_id, act_id)
@@ -653,7 +656,6 @@ where
                 .filter(|n| super::public::revokes_public(&act, n))
                 .map(|n| n.workspace_id);
         }
-        let prev = self.head_event(tenant_id).await?;
         let decline = self
             .begin_admin_act(
                 &admin,
@@ -1109,6 +1111,9 @@ where
             .filter(|r| !r.is_empty())
             .ok_or(AppError::AdminActReasonRequired)?;
         self.scan_veto_only(tenant_id, "reason", reason)?;
+        // The chain head before the state the act decides from, so a commit
+        // landing between the two fails the chain check (ADR-0097 d2; #539).
+        let prev = self.head_event(tenant_id).await?;
         let mut act = self
             .journal
             .admin_act(tenant_id, act_id)
@@ -1143,7 +1148,6 @@ where
         act.confirmed_by_person = Some(person);
         act.confirm_reason = Some(reason.to_owned());
         act.settled_by_key_id = Some(admin.key_id);
-        let prev = self.head_event(tenant_id).await?;
         let event = self.seal(
             prev.as_ref(),
             tenant_id,

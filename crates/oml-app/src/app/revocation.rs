@@ -61,6 +61,9 @@ where
                 verb: "revoke_key",
             });
         }
+        // The chain head before the state the act decides from, so a commit
+        // landing between the two fails the chain check (ADR-0097 d2; #539).
+        let prev = self.head_event(tenant_id).await?;
         let key_id = self.resolve(&caller, NamedKind::Key, &key).await?;
         let target = self
             .journal
@@ -86,7 +89,6 @@ where
         if let Some(reason) = reason {
             self.scan_veto_only(tenant_id, "reason", reason)?;
         }
-        let prev = self.head_event(tenant_id).await?;
         let act: Option<BegunAct> = if persons_own {
             None
         } else {
