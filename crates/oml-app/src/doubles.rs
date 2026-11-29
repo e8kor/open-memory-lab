@@ -403,6 +403,16 @@ struct TenantState {
     /// Each status-ladder proposal with the seq of the event that proposed
     /// it, as `workspace_transitions.proposed_seq` holds it (ADR-0009 d3).
     transitions: BTreeMap<Uuid, (u64, TransitionRecord)>,
+    /// Each release with its manifest, and each workspace's live admin
+    /// re-point (migration 0080; ADR-0085 d1, d13).
+    releases: BTreeMap<
+        Uuid,
+        (
+            oml_domain::release::ReleaseRecord,
+            Vec<oml_domain::release::ReleaseMember>,
+        ),
+    >,
+    release_pointers: BTreeMap<Uuid, oml_domain::release::LatestPointer>,
     outbox: Vec<OutboxRow>,
     idempotency: BTreeMap<(Uuid, Uuid, String), IdempotencyRecord>,
     /// The scopes an act claimed and has not settled or released, each with
@@ -1463,6 +1473,93 @@ fn needs_person_row(memories: &BTreeMap<Uuid, MemoryRecord>, m: &MemoryRecord) -
         || m.replaces
             .and_then(|id| memories.get(&id))
             .is_some_and(|t| t.kind.class().needs_person())
+}
+
+/// `workspace_id` and its ancestors, nearest first; empty for a node the
+/// tenant does not hold.
+fn mem_ancestry(state: &TenantState, workspace_id: Uuid) -> Vec<Uuid> {
+    let mut chain = Vec::new();
+    let mut at = Some(workspace_id);
+    while let Some(id) = at {
+        let Some(node) = state.workspaces.get(&id) else {
+            break;
+        };
+        if chain.contains(&id) {
+            break;
+        }
+        chain.push(id);
+        at = node.parent_id;
+    }
+    chain
+}
+
+/// The release `release_id` of the tenant in `wanted`, else the commit
+/// writes nothing (migration 0080).
+fn release_row(
+    state: &TenantState,
+    release_id: Uuid,
+    wanted: oml_domain::release::ReleaseState,
+) -> Result<
+    &(
+        oml_domain::release::ReleaseRecord,
+        Vec<oml_domain::release::ReleaseMember>,
+    ),
+    StoreError,
+> {
+    let row = state
+        .releases
+        .get(&release_id)
+        .ok_or_else(|| StoreError::Backend(format!("release {release_id} is not this tenant's")))?;
+    if row.0.state != wanted {
+        return Err(StoreError::Backend(format!(
+            "release {release_id} is {}, not {}",
+            row.0.state.as_str(),
+            wanted.as_str()
+        )));
+    }
+    Ok(row)
+}
+
+/// `workspace.release_proposed`'s fold (ADR-0085 d1, D3).
+fn release_proposed_fold(
+    state: &mut TenantState,
+    seq: u64,
+    at: &EventTime,
+    (mut record, mut members): (
+        oml_domain::release::ReleaseRecord,
+        Vec<oml_domain::release::ReleaseMember>,
+    ),
+) -> Result<(), StoreError> {
+    use oml_domain::release::ReleaseState;
+    if !state.workspaces.contains_key(&record.workspace_id) {
+        return Err(StoreError::Backend(format!(
+            "workspace {} is not this tenant's",
+            record.workspace_id
+        )));
+    }
+    if state.releases.contains_key(&record.release_id) {
+        return Err(StoreError::Backend(format!(
+            "release {} is held already",
+            record.release_id
+        )));
+    }
+    if record.state != ReleaseState::Proposed || record.label.is_some() {
+        return Err(StoreError::Backend(format!(
+            "release {} is proposed with no label",
+            record.release_id
+        )));
+    }
+    if usize::try_from(record.member_count).ok() != Some(members.len()) {
+        return Err(StoreError::Backend(format!(
+            "release {}'s member count is not its manifest's",
+            record.release_id
+        )));
+    }
+    record.proposed_seq = seq;
+    record.proposed_at = at.clone();
+    oml_domain::release::sort_members(&mut members);
+    state.releases.insert(record.release_id, (record, members));
+    Ok(())
 }
 
 fn propose_transition_fold(
@@ -3052,6 +3149,85 @@ fn apply_fold(
         }
         MetadataFold::TransitionProposed(proposal) => {
             propose_transition_fold(state, seq, proposal)?;
+        }
+        MetadataFold::ReleaseProposed(boxed) => release_proposed_fold(state, seq, at, *boxed)?,
+        MetadataFold::ReleaseRatified {
+            release_id,
+            label,
+            publisher_key_id,
+            publisher_person,
+        } => {
+            use oml_domain::release::ReleaseState;
+            let (row, _) = release_row(state, release_id, ReleaseState::Proposed)?;
+            let workspace_id = row.workspace_id;
+            if state.releases.values().any(|(r, _)| {
+                r.workspace_id == workspace_id && r.label.as_deref() == Some(label.as_str())
+            }) {
+                return Err(StoreError::Backend(format!(
+                    "release label {label} is held already on workspace {workspace_id}"
+                )));
+            }
+            let (row, _) = state.releases.get_mut(&release_id).expect("checked");
+            row.state = ReleaseState::Published;
+            row.label = Some(label);
+            row.publisher_key_id = Some(publisher_key_id);
+            row.publisher_person = publisher_person;
+            row.published_at = Some(at.clone());
+            row.published_seq = Some(seq);
+            state.release_pointers.remove(&workspace_id);
+        }
+        MetadataFold::ReleaseWithdrawn {
+            release_id,
+            by_key_id,
+            by_person,
+            reason,
+            loosens_guardrail,
+        } => {
+            use oml_domain::release::ReleaseState;
+            release_row(state, release_id, ReleaseState::Published)?;
+            let (row, _) = state.releases.get_mut(&release_id).expect("checked");
+            row.state = ReleaseState::Withdrawn;
+            row.withdrawn_by_key_id = Some(by_key_id);
+            row.withdrawn_by_person = by_person;
+            row.withdrawn_at = Some(at.clone());
+            row.withdraw_reason = reason;
+            row.loosens_guardrail = loosens_guardrail;
+            let workspace_id = row.workspace_id;
+            if state
+                .release_pointers
+                .get(&workspace_id)
+                .is_some_and(|p| p.release_id == release_id)
+            {
+                state.release_pointers.remove(&workspace_id);
+            }
+        }
+        MetadataFold::ReleaseAcknowledged {
+            release_id,
+            by_key_id,
+            by_person,
+        } => {
+            use oml_domain::release::ReleaseState;
+            let (row, _) = release_row(state, release_id, ReleaseState::Withdrawn)?;
+            if !row.awaits_acknowledgement() {
+                return Err(StoreError::Backend(format!(
+                    "release {release_id} has no loosening withdrawal to acknowledge"
+                )));
+            }
+            let (row, _) = state.releases.get_mut(&release_id).expect("checked");
+            row.acknowledged_by_key_id = Some(by_key_id);
+            row.acknowledged_by_person = by_person;
+            row.acknowledged_at = Some(at.clone());
+        }
+        MetadataFold::ReleasePointerSet(pointer) => {
+            use oml_domain::release::ReleaseState;
+            let (row, _) = release_row(state, pointer.release_id, ReleaseState::Published)?;
+            if row.workspace_id != pointer.workspace_id {
+                return Err(StoreError::Backend(format!(
+                    "release {} is not a release of workspace {}",
+                    pointer.release_id, pointer.workspace_id
+                )));
+            }
+            state.release_pointers.insert(pointer.workspace_id, pointer);
         }
         MetadataFold::TransitionRatified {
             transition_id,
@@ -6499,6 +6675,105 @@ impl JournalStore for MemStore {
             .transitions
             .get(&transition_id)
             .map(|(_, row)| row.clone()))
+    }
+
+    async fn release(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Option<oml_domain::release::ReleaseRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state.releases.get(&release_id).map(|(r, _)| r.clone()))
+    }
+
+    async fn releases(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+        wanted: Option<oml_domain::release::ReleaseState>,
+    ) -> Result<Vec<oml_domain::release::ReleaseRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let mut rows: Vec<_> = state
+            .releases
+            .values()
+            .map(|(r, _)| r)
+            .filter(|r| workspace_id.is_none_or(|w| r.workspace_id == w))
+            .filter(|r| wanted.is_none_or(|s| r.state == s))
+            .cloned()
+            .collect();
+        rows.sort_by_key(|r| (r.proposed_seq, r.release_id));
+        Ok(rows)
+    }
+
+    async fn release_members(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Vec<oml_domain::release::ReleaseMember>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state
+            .releases
+            .get(&release_id)
+            .map(|(_, m)| m.clone())
+            .unwrap_or_default())
+    }
+
+    async fn latest_published(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<Option<oml_domain::release::ReleaseRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let chain = mem_ancestry(&state, workspace_id);
+        let releases: Vec<_> = state
+            .releases
+            .values()
+            .map(|(r, _)| r)
+            .filter(|r| chain.contains(&r.workspace_id))
+            .cloned()
+            .collect();
+        let pointers: Vec<_> = chain
+            .iter()
+            .filter_map(|w| state.release_pointers.get(w).cloned())
+            .collect();
+        Ok(oml_domain::release::resolve_latest(&releases, &pointers).cloned())
+    }
+
+    async fn has_release(&self, tenant_id: Uuid, workspace_id: Uuid) -> Result<bool, StoreError> {
+        use oml_domain::release::ReleaseState;
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(false);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let chain = mem_ancestry(&state, workspace_id);
+        Ok(state.releases.values().any(|(r, _)| {
+            chain.contains(&r.workspace_id)
+                && matches!(r.state, ReleaseState::Published | ReleaseState::Withdrawn)
+        }))
+    }
+
+    async fn release_pointer(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<Option<oml_domain::release::LatestPointer>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state.release_pointers.get(&workspace_id).cloned())
     }
 
     async fn pending_transitions(

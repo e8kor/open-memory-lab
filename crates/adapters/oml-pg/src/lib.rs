@@ -11,6 +11,7 @@
 //! no `DATABASE_URL` at build (workspace-plan.md).
 
 pub mod recall_meter;
+mod releases;
 pub mod telemetry;
 
 use oml_app::domain::access::{Covers, Grant, KeyDenial};
@@ -6201,6 +6202,65 @@ async fn apply_fold(
             .await
             .map_err(backend)?;
         }
+        MetadataFold::ReleaseProposed(boxed) => {
+            let (record, members) = &*boxed;
+            releases::fold_proposed(tx, tenant_id, seq, at, record, members).await?;
+        }
+        MetadataFold::ReleaseRatified {
+            release_id,
+            label,
+            publisher_key_id,
+            publisher_person,
+        } => {
+            releases::fold_ratified(
+                tx,
+                tenant_id,
+                seq,
+                at,
+                release_id,
+                &label,
+                publisher_key_id,
+                publisher_person.as_ref(),
+            )
+            .await?;
+        }
+        MetadataFold::ReleaseWithdrawn {
+            release_id,
+            by_key_id,
+            by_person,
+            reason,
+            loosens_guardrail,
+        } => {
+            releases::fold_withdrawn(
+                tx,
+                tenant_id,
+                at,
+                release_id,
+                by_key_id,
+                by_person.as_ref(),
+                reason.as_deref(),
+                loosens_guardrail,
+            )
+            .await?;
+        }
+        MetadataFold::ReleaseAcknowledged {
+            release_id,
+            by_key_id,
+            by_person,
+        } => {
+            releases::fold_acknowledged(
+                tx,
+                tenant_id,
+                at,
+                release_id,
+                by_key_id,
+                by_person.as_ref(),
+            )
+            .await?;
+        }
+        MetadataFold::ReleasePointerSet(pointer) => {
+            releases::fold_pointer_set(tx, tenant_id, &pointer).await?;
+        }
         MetadataFold::TransitionRatified {
             transition_id,
             workspace_id,
@@ -6981,6 +7041,11 @@ async fn meter_plan(
         | MetadataFold::DeletionClosed { .. }
         | MetadataFold::TransitionProposed(_)
         | MetadataFold::TransitionRatified { .. }
+        | MetadataFold::ReleaseProposed(_)
+        | MetadataFold::ReleaseRatified { .. }
+        | MetadataFold::ReleaseWithdrawn { .. }
+        | MetadataFold::ReleaseAcknowledged { .. }
+        | MetadataFold::ReleasePointerSet(_)
         | MetadataFold::ClaimEdgeProposed(_)
         | MetadataFold::ClaimEdgeRatified { .. }
         | MetadataFold::BriefEdgeProposed(_)
@@ -12371,6 +12436,51 @@ impl JournalStore for PgStore {
             .await?
             .into_iter()
             .next())
+    }
+
+    async fn release(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Option<oml_app::domain::release::ReleaseRecord>, StoreError> {
+        self.pg_release(tenant_id, release_id).await
+    }
+
+    async fn releases(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+        state: Option<oml_app::domain::release::ReleaseState>,
+    ) -> Result<Vec<oml_app::domain::release::ReleaseRecord>, StoreError> {
+        self.pg_releases(tenant_id, workspace_id, state).await
+    }
+
+    async fn release_members(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Vec<oml_app::domain::release::ReleaseMember>, StoreError> {
+        self.pg_release_members(tenant_id, release_id).await
+    }
+
+    async fn latest_published(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<Option<oml_app::domain::release::ReleaseRecord>, StoreError> {
+        self.pg_latest_published(tenant_id, workspace_id).await
+    }
+
+    async fn has_release(&self, tenant_id: Uuid, workspace_id: Uuid) -> Result<bool, StoreError> {
+        self.pg_has_release(tenant_id, workspace_id).await
+    }
+
+    async fn release_pointer(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<Option<oml_app::domain::release::LatestPointer>, StoreError> {
+        self.pg_release_pointer(tenant_id, workspace_id).await
     }
 
     async fn pending_transitions(
