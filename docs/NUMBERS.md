@@ -119,7 +119,7 @@ branch that reserved later renumbers.
 | adr | 0095 | `main` |  | an agent creates its own child workspaces writes guardrails and propos | used |
 | adr | 0096 | `main` |  | a person builds a key in the console with grants inside the own root a | used |
 | adr | 0097 | `main` |  | every admin act is one journalled record narrowing takes effect at onc | used |
-| adr | 0098 | `bulk086/integrate` |  | A protected or frozen workspace can be marked public, and then every reading key in the tenant reads its approved items | reserved |
+| adr | 0098 | `main` |  | a protected or frozen workspace can be marked public and then every re | used |
 | migration | 0001 | `main` |  | init | used |
 | migration | 0002 | `main` |  | poc adapter | used |
 | migration | 0003 | `main` |  | lead startup | used |
@@ -190,13 +190,20 @@ branch that reserved later renumbers.
 | migration | 0067 | `main` |  | workspaces meter | used |
 | migration | 0068 | `main` |  | imports by importer | used |
 | migration | 0069 | `main` |  | key previous hashes | used |
-| migration | 0070 | `bulk086/integrate` |  | admin acts, pending keys and admin entry age (ADR-0097 d1, d2, d10, d11, d23) | reserved |
-| migration | 0071 | `bulk086/integrate` |  | grant create flag (ADR-0097 d31) | reserved |
-| migration | 0072 | `bulk086/integrate` |  | workspaces public flag | reserved |
-| migration | 0073 | `bulk086/integrate` |  | admin act undo, suspension, contest and shred | reserved |
+| migration | 0070 | `main` |  | admin acts | used |
+| migration | 0071 | `main` |  | grant create flag | used |
+| migration | 0072 | `main` |  | workspaces public | used |
+| migration | 0073 | `main` |  | admin act undo | used |
 | migration | 0074 | `bulk086/integrate` | #527 | admin read counts notices and host verbs | open |
-| migration | 0075 | `bulk086/integrate` |  | confirm reason, issuer person, maintenance role and operator host verbs (ADR-0097 d18, d19, d26; #508) | reserved |
-| migration | 0076 | `bulk086/integrate` |  | key authentications and operator recoveries (ADR-0097 d19; ADR-0042 d8 amendment) | reserved |
-| migration | 0077 | `bulk086/integrate` |  | the admin backfill under each tenant's binding | reserved |
-| migration | 0078 | `bulk086/integrate` |  | sole_admin and admin_since replayed from the admin-entry events (ADR-0097 d10, d11) | reserved |
-| migration | 0079 | `bulk086/integrate` |  | sole_admin and admin_since replayed again, with sign-ups and changes to unseen entries (ADR-0097 d10, d11; final-new-1) | reserved |
+| migration | 0074 | `main` |  | admin read counts notices and host verbs | used |
+| migration | 0075 | `main` |  | confirm reason issuer person maintenance and operator | used |
+| migration | 0076 | `main` |  | key authentications and operator recoveries | used |
+| migration | 0077 | `main` |  | admin backfill under each tenant | used |
+| migration | 0078 | `main` |  | sole admin replayed from the admin entry events | used |
+| migration | 0079 | `main` |  | sole admin replayed again with sign ups and unseen changes | used |
+| migration | 0080 | `bulk090/integrate` |  | releases, release members and withdrawals (L-A; ADR-0085 d1-d4, d9; #414) | reserved |
+| migration | 0081 | `bulk090/integrate` |  | key bindings, the release member index and recall_events.release_id (L-B; ADR-0085 d5-d7; #415) | reserved |
+| migration | 0082 | `bulk090/integrate` |  | test runs and the test_runs meter (L-B; ADR-0086 d1-d5; #419) | reserved |
+| migration | 0083 | `bulk090/integrate` |  | release gates and the gate list in the review policy (L-A; ADR-0086 d6, d7; #420) | reserved |
+| migration | 0084 | `bulk090/integrate` |  | impact report cache (L-B; ADR-0087; #421) | reserved |
+| migration | 0085 | `bulk090/integrate` |  | import erasure notices and the import_rolled_back mark (L-C; ADR-0084 d13, ADR-0089 d2; #470, #472) | reserved |
