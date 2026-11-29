@@ -1,0 +1,285 @@
+//! Workspace releases over HTTP (ADR-0085 d12; D3): `POST|GET
+//! /v2/workspaces/{workspace}/releases`, `GET .../releases/{release}` by id
+//! or label, and `POST .../releases/{release}/ratify|withdraw|acknowledge`.
+//! A candidate is addressed by its id until it is published.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use oml_app::app::{Caller, ReleaseView};
+use oml_app::domain::EventTime;
+use oml_app::domain::release::{ReleaseRecord, ReleaseState};
+use oml_app::ports::{Clock, ConnectionStore, IdGen, JournalStore, Scanner, Signer, WebStore};
+
+use crate::console;
+use crate::error::{ApiError, ErrorContext, map_app_error};
+use crate::traffic::Rid;
+use crate::{
+    Acting, ApiState, acting, finish, idempotency_key, json_response, parse_json, reference,
+    retry_chain,
+};
+
+/// openapi.yaml `ReleaseRatifyRequest`, closed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RatifyBody {
+    label: String,
+}
+
+/// openapi.yaml `ReleaseWithdrawRequest`, closed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WithdrawBody {
+    reason: Option<String>,
+}
+
+/// A release as served (openapi.yaml `Release`). No person is named: the
+/// acts are two persons', and the read says which state each reached.
+pub(crate) fn release_json(r: &ReleaseRecord) -> Value {
+    json!({
+        "release_id": r.release_id,
+        "workspace_id": r.workspace_id,
+        "state": r.state.as_str(),
+        "label": r.label,
+        "manifest_digest": r.manifest_digest,
+        "member_count": r.member_count,
+        "breaking": r.breaking,
+        "proposed_at": r.proposed_at.as_str(),
+        "published_at": r.published_at.as_ref().map(EventTime::as_str),
+        "withdrawn_at": r.withdrawn_at.as_ref().map(EventTime::as_str),
+        "withdraw_reason": r.withdraw_reason,
+        "loosens_guardrail": r.loosens_guardrail,
+        "acknowledged_at": r.acknowledged_at.as_ref().map(EventTime::as_str),
+        "awaits_acknowledgement": r.awaits_acknowledgement(),
+    })
+}
+
+/// One release with its manifest (openapi.yaml `ReleaseView`).
+fn view_json(v: &ReleaseView) -> Value {
+    let mut out = release_json(&v.record);
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert(
+            "members".to_owned(),
+            Value::Array(
+                v.members
+                    .iter()
+                    .map(|m| {
+                        json!({
+                            "artifact_id": m.memory_id,
+                            "workspace_id": m.workspace_id,
+                            "claim_key": m.claim_key,
+                            "version": m.version,
+                            "kind": m.kind.as_str(),
+                            "digest": m.digest,
+                            "severity": m.severity,
+                        })
+                    })
+                    .collect(),
+            ),
+        );
+        obj.insert("degraded".to_owned(), json!(v.degraded));
+        obj.insert("gates".to_owned(), v.gates.clone());
+    }
+    out
+}
+
+fn release_id(value: &str) -> Result<Uuid, ApiError> {
+    Uuid::parse_str(value).map_err(|_| {
+        ApiError::validation("release is a candidate's id")
+            .with_details(json!({ "field": "release" }))
+    })
+}
+
+impl<J, S, C, I, Sc> ApiState<J, S, C, I, Sc>
+where
+    J: JournalStore + ConnectionStore + WebStore + Clone + 'static,
+    S: Signer + 'static,
+    C: Clock + 'static,
+    I: IdGen + 'static,
+    Sc: Scanner + 'static,
+{
+    /// `POST /v2/workspaces/{workspace}/releases`, operation
+    /// `proposeRelease`: 201 with the candidate. A resubmission under the
+    /// same `Idempotency-Key` answers the recorded candidate and cuts
+    /// nothing again (ADR-0070 d3 layer 4).
+    pub(crate) async fn propose_release_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path(workspace): Path<String>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        let inner = async {
+            st.require_writes_open()?;
+            acting(&headers, None)?;
+            let idem = idempotency_key(&headers)?;
+            let node = reference("workspace", &workspace)?;
+            let caller: Arc<Caller> = Arc::new(st.acting_caller(&headers, None).await?);
+            let acting: Acting<'static> = Acting::Session(caller.clone());
+            let digest = console::act_digest(&workspace, &body);
+            let claim = match st
+                .claim(&caller, "workspace.release", &idem, &digest)
+                .await?
+            {
+                console::Claimed::Replayed(replayed) => return Ok(replayed),
+                console::Claimed::Act(claim) => claim,
+            };
+            let st = st.clone();
+            claim
+                .run(async move {
+                    let view =
+                        retry_chain(|| st.app.propose_release(acting.bearer(), node.clone()))
+                            .await
+                            .map_err(|e| {
+                                console::ActFailure::first(map_app_error(e, ErrorContext::Write))
+                            })?;
+                    Ok(console::Acted::new(StatusCode::CREATED, view_json(&view)))
+                })
+                .await
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `GET /v2/workspaces/{workspace}/releases[?state=]`, operation
+    /// `listReleases`.
+    pub(crate) async fn list_releases_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path(workspace): Path<String>,
+        Query(params): Query<HashMap<String, String>>,
+        headers: HeaderMap,
+    ) -> Response {
+        let inner = async {
+            let acting = acting(&headers, None)?;
+            if let Some(other) = params.keys().find(|k| k.as_str() != "state") {
+                return Err(
+                    ApiError::validation(format!("unknown query parameter {other}"))
+                        .with_details(json!({ "field": other })),
+                );
+            }
+            let state = match params.get("state") {
+                None => None,
+                Some(s) => Some(ReleaseState::parse(s).ok_or_else(|| {
+                    ApiError::validation("state is proposed, published, withdrawn or refused")
+                        .with_details(json!({ "field": "state" }))
+                })?),
+            };
+            let node = reference("workspace", &workspace)?;
+            let list = st
+                .app
+                .list_releases(acting.bearer(), node, state)
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(
+                StatusCode::OK,
+                &json!({ "items": list.iter().map(release_json).collect::<Vec<_>>() }),
+            ))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `GET /v2/workspaces/{workspace}/releases/{release}`, operation
+    /// `getRelease`: by a candidate's id or a published label.
+    pub(crate) async fn get_release_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path((workspace, release)): Path<(String, String)>,
+        headers: HeaderMap,
+    ) -> Response {
+        let inner = async {
+            let acting = acting(&headers, None)?;
+            let node = reference("workspace", &workspace)?;
+            let view = st
+                .app
+                .read_release(acting.bearer(), node, &release)
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(StatusCode::OK, &view_json(&view)))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `POST /v2/workspaces/{workspace}/releases/{release}/ratify`,
+    /// operation `ratifyRelease`: publishes the candidate and binds `label`.
+    pub(crate) async fn ratify_release_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path((workspace, release)): Path<(String, String)>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        let inner = async {
+            st.require_writes_open()?;
+            let acting = acting(&headers, None)?;
+            let node = reference("workspace", &workspace)?;
+            let id = release_id(&release)?;
+            let req: RatifyBody = parse_json(&headers, &body)?;
+            let view = retry_chain(|| {
+                st.app
+                    .publish_release(acting.bearer(), node.clone(), id, &req.label)
+            })
+            .await
+            .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(StatusCode::OK, &view_json(&view)))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `POST /v2/workspaces/{workspace}/releases/{release}/withdraw`,
+    /// operation `withdrawRelease`.
+    pub(crate) async fn withdraw_release_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path((workspace, release)): Path<(String, String)>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        let inner = async {
+            st.require_writes_open()?;
+            let acting = acting(&headers, None)?;
+            let node = reference("workspace", &workspace)?;
+            let id = release_id(&release)?;
+            let req: WithdrawBody = parse_json(&headers, &body)?;
+            let record = retry_chain(|| {
+                st.app
+                    .withdraw_release(acting.bearer(), node.clone(), id, req.reason.as_deref())
+            })
+            .await
+            .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(StatusCode::OK, &release_json(&record)))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `POST /v2/workspaces/{workspace}/releases/{release}/acknowledge`,
+    /// operation `acknowledgeReleaseWithdrawal`.
+    pub(crate) async fn acknowledge_release_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path((workspace, release)): Path<(String, String)>,
+        headers: HeaderMap,
+    ) -> Response {
+        let inner = async {
+            st.require_writes_open()?;
+            let acting = acting(&headers, None)?;
+            let node = reference("workspace", &workspace)?;
+            let id = release_id(&release)?;
+            let record = retry_chain(|| {
+                st.app
+                    .acknowledge_release_withdrawal(acting.bearer(), node.clone(), id)
+            })
+            .await
+            .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(StatusCode::OK, &release_json(&record)))
+        };
+        finish(&rid, inner.await)
+    }
+}

@@ -1889,6 +1889,12 @@ pub struct FixStats {
     /// Authentication rows this process could not write since it started
     /// (`auth.log_write_failed`, answer 24).
     pub authentication_write_failures: u64,
+    /// Published releases a member dropped out of since the cut
+    /// (`release.degraded`, ADR-0085 d1, d12, O4).
+    pub releases_degraded: u64,
+    /// Withdrawals that loosened a guardrail and no other person has
+    /// acknowledged (`release.withdrawal_unacknowledged`, ADR-0085 d9, d12).
+    pub release_withdrawals_unacknowledged: u64,
 }
 
 impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
@@ -2008,6 +2014,19 @@ where
             self.recovery_counts(tenant_id).await?;
         stats.authentication_coverage_days = self.authentication_coverage_days().await?;
         stats.authentication_write_failures = self.authentication_write_failures();
+        // The release lines (ADR-0085 d12): one read of the tenant's
+        // releases, and each published one's manifest checked for members
+        // that dropped out.
+        for release in self.journal.releases(tenant_id, None, None).await? {
+            if release.awaits_acknowledgement() {
+                stats.release_withdrawals_unacknowledged += 1;
+            }
+            if release.state == oml_domain::release::ReleaseState::Published
+                && !self.release_view(release).await?.degraded.is_empty()
+            {
+                stats.releases_degraded += 1;
+            }
+        }
         if all.is_empty() {
             return Ok(stats);
         }
