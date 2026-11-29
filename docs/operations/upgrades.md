@@ -1,6 +1,6 @@
 ---
 status: Stable
-verified: 2026-11-25
+verified: 2026-11-29
 answers: "how to upgrade an OML server: how migrations run, v0.8.6's migrations 0074, 0075 and 0076, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
 ---
 
@@ -427,7 +427,7 @@ give a bearer key a new value and keep everything else ([ADR-0096](../adr/ADR-00
 itself; a person rotates their own contributor, reader and submitter keys from the Personal Keys
 tab; an admin rotates its own admin key and, from the admin one-key page, a tenant key that names
 no person. In v0.8.5 an admin is refused another admin's key (`not_admins_key`) and a key of a
-person (`in_persons_root`); v0.8.6 brings those under [ADR-0097](../adr/ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md)'s confirmation. Migration
+person (`in_persons_root`), and v0.8.6 keeps both refused: rotating them under [ADR-0097](../adr/ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md)'s confirmation is not built. Migration
 0069 adds one empty table, `key_previous_hashes`, which holds a rotated key's previous hash while
 its grace lasts; it reads and locks nothing existing. A key value's `whoami` reads one row more,
 and serves `rotation_grace_until` while a grace is open, which `oml doctor` prints as `info
