@@ -360,6 +360,7 @@ impl Rig {
                 record.target_workspace_id,
                 "00000000-0000-4000-8000-0000000000f1",
                 "00000000-0000-4000-8000-0000000000aa",
+                "universe.src.notes",
             )
             .await
             .expect("the view");
@@ -1080,4 +1081,51 @@ async fn a_rollback_of_an_import_the_tenant_never_ran_is_not_found() {
         )
         .await;
     assert!(matches!(refused, Err(AppError::NotFound)), "{refused:?}");
+}
+
+/// A member the rollback's act cannot take, here an imported retirement
+/// that no demotion takes, is skipped and named with why, and the rest of
+/// the import is still rolled back (ADR-0089 d2; decision 7 of 2026-11-29;
+/// review finding imports-2).
+#[tokio::test]
+async fn a_rollback_skips_and_names_a_member_it_cannot_take_and_rolls_back_the_rest() {
+    let r = rig().await;
+    let first = r.imported(bundle()).await;
+    for id in r.written_by(&first).await.values() {
+        r.approve(&r.alice, *id).await.expect("approve");
+    }
+    let ids = r.written_by(&first).await;
+    r.first_ids.lock().expect("ids").extend(ids.values());
+    let second = r
+        .imported(bundle_of(
+            vec![
+                VersionEntry::Version(Box::new(VersionLine {
+                    retirement: true,
+                    ..line_v("art-2", "rollback", 2, "No longer how it works.")
+                })),
+                VersionEntry::Version(Box::new(line(
+                    "art-3",
+                    "canary",
+                    "A canary takes one hour.",
+                ))),
+            ],
+            "2026-11-18T09:00:00.000000Z",
+        ))
+        .await;
+    for id in r.written_by(&second).await.values() {
+        r.approve(&r.alice, *id).await.expect("approve");
+    }
+    let ops = ops(&r).await;
+    let fix = r
+        .rollback(&ops, &second)
+        .await
+        .expect("one unrollable member does not abort the rollback");
+    let retired = fix
+        .members
+        .iter()
+        .find(|m| m.claim_key == "rollback")
+        .expect("the retirement is named");
+    assert_eq!(retired.outcome, "skipped");
+    assert_eq!(retired.state.as_deref(), Some("retirement"));
+    assert_eq!(outcome_of(&fix, "canary"), "retired", "the rest is rolled back");
 }
