@@ -1087,7 +1087,7 @@ async fn dave(r: &Rig) -> IssuedKey {
 }
 
 /// The held versions `who` authored in the tenant.
-async fn held_by(r: &Rig, who: &IssuedKey) -> usize {
+async fn held_writes_of(r: &Rig, who: &IssuedKey) -> usize {
     use oml_app::domain::MemoryStatus;
     use oml_app::ports::JournalStore as _;
     let nodes: Vec<Uuid> = r
@@ -1255,7 +1255,7 @@ async fn a_restore_with_one_refused_write_writes_none_of_them() {
         .unwrap_err();
     assert!(matches!(err, AppError::WorkspaceFrozen { .. }), "{err:?}");
     assert_eq!(
-        held_by(&r, &dave).await,
+        held_writes_of(&r, &dave).await,
         0,
         "team's restore is not written either"
     );
