@@ -81,14 +81,16 @@ def sync_detailed(
 
      Requires: a key that reads the workspace. Runs every promoted test case of the subtree the key
     reads, under the key's own access and never wider, with against (tip, the default; release:<label>;
-    candidate:<id>, which an agent key never reads) in place of its binding. Each read is synthetic: no
-    recall event, no rank, no recalls meter; the run counts once on the account's test_runs meter. A run
-    against a candidate is a gate run and records gate 3 for its digest; it is refused
-    gate.run_scope_insufficient when the key does not read every workspace of the release subtree. Past
-    30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a suite over
-    200 cases is limit.quota, details.quota cases_per_suite; both before any case runs (decision 15 of
-    2026-11-29). Journals workspace.test_run with the ids, digests and each case's outcome, never a
-    query, a hit or a tool input. Since v0.9.0.
+    candidate:<id>, which an agent key never reads) in place of its binding. A latest or pinned agent
+    key runs against tip only inside or above an in-progress workspace; elsewhere it is
+    request.validation, details.field against (ADR-0085 d7; since the review fix of 2026-12-01). Each
+    read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's
+    test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is
+    refused gate.run_scope_insufficient when the key does not read every workspace of the release
+    subtree. Past 30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a
+    suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs
+    (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's
+    outcome, never a query, a hit or a tool input. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -138,14 +140,16 @@ def sync(
 
      Requires: a key that reads the workspace. Runs every promoted test case of the subtree the key
     reads, under the key's own access and never wider, with against (tip, the default; release:<label>;
-    candidate:<id>, which an agent key never reads) in place of its binding. Each read is synthetic: no
-    recall event, no rank, no recalls meter; the run counts once on the account's test_runs meter. A run
-    against a candidate is a gate run and records gate 3 for its digest; it is refused
-    gate.run_scope_insufficient when the key does not read every workspace of the release subtree. Past
-    30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a suite over
-    200 cases is limit.quota, details.quota cases_per_suite; both before any case runs (decision 15 of
-    2026-11-29). Journals workspace.test_run with the ids, digests and each case's outcome, never a
-    query, a hit or a tool input. Since v0.9.0.
+    candidate:<id>, which an agent key never reads) in place of its binding. A latest or pinned agent
+    key runs against tip only inside or above an in-progress workspace; elsewhere it is
+    request.validation, details.field against (ADR-0085 d7; since the review fix of 2026-12-01). Each
+    read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's
+    test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is
+    refused gate.run_scope_insufficient when the key does not read every workspace of the release
+    subtree. Past 30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a
+    suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs
+    (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's
+    outcome, never a query, a hit or a tool input. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -190,14 +194,16 @@ async def asyncio_detailed(
 
      Requires: a key that reads the workspace. Runs every promoted test case of the subtree the key
     reads, under the key's own access and never wider, with against (tip, the default; release:<label>;
-    candidate:<id>, which an agent key never reads) in place of its binding. Each read is synthetic: no
-    recall event, no rank, no recalls meter; the run counts once on the account's test_runs meter. A run
-    against a candidate is a gate run and records gate 3 for its digest; it is refused
-    gate.run_scope_insufficient when the key does not read every workspace of the release subtree. Past
-    30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a suite over
-    200 cases is limit.quota, details.quota cases_per_suite; both before any case runs (decision 15 of
-    2026-11-29). Journals workspace.test_run with the ids, digests and each case's outcome, never a
-    query, a hit or a tool input. Since v0.9.0.
+    candidate:<id>, which an agent key never reads) in place of its binding. A latest or pinned agent
+    key runs against tip only inside or above an in-progress workspace; elsewhere it is
+    request.validation, details.field against (ADR-0085 d7; since the review fix of 2026-12-01). Each
+    read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's
+    test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is
+    refused gate.run_scope_insufficient when the key does not read every workspace of the release
+    subtree. Past 30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a
+    suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs
+    (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's
+    outcome, never a query, a hit or a tool input. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -245,14 +251,16 @@ async def asyncio(
 
      Requires: a key that reads the workspace. Runs every promoted test case of the subtree the key
     reads, under the key's own access and never wider, with against (tip, the default; release:<label>;
-    candidate:<id>, which an agent key never reads) in place of its binding. Each read is synthetic: no
-    recall event, no rank, no recalls meter; the run counts once on the account's test_runs meter. A run
-    against a candidate is a gate run and records gate 3 for its digest; it is refused
-    gate.run_scope_insufficient when the key does not read every workspace of the release subtree. Past
-    30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a suite over
-    200 cases is limit.quota, details.quota cases_per_suite; both before any case runs (decision 15 of
-    2026-11-29). Journals workspace.test_run with the ids, digests and each case's outcome, never a
-    query, a hit or a tool input. Since v0.9.0.
+    candidate:<id>, which an agent key never reads) in place of its binding. A latest or pinned agent
+    key runs against tip only inside or above an in-progress workspace; elsewhere it is
+    request.validation, details.field against (ADR-0085 d7; since the review fix of 2026-12-01). Each
+    read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's
+    test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is
+    refused gate.run_scope_insufficient when the key does not read every workspace of the release
+    subtree. Past 30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a
+    suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs
+    (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's
+    outcome, never a query, a hit or a tool input. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved

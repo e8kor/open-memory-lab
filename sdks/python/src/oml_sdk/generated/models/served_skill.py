@@ -36,6 +36,8 @@ class ServedSkill:
             d14).
         binding_fallback (ServedSkillBindingFallback | Unset): Served to a latest or pinned key from a workspace with no
             published release, at the promoted tip; absent otherwise (ADR-0085 D2; decision 3 of 2026-11-29). Since v0.9.0.
+        withdrawn (bool | Unset): Served to a pinned key from a release since withdrawn, which keeps being served;
+            absent otherwise (ADR-0085 d6). Since v0.9.0.
     """
 
     artifact_id: str
@@ -51,6 +53,7 @@ class ServedSkill:
     uri: str
     unreviewed: bool
     binding_fallback: ServedSkillBindingFallback | Unset = UNSET
+    withdrawn: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.approver import Approver
@@ -91,6 +94,8 @@ class ServedSkill:
         if not isinstance(self.binding_fallback, Unset):
             binding_fallback = self.binding_fallback.value
 
+        withdrawn = self.withdrawn
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -111,6 +116,8 @@ class ServedSkill:
         )
         if binding_fallback is not UNSET:
             field_dict["binding_fallback"] = binding_fallback
+        if withdrawn is not UNSET:
+            field_dict["withdrawn"] = withdrawn
 
         return field_dict
 
@@ -176,6 +183,8 @@ class ServedSkill:
         else:
             binding_fallback = ServedSkillBindingFallback(_binding_fallback)
 
+        withdrawn = d.pop("withdrawn", UNSET)
+
         served_skill = cls(
             artifact_id=artifact_id,
             claim_key=claim_key,
@@ -190,6 +199,7 @@ class ServedSkill:
             uri=uri,
             unreviewed=unreviewed,
             binding_fallback=binding_fallback,
+            withdrawn=withdrawn,
         )
 
         return served_skill
