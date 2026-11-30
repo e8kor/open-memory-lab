@@ -575,7 +575,7 @@ struct KeysIssueArgs {
     create_workspaces: Vec<(String, String)>,
     /// What the key reads through: tip, latest or pin; absent takes the
     /// default, tip for a person's key or one in a user root, latest for an
-    /// agent or service key elsewhere (ADR-0085 d7).
+    /// agent or service key elsewhere.
     #[arg(long, value_name = "BINDING", value_parser = ["tip", "latest", "pin"])]
     binding: Option<String>,
     /// With --binding pin: WORKSPACE_ID=LABEL, repeatable.
@@ -692,7 +692,7 @@ struct IssueAgentArgs {
     create_workspaces: Vec<(String, String)>,
     /// What the key reads through: tip, latest or pin; absent takes the
     /// default, tip for a person's key or one in a user root, latest for an
-    /// agent or service key elsewhere (ADR-0085 d7).
+    /// agent or service key elsewhere.
     #[arg(long, value_name = "BINDING", value_parser = ["tip", "latest", "pin"])]
     binding: Option<String>,
     /// With --binding pin: WORKSPACE_ID=LABEL, repeatable.
@@ -10213,6 +10213,9 @@ mod tests {
                 "admin.fix_without_person_reviewer: not read; an admin key reads it".to_owned(),
                 "admin.fix_admin_person_only: not read; an admin key reads it".to_owned(),
                 "admin.fix_reverted: not read; an admin key reads it".to_owned(),
+                "binding.fallback: not read; an admin key reads it".to_owned(),
+                "release.none_published: not read; an admin key reads it".to_owned(),
+                "binding.tip_agent_key: not read; an admin key reads it".to_owned(),
                 "key.link_pending: not read; an admin key reads it".to_owned(),
                 "web.email_pending: not read; an admin key reads it".to_owned(),
                 "admin.act_pending_confirmation: not read; an admin key reads it".to_owned(),
