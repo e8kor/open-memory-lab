@@ -935,12 +935,32 @@ where
         if ids.is_empty() || recipients.is_empty() {
             return Ok(Vec::new());
         }
+        // A target version already noticed, open or kept, is not noticed
+        // again: a Keep stands, and one open notice per version is enough
+        // (decision 8 of 2026-11-29; the fix-round reading of 2026-12-01).
+        // An erasure notice is never dismissed (C5), so every cleared one
+        // was kept or its version erased.
+        let mut noticed: BTreeSet<(String, u64)> = BTreeSet::new();
+        for person in &recipients {
+            for n in self.journal.notices(tenant_id, person, true).await? {
+                if n.kind != oml_domain::notice::NoticeKind::ImportErasure {
+                    continue;
+                }
+                if let (Some(id), Some(version)) = (
+                    n.detail.get("artifact_id").and_then(|v| v.as_str()),
+                    n.detail.get("version").and_then(serde_json::Value::as_u64),
+                ) {
+                    noticed.insert((id.to_owned(), version));
+                }
+            }
+        }
         Ok(self
             .journal
             .memories(tenant_id, &ids)
             .await?
             .into_iter()
             .filter(|m| m.status != oml_domain::MemoryStatus::Erased)
+            .filter(|m| !noticed.contains(&(m.memory_id.to_string(), u64::from(m.version))))
             .map(|m| super::notices::NoticeSpec {
                 kind: oml_domain::notice::NoticeKind::ImportErasure,
                 recipients: recipients.clone(),
