@@ -3175,7 +3175,12 @@ impl<T: Transport> Client<T> {
     ///
     /// # Errors
     /// The API's refusal, or no usable answer.
-    pub async fn restore(&self, call: &Call<'_>, workspace: &str, to: &str) -> Result<Value, Error> {
+    pub async fn restore(
+        &self,
+        call: &Call<'_>,
+        workspace: &str,
+        to: &str,
+    ) -> Result<Value, Error> {
         self.send(
             Method::POST,
             Some(call),

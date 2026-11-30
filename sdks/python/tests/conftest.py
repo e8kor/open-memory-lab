@@ -218,14 +218,14 @@ def oml_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[OmlServer]:
         progress = oml("workspaces", "create", root, "sdk-progress")["id"]
         agent = oml(
             "keys", "issue", "sdk-agent", "--role", "contributor", "--used-by", "agent",
-            "--principal", "sdk/agent", "--default-workspace", workspace,
+            "--principal", "sdk/agent", "--default-workspace", workspace, "--binding", "tip",
             "--grant", f"{workspace}:submitter", "--grant", f"{workspace}:reader",
             "--grant", f"{review_workspace}:submitter", "--grant", f"{review_workspace}:reader",
             "--grant", f"{progress}:submitter", "--grant", f"{progress}:reader",
         )["value"]  # fmt: skip
         other_agent = oml(
             "keys", "issue", "sdk-other-agent", "--role", "contributor", "--used-by", "agent",
-            "--principal", "sdk/other-agent", "--default-workspace", progress,
+            "--principal", "sdk/other-agent", "--default-workspace", progress, "--binding", "tip",
             "--grant", f"{progress}:submitter", "--grant", f"{progress}:reader",
         )["value"]  # fmt: skip
         progress_reviewer = oml(

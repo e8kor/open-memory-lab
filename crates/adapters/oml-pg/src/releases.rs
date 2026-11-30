@@ -190,7 +190,7 @@ pub(super) async fn fold_proposed(
         record.release_id,
         &record.manifest_digest,
         (at, seq),
-        &oml_domain::release::PROPOSAL_GATES,
+        &oml_app::domain::release::PROPOSAL_GATES,
     )
     .await?;
     Ok(())
@@ -204,7 +204,10 @@ async fn insert_gates(
     release_id: Uuid,
     digest: &str,
     (at, seq): (&EventTime, i64),
-    gates: &[(oml_domain::release::Gate, oml_domain::release::GateOutcome)],
+    gates: &[(
+        oml_app::domain::release::Gate,
+        oml_app::domain::release::GateOutcome,
+    )],
 ) -> Result<(), StoreError> {
     for (gate, outcome) in gates {
         sqlx::query(
@@ -261,7 +264,7 @@ pub(super) async fn fold_ratified(
         release_id,
         &digest,
         (at, seq),
-        &oml_domain::release::PUBLISH_GATES,
+        &oml_app::domain::release::PUBLISH_GATES,
     )
     .await?;
     sqlx::query(
@@ -659,8 +662,8 @@ impl super::PgStore {
         &self,
         tenant_id: Uuid,
         release_id: Uuid,
-    ) -> Result<Vec<oml_domain::release::GateRecord>, StoreError> {
-        use oml_domain::release::{Gate, GateOutcome, GateRecord};
+    ) -> Result<Vec<oml_app::domain::release::GateRecord>, StoreError> {
+        use oml_app::domain::release::{Gate, GateOutcome, GateRecord};
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
         let rows: Vec<(String, String, String, String)> = sqlx::query_as(
