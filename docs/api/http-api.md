@@ -524,7 +524,7 @@ Requires: reader effective access on the workspace.
 
 One release by its candidate id or its published label, with its manifest, the members that dropped out since the cut and its gate records (D3).
 
-Requires: reader effective access on the workspace; a candidate is absent to an agent key. degraded names the members demoted, erased, or retired or edited by an admin fix since the cut (O4; B10 of 2026-11-30). gates records's five gates; tests and impact read not_built until they are built (decision 1 of 2026-11-29).
+Requires: reader effective access on the workspace; a candidate is absent to an agent key. degraded names the members demoted, erased, or retired or edited by an admin fix since the cut (O4; B10 of 2026-11-30). gates records's five gates: tests and impact are recorded by a gate run and a ratifier's impact report against the candidate's digest, and read not_built on a release published before they were built (decision 1 of 2026-11-29; A7 of 2026-11-30).
 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|
