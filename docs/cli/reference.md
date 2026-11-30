@@ -35,6 +35,7 @@ Per-command sections below omit these options.
 | `oml keys issue-agent` | Issue an agent-plugin key and print OML_URL/OML_API_KEY exports; with --out, print the claude configure line that reads it |
 | `oml keys show` | Show a key's grants, denials, crew, and epoch, including revoked keys; never print its value |
 | `oml keys connect-code` | Mint a connector key's connect code, void earlier codes, and print the connector URL and code |
+| `oml keys bind` | Set what a key reads through: tip, latest or a pin per workspace; its issuer or its own person widens, an admin only narrows, and a key never changes its own. |
 | `oml keys limit` | Set or clear a key's expiry and its requests per minute; needs an admin key other than the key itself, and journals key.limits_set. |
 | `oml keys rotate` | Give a key a new value and print it once, or with --out write it to a new owner-only file and print none. |
 | `oml keys revoke` | Revoke one key: it authenticates nothing afterwards on any path, and the keys it issued keep working. |
@@ -232,6 +233,8 @@ oml keys issue [OPTIONS] --role <ROLE> <KEY_NAME>
 | `--default-workspace <DEFAULT_WORKSPACE>` | Default workspace (id or name) for provider requests without one; must be covered by a grant. Defaults to the first grant's workspace |
 | `--grant <GRANTS>` | Grant <workspace>:<role>, or <workspace>:<role>:node for one node; workspace may be id or name. Repeatable. For a contributor key, each submitter grant brings a reader grant on the same workspace. A create suffix, <workspace>:<role>:create, lets the key create child workspaces there; granting it waits on a second admin person |
 | `--create-workspace <PARENT/NAME>` | Create the workspace <parent>/<name> in the same act and grant the key its role's default grants on it, covering the subtree. Repeatable. Nothing is created while the issuance waits on a second admin person |
+| `--binding <BINDING>` | What the key reads through: tip, latest or pin; absent takes the default, tip for a person's key or one in a user root, latest for an agent or service key elsewhere [possible values: tip, latest, pin] |
+| `--pin <WORKSPACE_ID=LABEL>` | With --binding pin: WORKSPACE_ID=LABEL, repeatable |
 | `--crew <CREW>` | Crew record (id or name), fixed for the key's life |
 | `--user <USER>` | User the key acts for. Grants must be under `universe.<user>`, where workspace names resolve; the first key creates that root |
 | `--person <PERSON>` | The person an admin key belongs to, by user name; required with --role admin and refused on any other role. It implies --used-by person, and the key authenticates nothing until that person accepts its link on the console's Keys page |
@@ -268,6 +271,8 @@ oml keys issue-agent [OPTIONS] --principal <PRINCIPAL> <KEY_NAME>
 | `--connect-code` | Issue a claude.ai custom-connector key with a single-use connect code instead of a key value |
 | `--guardrail-scope <GUARDRAIL_SCOPE>` | Guardrail scope: workspace loads only the default workspace's guardrails; ancestors also loads every readable ancestor. Defaults to ancestors [possible values: workspace, ancestors] |
 | `--create-workspace <PARENT/NAME>` | Create the workspace <parent>/<name> in the same act and grant the key its role's default grants on it, covering the subtree. Repeatable. Nothing is created while the issuance waits on a second admin person |
+| `--binding <BINDING>` | What the key reads through: tip, latest or pin; absent takes the default, tip for a person's key or one in a user root, latest for an agent or service key elsewhere [possible values: tip, latest, pin] |
+| `--pin <WORKSPACE_ID=LABEL>` | With --binding pin: WORKSPACE_ID=LABEL, repeatable |
 | `--create` | Let the key create child workspaces under --workspace through its write grant there, as `--grant <workspace>:<role>:create` does on `oml keys issue`; widening, so it waits on a second admin person. Refused with --role reader, which writes nothing |
 | `--reason <REASON>` | Why the key is issued; scanned and journalled with the issuance. Outside a tenant that has only ever had one admin person the issuance waits on a second admin person and requires it; on a terminal the CLI asks for one when it is not given |
 | `--expires <INSTANT>` | Instant the key stops authenticating, RFC 3339 with its offset, such as 2026-12-01T17:00:00Z; must be later than now. Omitted, the key does not expire. Refused for an admin key |
@@ -300,6 +305,24 @@ oml keys connect-code [OPTIONS] <KEY>
 | Option | Meaning |
 |---|---|
 | `--ttl <DURATION>` | Code lifetime, such as 90s, 45m, 12h, or 7d, up to 30d; defaults to 10m. Longer than 10m requires a key granted on exactly one non-universe workspace |
+
+### `oml keys bind`
+
+Set what a key reads through: tip, latest or a pin per workspace; its issuer or its own person widens, an admin only narrows, and a key never changes its own. Journals key.binding_set
+
+```
+oml keys bind [OPTIONS] <KEY> <BINDING>
+```
+
+| Argument | Meaning |
+|---|---|
+| `<KEY>` | Key id or name |
+| `<BINDING>` | tip, latest or pin [possible values: tip, latest, pin] |
+
+| Option | Meaning |
+|---|---|
+| `--pin <WORKSPACE_ID=LABEL>` | With pin: a workspace id and a published label, WORKSPACE_ID=LABEL; repeat for more workspaces |
+| `--reason <REASON>` | The admin's reason, journalled with a narrowing |
 
 ### `oml keys limit`
 

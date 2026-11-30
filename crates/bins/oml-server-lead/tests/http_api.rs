@@ -2076,6 +2076,32 @@ async fn agent_on(router: &Router, admin: &str, principal: &str, node: Uuid) -> 
         .to_owned()
 }
 
+/// [`agent_on`] at `tip`, which d7 admits for an agent key inside or above
+/// an in-progress workspace: the reader ADR-0030 d3 serves other authors'
+/// held rows to (ADR-0085 d6, d7).
+async fn agent_at_tip(router: &Router, admin: &str, principal: &str, node: Uuid) -> String {
+    let (status, _, body) = send(
+        router,
+        "POST",
+        "/v2/keys",
+        Call::auth(admin)
+            .idem(&format!("issue-tip-{principal}"))
+            .body(json!({
+                "role": "contributor",
+                "name": key_name("contributor", principal),
+                "principal": principal,
+                "binding": { "kind": "tip" },
+                "grants": [
+                    { "workspace": node, "role": "submitter" },
+                    { "workspace": node, "role": "reader" },
+                ],
+            })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "issue at tip: {body}");
+    body["value"].as_str().expect("show-once value").to_owned()
+}
+
 /// A submit of the claim `claim_key` under `token` into `workspace`.
 fn submit_into(token: &str, idem: &str, workspace: &str, claim_key: &str) -> Call {
     Call::auth(token)
@@ -2553,6 +2579,8 @@ async fn get_v2_keys_by_name_answers_the_key() {
             "role": "contributor",
             "principal": "claude/laptop",
             "crew_id": crew_record["crew_id"],
+            // An agent key's default binding (ADR-0085 d7).
+            "binding": { "kind": "latest" },
             "user": null,
             "default_workspace_id": quarter,
             "used_by": "agent",
@@ -4807,7 +4835,6 @@ async fn a_held_row_the_scan_flagged_stays_its_authors_in_an_in_progress_workspa
     let (admin, _tenant, crew) = crew_tenant(router).await;
     let proj = create_workspace(router, &admin, crew, "proj").await;
     let ann = agent_on(router, &admin, "crew/ann", crew).await;
-    let bob = agent_on(router, &admin, "crew/bob", crew).await;
     let (status, _, person) = send(
         router,
         "POST",
@@ -4836,6 +4863,7 @@ async fn a_held_row_the_scan_flagged_stays_its_authors_in_an_in_progress_workspa
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{marked}");
+    let bob = agent_at_tip(router, &admin, "crew/bob", crew).await;
 
     // The scan holds the first: an instruction aimed at the reader.
     let flagged = remember(
@@ -4979,7 +5007,6 @@ async fn a_held_version_scanned_under_an_older_rule_set_is_author_only_in_progre
     let (admin, tenant, crew) = crew_tenant(router).await;
     let proj = create_workspace(router, &admin, crew, "proj").await;
     let ann = agent_on(router, &admin, "crew/ann", crew).await;
-    let bob = agent_on(router, &admin, "crew/bob", crew).await;
     let (status, _, person) = send(
         router,
         "POST",
@@ -5025,6 +5052,7 @@ async fn a_held_version_scanned_under_an_older_rule_set_is_author_only_in_progre
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{marked}");
+    let bob = agent_at_tip(router, &admin, "crew/bob", crew).await;
     let clean = remember(
         router,
         &ann,
@@ -8246,8 +8274,8 @@ async fn the_served_openapi_document_declares_exactly_the_routed_operations_and_
     );
     assert_eq!(
         declared.len(),
-        133,
-        "the source check (ADR-0057 d5), the workspace mode (ADR-0030 d1), the rescan and its recording form (ADR-0065 d13, d15), the 42 routed operations, the bulk review pair among them (ADR-0055), whoami, the guardrail read, the users listing (ADR-0068 d11), the six OAuth operations, the four web routes the lead keeps (ADR-0045 d25; its two JSON routes are oml-web's, ADR-0070 d7 (b), and GET and POST /web/admin are deleted, ADR-0070 \"The old URLs deleted\"), open sign-up's one the lead keeps, POST /web/sign-up (ADR-0068 d10; the onboarding and users pages are oml-web's, ADR-0070 d7 (b)), the web console's ten (ADR-0070 d5), the sign-in page oml-web sends to (ADR-0070 d4) , federation's three (ADR-0072 d5), usage metering's six (ADR-0071 d5, d6), a key's limits (ADR-0079 d5), a key's link, unlink and acceptance (ADR-0085 d16), the withdrawal (ADR-0083 d13), the skill read (ADR-0080 d11), the five upload routes (ADR-0004 d3), the workspace export and the import and its status (ADR-0084 d15), the admin investigation's open, list and close (ADR-0089 d10, d15), the five fix routes, the admin's fix and list and a person's list, confirm and revert (ADR-0089 d15), a pending sign-in email's acceptance and removal by its person (ADR-0045 d2, the operator's decision of 2026-11-19), the imports listing and the brief proposals (ADR-0096 d6, d7), and the admin acts' list, confirm and decline, a key's revocation and an admin key's self-link (ADR-0097 d2, d14, d22), and a workspace's public flag (ADR-0098 d9), and ADR-0097 d8's contest and settle and the contest-only sign-in's POST /web/contest, and a person's admin-read count and notices, listed and dismissed (ADR-0097 d16, d20), and an admin key's conversion into a maintenance key (ADR-0097 d18), and the operator's host settlement and recovery (ADR-0097 d19), and a release's proposal, listing, read, ratification, withdrawal and acknowledgement (ADR-0085 d12), and the admin release list and read (ADR-0085 d13; A2 of 2026-11-30)"
+        134,
+        "the source check (ADR-0057 d5), the workspace mode (ADR-0030 d1), the rescan and its recording form (ADR-0065 d13, d15), the 42 routed operations, the bulk review pair among them (ADR-0055), whoami, the guardrail read, the users listing (ADR-0068 d11), the six OAuth operations, the four web routes the lead keeps (ADR-0045 d25; its two JSON routes are oml-web's, ADR-0070 d7 (b), and GET and POST /web/admin are deleted, ADR-0070 \"The old URLs deleted\"), open sign-up's one the lead keeps, POST /web/sign-up (ADR-0068 d10; the onboarding and users pages are oml-web's, ADR-0070 d7 (b)), the web console's ten (ADR-0070 d5), the sign-in page oml-web sends to (ADR-0070 d4) , federation's three (ADR-0072 d5), usage metering's six (ADR-0071 d5, d6), a key's limits (ADR-0079 d5), a key's link, unlink and acceptance (ADR-0085 d16), the withdrawal (ADR-0083 d13), the skill read (ADR-0080 d11), the five upload routes (ADR-0004 d3), the workspace export and the import and its status (ADR-0084 d15), the admin investigation's open, list and close (ADR-0089 d10, d15), the five fix routes, the admin's fix and list and a person's list, confirm and revert (ADR-0089 d15), a pending sign-in email's acceptance and removal by its person (ADR-0045 d2, the operator's decision of 2026-11-19), the imports listing and the brief proposals (ADR-0096 d6, d7), and the admin acts' list, confirm and decline, a key's revocation and an admin key's self-link (ADR-0097 d2, d14, d22), and a workspace's public flag (ADR-0098 d9), and ADR-0097 d8's contest and settle and the contest-only sign-in's POST /web/contest, and a person's admin-read count and notices, listed and dismissed (ADR-0097 d16, d20), and an admin key's conversion into a maintenance key (ADR-0097 d18), and the operator's host settlement and recovery (ADR-0097 d19), and a release's proposal, listing, read, ratification, withdrawal and acknowledgement (ADR-0085 d12), and a key's binding (ADR-0085 d7), and the admin release list and read (ADR-0085 d13; A2 of 2026-11-30)"
     );
     assert_eq!(oauth.len(), 6, "the six OAuth operations");
 
@@ -12356,7 +12384,23 @@ async fn the_widen_hint_is_the_same_over_http_and_mcp_once_the_lead_builds_its_s
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{policy}");
-    let reader = issue_key(router, &admin, "reader", "orchard/reader", root).await;
+    // A person's reader key, at `tip`: the scope reads the protected
+    // workspaces as it did before releases (ADR-0085 d7).
+    let (status, _, issued) = send(
+        router,
+        "POST",
+        "/v2/keys",
+        Call::auth(&admin).idem("issue-orchard-reader").body(json!({
+            "role": "reader",
+            "name": key_name("reader", "orchard/reader"),
+            "principal": "orchard/reader",
+            "used_by": "person",
+            "grants": [{ "workspace": root, "role": "reader" }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    let reader = issued["value"].as_str().expect("value").to_owned();
     let recall = json!({ "query": "kiwi", "workspace": "home", "sources": "scope" });
     let (status, first) = recall_over_http(router, &reader, None, recall.clone()).await;
     assert_eq!(status, StatusCode::OK, "{first}");
