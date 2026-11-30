@@ -1944,6 +1944,21 @@ pub struct FixStats {
     /// until a person's next publish there (`release.repointed`, ADR-0085
     /// d13; A3 of 2026-11-30).
     pub releases_repointed: u64,
+    /// Candidates with a suite and no gate run for their digest
+    /// (`gate.no_gate_run`, ADR-0086 Consequences).
+    pub proposals_without_gate_run: u64,
+    /// Candidates whose gate 3 or 4 is failing, not overridden in full
+    /// (`gate.blocked`, ADR-0086 d6).
+    pub proposals_gate_blocked: u64,
+    /// Published releases published over an override (`gate.overridden`,
+    /// ADR-0086 Consequences).
+    pub releases_overridden: u64,
+    /// Gate runs this process refused for their read scope
+    /// (`gate.run_scope_insufficient`, ADR-0086 d2).
+    pub gate_runs_scope_refused: u64,
+    /// Test runs this process refused by decision 15's caps, by the hour
+    /// and the suite (`test_run.refused`).
+    pub test_runs_capped: u64,
 }
 
 impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
@@ -2078,6 +2093,47 @@ where
             if release.awaits_acknowledgement() {
                 stats.release_withdrawals_unacknowledged += 1;
             }
+            let gates = self
+                .journal
+                .release_gates(tenant_id, release.release_id)
+                .await?;
+            let of = |g: oml_domain::release::Gate| {
+                gates
+                    .iter()
+                    .find(|r| r.gate == g && r.manifest_digest == release.manifest_digest)
+            };
+            match release.state {
+                oml_domain::release::ReleaseState::Proposed => {
+                    let suite = self
+                        .journal
+                        .release_members(tenant_id, release.release_id)
+                        .await?
+                        .iter()
+                        .any(|m| m.kind == oml_domain::MemoryKind::Test);
+                    let list = self.gate_list(tenant_id, release.workspace_id).await?.gates;
+                    if list.applies(oml_domain::release::Gate::Tests, suite)
+                        && of(oml_domain::release::Gate::Tests).is_none()
+                    {
+                        stats.proposals_without_gate_run += 1;
+                    }
+                    if [oml_domain::release::Gate::Tests, oml_domain::release::Gate::Impact]
+                        .into_iter()
+                        .any(|g| {
+                            of(g).is_some_and(|r| {
+                                r.outcome == oml_domain::release::GateOutcome::Failed
+                            })
+                        })
+                    {
+                        stats.proposals_gate_blocked += 1;
+                    }
+                }
+                oml_domain::release::ReleaseState::Published
+                    if gates.iter().any(|g| !g.overrides.is_empty()) =>
+                {
+                    stats.releases_overridden += 1;
+                }
+                _ => {}
+            }
             if release.state == oml_domain::release::ReleaseState::Published {
                 let view = self.release_view(release).await?;
                 if !view.degraded.is_empty() {
@@ -2088,6 +2144,9 @@ where
                 }
             }
         }
+        let (scope, rate, cap) = self.run_refusals(tenant_id);
+        stats.gate_runs_scope_refused = scope;
+        stats.test_runs_capped = rate + cap;
         if all.is_empty() {
             return Ok(stats);
         }

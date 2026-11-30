@@ -831,6 +831,38 @@ enum WorkspacesCommand {
         #[command(subcommand)]
         command: WorkspaceReleaseCommand,
     },
+    /// Run the workspace's test suite on the server under this key: every
+    /// approved test case of its subtree that the key reads, against the
+    /// tip, a published release or a candidate. A run against a candidate
+    /// is a gate run; every other run is advisory. Journals
+    /// workspace.test_run.
+    Test {
+        /// Workspace id or name.
+        workspace: String,
+        /// tip (the default), release:<label> or candidate:<id>.
+        #[arg(long)]
+        against: Option<String>,
+        /// Show an earlier run by its id instead of starting one.
+        #[arg(long, conflicts_with = "against")]
+        run: Option<String>,
+    },
+    /// Show what a release candidate changes for the workspaces that
+    /// receive it, computed over the workspaces this key reads. A report by
+    /// a key that may publish the candidate records its impact gate.
+    Impact {
+        /// Workspace id or name.
+        workspace: String,
+        /// The candidate's id.
+        #[arg(long)]
+        candidate: String,
+    },
+    /// Show or change which of the scan, tests and impact gates the
+    /// workspace's releases pass; one person proposes a list and another
+    /// person ratifies it.
+    Gates {
+        #[command(subcommand)]
+        command: WorkspaceGatesCommand,
+    },
     /// Set a workspace's crew record (admin key).
     Crew {
         #[command(subcommand)]
@@ -1213,6 +1245,55 @@ enum WorkspaceReleaseCommand {
         workspace: String,
         /// The release's id or label.
         release: String,
+    },
+    /// Override one failing test case or one blocking impact finding of a
+    /// candidate, with a reason; a person who may publish it only, never
+    /// the one who cut it. Journals workspace.gate_override.
+    Override {
+        /// Workspace id or name.
+        workspace: String,
+        /// The candidate's id.
+        release: String,
+        /// tests or impact.
+        #[arg(long, value_parser = ["tests", "impact"])]
+        gate: String,
+        /// The failing case's claim key (tests).
+        #[arg(long, conflicts_with = "finding")]
+        case: Option<String>,
+        /// The blocking finding's id (impact).
+        #[arg(long)]
+        finding: Option<String>,
+        /// Why; stored in clear and scanned.
+        #[arg(long)]
+        reason: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum WorkspaceGatesCommand {
+    /// Show the gates in force and any pending proposal.
+    Show {
+        /// Workspace id or name.
+        workspace: String,
+    },
+    /// Propose the gates the workspace's releases pass, from scan, tests
+    /// and impact; review and publish always apply. Journals
+    /// workspace.gates_proposed.
+    Propose {
+        /// Workspace id or name.
+        workspace: String,
+        /// A gate to apply; repeat for more, none for review and publish
+        /// alone.
+        #[arg(long = "gate", value_parser = ["scan", "tests", "impact"])]
+        gates: Vec<String>,
+    },
+    /// Ratify another person's pending proposal; journals
+    /// workspace.gates_set.
+    Ratify {
+        /// Workspace id or name.
+        workspace: String,
+        /// The proposal's id.
+        proposal: String,
     },
 }
 
@@ -3063,6 +3144,36 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 WorkspaceReleaseCommand::Show { workspace, release } => {
                     client.get(&format!("{}/{}", base(workspace)?, segment(release)?))?
                 }
+                WorkspaceReleaseCommand::Override {
+                    workspace,
+                    release,
+                    gate,
+                    case,
+                    finding,
+                    reason,
+                } => {
+                    let (_, r) = client.post(
+                        &format!(
+                            "{}/{}/gates/{}/override",
+                            base(workspace)?,
+                            segment(release)?,
+                            segment(gate)?
+                        ),
+                        &json!({ "reason": reason, "case": case, "finding": finding }),
+                        &write_opts(),
+                    )?;
+                    if cli.json {
+                        print_json(&r);
+                    } else {
+                        println!(
+                            "gate {} {} open {}",
+                            field(&r, "gate"),
+                            field(&r, "outcome"),
+                            r["open"].as_array().map_or(0, Vec::len)
+                        );
+                    }
+                    return Ok(ExitCode::SUCCESS);
+                }
             };
             if cli.json {
                 print_json(&response);
@@ -3072,6 +3183,123 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 }
             } else {
                 println!("{}", release_printed(&response));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Workspaces {
+            command:
+                WorkspacesCommand::Test {
+                    workspace,
+                    against,
+                    run,
+                },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let base = format!("/v2/workspaces/{}/test-runs", segment(workspace)?);
+            let (_, r) = match run {
+                Some(run) => client.get(&format!("{base}/{}", segment(run)?))?,
+                None => client.post(
+                    &base,
+                    &json!({ "against": against.as_deref().unwrap_or("tip") }),
+                    &write_opts(),
+                )?,
+            };
+            if cli.json {
+                print_json(&r);
+            } else {
+                println!(
+                    "run {} against {} {}: {} passed, {} failed",
+                    field(&r, "run_id"),
+                    field(&r, "against"),
+                    if r["gate"].as_bool() == Some(true) {
+                        "gate"
+                    } else {
+                        "advisory"
+                    },
+                    r["passed"],
+                    r["failed"]
+                );
+                for c in r["cases"].as_array().map(Vec::as_slice).unwrap_or_default() {
+                    println!("{} {}", field(c, "outcome"), field(c, "claim_key"));
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Workspaces {
+            command: WorkspacesCommand::Impact {
+                workspace,
+                candidate,
+            },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let (_, r) = client.get(&format!(
+                "/v2/workspaces/{}/impact?candidate={}&baseline=latest",
+                segment(workspace)?,
+                segment(candidate)?
+            ))?;
+            if cli.json {
+                print_json(&r);
+            } else {
+                println!("{}", r["header"]["coverage"].as_str().unwrap_or_default());
+                for f in r["findings"].as_array().map(Vec::as_slice).unwrap_or_default() {
+                    println!(
+                        "{} {}",
+                        if f["blocking"].as_bool() == Some(true) {
+                            "blocking"
+                        } else {
+                            "advisory"
+                        },
+                        field(f, "id")
+                    );
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Workspaces {
+            command: WorkspacesCommand::Gates { command },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let base = |w: &str| -> Result<String, CliError> {
+                Ok(format!("/v2/workspaces/{}/gates", segment(w)?))
+            };
+            let (_, r) = match command {
+                WorkspaceGatesCommand::Show { workspace } => client.get(&base(workspace)?)?,
+                WorkspaceGatesCommand::Propose { workspace, gates } => client.post(
+                    &base(workspace)?,
+                    &json!({ "gates": gates }),
+                    &write_opts(),
+                )?,
+                WorkspaceGatesCommand::Ratify {
+                    workspace,
+                    proposal,
+                } => client.post(
+                    &format!("{}/{}/ratify", base(workspace)?, segment(proposal)?),
+                    &json!({}),
+                    &write_opts(),
+                )?,
+            };
+            if cli.json {
+                print_json(&r);
+            } else {
+                let gates: Vec<&str> = r["gates"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                println!(
+                    "gates {} {}",
+                    if gates.is_empty() {
+                        "review, publish".to_owned()
+                    } else {
+                        gates.join(", ")
+                    },
+                    r.get("state")
+                        .and_then(Value::as_str)
+                        .or_else(|| (r["default"].as_bool() == Some(true)).then_some("default"))
+                        .unwrap_or("set")
+                );
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -8888,6 +9116,31 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "workspace(s) whose latest an admin's release-repoint fix serves until a person's next publish there; a person confirms or reverts the fix with oml review fixes",
         ),
         (
+            "proposals_without_gate_run",
+            "gate.no_gate_run",
+            "candidate(s) with a test suite and no gate run for their digest; run one with oml workspaces test <workspace> --against candidate:<id>",
+        ),
+        (
+            "proposals_gate_blocked",
+            "gate.blocked",
+            "candidate(s) whose tests or impact gate is failing; fix the content and cut again, or a person who may publish overrides each item with oml workspaces release override",
+        ),
+        (
+            "releases_overridden",
+            "gate.overridden",
+            "published release(s) carrying a gate override; read each override and its reason with oml workspaces release show <workspace> <label>",
+        ),
+        (
+            "gate_runs_scope_refused",
+            "gate.run_scope_insufficient",
+            "gate run(s) refused since this server started because the key does not read every workspace of the release subtree; run it with a key that does",
+        ),
+        (
+            "test_runs_capped",
+            "test_run.refused",
+            "test run(s) refused since this server started by the 30 runs an hour per workspace or the 200 cases per suite",
+        ),
+        (
             "operator_settlements_due",
             "operator.settlement_due",
             "freeze(s) open at least 24 hours: the operator settles each from the host with oml operator settle <tenant> <act> --confirm|--reverse",
@@ -10372,6 +10625,11 @@ mod tests {
                 "release.degraded: not read; an admin key reads it".to_owned(),
                 "release.withdrawal_unacknowledged: not read; an admin key reads it".to_owned(),
                 "release.repointed: not read; an admin key reads it".to_owned(),
+                "gate.no_gate_run: not read; an admin key reads it".to_owned(),
+                "gate.blocked: not read; an admin key reads it".to_owned(),
+                "gate.overridden: not read; an admin key reads it".to_owned(),
+                "gate.run_scope_insufficient: not read; an admin key reads it".to_owned(),
+                "test_run.refused: not read; an admin key reads it".to_owned(),
                 "operator.settlement_due: not read; an admin key reads it".to_owned(),
                 "key.issuer_unexpected_shape: not read; an admin key reads it".to_owned(),
                 "notice.mail_unconfigured: not read; an admin key reads it".to_owned(),

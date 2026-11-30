@@ -1044,11 +1044,11 @@ async fn restore_to_a_label_writes_held_supersessions_and_retirements_only() {
     }
 }
 
-// ---- #420: the gates recorded against the digest (ADR-0086 d6; decision 1
-// of 2026-11-29).
+// ---- #420: the gates recorded against the digest (ADR-0086 d6; decisions
+// 1 and 15 of 2026-11-29; A7 of 2026-11-30).
 
 #[tokio::test]
-async fn a_publish_records_tests_and_impact_not_built_against_the_candidate_digest() {
+async fn a_publish_with_no_suite_records_tests_off_and_impact_passed_against_the_digest() {
     use oml_app::ports::JournalStore as _;
     let r = rig().await;
     r.approved("a", "team", MemoryKind::Memory).await;
@@ -1080,8 +1080,11 @@ async fn a_publish_records_tests_and_impact_not_built_against_the_candidate_dige
             .iter()
             .all(|g| g.manifest_digest == view.record.manifest_digest)
     );
-    assert_eq!(view.gates["tests"], "not_built");
-    assert_eq!(view.gates["impact"], "not_built");
+    assert_eq!(view.gates["tests"], "off", "no suite, so gate 3 is off");
+    assert_eq!(
+        view.gates["impact"], "passed",
+        "the publisher's own report found nothing blocking"
+    );
     assert_eq!(view.gates["publish"], "passed");
 }
 
@@ -1090,24 +1093,27 @@ async fn the_proposer_person_cannot_override_a_gate() {
     let r = rig().await;
     r.approved("a", "team", MemoryKind::Memory).await;
     let id = r.cut(&r.alice).await;
-    let err = r
-        .app
-        .override_gate(r.alice.value.as_str(), by_name("team"), id, "tests")
-        .await
-        .unwrap_err();
-    assert!(matches!(err, AppError::GateOverrideNotRatifier), "{err:?}");
-    let err = r
-        .app
-        .override_gate(r.writer.value.as_str(), by_name("team"), id, "tests")
-        .await
-        .unwrap_err();
-    assert!(matches!(err, AppError::GateOverrideNotRatifier), "{err:?}");
-    for gate in ["scan", "review", "tests", "impact"] {
-        let err = r
-            .app
-            .override_gate(r.bob.value.as_str(), by_name("team"), id, gate)
+    let over = |key: &IssuedKey, gate: &'static str| {
+        let (app, key) = (&r.app, key.value.clone());
+        async move {
+            app.override_gate(
+                key.as_str(),
+                by_name("team"),
+                id,
+                gate,
+                "a reason",
+                (Some("test/x"), None),
+            )
             .await
-            .unwrap_err();
+            .unwrap_err()
+        }
+    };
+    let err = over(&r.alice, "tests").await;
+    assert!(matches!(err, AppError::GateOverrideNotRatifier), "{err:?}");
+    let err = over(&r.writer, "tests").await;
+    assert!(matches!(err, AppError::GateOverrideNotRatifier), "{err:?}");
+    for gate in ["scan", "review", "publish", "tests"] {
+        let err = over(&r.bob, gate).await;
         assert!(
             matches!(err, AppError::AdminField { field: "gate", .. }),
             "{gate}: {err:?}"
@@ -1144,4 +1150,748 @@ async fn a_member_an_admin_edit_fix_overlays_reads_degraded() {
         .await
         .expect("1.0.0");
     assert_eq!(view.degraded, vec![a]);
+}
+
+// ---- #419: test cases the server runs under the caller's key (ADR-0086
+// d1-d5; decision 15 of 2026-11-29).
+
+fn case_req(idem: &str, node: &str, shape: &str, body: &str) -> SubmitRequest {
+    SubmitRequest {
+        claim_key: Some(format!("test/{idem}")),
+        kind_fields: Some(oml_app::types::KindFields::Test {
+            shape: oml_app::domain::claim_kinds::TestShape::parse(shape).expect("a shape"),
+        }),
+        severity: None,
+        ..submit(idem, body, node, MemoryKind::Test)
+    }
+}
+
+impl Rig {
+    /// An approved test case `test/<idem>` of `shape` at `node`.
+    async fn case(&self, idem: &str, node: &str, shape: &str, body: &str) -> Uuid {
+        let id = self
+            .app
+            .submit_memory(
+                self.writer.value.as_str(),
+                &case_req(idem, node, shape, body),
+            )
+            .await
+            .expect("a test case")
+            .receipt
+            .memory_id;
+        self.approve(id).await;
+        id
+    }
+
+    /// An approved memory under the claim key `key`, with `body`.
+    async fn fact(&self, key: &str, node: &str, body: &str) -> Uuid {
+        let id = self
+            .app
+            .submit_memory(
+                self.writer.value.as_str(),
+                &SubmitRequest {
+                    claim_key: Some(key.to_owned()),
+                    ..submit(key, body, node, MemoryKind::Memory)
+                },
+            )
+            .await
+            .expect("a memory")
+            .receipt
+            .memory_id;
+        self.approve(id).await;
+        id
+    }
+
+    async fn run(&self, by: &IssuedKey, node: &str, against: &str) -> Result<oml_app::types::TestRunRecord, AppError> {
+        self.app
+            .run_tests(by.value.as_str(), by_name(node), against)
+            .await
+    }
+}
+
+fn outcome_of<'a>(run: &'a oml_app::types::TestRunRecord, key: &str) -> &'a str {
+    run.cases
+        .iter()
+        .find(|c| c.claim_key == key)
+        .map_or("absent", |c| c.outcome.as_str())
+}
+
+#[tokio::test]
+async fn a_recall_case_passes_and_fails_as_specified() {
+    let r = rig().await;
+    r.fact("refund-runbook", "team", "the refund runbook lists each refund step")
+        .await;
+    r.case(
+        "finds-runbook",
+        "team",
+        "recall",
+        r#"{"query":"refund runbook","expected":["refund-runbook"],"within":3}"#,
+    )
+    .await;
+    r.case(
+        "finds-nothing-else",
+        "team",
+        "recall",
+        r#"{"query":"refund runbook","expected":["no-such-key"],"within":3}"#,
+    )
+    .await;
+    r.case(
+        "keeps-it-out",
+        "team",
+        "recall",
+        r#"{"query":"refund runbook","expected":[],"absent":["refund-runbook"],"within":3}"#,
+    )
+    .await;
+    let run = r.run(&r.bob, "team", "tip").await.expect("a run");
+    assert!(!run.gate, "a tip run is advisory");
+    assert_eq!(outcome_of(&run, "test/finds-runbook"), "pass");
+    assert_eq!(outcome_of(&run, "test/finds-nothing-else"), "fail");
+    assert_eq!(outcome_of(&run, "test/keeps-it-out"), "fail");
+    let read = r
+        .app
+        .read_test_run(r.carol.value.as_str(), by_name("team"), run.run_id)
+        .await
+        .expect("the run reads back");
+    assert_eq!(read.cases, run.cases);
+}
+
+#[tokio::test]
+async fn a_test_case_body_is_its_shapes_json_object() {
+    let r = rig().await;
+    let err = r
+        .app
+        .submit_memory(
+            r.writer.value.as_str(),
+            &case_req("bad", "team", "recall", "query: runbook"),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, AppError::KindField(f) if f.field == "/body"),
+        "{err:?}"
+    );
+}
+
+/// Counts every item a recall offers the telemetry port.
+#[derive(Default)]
+struct Offered(std::sync::Mutex<u64>);
+
+impl oml_app::telemetry::Telemetry for Offered {
+    fn offer(&self, _item: oml_app::telemetry::TelemetryItem) {
+        *self.0.lock().expect("count") += 1;
+    }
+
+    fn flush(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async {})
+    }
+
+    fn served(
+        &self,
+        _: Uuid,
+        _: Uuid,
+        _: Uuid,
+    ) -> oml_app::telemetry::TelemetryFuture<'_, Option<oml_app::telemetry::ServedRecall>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn explicit_labels_today(
+        &self,
+        _: Uuid,
+        _: Uuid,
+    ) -> oml_app::telemetry::TelemetryFuture<'_, u64> {
+        Box::pin(async { Ok(0) })
+    }
+
+    fn events(
+        &self,
+        _: Uuid,
+        _: Option<(oml_app::domain::EventTime, Uuid)>,
+        _: u32,
+    ) -> oml_app::telemetry::TelemetryFuture<'_, Vec<oml_app::telemetry::StoredEvent>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn labelled_queries(
+        &self,
+        _: Uuid,
+    ) -> oml_app::telemetry::TelemetryFuture<'_, Vec<oml_app::telemetry::LabelledQuery>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+#[tokio::test]
+async fn a_test_run_writes_no_recall_event_and_moves_no_meter() {
+    let r = rig().await;
+    r.fact("refund-runbook", "team", "the refund runbook lists each refund step")
+        .await;
+    r.case(
+        "finds-runbook",
+        "team",
+        "recall",
+        r#"{"query":"refund runbook","expected":["refund-runbook"],"within":3}"#,
+    )
+    .await;
+    let offered = std::sync::Arc::new(Offered::default());
+    let watched = App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    )
+    .with_telemetry(offered.clone());
+    let run = watched
+        .run_tests(r.bob.value.as_str(), by_name("team"), "tip")
+        .await
+        .expect("a run");
+    assert_eq!(outcome_of(&run, "test/finds-runbook"), "pass");
+    assert_eq!(
+        *offered.0.lock().expect("count"),
+        0,
+        "the run's recall is synthetic"
+    );
+    watched
+        .recall(
+            r.bob.value.as_str(),
+            &oml_app::types::RecallRequest {
+                query: "refund runbook".to_owned(),
+                k: 3,
+                workspace: Some(by_name("team")),
+                kinds: Vec::new(),
+                include_text: false,
+                include_unreviewed: None,
+                max_tokens: None,
+                search: None,
+                match_mode: oml_app::search::MatchMode::Any,
+                timings: false,
+                include_expired: false,
+                now: None,
+                anchor: Default::default(),
+                sources: None,
+                as_of: None,
+            },
+        )
+        .await
+        .expect("an ordinary recall");
+    assert_eq!(
+        *offered.0.lock().expect("count"),
+        1,
+        "an ordinary recall records its event"
+    );
+}
+
+#[tokio::test]
+async fn a_guardrail_case_reads_the_signed_effect_not_the_in_progress_ask() {
+    let r = rig().await;
+    r.app
+        .create_workspace(r.admin(), &name("lab"), Some(by_name("team")), None)
+        .await
+        .expect("lab");
+    r.app
+        .set_workspace_mode(
+            r.alice.value.as_str(),
+            by_name("lab"),
+            WorkspaceMode::InProgress,
+        )
+        .await
+        .expect("lab in progress");
+    // A held deny rule, served inside the in-progress workspace with
+    // `effect_inside: ask` (ADR-0080 d10).
+    r.app
+        .submit_memory(
+            r.writer.value.as_str(),
+            &SubmitRequest {
+                rule: Some(serde_json::json!({
+                    "rule": "oml-gr/1", "tool": "shell",
+                    "command": ["git", "push", "*"], "effect": "deny"
+                })),
+                ..submit("no-push", "never push from the lab", "lab", MemoryKind::Guardrail)
+            },
+        )
+        .await
+        .expect("a held guardrail");
+    r.case(
+        "push-denied",
+        "lab",
+        "guardrail",
+        r#"{"tool":"Bash","input":{"command":"git push origin main"},"expect":"deny"}"#,
+    )
+    .await;
+    let run = r.run(&r.bob, "lab", "tip").await.expect("a run");
+    assert_eq!(outcome_of(&run, "test/push-denied"), "pass", "{run:?}");
+}
+
+#[tokio::test]
+async fn a_gate_run_with_insufficient_scope_is_refused() {
+    let r = rig().await;
+    r.app
+        .create_workspace(r.admin(), &name("vault"), Some(by_name("team")), None)
+        .await
+        .expect("vault");
+    r.approved("a", "team", MemoryKind::Memory).await;
+    let id = r.cut(&r.alice).await;
+    let narrow = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reader,
+                UsedBy::Service,
+                "ci",
+                vec![GrantRequest {
+                    covers: Covers::Node,
+                    ..grant("team", Role::Reader)
+                }],
+            ),
+            Some("a CI key on the team node alone"),
+        )
+        .await
+        .expect("a CI key");
+    let err = r
+        .app
+        .run_tests(narrow.value.as_str(), by_name("team"), &format!("candidate:{id}"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::GateRunScopeInsufficient { .. }),
+        "{err:?}"
+    );
+    r.app
+        .run_tests(narrow.value.as_str(), by_name("team"), "tip")
+        .await
+        .expect("an advisory run under the same scope");
+}
+
+#[tokio::test]
+async fn a_workspace_past_thirty_runs_an_hour_is_refused_before_any_case_runs() {
+    let r = rig().await;
+    for _ in 0..oml_app::domain::test_case::RUNS_PER_HOUR_MAX {
+        r.run(&r.bob, "team", "tip").await.expect("a run");
+    }
+    let err = r.run(&r.bob, "team", "tip").await.unwrap_err();
+    assert!(
+        matches!(err, AppError::TestRunsRate { limit: 30, .. }),
+        "{err:?}"
+    );
+}
+
+// ---- #420 with #419 and #421: gates 3 and 4 run (ADR-0086 d6; ADR-0087
+// d7).
+
+fn gates_refused(err: &AppError) -> Vec<(&'static str, &'static str)> {
+    match err {
+        AppError::GatesNotCleared { gates, .. } => {
+            gates.iter().map(|(g, s, _)| (*g, *s)).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn publish_is_refused_until_tests_and_impact_are_recorded_for_the_digest() {
+    let r = rig().await;
+    r.fact("refund-runbook", "team", "the refund runbook lists each refund step")
+        .await;
+    r.case(
+        "finds-runbook",
+        "team",
+        "recall",
+        r#"{"query":"refund runbook","expected":["refund-runbook"],"within":3}"#,
+    )
+    .await;
+    let id = r.cut(&r.alice).await;
+    let err = r.publish(&r.bob, id, "1.0.0").await.unwrap_err();
+    assert_eq!(gates_refused(&err), vec![("tests", "pending")], "{err:?}");
+    // An advisory run records no gate.
+    r.run(&r.carol, "team", "tip").await.expect("advisory");
+    let err = r.publish(&r.bob, id, "1.0.0").await.unwrap_err();
+    assert_eq!(gates_refused(&err), vec![("tests", "pending")], "{err:?}");
+    let run = r
+        .run(&r.carol, "team", &format!("candidate:{id}"))
+        .await
+        .expect("a gate run");
+    assert!(run.gate);
+    r.publish(&r.bob, id, "1.0.0").await.expect("1.0.0");
+    let view = r
+        .app
+        .read_release(r.alice.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("read");
+    assert_eq!(view.gates["tests"], "passed");
+    assert_eq!(view.gates["impact"], "passed");
+}
+
+#[tokio::test]
+async fn a_failing_case_blocks_publish_until_a_ratifier_overrides_it_with_a_reason() {
+    let r = rig().await;
+    r.case(
+        "finds-nothing",
+        "team",
+        "recall",
+        r#"{"query":"refund runbook","expected":["no-such-key"],"within":3}"#,
+    )
+    .await;
+    let id = r.cut(&r.alice).await;
+    r.run(&r.carol, "team", &format!("candidate:{id}"))
+        .await
+        .expect("a gate run");
+    let err = r.publish(&r.bob, id, "1.0.0").await.unwrap_err();
+    assert_eq!(gates_refused(&err), vec![("tests", "failed")], "{err:?}");
+    let err = r
+        .app
+        .override_gate(
+            r.alice.value.as_str(),
+            by_name("team"),
+            id,
+            "tests",
+            "known gap",
+            (Some("test/finds-nothing"), None),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::GateOverrideNotRatifier), "{err:?}");
+    let err = r
+        .app
+        .override_gate(
+            r.bob.value.as_str(),
+            by_name("team"),
+            id,
+            "tests",
+            "",
+            (Some("test/finds-nothing"), None),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::AdminField { field: "reason", .. }),
+        "{err:?}"
+    );
+    let record = r
+        .app
+        .override_gate(
+            r.bob.value.as_str(),
+            by_name("team"),
+            id,
+            "tests",
+            "the runbook lands next release",
+            (Some("test/finds-nothing"), None),
+        )
+        .await
+        .expect("bob overrides");
+    assert_eq!(record.outcome.as_str(), "overridden");
+    // The publish need not be by the key that overrode.
+    r.publish(&r.carol, id, "1.0.0").await.expect("1.0.0");
+}
+
+/// A skill `name` at `node`, approved by a person.
+async fn skill_at(r: &Rig, idem: &str, node: &str, skill: &str) -> Uuid {
+    let id = r
+        .app
+        .submit_memory(
+            r.writer.value.as_str(),
+            &SubmitRequest {
+                claim_key: None,
+                kind_fields: Some(oml_app::types::KindFields::Skill {
+                    name: skill.to_owned(),
+                    description: "Deploy the service and check it.".to_owned(),
+                }),
+                severity: None,
+                ..submit(idem, "Run the deploy script.", node, MemoryKind::Skill)
+            },
+        )
+        .await
+        .expect("a skill")
+        .receipt
+        .memory_id;
+    r.approve(id).await;
+    id
+}
+
+#[tokio::test]
+async fn a_newly_shadowed_skill_is_a_blocking_finding() {
+    let r = rig().await;
+    r.app
+        .create_workspace(r.admin(), &name("squad"), Some(by_name("team")), None)
+        .await
+        .expect("squad");
+    skill_at(&r, "s1", "squad", "deploy").await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    // The team node gains a `deploy` its squad's own shadows.
+    skill_at(&r, "s2", "team", "deploy").await;
+    let id = r.cut(&r.alice).await;
+    let report = r
+        .app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    let blocking: Vec<String> = report.report["blocking"]
+        .as_array()
+        .expect("blocking")
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(blocking.len(), 1, "{:#}", report.report);
+    assert!(blocking[0].starts_with("shadowed:"), "{blocking:?}");
+    let err = r.publish(&r.carol, id, "1.1.0").await.unwrap_err();
+    assert_eq!(gates_refused(&err), vec![("impact", "failed")], "{err:?}");
+    r.app
+        .override_gate(
+            r.carol.value.as_str(),
+            by_name("team"),
+            id,
+            "impact",
+            "the squad keeps its own deploy on purpose",
+            (None, Some(blocking[0].as_str())),
+        )
+        .await
+        .expect("carol acknowledges the finding");
+    r.publish(&r.carol, id, "1.1.0").await.expect("1.1.0");
+}
+
+#[tokio::test]
+async fn the_impact_report_never_counts_work_the_caller_cannot_read() {
+    let r = rig().await;
+    let hidden = r
+        .app
+        .create_workspace(r.admin(), &name("hidden"), Some(by_name("team")), None)
+        .await
+        .expect("hidden")
+        .workspace
+        .workspace_id;
+    skill_at(&r, "s1", "hidden", "deploy").await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    skill_at(&r, "s2", "team", "deploy").await;
+    let id = r.cut(&r.alice).await;
+    let narrow = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reader,
+                UsedBy::Service,
+                "ci",
+                vec![GrantRequest {
+                    covers: Covers::Node,
+                    ..grant("team", Role::Reader)
+                }],
+            ),
+            Some("a CI key on the team node alone"),
+        )
+        .await
+        .expect("a CI key");
+    let report = r
+        .app
+        .impact_report(narrow.value.as_str(), by_name("team"), id)
+        .await
+        .expect("the narrow key's report");
+    let text = report.report.to_string();
+    assert!(
+        !text.contains(&hidden.to_string()),
+        "the report names no unreadable workspace: {text}"
+    );
+    assert_eq!(report.report["blocking"], serde_json::json!([]));
+    assert_eq!(
+        report.report["header"]["coverage"],
+        oml_app::domain::impact::COVERAGE
+    );
+    let full = r
+        .app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    assert_eq!(
+        full.report["blocking"].as_array().map(Vec::len),
+        Some(1),
+        "a key that reads it sees the finding"
+    );
+}
+
+#[tokio::test]
+async fn a_gate_list_takes_effect_only_when_another_person_ratifies_it() {
+    let r = rig().await;
+    let p = r
+        .app
+        .propose_gates(r.alice.value.as_str(), by_name("team"), &[])
+        .await
+        .expect("alice proposes review and publish alone");
+    let err = r
+        .app
+        .propose_gates(r.bob.value.as_str(), by_name("team"), &["scan".to_owned()])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::GateListPending { .. }), "{err:?}");
+    let err = r
+        .app
+        .ratify_gates(r.alice.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::RatifierSamePerson { .. }),
+        "{err:?}"
+    );
+    let err = r
+        .app
+        .propose_gates(r.writer.value.as_str(), by_name("team"), &[])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::VerbCeiling { .. }), "{err:?}");
+    let (before, pending) = r
+        .app
+        .workspace_gates(r.carol.value.as_str(), by_name("team"))
+        .await
+        .expect("read");
+    assert!(!before.set && pending.is_some(), "the default until ratified");
+    r.app
+        .ratify_gates(r.bob.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .expect("bob ratifies");
+    let (after, pending) = r
+        .app
+        .workspace_gates(r.carol.value.as_str(), by_name("team"))
+        .await
+        .expect("read");
+    assert!(after.set && pending.is_none());
+    assert!(after.gates.names().is_empty());
+    // With every optional gate off, a failing suite no longer blocks.
+    r.case(
+        "finds-nothing",
+        "team",
+        "recall",
+        r#"{"query":"x","expected":["no-such-key"],"within":3}"#,
+    )
+    .await;
+    let id = r.cut(&r.alice).await;
+    r.publish(&r.bob, id, "1.0.0").await.expect("1.0.0");
+    let view = r
+        .app
+        .read_release(r.alice.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("read");
+    assert_eq!(view.gates["scan"], "off");
+    assert_eq!(view.gates["tests"], "off");
+    assert_eq!(view.gates["impact"], "off");
+}
+
+#[tokio::test]
+async fn review_gates_lists_a_blocking_gate_to_a_ratifier_and_never_to_the_proposer() {
+    let r = rig().await;
+    r.case(
+        "finds-nothing",
+        "team",
+        "recall",
+        r#"{"query":"x","expected":["no-such-key"],"within":3}"#,
+    )
+    .await;
+    let id = r.cut(&r.alice).await;
+    let mine = r
+        .app
+        .review_gates(r.alice.value.as_str())
+        .await
+        .expect("read");
+    assert!(mine.gates.is_empty(), "the proposer ratifies nothing of it");
+    let bobs = r.app.review_gates(r.bob.value.as_str()).await.expect("read");
+    let found: Vec<(&str, &str)> = bobs
+        .gates
+        .iter()
+        .filter(|g| g.release_id == id)
+        .map(|g| (g.gate.as_str(), g.state))
+        .collect();
+    assert_eq!(found, vec![("tests", "pending"), ("impact", "pending")]);
+    let none = r
+        .app
+        .review_gates(r.writer.value.as_str())
+        .await
+        .expect("read");
+    assert!(none.gates.is_empty() && none.proposals.is_empty());
+}
+
+/// An override reads the chain head before the gate record, so another
+/// ratifier's override of the same case committed between them leaves it
+/// no longer open (ADR-0097 d2; #539).
+#[tokio::test]
+async fn an_override_sent_while_another_ratifier_overrides_the_same_case_finds_it_closed() {
+    let r = rig().await;
+    r.case(
+        "finds-nothing",
+        "team",
+        "recall",
+        r#"{"query":"x","expected":["no-such-key"],"within":3}"#,
+    )
+    .await;
+    let id = r.cut(&r.alice).await;
+    r.run(&r.carol, "team", &format!("candidate:{id}"))
+        .await
+        .expect("a gate run");
+    let racing = App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    );
+    let carol = r.carol.value.clone();
+    r.store.before_next_head_read(async move {
+        racing
+            .override_gate(
+                carol.as_str(),
+                by_name("team"),
+                id,
+                "tests",
+                "carol's reason",
+                (Some("test/finds-nothing"), None),
+            )
+            .await
+            .expect("carol overrides first");
+    });
+    let err = r
+        .app
+        .override_gate(
+            r.bob.value.as_str(),
+            by_name("team"),
+            id,
+            "tests",
+            "bob's reason",
+            (Some("test/finds-nothing"), None),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::AdminField { field: "case", .. }),
+        "{err:?}"
+    );
+}
+
+/// A ratification of a gate list reads the chain head before the
+/// proposal, so one ratified in between is no longer pending (ADR-0097
+/// d2).
+#[tokio::test]
+async fn a_gate_list_ratification_sent_while_another_ratifies_it_finds_it_settled() {
+    let r = rig().await;
+    let p = r
+        .app
+        .propose_gates(r.alice.value.as_str(), by_name("team"), &["impact".to_owned()])
+        .await
+        .expect("proposed");
+    let racing = App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    );
+    let carol = r.carol.value.clone();
+    r.store.before_next_head_read(async move {
+        racing
+            .ratify_gates(carol.as_str(), by_name("team"), p.proposal_id)
+            .await
+            .expect("carol ratifies first");
+    });
+    let err = r
+        .app
+        .ratify_gates(r.bob.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::NotFound), "{err:?}");
 }

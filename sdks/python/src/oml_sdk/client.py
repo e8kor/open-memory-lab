@@ -34,16 +34,23 @@ from .generated.api.memories import (
     supersede_memory,
     withdraw_memory,
 )
-from .generated.api.review import post_verdict, review_next
+from .generated.api.review import post_verdict, review_gates, review_next
 from .generated.api.workspaces import (
     acknowledge_release_withdrawal,
     get_consumers,
+    get_gate_list,
+    get_impact_report,
     get_release,
+    get_test_run,
     get_workspace,
     list_releases,
+    override_release_gate,
+    propose_gates,
     propose_release,
+    ratify_gates,
     ratify_release,
     restore_release,
+    run_tests,
     withdraw_release,
 )
 from .generated.client import Client
@@ -53,6 +60,11 @@ from .generated.models import (
     Consumers,
     DocumentFields,
     EventsPage,
+    GateList,
+    GateListProposal,
+    GateOverrideResult,
+    GetImpactReportBaseline,
+    ImpactReport,
     KeyBinding,
     KeyBindingAnswer,
     KeyBindingKind,
@@ -63,6 +75,10 @@ from .generated.models import (
     Memory,
     MemoryPage,
     MemorySummary,
+    OverrideReleaseGateBody,
+    OverrideReleaseGateGate,
+    ProposeGatesBody,
+    ProposeGatesBodyGatesItem,
     Origin,
     OriginKind,
     RatifyReleaseBody,
@@ -75,6 +91,8 @@ from .generated.models import (
     ReleaseView,
     RestoreReleaseBody,
     RestoreReleaseResponse200,
+    ReviewGates,
+    RunTestsBody,
     Serve,
     ServedSkill,
     SkillFields,
@@ -84,6 +102,7 @@ from .generated.models import (
     SubmitRequestKind,
     SupersedeRequest,
     SupersedeRequestKind,
+    TestRun,
     VerdictRequest,
     VerdictRequestVerdict,
     VerdictResult,
@@ -790,6 +809,87 @@ class OmlClient:
         return self._send(
             lambda: restore_release.sync_detailed(
                 workspace, client=self._api, body=RestoreReleaseBody(to=to)
+            )
+        ).parsed
+
+    # -- tests, impact and the release gates (/v2; ADR-0086, ADR-0087) ---------
+
+    def run_tests(self, workspace: str, *, against: str | None = None) -> TestRun:
+        """Run the workspace's test suite on the server under this key,
+        against `tip` (the default), `release:<label>` or `candidate:<id>`;
+        a candidate run is a gate run (ADR-0086 d2, d5)."""
+        return self._send(
+            lambda: run_tests.sync_detailed(
+                workspace, client=self._api, body=RunTestsBody(against=_opt(against))
+            )
+        ).parsed
+
+    def test_run(self, workspace: str, run: str) -> TestRun:
+        """One test run of the workspace with its full result, within its 90
+        days (ADR-0086 d3)."""
+        return self._send(
+            lambda: get_test_run.sync_detailed(workspace, uuid.UUID(run), client=self._api)
+        ).parsed
+
+    def impact(self, workspace: str, candidate: str) -> ImpactReport:
+        """What candidate `candidate` changes for the workspaces that receive
+        it, over the workspaces this key reads (ADR-0087 d1)."""
+        return self._send(
+            lambda: get_impact_report.sync_detailed(
+                workspace,
+                client=self._api,
+                candidate=uuid.UUID(candidate),
+                baseline=GetImpactReportBaseline.LATEST,
+            )
+        ).parsed
+
+    def gate_list(self, workspace: str) -> GateList:
+        """The gates the workspace's review policy applies, and any pending
+        proposal (ADR-0086 d6)."""
+        return self._send(lambda: get_gate_list.sync_detailed(workspace, client=self._api)).parsed
+
+    def propose_gates(self, workspace: str, gates: Sequence[str]) -> GateListProposal:
+        """Propose which of `scan`, `tests` and `impact` the workspace applies;
+        another person ratifies it (ADR-0086 d6)."""
+        return self._send(
+            lambda: propose_gates.sync_detailed(
+                workspace,
+                client=self._api,
+                body=ProposeGatesBody(gates=[ProposeGatesBodyGatesItem(g) for g in gates]),
+            )
+        ).parsed
+
+    def ratify_gates(self, workspace: str, proposal: str) -> GateListProposal:
+        """Ratify another person's pending gate list (ADR-0086 d6)."""
+        return self._send(
+            lambda: ratify_gates.sync_detailed(workspace, uuid.UUID(proposal), client=self._api)
+        ).parsed
+
+    def review_gates(self) -> ReviewGates:
+        """The gates waiting on candidates this person's key would publish,
+        and the gate lists it would ratify (ADR-0083 d11)."""
+        return self._send(lambda: review_gates.sync_detailed(client=self._api)).parsed
+
+    def override_gate(
+        self,
+        workspace: str,
+        release: str,
+        gate: str,
+        reason: str,
+        *,
+        case: str | None = None,
+        finding: str | None = None,
+    ) -> GateOverrideResult:
+        """Override one failing case (`tests`) or one blocking finding
+        (`impact`) of a candidate with a reason; a person who may publish
+        it, never the one who cut it (ADR-0086 d6)."""
+        return self._send(
+            lambda: override_release_gate.sync_detailed(
+                workspace,
+                release,
+                OverrideReleaseGateGate(gate),
+                client=self._api,
+                body=OverrideReleaseGateBody(reason=reason, case=_opt(case), finding=_opt(finding)),
             )
         ).parsed
 

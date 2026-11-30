@@ -567,7 +567,7 @@ export interface paths {
         put?: never;
         /**
          * A ratifier waives one case or finding of gate 3 or 4 (ADR-0086 d6).
-         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that may publish the release; the proposer's own key, a key of the proposer's person, and agent, admin and service keys are gate.override_not_ratifier. scan and review have no override and publish is the person's act: request.validation, details.field gate. Until ADR-0086's test runs and ADR-0087's impact report are built, tests and impact are recorded not_built and no override waives them, so every override is refused request.validation, details.field gate (decision 1 of 2026-11-29). Journals nothing while refused. Since v0.9.0.
+         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that may publish the release; the proposer's own key, a key of the proposer's person, and agent, admin and service keys are gate.override_not_ratifier. scan and review have no override and publish is the person's act: request.validation, details.field gate. tests takes case, the claim key of one failing case of the gate run recorded for the candidate's digest; impact takes finding, the id of one blocking finding of the report recorded under a ratifier's key; anything else, a gate not recorded, recorded not_built or off, and an item that is not open are request.validation naming the field. The reason is required, stored in clear and scanned. A candidate no longer proposed is workspace.release_refused, details.reason state. Journals workspace.gate_override. Since v0.9.0.
          */
         post: operations["overrideReleaseGate"];
         delete?: never;
@@ -610,6 +610,110 @@ export interface paths {
          * @description Requires: a person's key (used_by person) that is not an admin's and reads the workspace, and what a supersession needs for each write (a key without the reviewer role supersedes only its own claims, access.author_only). For the published or withdrawn release whose label is to, writes a held supersession back to the release's text for every member whose claim's promoted tip now differs, and a held retirement for every promoted claim key of the subtree the release did not have; each is reviewed and cut like any change, and nothing served changes. A claim whose tip is not promoted is skipped and named. Each write is idempotent on the release and the version it supersedes (decision 13 of 2026-11-29). Since v0.9.0.
          */
         post: operations["restoreRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/workspaces/{workspace}/test-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run the workspace's test suite on the server under the caller's key (ADR-0086 d2, d3, d5).
+         * @description Requires: a key that reads the workspace. Runs every promoted test case of the subtree the key reads, under the key's own access and never wider, with against (tip, the default; release:<label>; candidate:<id>, which an agent key never reads) in place of its binding. Each read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is refused gate.run_scope_insufficient when the key does not read every workspace of the release subtree. Past 30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's outcome, never a query, a hit or a tool input. Since v0.9.0.
+         */
+        post: operations["runTests"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/workspaces/{workspace}/test-runs/{run}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One test run of the workspace with its full result, kept 90 days (ADR-0086 d3).
+         * @description Requires: a key that reads the workspace. A run past its 90 days, or one of another workspace, is access.not_found. Journals nothing. Since v0.9.0.
+         */
+        get: operations["getTestRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/workspaces/{workspace}/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a candidate release changes for the workspaces that receive it, under the caller's own reads (ADR-0087).
+         * @description Requires: a person's or a service key that reads the workspace; an agent key never reads a candidate (access.not_found). The report covers only the workspaces this key reads and never mentions others, not even as a count (d1). It is cached per candidate digest and read scope; computed afresh, it is journalled workspace.impact_report with its digests and no claim text, and computed under a key that may publish the candidate it records gate 4 for the digest. A candidate no longer proposed is workspace.release_refused, details.reason state. Since v0.9.0.
+         */
+        get: operations["getImpactReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/workspaces/{workspace}/gates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The gates the workspace's review policy applies, and any pending proposal (ADR-0086 d6).
+         * @description Requires: a key that reads the workspace. gates names which of scan, tests and impact apply; review and publish always do. default is true until a ratified proposal sets the list: then scan, tests (where a suite exists) and impact apply. Journals nothing. Since v0.9.0.
+         */
+        get: operations["getGateList"];
+        put?: never;
+        /**
+         * Propose the workspace's gate list; another person ratifies it (ADR-0086 d6; decision 15 of 2026-11-29).
+         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person; an admin, agent or service key is access.verb_ceiling. gates names scan, tests and impact, each at most once; any other word is request.validation, details.field gates. A second proposal while one is pending is proposal.pending, details.proposal_id. Journals workspace.gates_proposed; the list in force is unchanged until ratified. Since v0.9.0.
+         */
+        post: operations["proposeGates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/workspaces/{workspace}/gates/{proposal}/ratify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ratify another person's pending gate list; it takes effect (ADR-0086 d6).
+         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person and is not the proposer's (review.ratifier_is_proposer). A proposal already ratified, or one the workspace does not hold, is access.not_found. Journals workspace.gates_set. Since v0.9.0.
+         */
+        post: operations["ratifyGates"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2170,6 +2274,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/review/gates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Gate overrides group, the tests and impact gates pending or failing on candidates this person's key would publish, and the gate lists it would ratify (ADR-0083 d11; ADR-0086 d6).
+         * @description Requires: a person's key; any other key is served empty lists. A candidate the key cut, or one cut by a key of its person, is never listed. Journals nothing. Since v0.9.0.
+         */
+        get: operations["reviewGates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/review/fixes": {
         parameters: {
             query?: never;
@@ -2778,7 +2902,7 @@ export interface components {
                 severity: string | null;
             }[];
             degraded: string[];
-            /** @description ADR-0086 d6's gates; tests and impact read not_built until they are built (decision 1 of 2026-11-29). */
+            /** @description ADR-0086 d6's gates, each passed, failed, overridden, off, not_built (a release published before the gates were built, decision 1 of 2026-11-29) or pending; records holds each recorded gate with what it rests on, its open items and its overrides. */
             gates: {
                 scan: string;
                 review: string;
@@ -2786,7 +2910,134 @@ export interface components {
                 impact: string;
                 publish: string;
                 server_version: string;
+                records: components["schemas"]["GateRecord"][];
             };
+        };
+        GateOverride: {
+            /** @description The case's claim key or the finding's id. */
+            item: string;
+            reason: string;
+            /** Format: uuid */
+            key_id: string;
+            at: string;
+        };
+        GateRecord: {
+            /** @enum {string} */
+            gate: "scan" | "review" | "tests" | "impact" | "publish";
+            /** @enum {string} */
+            outcome: "passed" | "failed" | "overridden" | "off" | "not_built";
+            manifest_digest: string;
+            /** @description Ids and digests only: the run, the report, the failing cases or blocking findings, or why the gate is off. */
+            detail: unknown;
+            open: string[];
+            overrides: components["schemas"]["GateOverride"][];
+        };
+        GateOverrideResult: {
+            /** Format: uuid */
+            release_id: string;
+            /** @enum {string} */
+            gate: "tests" | "impact";
+            /** @enum {string} */
+            outcome: "failed" | "overridden";
+            manifest_digest: string;
+            open: string[];
+            overrides: components["schemas"]["GateOverride"][];
+        };
+        /** @description A test run with its full result (ADR-0086 d2, d3, d5). Since v0.9.0. */
+        TestRun: {
+            /** Format: uuid */
+            run_id: string;
+            /** Format: uuid */
+            workspace_id: string;
+            against: string;
+            /** Format: uuid */
+            release_id: string | null;
+            target_digest: string;
+            scope_digest: string;
+            server_version: string;
+            gate: boolean;
+            advisory: boolean;
+            created_at: string;
+            passed: number;
+            failed: number;
+            cases: {
+                claim_key: string;
+                /** Format: uuid */
+                artifact_id: string;
+                version: number;
+                /** Format: uuid */
+                workspace_id: string;
+                /** @enum {string|null} */
+                shape: "recall" | "guardrail" | "skill" | "document" | null;
+                /** @enum {string} */
+                outcome: "pass" | "fail";
+                /** @description What the case saw: the claim keys served, the decision, the shadows, the unresolved links, or why it failed. */
+                detail: unknown;
+            }[];
+        };
+        /** @description An impact report (ADR-0087 d1-d7) under the caller's own reads: the header with the key, the read-scope digest and the coverage sentence; each receiving scope's diff; the keys by binding with the public reach apart; the tests gate's record; the findings, each blocking or advisory, and the blocking ids an impact override names. Since v0.9.0. */
+        ImpactReport: {
+            /** Format: uuid */
+            release_id: string;
+            /** Format: uuid */
+            workspace_id: string;
+            manifest_digest: string;
+            baseline?: Record<string, never> | null;
+            header: {
+                /** Format: uuid */
+                key_id: string;
+                scope_digest: string;
+                coverage: string;
+            };
+            receiving: Record<string, never>[];
+            consumers?: Record<string, never>;
+            guardrail_coverage?: string;
+            tests?: Record<string, never> | null;
+            findings: {
+                id: string;
+                /** @enum {string} */
+                kind: "shadowed" | "guardrail_case" | "breaking" | "near_copy" | "document_collision";
+                /** Format: uuid */
+                workspace_id: string;
+                blocking: boolean;
+                detail: unknown;
+            }[];
+            blocking: string[];
+            report_digest: string;
+            computed_at: string;
+        };
+        GateListProposal: {
+            /** Format: uuid */
+            proposal_id: string;
+            /** Format: uuid */
+            workspace_id: string;
+            gates: ("scan" | "tests" | "impact")[];
+            /** @enum {string} */
+            state: "pending" | "ratified";
+            proposed_at: string;
+            ratified_at: string | null;
+        };
+        GateList: {
+            /** Format: uuid */
+            workspace_id: string;
+            gates: ("scan" | "tests" | "impact")[];
+            default: boolean;
+            pending: null | components["schemas"]["GateListProposal"];
+        };
+        ReviewGates: {
+            items: {
+                /** Format: uuid */
+                release_id: string;
+                /** Format: uuid */
+                workspace_id: string;
+                manifest_digest: string;
+                /** @enum {string} */
+                gate: "tests" | "impact";
+                /** @enum {string} */
+                state: "pending" | "failed";
+                open: string[];
+            }[];
+            proposals: components["schemas"]["GateListProposal"][];
         };
         BindingCounts: {
             tip: number;
@@ -2826,9 +3077,9 @@ export interface components {
              * @description The last cut before this one, whatever its state.
              */
             last_cut: string | null;
-            /** @description not_built until ADR-0086's test runs are built. */
+            /** @description The tests gate's outcome for this release (ADR-0086 d6). */
             tests: string;
-            /** @description not_built until ADR-0087's impact report is built. */
+            /** @description The impact gate's outcome for this release (ADR-0086 d6). */
             impact: string;
             items: {
                 /** Format: uuid */
@@ -2853,7 +3104,7 @@ export interface components {
          * @description The closed error vocabulary; identical to docs/api/errors.md by construction. The oauth codes other than oauth.connect_refused and oauth.attach_refused travel inside RFC error bodies on the OAuth endpoints, at the start of error_description, or on the authorization page; oauth.connect_refused answers on /v2 in this envelope, and oauth.attach_refused, an /mcp tool result, is answered by no served tool since oml_attach left the catalog (ADR-0031, ADR-0039 d2, d9).
          * @enum {string}
          */
-        ErrorCode: "auth.missing" | "auth.invalid" | "access.verb_ceiling" | "admin.investigation_required" | "admin.read_requires_person" | "admin.fix_requires_person" | "gate.override_not_ratifier" | "admin.fix_target_not_promoted" | "admin.fix_held_by_scan" | "admin.fix_superseded" | "admin.fix_not_revertible" | "admin.fix_settled" | "access.grant_refused" | "access.not_found" | "access.author_only" | "access.issuer_ceiling" | "access.role_exclusive" | "access.banned" | "request.validation" | "request.idempotency_key_required" | "request.payload_too_large" | "request.workspace_unresolved" | "request.unsupported_media" | "oauth.client_invalid" | "oauth.redirect_refused" | "oauth.pkce_required" | "oauth.resource_mismatch" | "oauth.authorization_expired" | "oauth.connect_code_invalid" | "oauth.authorization_code_invalid" | "oauth.refresh_invalid" | "oauth.origin_refused" | "oauth.attach_refused" | "oauth.connect_refused" | "idempotency.in_progress" | "idempotency.digest_mismatch" | "submission.scan_veto" | "submission.format_invalid" | "submission.attachment_missing" | "submission.simulation_id_required" | "submission.lineage_required" | "submission.tip_conflict" | "submission.version_conflict" | "submission.claim_key_conflict" | "submission.similar_exists" | "submission.universe_refused" | "submission.user_root_refused" | "workspace.frozen" | "workspace.in_progress_refused" | "workspace.held_remaining" | "workspace.admin_key_under_root" | "workspace.public_refused" | "workspace.release_refused" | "operator.recover_refused" | "workspace.transition_refused" | "review.author_in_lineage" | "review.person_required" | "review.ratifier_is_proposer" | "review.serve_invalid" | "release.none_published" | "simulation.audience_refused" | "simulation.ended" | "simulation.taint_refused" | "simulation.tip_refused" | "vocab.cycle_refused" | "vocab.prefix_conflict" | "vocab.unknown_curie" | "vocab.inactive_curie" | "upload.session_invalid" | "upload.digest_mismatch" | "upload.expired" | "upload.too_large" | "upload.part_size" | "upload.part_number" | "upload.incomplete" | "upload.session_limit" | "upload.tenant_limit" | "upload.storage_failed" | "bundle.format_unknown" | "bundle.layout" | "bundle.path_unsafe" | "bundle.too_large" | "bundle.line_too_long" | "bundle.depth" | "bundle.duplicate" | "bundle.unreferenced_body" | "bundle.malformed" | "bundle.digest_mismatch" | "bundle.signature_invalid" | "bundle.signature_unexpected" | "bundle.unencrypted" | "bundle.decrypt_failed" | "bundle.io" | "import.target_not_in_progress" | "import.over_quota" | "import.bundle_older" | "import.since_mismatch" | "import.source_key_changed" | "import.busy" | "export.disabled" | "export.not_readable" | "export.busy" | "export.too_large" | "memory.not_held" | "lifecycle.erased" | "name.taken" | "limit.rate" | "limit.quota" | "proposal.pending" | "export.not_ready" | "settings.retired_key" | "settings.invalid" | "system.internal" | "system.unavailable";
+        ErrorCode: "auth.missing" | "auth.invalid" | "access.verb_ceiling" | "admin.investigation_required" | "admin.read_requires_person" | "admin.fix_requires_person" | "gate.override_not_ratifier" | "gate.run_scope_insufficient" | "admin.fix_target_not_promoted" | "admin.fix_held_by_scan" | "admin.fix_superseded" | "admin.fix_not_revertible" | "admin.fix_settled" | "access.grant_refused" | "access.not_found" | "access.author_only" | "access.issuer_ceiling" | "access.role_exclusive" | "access.banned" | "request.validation" | "request.idempotency_key_required" | "request.payload_too_large" | "request.workspace_unresolved" | "request.unsupported_media" | "oauth.client_invalid" | "oauth.redirect_refused" | "oauth.pkce_required" | "oauth.resource_mismatch" | "oauth.authorization_expired" | "oauth.connect_code_invalid" | "oauth.authorization_code_invalid" | "oauth.refresh_invalid" | "oauth.origin_refused" | "oauth.attach_refused" | "oauth.connect_refused" | "idempotency.in_progress" | "idempotency.digest_mismatch" | "submission.scan_veto" | "submission.format_invalid" | "submission.attachment_missing" | "submission.simulation_id_required" | "submission.lineage_required" | "submission.tip_conflict" | "submission.version_conflict" | "submission.claim_key_conflict" | "submission.similar_exists" | "submission.universe_refused" | "submission.user_root_refused" | "workspace.frozen" | "workspace.in_progress_refused" | "workspace.held_remaining" | "workspace.admin_key_under_root" | "workspace.public_refused" | "workspace.release_refused" | "operator.recover_refused" | "workspace.transition_refused" | "review.author_in_lineage" | "review.person_required" | "review.ratifier_is_proposer" | "review.serve_invalid" | "release.none_published" | "simulation.audience_refused" | "simulation.ended" | "simulation.taint_refused" | "simulation.tip_refused" | "vocab.cycle_refused" | "vocab.prefix_conflict" | "vocab.unknown_curie" | "vocab.inactive_curie" | "upload.session_invalid" | "upload.digest_mismatch" | "upload.expired" | "upload.too_large" | "upload.part_size" | "upload.part_number" | "upload.incomplete" | "upload.session_limit" | "upload.tenant_limit" | "upload.storage_failed" | "bundle.format_unknown" | "bundle.layout" | "bundle.path_unsafe" | "bundle.too_large" | "bundle.line_too_long" | "bundle.depth" | "bundle.duplicate" | "bundle.unreferenced_body" | "bundle.malformed" | "bundle.digest_mismatch" | "bundle.signature_invalid" | "bundle.signature_unexpected" | "bundle.unencrypted" | "bundle.decrypt_failed" | "bundle.io" | "import.target_not_in_progress" | "import.over_quota" | "import.bundle_older" | "import.since_mismatch" | "import.source_key_changed" | "import.busy" | "export.disabled" | "export.not_readable" | "export.busy" | "export.too_large" | "memory.not_held" | "lifecycle.erased" | "name.taken" | "limit.rate" | "limit.quota" | "proposal.pending" | "export.not_ready" | "settings.retired_key" | "settings.invalid" | "system.internal" | "system.unavailable";
         ExportRequest: {
             /**
              * @description history is the default in a user root; release is refused until releases are built.
@@ -3915,6 +4166,10 @@ export interface components {
         ReviewPolicy: {
             k?: number;
             required_roles?: string[];
+            /** @description The release gates the workspace applies beside review and publish (ADR-0086 d6), on a workspace read. Since v0.9.0. */
+            gates?: ("scan" | "tests" | "impact")[];
+            /** @description True until a ratified proposal sets the list. Since v0.9.0. */
+            gates_default?: boolean;
         };
         /** @description The workspace's ratified brief as this key reads it, in ratification order, cut by brief.max_tokens; empty for an admin key (ADR-0046 d8, d9). */
         Brief: {
@@ -7191,7 +7446,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The override, once gates 3 and 4 are built. */
+            /** @description The gate's record with the override. */
             200: {
                 headers: {
                     "X-Request-Id": components["headers"]["XRequestId"];
@@ -7199,7 +7454,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": components["schemas"]["GateOverrideResult"];
                 };
             };
             default: components["responses"]["Error"];
@@ -7284,6 +7539,216 @@ export interface operations {
                             artifact_id: string | null;
                         }[];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    runTests: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description tip, release:<label> or candidate:<id>; tip when absent. */
+                    against?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The run with its full result. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestRun"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTestRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestRun"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getImpactReport: {
+        parameters: {
+            query: {
+                candidate: string;
+                baseline?: "latest";
+            };
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpactReport"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getGateList: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    proposeGates: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    gates: ("scan" | "tests" | "impact")[];
+                };
+            };
+        };
+        responses: {
+            /** @description The pending proposal. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateListProposal"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    ratifyGates: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+                proposal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ratified proposal. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateListProposal"];
                 };
             };
             default: components["responses"]["Error"];
@@ -11657,6 +12122,36 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    reviewGates: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The group. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewGates"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

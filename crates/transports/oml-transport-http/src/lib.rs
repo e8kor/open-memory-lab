@@ -24,6 +24,7 @@ pub mod error;
 mod exports;
 mod federation;
 mod fixes;
+mod gates;
 mod imports;
 pub mod mcp;
 mod metering;
@@ -177,6 +178,13 @@ pub const ROUTES: &[(&str, &str)] = &[
     ),
     ("GET", "/v2/workspaces/{workspace}/consumers"),
     ("POST", "/v2/workspaces/{workspace}/restore"),
+    ("POST", "/v2/workspaces/{workspace}/test-runs"),
+    ("GET", "/v2/workspaces/{workspace}/test-runs/{run}"),
+    ("GET", "/v2/workspaces/{workspace}/impact"),
+    ("GET", "/v2/workspaces/{workspace}/gates"),
+    ("POST", "/v2/workspaces/{workspace}/gates"),
+    ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/ratify"),
+    ("GET", "/v2/review/gates"),
     ("POST", "/v2/workspaces/{workspace}/transitions"),
     (
         "POST",
@@ -500,6 +508,17 @@ where
             }
             ("GET", "/v2/workspaces/{workspace}/consumers") => get(Self::consumers_route),
             ("POST", "/v2/workspaces/{workspace}/restore") => post(Self::restore_release_route),
+            ("POST", "/v2/workspaces/{workspace}/test-runs") => post(Self::run_tests_route),
+            ("GET", "/v2/workspaces/{workspace}/test-runs/{run}") => {
+                get(Self::get_test_run_route)
+            }
+            ("GET", "/v2/workspaces/{workspace}/impact") => get(Self::impact_route),
+            ("GET", "/v2/workspaces/{workspace}/gates") => get(Self::gate_list_route),
+            ("POST", "/v2/workspaces/{workspace}/gates") => post(Self::propose_gates_route),
+            ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/ratify") => {
+                post(Self::ratify_gates_route)
+            }
+            ("GET", "/v2/review/gates") => get(Self::review_gates_route),
             ("POST", "/v2/workspaces/{workspace}/transitions") => post(Self::propose_transition),
             ("POST", "/v2/workspaces/{workspace}/transitions/{transition_id}/ratify") => {
                 post(Self::ratify_transition)

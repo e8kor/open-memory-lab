@@ -6,9 +6,9 @@ import httpx
 
 from ...client import AuthenticatedClient, Client
 from ...models.error_envelope import ErrorEnvelope
+from ...models.gate_override_result import GateOverrideResult
 from ...models.override_release_gate_body import OverrideReleaseGateBody
 from ...models.override_release_gate_gate import OverrideReleaseGateGate
-from ...models.override_release_gate_response_200 import OverrideReleaseGateResponse200
 from ...types import UNSET, Response, Unset
 
 
@@ -51,9 +51,9 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> ErrorEnvelope | OverrideReleaseGateResponse200:
+) -> ErrorEnvelope | GateOverrideResult:
     if response.status_code == 200:
-        response_200 = OverrideReleaseGateResponse200.from_dict(response.json())
+        response_200 = GateOverrideResult.from_dict(response.json())
 
         return response_200
 
@@ -64,7 +64,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[ErrorEnvelope | OverrideReleaseGateResponse200]:
+) -> Response[ErrorEnvelope | GateOverrideResult]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -83,16 +83,18 @@ def sync_detailed(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
-) -> Response[ErrorEnvelope | OverrideReleaseGateResponse200]:
+) -> Response[ErrorEnvelope | GateOverrideResult]:
     """A ratifier waives one case or finding of gate 3 or 4 (ADR-0086 d6).
 
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that may
     publish the release; the proposer's own key, a key of the proposer's person, and agent, admin and
     service keys are gate.override_not_ratifier. scan and review have no override and publish is the
-    person's act: request.validation, details.field gate. Until ADR-0086's test runs and ADR-0087's
-    impact report are built, tests and impact are recorded not_built and no override waives them, so
-    every override is refused request.validation, details.field gate (decision 1 of 2026-11-29).
-    Journals nothing while refused. Since v0.9.0.
+    person's act: request.validation, details.field gate. tests takes case, the claim key of one failing
+    case of the gate run recorded for the candidate's digest; impact takes finding, the id of one
+    blocking finding of the report recorded under a ratifier's key; anything else, a gate not recorded,
+    recorded not_built or off, and an item that is not open are request.validation naming the field. The
+    reason is required, stored in clear and scanned. A candidate no longer proposed is
+    workspace.release_refused, details.reason state. Journals workspace.gate_override. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -113,7 +115,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[ErrorEnvelope | OverrideReleaseGateResponse200]
+        Response[ErrorEnvelope | GateOverrideResult]
     """
 
     kwargs = _get_kwargs(
@@ -143,16 +145,18 @@ def sync(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
-) -> ErrorEnvelope | OverrideReleaseGateResponse200 | None:
+) -> ErrorEnvelope | GateOverrideResult | None:
     """A ratifier waives one case or finding of gate 3 or 4 (ADR-0086 d6).
 
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that may
     publish the release; the proposer's own key, a key of the proposer's person, and agent, admin and
     service keys are gate.override_not_ratifier. scan and review have no override and publish is the
-    person's act: request.validation, details.field gate. Until ADR-0086's test runs and ADR-0087's
-    impact report are built, tests and impact are recorded not_built and no override waives them, so
-    every override is refused request.validation, details.field gate (decision 1 of 2026-11-29).
-    Journals nothing while refused. Since v0.9.0.
+    person's act: request.validation, details.field gate. tests takes case, the claim key of one failing
+    case of the gate run recorded for the candidate's digest; impact takes finding, the id of one
+    blocking finding of the report recorded under a ratifier's key; anything else, a gate not recorded,
+    recorded not_built or off, and an item that is not open are request.validation naming the field. The
+    reason is required, stored in clear and scanned. A candidate no longer proposed is
+    workspace.release_refused, details.reason state. Journals workspace.gate_override. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -173,7 +177,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        ErrorEnvelope | OverrideReleaseGateResponse200
+        ErrorEnvelope | GateOverrideResult
     """
 
     return sync_detailed(
@@ -198,16 +202,18 @@ async def asyncio_detailed(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
-) -> Response[ErrorEnvelope | OverrideReleaseGateResponse200]:
+) -> Response[ErrorEnvelope | GateOverrideResult]:
     """A ratifier waives one case or finding of gate 3 or 4 (ADR-0086 d6).
 
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that may
     publish the release; the proposer's own key, a key of the proposer's person, and agent, admin and
     service keys are gate.override_not_ratifier. scan and review have no override and publish is the
-    person's act: request.validation, details.field gate. Until ADR-0086's test runs and ADR-0087's
-    impact report are built, tests and impact are recorded not_built and no override waives them, so
-    every override is refused request.validation, details.field gate (decision 1 of 2026-11-29).
-    Journals nothing while refused. Since v0.9.0.
+    person's act: request.validation, details.field gate. tests takes case, the claim key of one failing
+    case of the gate run recorded for the candidate's digest; impact takes finding, the id of one
+    blocking finding of the report recorded under a ratifier's key; anything else, a gate not recorded,
+    recorded not_built or off, and an item that is not open are request.validation naming the field. The
+    reason is required, stored in clear and scanned. A candidate no longer proposed is
+    workspace.release_refused, details.reason state. Journals workspace.gate_override. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -228,7 +234,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[ErrorEnvelope | OverrideReleaseGateResponse200]
+        Response[ErrorEnvelope | GateOverrideResult]
     """
 
     kwargs = _get_kwargs(
@@ -256,16 +262,18 @@ async def asyncio(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
-) -> ErrorEnvelope | OverrideReleaseGateResponse200 | None:
+) -> ErrorEnvelope | GateOverrideResult | None:
     """A ratifier waives one case or finding of gate 3 or 4 (ADR-0086 d6).
 
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that may
     publish the release; the proposer's own key, a key of the proposer's person, and agent, admin and
     service keys are gate.override_not_ratifier. scan and review have no override and publish is the
-    person's act: request.validation, details.field gate. Until ADR-0086's test runs and ADR-0087's
-    impact report are built, tests and impact are recorded not_built and no override waives them, so
-    every override is refused request.validation, details.field gate (decision 1 of 2026-11-29).
-    Journals nothing while refused. Since v0.9.0.
+    person's act: request.validation, details.field gate. tests takes case, the claim key of one failing
+    case of the gate run recorded for the candidate's digest; impact takes finding, the id of one
+    blocking finding of the report recorded under a ratifier's key; anything else, a gate not recorded,
+    recorded not_built or off, and an item that is not open are request.validation naming the field. The
+    reason is required, stored in clear and scanned. A candidate no longer proposed is
+    workspace.release_refused, details.reason state. Journals workspace.gate_override. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -286,7 +294,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        ErrorEnvelope | OverrideReleaseGateResponse200
+        ErrorEnvelope | GateOverrideResult
     """
 
     return (

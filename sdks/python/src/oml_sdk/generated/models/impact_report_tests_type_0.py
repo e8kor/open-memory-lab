@@ -6,11 +6,11 @@ from typing import Any, Self, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-T = TypeVar("T", bound="OverrideReleaseGateResponse200")
+T = TypeVar("T", bound="ImpactReportTestsType0")
 
 
 @_attrs_define
-class OverrideReleaseGateResponse200:
+class ImpactReportTestsType0:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -23,10 +23,10 @@ class OverrideReleaseGateResponse200:
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         d = dict(src_dict)
-        override_release_gate_response_200 = cls()
+        impact_report_tests_type_0 = cls()
 
-        override_release_gate_response_200.additional_properties = d
-        return override_release_gate_response_200
+        impact_report_tests_type_0.additional_properties = d
+        return impact_report_tests_type_0
 
     @property
     def additional_keys(self) -> list[str]:
