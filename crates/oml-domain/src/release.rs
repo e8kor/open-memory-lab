@@ -665,3 +665,101 @@ pub fn line_diff(old: &str, new: &str) -> Vec<String> {
     out.extend(b[j..].iter().map(|l| format!("+{l}")));
     out
 }
+
+/// One of ADR-0086 d6's ordered gates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Gate {
+    Scan,
+    Review,
+    Tests,
+    Impact,
+    Publish,
+}
+
+impl Gate {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Gate::Scan => "scan",
+            Gate::Review => "review",
+            Gate::Tests => "tests",
+            Gate::Impact => "impact",
+            Gate::Publish => "publish",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "scan" => Gate::Scan,
+            "review" => Gate::Review,
+            "tests" => Gate::Tests,
+            "impact" => Gate::Impact,
+            "publish" => Gate::Publish,
+            _ => return None,
+        })
+    }
+
+    /// Whether a ratifier may override the gate (d6): only tests and
+    /// impact; scan and review have no override and publish is the
+    /// person's own act.
+    #[must_use]
+    pub fn overridable(self) -> bool {
+        matches!(self, Gate::Tests | Gate::Impact)
+    }
+}
+
+/// How a gate stands on a release (ADR-0086 d6; decision 1 of 2026-11-29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateOutcome {
+    Passed,
+    /// A gate the server could not run, never one a person waived.
+    NotBuilt,
+}
+
+impl GateOutcome {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GateOutcome::Passed => "passed",
+            GateOutcome::NotBuilt => "not_built",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "passed" => Some(GateOutcome::Passed),
+            "not_built" => Some(GateOutcome::NotBuilt),
+            _ => None,
+        }
+    }
+}
+
+/// A gate recorded against a candidate's manifest digest (ADR-0086 d6;
+/// migration 0083).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateRecord {
+    pub gate: Gate,
+    pub manifest_digest: String,
+    pub outcome: GateOutcome,
+    /// The server version that recorded it.
+    pub server_version: String,
+}
+
+/// The gates a proposal records (decision 1 of 2026-11-29): gate 1, the
+/// re-scan the cut passed, and gate 2, review, which the manifest
+/// guarantees.
+pub const PROPOSAL_GATES: [(Gate, GateOutcome); 2] = [
+    (Gate::Scan, GateOutcome::Passed),
+    (Gate::Review, GateOutcome::Passed),
+];
+
+/// The gates a publish records (decision 1 of 2026-11-29): tests and
+/// impact `not_built` until #419 and #421 build them, and gate 5, the
+/// person's publish.
+pub const PUBLISH_GATES: [(Gate, GateOutcome); 3] = [
+    (Gate::Tests, GateOutcome::NotBuilt),
+    (Gate::Impact, GateOutcome::NotBuilt),
+    (Gate::Publish, GateOutcome::Passed),
+];

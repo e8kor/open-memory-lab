@@ -1334,6 +1334,41 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Release' }
         default: { $ref: '#/components/responses/Error' }
+  /v2/workspaces/{workspace}/releases/{release}/gates/{gate}/override:
+    post:
+      tags: [workspaces]
+      operationId: overrideReleaseGate
+      summary: A ratifier waives one case or finding of gate 3 or 4 (ADR-0086 d6).
+      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that may publish the release; the proposer''s own key, a key of the proposer''s person, and agent, admin and service keys are gate.override_not_ratifier. scan and review have no override and publish is the person''s act: request.validation, details.field gate. Until ADR-0086''s test runs and ADR-0087''s impact report are built, tests and impact are recorded not_built and no override waives them, so every override is refused request.validation, details.field gate (decision 1 of 2026-11-29). Journals nothing while refused. Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+        - { $ref: '#/components/parameters/ReleaseRef' }
+        - { name: gate, in: path, required: true, schema: { type: string, enum: [scan, review, tests, impact, publish] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 1024 }
+                case: { type: string, description: The one test case a tests override waives. }
+                finding: { type: string, description: The one finding an impact override waives. }
+      responses:
+        '200':
+          description: The override, once gates 3 and 4 are built.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { type: object }
+        default: { $ref: '#/components/responses/Error' }
   /v2/workspaces/{workspace}/consumers:
     get:
       tags: [workspaces]
@@ -5724,6 +5759,7 @@ components:
         - admin.investigation_required
         - admin.read_requires_person
         - admin.fix_requires_person
+        - gate.override_not_ratifier
         - admin.fix_target_not_promoted
         - admin.fix_held_by_scan
         - admin.fix_superseded

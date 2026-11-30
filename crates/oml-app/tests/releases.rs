@@ -1043,3 +1043,74 @@ async fn restore_to_a_label_writes_held_supersessions_and_retirements_only() {
         assert_eq!(m.status, MemoryStatus::Promoted, "nothing served changes");
     }
 }
+
+// ---- #420: the gates recorded against the digest (ADR-0086 d6; decision 1
+// of 2026-11-29).
+
+#[tokio::test]
+async fn a_publish_records_tests_and_impact_not_built_against_the_candidate_digest() {
+    use oml_app::ports::JournalStore as _;
+    let r = rig().await;
+    r.approved("a", "team", MemoryKind::Memory).await;
+    let id = r.cut(&r.alice).await;
+    let gates = r
+        .store
+        .release_gates(r.boot.tenant_id, id)
+        .await
+        .expect("read");
+    let names: Vec<&str> = gates.iter().map(|g| g.gate.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["scan", "review"],
+        "a proposal records gates 1 and 2"
+    );
+    r.publish(&r.bob, id, "1.0.0").await.expect("1.0.0");
+    let view = r
+        .app
+        .read_release(r.alice.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("1.0.0");
+    let gates = r
+        .store
+        .release_gates(r.boot.tenant_id, id)
+        .await
+        .expect("read");
+    assert!(
+        gates
+            .iter()
+            .all(|g| g.manifest_digest == view.record.manifest_digest)
+    );
+    assert_eq!(view.gates["tests"], "not_built");
+    assert_eq!(view.gates["impact"], "not_built");
+    assert_eq!(view.gates["publish"], "passed");
+}
+
+#[tokio::test]
+async fn the_proposer_person_cannot_override_a_gate() {
+    let r = rig().await;
+    r.approved("a", "team", MemoryKind::Memory).await;
+    let id = r.cut(&r.alice).await;
+    let err = r
+        .app
+        .override_gate(r.alice.value.as_str(), by_name("team"), id, "tests")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::GateOverrideNotRatifier), "{err:?}");
+    let err = r
+        .app
+        .override_gate(r.writer.value.as_str(), by_name("team"), id, "tests")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::GateOverrideNotRatifier), "{err:?}");
+    for gate in ["scan", "review", "tests", "impact"] {
+        let err = r
+            .app
+            .override_gate(r.bob.value.as_str(), by_name("team"), id, gate)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, AppError::AdminField { field: "gate", .. }),
+            "{gate}: {err:?}"
+        );
+    }
+}

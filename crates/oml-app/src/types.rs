@@ -5101,6 +5101,11 @@ pub enum AppError {
     /// (`admin.fix_settled`; ADR-0089 d8, d17).
     #[error("the fix is already {state}")]
     FixSettled { state: &'static str },
+    /// A gate override by a key that may not ratify the release: an agent,
+    /// admin or service key, the proposer's own key or a key of the
+    /// proposer's person (`gate.override_not_ratifier`; ADR-0086 d6).
+    #[error("only a person who may ratify the release overrides its gates")]
+    GateOverrideNotRatifier,
     /// A field of an admin investigation or fix request that is refused,
     /// as `request.validation` naming the field (ADR-0089 d3, d10).
     #[error("{field}: {message}")]

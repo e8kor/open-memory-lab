@@ -34,6 +34,17 @@ struct RatifyBody {
     label: String,
 }
 
+/// openapi.yaml `GateOverrideRequest`, closed: the reason and the one
+/// case or finding the override waives (ADR-0086 d6).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code, reason = "read once gates 3 and 4 are built")]
+struct OverrideBody {
+    reason: String,
+    case: Option<String>,
+    finding: Option<String>,
+}
+
 /// openapi.yaml `RestoreRequest`, closed.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -491,6 +502,31 @@ where
                     "artifact_id": d.artifact_id,
                 })).collect::<Vec<_>>() }),
             ))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `POST /v2/workspaces/{workspace}/releases/{release}/gates/{gate}/override`,
+    /// operation `overrideReleaseGate` (ADR-0086 d6; decision 1 of
+    /// 2026-11-29): refused while gates 3 and 4 are `not_built`.
+    pub(crate) async fn override_gate_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path((workspace, release, gate)): Path<(String, String, String)>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        let inner = async {
+            st.require_writes_open()?;
+            let acting = acting(&headers, None)?;
+            let node = reference("workspace", &workspace)?;
+            let id = release_id(&release)?;
+            let _: OverrideBody = parse_json(&headers, &body)?;
+            st.app
+                .override_gate(acting.bearer(), node, id, &gate)
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(StatusCode::OK, &json!({})))
         };
         finish(&rid, inner.await)
     }

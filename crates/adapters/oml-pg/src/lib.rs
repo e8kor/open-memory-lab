@@ -12572,6 +12572,14 @@ impl JournalStore for PgStore {
         self.pg_release_pointer(tenant_id, workspace_id).await
     }
 
+    async fn release_gates(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Vec<oml_app::domain::release::GateRecord>, StoreError> {
+        self.pg_release_gates(tenant_id, release_id).await
+    }
+
     async fn pending_transitions(
         &self,
         tenant_id: Uuid,

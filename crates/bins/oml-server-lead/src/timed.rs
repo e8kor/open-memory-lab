@@ -636,6 +636,18 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn release_gates(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<oml_app::domain::release::GateRecord>, StoreError>> + Send
+    {
+        timed(
+            "release_gates",
+            self.inner.release_gates(tenant_id, release_id),
+        )
+    }
+
     fn release_pointer(
         &self,
         tenant_id: Uuid,

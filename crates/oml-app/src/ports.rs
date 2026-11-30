@@ -2357,6 +2357,14 @@ pub trait JournalStore: Retriever + Send + Sync {
         workspace_id: Uuid,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
+    /// The gate records of `release_id`, in the order they were recorded
+    /// (ADR-0086 d6; migration 0083).
+    fn release_gates(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<oml_domain::release::GateRecord>, StoreError>> + Send;
+
     /// The live admin re-point of `workspace_id`'s `latest`, if any (d13).
     fn release_pointer(
         &self,

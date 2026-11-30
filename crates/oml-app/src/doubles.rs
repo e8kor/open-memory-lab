@@ -418,6 +418,8 @@ struct TenantState {
         ),
     >,
     release_pointers: BTreeMap<Uuid, oml_domain::release::LatestPointer>,
+    /// Each release's gate records, in the order recorded (migration 0083).
+    release_gates: BTreeMap<Uuid, Vec<oml_domain::release::GateRecord>>,
     outbox: Vec<OutboxRow>,
     idempotency: BTreeMap<(Uuid, Uuid, String), IdempotencyRecord>,
     /// The scopes an act claimed and has not settled or released, each with
@@ -1590,9 +1592,32 @@ fn release_proposed_fold(
     }
     record.proposed_seq = seq;
     record.proposed_at = at.clone();
+    state.release_gates.insert(
+        record.release_id,
+        gate_records(
+            &record.manifest_digest,
+            &oml_domain::release::PROPOSAL_GATES,
+        ),
+    );
     oml_domain::release::sort_members(&mut members);
     state.releases.insert(record.release_id, (record, members));
     Ok(())
+}
+
+/// The gate records a fold writes (ADR-0086 d6; decision 1 of 2026-11-29).
+fn gate_records(
+    digest: &str,
+    gates: &[(oml_domain::release::Gate, oml_domain::release::GateOutcome)],
+) -> Vec<oml_domain::release::GateRecord> {
+    gates
+        .iter()
+        .map(|(gate, outcome)| oml_domain::release::GateRecord {
+            gate: *gate,
+            manifest_digest: digest.to_owned(),
+            outcome: *outcome,
+            server_version: env!("CARGO_PKG_VERSION").to_owned(),
+        })
+        .collect()
 }
 
 fn propose_transition_fold(
@@ -3217,12 +3242,18 @@ fn apply_fold(
                 )));
             }
             let (row, _) = state.releases.get_mut(&release_id).expect("checked");
+            let digest = row.manifest_digest.clone();
             row.state = ReleaseState::Published;
             row.label = Some(label);
             row.publisher_key_id = Some(publisher_key_id);
             row.publisher_person = publisher_person;
             row.published_at = Some(at.clone());
             row.published_seq = Some(seq);
+            state
+                .release_gates
+                .entry(release_id)
+                .or_default()
+                .extend(gate_records(&digest, &oml_domain::release::PUBLISH_GATES));
             let ended = state.release_pointers.remove(&workspace_id);
             if ended.and_then(|p| p.fix_id) != ends_repoint {
                 return Err(StoreError::Backend(format!(
@@ -6886,6 +6917,22 @@ impl JournalStore for MemStore {
             chain.contains(&r.workspace_id)
                 && matches!(r.state, ReleaseState::Published | ReleaseState::Withdrawn)
         }))
+    }
+
+    async fn release_gates(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Vec<oml_domain::release::GateRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state
+            .release_gates
+            .get(&release_id)
+            .cloned()
+            .unwrap_or_default())
     }
 
     async fn release_pointer(

@@ -184,6 +184,46 @@ pub(super) async fn fold_proposed(
         .await
         .map_err(backend)?;
     }
+    insert_gates(
+        tx,
+        tenant_id,
+        record.release_id,
+        &record.manifest_digest,
+        (at, seq),
+        &oml_domain::release::PROPOSAL_GATES,
+    )
+    .await?;
+    Ok(())
+}
+
+/// The gate rows a proposal or a publish records against `digest`
+/// (ADR-0086 d6; decision 1 of 2026-11-29; migration 0083).
+async fn insert_gates(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    release_id: Uuid,
+    digest: &str,
+    (at, seq): (&EventTime, i64),
+    gates: &[(oml_domain::release::Gate, oml_domain::release::GateOutcome)],
+) -> Result<(), StoreError> {
+    for (gate, outcome) in gates {
+        sqlx::query(
+            "INSERT INTO release_gates (tenant_id, release_id, gate, manifest_digest, outcome, \
+                    server_version, recorded_at, recorded_seq) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8)",
+        )
+        .bind(tenant_id)
+        .bind(release_id)
+        .bind(gate.as_str())
+        .bind(digest)
+        .bind(outcome.as_str())
+        .bind(env!("CARGO_PKG_VERSION"))
+        .bind(at.as_str())
+        .bind(seq)
+        .execute(&mut **tx)
+        .await
+        .map_err(backend)?;
+    }
     Ok(())
 }
 
@@ -208,6 +248,22 @@ pub(super) async fn fold_ratified(
         ends_repoint,
     } = published;
     let (workspace_id, _, _) = locked_in(tx, tenant_id, release_id, ReleaseState::Proposed).await?;
+    let digest: String =
+        sqlx::query_scalar("SELECT manifest_digest FROM releases WHERE tenant_id = $1 AND id = $2")
+            .bind(tenant_id)
+            .bind(release_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(backend)?;
+    insert_gates(
+        tx,
+        tenant_id,
+        release_id,
+        &digest,
+        (at, seq),
+        &oml_domain::release::PUBLISH_GATES,
+    )
+    .await?;
     sqlx::query(
         "UPDATE releases SET state = 'published', label = $3, publisher_key_id = $4, \
                 publisher_person = $5, published_at = $6::timestamptz, published_seq = $7 \
@@ -597,5 +653,37 @@ impl super::PgStore {
             })
         })
         .transpose()
+    }
+
+    pub(super) async fn pg_release_gates(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Vec<oml_domain::release::GateRecord>, StoreError> {
+        use oml_domain::release::{Gate, GateOutcome, GateRecord};
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+            "SELECT gate, manifest_digest, outcome, server_version FROM release_gates \
+              WHERE tenant_id = $1 AND release_id = $2 ORDER BY recorded_seq, gate",
+        )
+        .bind(tenant_id)
+        .bind(release_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.into_iter()
+            .map(|(gate, manifest_digest, outcome, server_version)| {
+                Ok(GateRecord {
+                    gate: Gate::parse(&gate)
+                        .ok_or_else(|| StoreError::Backend(format!("gate {gate}")))?,
+                    manifest_digest,
+                    outcome: GateOutcome::parse(&outcome)
+                        .ok_or_else(|| StoreError::Backend(format!("outcome {outcome}")))?,
+                    server_version,
+                })
+            })
+            .collect()
     }
 }

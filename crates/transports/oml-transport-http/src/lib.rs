@@ -171,6 +171,10 @@ pub const ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v2/workspaces/{workspace}/releases/{release}/acknowledge",
     ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/releases/{release}/gates/{gate}/override",
+    ),
     ("GET", "/v2/workspaces/{workspace}/consumers"),
     ("POST", "/v2/workspaces/{workspace}/restore"),
     ("POST", "/v2/workspaces/{workspace}/transitions"),
@@ -490,6 +494,9 @@ where
             }
             ("POST", "/v2/workspaces/{workspace}/releases/{release}/acknowledge") => {
                 post(Self::acknowledge_release_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/releases/{release}/gates/{gate}/override") => {
+                post(Self::override_gate_route)
             }
             ("GET", "/v2/workspaces/{workspace}/consumers") => get(Self::consumers_route),
             ("POST", "/v2/workspaces/{workspace}/restore") => post(Self::restore_release_route),

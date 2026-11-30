@@ -55,6 +55,25 @@ fn gate_records(published: bool) -> Value {
     })
 }
 
+/// The gate records as a release read serves them (ADR-0086 d6; migration
+/// 0083): each gate's stored outcome, `pending` for a gate not recorded
+/// yet, and the server version that recorded the last.
+fn stored_gates(stored: &[oml_domain::release::GateRecord]) -> Value {
+    let mut v = json!({
+        "scan": "pending",
+        "review": "pending",
+        "tests": "pending",
+        "impact": "pending",
+        "publish": "pending",
+        "server_version": env!("CARGO_PKG_VERSION"),
+    });
+    for g in stored {
+        v[g.gate.as_str()] = json!(g.outcome.as_str());
+        v["server_version"] = json!(g.server_version);
+    }
+    v
+}
+
 fn refused(workspace_id: Uuid, reason: ReleaseRefusal, members: Vec<Uuid>) -> AppError {
     AppError::ReleaseRefused {
         workspace_id,
@@ -296,6 +315,7 @@ where
                 "breaking": breaking,
                 "proposed_by_key_id": caller.key.key_id.to_string(),
                 "proposer_person": person.as_str(),
+                "gates": { "scan": "passed", "review": "passed" },
             }),
         )?;
         let record = ReleaseRecord {
@@ -730,7 +750,12 @@ where
                 degraded.push(m.memory_id);
             }
         }
-        let published = record.state != ReleaseState::Proposed;
+        let gates = stored_gates(
+            &self
+                .journal
+                .release_gates(tenant_id, record.release_id)
+                .await?,
+        );
         let latest_by = self
             .journal
             .release_pointer(tenant_id, record.workspace_id)
@@ -741,7 +766,7 @@ where
             record,
             members,
             degraded,
-            gates: gate_records(published),
+            gates,
             latest_by,
             notes: None,
         })
@@ -760,5 +785,57 @@ where
                     && tip.retirement
                     && tip.approval.as_ref().is_some_and(|a| a.fix.is_some())
             }))
+    }
+
+    /// `POST /v2/workspaces/{w}/releases/{id}/gates/{gate}/override
+    /// {reason}` (ADR-0086 d6; decision 1 of 2026-11-29): a ratifier waives
+    /// one case or finding of gate 3 or 4. Until #419 and #421 build those
+    /// gates there is nothing to waive, so every override is refused and
+    /// nothing is journalled: an agent, admin or service key, or a key of
+    /// the proposer's person or the proposer's own key, is
+    /// [`AppError::GateOverrideNotRatifier`]; `scan` and `review`, which
+    /// have no override, `publish`, and an unknown gate are
+    /// `request.validation`, `details.field: gate`; `tests` and `impact`,
+    /// recorded `not_built`, are the same, `not_built` (lane A's reading of
+    /// 2026-11-30, for the operator).
+    ///
+    /// # Errors
+    /// The refusals above, the caller's access, and the store's.
+    pub async fn override_gate(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        workspace: Reference,
+        release_id: Uuid,
+        gate: &str,
+    ) -> Result<(), AppError> {
+        const VERB: &str = "override_gate";
+        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let key = &caller.key;
+        if key.role == Role::Admin || key.used_by != UsedBy::Person {
+            return Err(AppError::GateOverrideNotRatifier);
+        }
+        let tenant_id = key.tenant_id;
+        let workspace_id = self.resolve(key, NamedKind::Workspace, &workspace).await?;
+        self.release_key(&caller, workspace_id, VERB).await?;
+        let record = self.release_of(tenant_id, workspace_id, release_id).await?;
+        let person = self.counted_person_of(key).await?;
+        if record.proposer_key_id == key.key_id
+            || (person.is_some() && record.proposer_person == person)
+        {
+            return Err(AppError::GateOverrideNotRatifier);
+        }
+        let refused = |message: &str| AppError::AdminField {
+            field: "gate",
+            message: message.to_owned(),
+        };
+        match oml_domain::release::Gate::parse(gate) {
+            None => Err(refused("gate is tests or impact")),
+            Some(g) if !g.overridable() => Err(refused(
+                "scan and review have no override, and publish is the person's own act",
+            )),
+            Some(_) => Err(refused(
+                "not_built: this server records tests and impact as not_built, which no override waives",
+            )),
+        }
     }
 }
