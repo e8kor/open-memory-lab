@@ -192,6 +192,11 @@ from .investigation_state import InvestigationState
 from .journal_event import JournalEvent
 from .journal_event_payload import JournalEventPayload
 from .key import Key
+from .key_binding import KeyBinding
+from .key_binding_answer import KeyBindingAnswer
+from .key_binding_kind import KeyBindingKind
+from .key_binding_pins import KeyBindingPins
+from .key_binding_request import KeyBindingRequest
 from .key_credential import KeyCredential
 from .key_issue_request import KeyIssueRequest
 from .key_issue_request_profile import KeyIssueRequestProfile
@@ -238,6 +243,7 @@ from .listed_key_grants_item import ListedKeyGrantsItem
 from .listed_key_grants_item_covers import ListedKeyGrantsItemCovers
 from .listed_key_used_by import ListedKeyUsedBy
 from .memory import Memory
+from .memory_binding_fallback import MemoryBindingFallback
 from .memory_page import MemoryPage
 from .memory_page_counts import MemoryPageCounts
 from .memory_preview import MemoryPreview
@@ -329,6 +335,8 @@ from .recall_sources_mode import RecallSourcesMode
 from .recall_sources_searched_item import RecallSourcesSearchedItem
 from .recall_sources_searched_item_matched import RecallSourcesSearchedItemMatched
 from .recall_sources_searched_item_via import RecallSourcesSearchedItemVia
+from .recall_sources_skipped_item import RecallSourcesSkippedItem
+from .recall_sources_skipped_item_reason import RecallSourcesSkippedItemReason
 from .recall_timings import RecallTimings
 from .recall_timings_stages_ms import RecallTimingsStagesMs
 from .release import Release
@@ -375,6 +383,7 @@ from .serve import Serve
 from .served_digests import ServedDigests
 from .served_guardrail import ServedGuardrail
 from .served_guardrail_admin_fix_type_0 import ServedGuardrailAdminFixType0
+from .served_guardrail_binding_fallback import ServedGuardrailBindingFallback
 from .served_guardrail_effect_inside_type_1 import ServedGuardrailEffectInsideType1
 from .served_guardrail_effect_inside_type_2_type_1 import (
     ServedGuardrailEffectInsideType2Type1,
@@ -385,6 +394,7 @@ from .served_guardrail_effect_inside_type_3_type_1 import (
 from .served_guardrail_verdicts_item import ServedGuardrailVerdictsItem
 from .served_guardrail_verdicts_item_used_by import ServedGuardrailVerdictsItemUsedBy
 from .served_skill import ServedSkill
+from .served_skill_binding_fallback import ServedSkillBindingFallback
 from .set_federation_policy_body import SetFederationPolicyBody
 from .set_federation_policy_body_default_sources import (
     SetFederationPolicyBodyDefaultSources,
@@ -708,6 +718,11 @@ __all__ = (
     "JournalEvent",
     "JournalEventPayload",
     "Key",
+    "KeyBinding",
+    "KeyBindingAnswer",
+    "KeyBindingKind",
+    "KeyBindingPins",
+    "KeyBindingRequest",
     "KeyCredential",
     "KeyIssueRequest",
     "KeyIssueRequestProfile",
@@ -752,6 +767,7 @@ __all__ = (
     "ListedKeyGrantsItemCovers",
     "ListedKeyUsedBy",
     "Memory",
+    "MemoryBindingFallback",
     "MemoryPage",
     "MemoryPageCounts",
     "MemoryPreview",
@@ -837,6 +853,8 @@ __all__ = (
     "RecallSourcesSearchedItem",
     "RecallSourcesSearchedItemMatched",
     "RecallSourcesSearchedItemVia",
+    "RecallSourcesSkippedItem",
+    "RecallSourcesSkippedItemReason",
     "RecallTimings",
     "RecallTimingsStagesMs",
     "Release",
@@ -883,12 +901,14 @@ __all__ = (
     "ServedDigests",
     "ServedGuardrail",
     "ServedGuardrailAdminFixType0",
+    "ServedGuardrailBindingFallback",
     "ServedGuardrailEffectInsideType1",
     "ServedGuardrailEffectInsideType2Type1",
     "ServedGuardrailEffectInsideType3Type1",
     "ServedGuardrailVerdictsItem",
     "ServedGuardrailVerdictsItemUsedBy",
     "ServedSkill",
+    "ServedSkillBindingFallback",
     "SetFederationPolicyBody",
     "SetFederationPolicyBodyDefaultSources",
     "SetSearchDefaultBody",

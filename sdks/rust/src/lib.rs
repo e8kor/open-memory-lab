@@ -1762,6 +1762,31 @@ pub struct KeyRecord {
     pub denials: Vec<KeyDenial>,
     #[serde(default)]
     pub connections: Vec<KeyConnection>,
+    /// What the key reads through (ADR-0085 d6); `None` from a server
+    /// before bindings, whose every key reads at `tip`.
+    #[serde(default)]
+    pub binding: Option<KeyBinding>,
+}
+
+/// A key's binding (openapi.yaml `KeyBinding`; ADR-0085 d6): `tip`,
+/// `latest` or `pin` with a published label per workspace id.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct KeyBinding {
+    pub kind: String,
+    #[serde(default)]
+    pub pins: std::collections::BTreeMap<String, String>,
+    /// The server's mark on a key issued at `tip` while its tenant had one
+    /// person (decision 4 of 2026-11-29).
+    #[serde(default)]
+    pub one_person: bool,
+}
+
+/// `POST /v2/keys/{key}/binding`: the key's binding as it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct KeyBindingAnswer {
+    pub key_id: String,
+    pub name: Option<String>,
+    pub binding: KeyBinding,
 }
 
 /// `POST /v2/keys/{key}/limits`: the key's limits as they stand.
@@ -3015,6 +3040,27 @@ impl<T: Transport> Client<T> {
         self.post(
             call,
             format!("/v2/keys/{}/limits", encode(key)),
+            idempotency_key,
+            body,
+        )
+        .await
+    }
+
+    /// `POST /v2/keys/{key}/binding`: `body` is `{binding, reason}`; an
+    /// admin narrows only (ADR-0085 d7, d12).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn set_key_binding(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        key: &str,
+        body: &Value,
+    ) -> Result<KeyBindingAnswer, Error> {
+        self.post(
+            call,
+            format!("/v2/keys/{}/binding", encode(key)),
             idempotency_key,
             body,
         )

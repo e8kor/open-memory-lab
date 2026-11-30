@@ -40,6 +40,13 @@ export type ListQuery = NonNullable<operations["listMemories"]["parameters"]["qu
 export type EventsQuery = NonNullable<operations["tailEvents"]["parameters"]["query"]>;
 /** `skills`' fields: the scope node, whether the key's own held skills are offered too, and a page's cursor. */
 export type SkillsQuery = NonNullable<operations["getSkills"]["parameters"]["query"]>;
+export type Release = Schemas["Release"];
+export type ReleaseView = Schemas["ReleaseView"];
+export type KeyBinding = Schemas["KeyBinding"];
+export type KeyBindingAnswer = Schemas["KeyBindingAnswer"];
+export type ReleasesQuery = NonNullable<operations["listReleases"]["parameters"]["query"]>;
+export type ReleaseList =
+  operations["listReleases"]["responses"]["200"]["content"]["application/json"];
 
 /**
  * `write`'s one flat field set (ADR-0039 d3): without `replaces` a submission, the server deriving
@@ -542,6 +549,111 @@ export class OmlClient {
       this.#api.GET("/v2/events", { params: { query }, signal }),
     );
     return answer.data as EventsPage;
+  }
+
+  // -- releases and bindings (/v2; ADR-0085) ----------------------------------
+
+  /**
+   * The workspace's releases, newest first, `state` narrowing them; a candidate has no label until
+   * it is published (ADR-0085 D3).
+   */
+  async releases(workspace: string, query: ReleasesQuery = {}): Promise<ReleaseList> {
+    const answer = await this.#send((signal) =>
+      this.#api.GET("/v2/workspaces/{workspace}/releases", {
+        params: { path: { workspace }, query },
+        signal,
+      }),
+    );
+    return answer.data as ReleaseList;
+  }
+
+  /** One release of the workspace, by its id or its published label, with its manifest. */
+  async release(workspace: string, release: string): Promise<ReleaseView> {
+    const answer = await this.#send((signal) =>
+      this.#api.GET("/v2/workspaces/{workspace}/releases/{release}", {
+        params: { path: { workspace, release } },
+        signal,
+      }),
+    );
+    return answer.data as ReleaseView;
+  }
+
+  /**
+   * Cut a candidate of the workspace's subtree from its promoted tips, named by the id the server
+   * assigns and holding no label; a person's reviewer key only (ADR-0085 d1, d4).
+   */
+  proposeRelease(workspace: string, options: WriteOptions = {}): Promise<Written<ReleaseView>> {
+    return this.#write(options.idempotencyKey, (key, signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/releases", {
+        params: { path: { workspace }, header: { "Idempotency-Key": key } },
+        signal,
+      }),
+    );
+  }
+
+  /**
+   * Publish the candidate `release` under `label`, `MAJOR.MINOR.PATCH` above the workspace's
+   * latest; a person other than the proposer's (ADR-0085 d4, D3).
+   */
+  async publishRelease(workspace: string, release: string, label: string): Promise<ReleaseView> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/releases/{release}/ratify", {
+        params: { path: { workspace, release } },
+        body: { label },
+        signal,
+      }),
+    );
+    return answer.data as ReleaseView;
+  }
+
+  /**
+   * Withdraw a published release: it keeps its label, and `latest` keys read the previous one from
+   * their next request (ADR-0085 d9).
+   */
+  async withdrawRelease(workspace: string, release: string, reason?: string): Promise<Release> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/releases/{release}/withdraw", {
+        params: { path: { workspace, release } },
+        body: reason !== undefined ? { reason } : {},
+        signal,
+      }),
+    );
+    return answer.data as Release;
+  }
+
+  /** Acknowledge a withdrawal that loosened a guardrail, as a person other than the withdrawer. */
+  async acknowledgeWithdrawal(workspace: string, release: string): Promise<Release> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/releases/{release}/acknowledge", {
+        params: { path: { workspace, release } },
+        signal,
+      }),
+    );
+    return answer.data as Release;
+  }
+
+  /**
+   * Set what `key` reads through: `tip`, `latest`, or `pin` with a published label per workspace
+   * id. The key's issuer or its own person widens it, an admin narrows it with a `reason`, and a
+   * key never changes its own (ADR-0085 d7).
+   */
+  setBinding(
+    key: string,
+    binding: Omit<KeyBinding, "one_person">,
+    input: { reason?: string } = {},
+    options: WriteOptions = {},
+  ): Promise<Written<KeyBindingAnswer>> {
+    const pinned = binding.pins !== undefined && Object.keys(binding.pins).length > 0;
+    if ((binding.kind === "pin") !== pinned) {
+      return Promise.reject(invalid("binding/pins", "pins are sent with binding pin, and only then"));
+    }
+    return this.#write(options.idempotencyKey, (idem, signal) =>
+      this.#api.POST("/v2/keys/{key}/binding", {
+        params: { path: { key }, header: { "Idempotency-Key": idem } },
+        body: { binding, ...(input.reason !== undefined ? { reason: input.reason } : {}) },
+        signal,
+      }),
+    );
   }
 
   // -- the review ceremony (/v2), for a reviewer key ---------------------------

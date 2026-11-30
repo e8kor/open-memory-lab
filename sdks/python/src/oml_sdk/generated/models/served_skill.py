@@ -6,6 +6,9 @@ from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 
 from attrs import define as _attrs_define
 
+from ..models.served_skill_binding_fallback import ServedSkillBindingFallback
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.approver import Approver
 
@@ -31,6 +34,8 @@ class ServedSkill:
         uri (str): The skill's MCP resource, oml://workspace/<workspace>/skill/<name> (ADR-0080 d7).
         unreviewed (bool): A held version, offered to its author key or inside an in-progress workspace (ADR-0080 d10,
             d14).
+        binding_fallback (ServedSkillBindingFallback | Unset): Served to a latest or pinned key from a workspace with no
+            published release, at the promoted tip; absent otherwise (ADR-0085 D2; decision 3 of 2026-11-29). Since v0.9.0.
     """
 
     artifact_id: str
@@ -45,6 +50,7 @@ class ServedSkill:
     approver: Approver | None
     uri: str
     unreviewed: bool
+    binding_fallback: ServedSkillBindingFallback | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.approver import Approver
@@ -81,6 +87,10 @@ class ServedSkill:
 
         unreviewed = self.unreviewed
 
+        binding_fallback: str | Unset = UNSET
+        if not isinstance(self.binding_fallback, Unset):
+            binding_fallback = self.binding_fallback.value
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -99,6 +109,8 @@ class ServedSkill:
                 "unreviewed": unreviewed,
             }
         )
+        if binding_fallback is not UNSET:
+            field_dict["binding_fallback"] = binding_fallback
 
         return field_dict
 
@@ -157,6 +169,13 @@ class ServedSkill:
 
         unreviewed = d.pop("unreviewed")
 
+        _binding_fallback = d.pop("binding_fallback", UNSET)
+        binding_fallback: ServedSkillBindingFallback | Unset
+        if isinstance(_binding_fallback, Unset):
+            binding_fallback = UNSET
+        else:
+            binding_fallback = ServedSkillBindingFallback(_binding_fallback)
+
         served_skill = cls(
             artifact_id=artifact_id,
             claim_key=claim_key,
@@ -170,6 +189,7 @@ class ServedSkill:
             approver=approver,
             uri=uri,
             unreviewed=unreviewed,
+            binding_fallback=binding_fallback,
         )
 
         return served_skill
