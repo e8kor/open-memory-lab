@@ -9435,7 +9435,12 @@ async fn a_transition_proposed_and_ratified_over_http_moves_the_workspace_and_th
     assert_eq!(status, StatusCode::OK, "{node}");
     assert_eq!(
         node["policy"],
-        json!({ "k": 1, "required_roles": ["reviewer"] })
+        json!({
+            "k": 1,
+            "required_roles": ["reviewer"],
+            "gates": ["scan", "tests", "impact"],
+            "gates_default": true,
+        })
     );
     assert_eq!(
         node["pending_transitions"][0]["transition_id"],
