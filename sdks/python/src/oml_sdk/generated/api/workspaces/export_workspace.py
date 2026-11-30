@@ -91,10 +91,16 @@ def sync_detailed(
     X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle,
     format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every
     version ever promoted and the exporter's own held, rejected, demoted and withdrawn versions, never
-    another key's; an erased version travels as a marker. mode release, release and since are refused
-    request.validation, details.reason releases_unbuilt, until releases are built; history is the
-    default in a user root and must be named elsewhere. The tenant's export policy (own_root by default)
-    refuses with export.disabled; a subtree node the key cannot read refuses the whole export with
+    another key's; an erased version travels as a marker. release mode (since v0.9.0, #543) carries
+    exactly one published release's manifest: the one release names, or the workspace's newest published
+    release, its members as the cut approved them and no superseded version, an erased member as its
+    marker; since names a base label and carries only the members that differ from it, the claim keys
+    the release dropped, and both manifest digests. history is the default in a user root and release
+    elsewhere. In a user root release mode, release and since are request.validation, details.reason
+    user_root; release or since with mode history is details.reason history_mode; a label the workspace
+    never published is access.not_found, and the default release mode on a workspace with no published
+    release is release.none_published. The tenant's export policy (own_root by default) refuses with
+    export.disabled; a subtree node the key cannot read refuses the whole export with
     export.not_readable. Journals workspace.exported with the manifest digest, the counts and the
     recipients' fingerprints, and counts the bytes on the exports meter. Each call exports again under a
     new salt, so it takes no Idempotency-Key. Since v0.8.3.
@@ -152,10 +158,16 @@ def sync(
     X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle,
     format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every
     version ever promoted and the exporter's own held, rejected, demoted and withdrawn versions, never
-    another key's; an erased version travels as a marker. mode release, release and since are refused
-    request.validation, details.reason releases_unbuilt, until releases are built; history is the
-    default in a user root and must be named elsewhere. The tenant's export policy (own_root by default)
-    refuses with export.disabled; a subtree node the key cannot read refuses the whole export with
+    another key's; an erased version travels as a marker. release mode (since v0.9.0, #543) carries
+    exactly one published release's manifest: the one release names, or the workspace's newest published
+    release, its members as the cut approved them and no superseded version, an erased member as its
+    marker; since names a base label and carries only the members that differ from it, the claim keys
+    the release dropped, and both manifest digests. history is the default in a user root and release
+    elsewhere. In a user root release mode, release and since are request.validation, details.reason
+    user_root; release or since with mode history is details.reason history_mode; a label the workspace
+    never published is access.not_found, and the default release mode on a workspace with no published
+    release is release.none_published. The tenant's export policy (own_root by default) refuses with
+    export.disabled; a subtree node the key cannot read refuses the whole export with
     export.not_readable. Journals workspace.exported with the manifest digest, the counts and the
     recipients' fingerprints, and counts the bytes on the exports meter. Each call exports again under a
     new salt, so it takes no Idempotency-Key. Since v0.8.3.
@@ -208,10 +220,16 @@ async def asyncio_detailed(
     X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle,
     format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every
     version ever promoted and the exporter's own held, rejected, demoted and withdrawn versions, never
-    another key's; an erased version travels as a marker. mode release, release and since are refused
-    request.validation, details.reason releases_unbuilt, until releases are built; history is the
-    default in a user root and must be named elsewhere. The tenant's export policy (own_root by default)
-    refuses with export.disabled; a subtree node the key cannot read refuses the whole export with
+    another key's; an erased version travels as a marker. release mode (since v0.9.0, #543) carries
+    exactly one published release's manifest: the one release names, or the workspace's newest published
+    release, its members as the cut approved them and no superseded version, an erased member as its
+    marker; since names a base label and carries only the members that differ from it, the claim keys
+    the release dropped, and both manifest digests. history is the default in a user root and release
+    elsewhere. In a user root release mode, release and since are request.validation, details.reason
+    user_root; release or since with mode history is details.reason history_mode; a label the workspace
+    never published is access.not_found, and the default release mode on a workspace with no published
+    release is release.none_published. The tenant's export policy (own_root by default) refuses with
+    export.disabled; a subtree node the key cannot read refuses the whole export with
     export.not_readable. Journals workspace.exported with the manifest digest, the counts and the
     recipients' fingerprints, and counts the bytes on the exports meter. Each call exports again under a
     new salt, so it takes no Idempotency-Key. Since v0.8.3.
@@ -267,10 +285,16 @@ async def asyncio(
     X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle,
     format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every
     version ever promoted and the exporter's own held, rejected, demoted and withdrawn versions, never
-    another key's; an erased version travels as a marker. mode release, release and since are refused
-    request.validation, details.reason releases_unbuilt, until releases are built; history is the
-    default in a user root and must be named elsewhere. The tenant's export policy (own_root by default)
-    refuses with export.disabled; a subtree node the key cannot read refuses the whole export with
+    another key's; an erased version travels as a marker. release mode (since v0.9.0, #543) carries
+    exactly one published release's manifest: the one release names, or the workspace's newest published
+    release, its members as the cut approved them and no superseded version, an erased member as its
+    marker; since names a base label and carries only the members that differ from it, the claim keys
+    the release dropped, and both manifest digests. history is the default in a user root and release
+    elsewhere. In a user root release mode, release and since are request.validation, details.reason
+    user_root; release or since with mode history is details.reason history_mode; a label the workspace
+    never published is access.not_found, and the default release mode on a workspace with no published
+    release is release.none_published. The tenant's export policy (own_root by default) refuses with
+    export.disabled; a subtree node the key cannot read refuses the whole export with
     export.not_readable. Journals workspace.exported with the manifest digest, the counts and the
     recipients' fingerprints, and counts the bytes on the exports meter. Each call exports again under a
     new salt, so it takes no Idempotency-Key. Since v0.8.3.

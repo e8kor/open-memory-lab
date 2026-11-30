@@ -25,9 +25,8 @@ class Fix:
         Attributes:
             fix_id (UUID):
             act (FixAct):
-            target_artifact_id (UUID):
             workspace_id (UUID):
-            claim_key (str):
+            claim_key (None | str): Null on a release rollback, which names no claim.
             replaced_artifact_id (None | UUID): The version the fix took out of service.
             served_artifact_id (None | UUID): The version the fix made the claim's served tip, or null.
             reason (str):
@@ -40,7 +39,12 @@ class Fix:
             same_user (bool | None): Whether the confirmation or revert was by the admin's own person; null while
                 unconfirmed.
             restored_artifact_id (None | UUID): The version a revert wrote and promoted.
-            superseded_by (None | UUID): The later fix that took over this one's mark, for a superseded fix; null otherwise.
+            superseded_by (None | UUID): The later fix that took over this one's mark, for a superseded fix, or, for a
+                release_repoint, the release whose publish ended the re-point; null otherwise.
+            target_artifact_id (UUID | Unset): The version the fix named; absent on a release rollback, which serves
+                release_id.
+            release_id (UUID | Unset): The release a release_withdraw or release_repoint named; absent on every other act.
+                Since v0.9.0.
             admin_key_id (UUID | Unset):
             admin_person (str | Unset): The person the admin key acted for when it fixed, recorded then; the settlement
                 compares it, never the key's link as it stands (ADR-0089, the operator's decision of 2026-11-19).
@@ -49,9 +53,8 @@ class Fix:
 
     fix_id: UUID
     act: FixAct
-    target_artifact_id: UUID
     workspace_id: UUID
-    claim_key: str
+    claim_key: None | str
     replaced_artifact_id: None | UUID
     served_artifact_id: None | UUID
     reason: str
@@ -63,6 +66,8 @@ class Fix:
     same_user: bool | None
     restored_artifact_id: None | UUID
     superseded_by: None | UUID
+    target_artifact_id: UUID | Unset = UNSET
+    release_id: UUID | Unset = UNSET
     admin_key_id: UUID | Unset = UNSET
     admin_person: str | Unset = UNSET
     acts: list[FixActsItem] | Unset = UNSET
@@ -73,10 +78,9 @@ class Fix:
 
         act = self.act.value
 
-        target_artifact_id = str(self.target_artifact_id)
-
         workspace_id = str(self.workspace_id)
 
+        claim_key: None | str
         claim_key = self.claim_key
 
         replaced_artifact_id: None | str
@@ -122,6 +126,14 @@ class Fix:
         else:
             superseded_by = self.superseded_by
 
+        target_artifact_id: str | Unset = UNSET
+        if not isinstance(self.target_artifact_id, Unset):
+            target_artifact_id = str(self.target_artifact_id)
+
+        release_id: str | Unset = UNSET
+        if not isinstance(self.release_id, Unset):
+            release_id = str(self.release_id)
+
         admin_key_id: str | Unset = UNSET
         if not isinstance(self.admin_key_id, Unset):
             admin_key_id = str(self.admin_key_id)
@@ -141,7 +153,6 @@ class Fix:
             {
                 "fix_id": fix_id,
                 "act": act,
-                "target_artifact_id": target_artifact_id,
                 "workspace_id": workspace_id,
                 "claim_key": claim_key,
                 "replaced_artifact_id": replaced_artifact_id,
@@ -157,6 +168,10 @@ class Fix:
                 "superseded_by": superseded_by,
             }
         )
+        if target_artifact_id is not UNSET:
+            field_dict["target_artifact_id"] = target_artifact_id
+        if release_id is not UNSET:
+            field_dict["release_id"] = release_id
         if admin_key_id is not UNSET:
             field_dict["admin_key_id"] = admin_key_id
         if admin_person is not UNSET:
@@ -173,11 +188,14 @@ class Fix:
 
         act = FixAct(d.pop("act"))
 
-        target_artifact_id = UUID(d.pop("target_artifact_id"))
-
         workspace_id = UUID(d.pop("workspace_id"))
 
-        claim_key = d.pop("claim_key")
+        def _parse_claim_key(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        claim_key = _parse_claim_key(d.pop("claim_key"))
 
         def _parse_replaced_artifact_id(data: object) -> None | UUID:
             if data is None:
@@ -275,6 +293,20 @@ class Fix:
 
         superseded_by = _parse_superseded_by(d.pop("superseded_by"))
 
+        _target_artifact_id = d.pop("target_artifact_id", UNSET)
+        target_artifact_id: UUID | Unset
+        if isinstance(_target_artifact_id, Unset):
+            target_artifact_id = UNSET
+        else:
+            target_artifact_id = UUID(_target_artifact_id)
+
+        _release_id = d.pop("release_id", UNSET)
+        release_id: UUID | Unset
+        if isinstance(_release_id, Unset):
+            release_id = UNSET
+        else:
+            release_id = UUID(_release_id)
+
         _admin_key_id = d.pop("admin_key_id", UNSET)
         admin_key_id: UUID | Unset
         if isinstance(_admin_key_id, Unset):
@@ -296,7 +328,6 @@ class Fix:
         fix = cls(
             fix_id=fix_id,
             act=act,
-            target_artifact_id=target_artifact_id,
             workspace_id=workspace_id,
             claim_key=claim_key,
             replaced_artifact_id=replaced_artifact_id,
@@ -310,6 +341,8 @@ class Fix:
             same_user=same_user,
             restored_artifact_id=restored_artifact_id,
             superseded_by=superseded_by,
+            target_artifact_id=target_artifact_id,
+            release_id=release_id,
             admin_key_id=admin_key_id,
             admin_person=admin_person,
             acts=acts,

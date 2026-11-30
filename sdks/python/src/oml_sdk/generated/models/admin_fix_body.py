@@ -17,7 +17,7 @@ class AdminFixBody:
     """
     Attributes:
         act (AdminFixBodyAct):
-        target (UUID): The version the act names.
+        target (UUID): The version the act names; for release_withdraw and release_repoint, the release.
         reason (str):
         body (str | Unset): An edit's new body; refused on every other act.
         title (str | Unset): An edit's new title, where its format takes one; refused on every other act.

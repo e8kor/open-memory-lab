@@ -8,9 +8,14 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.release_state import ReleaseState
+from ..models.release_view_latest_by_type_1 import ReleaseViewLatestByType1
+from ..models.release_view_latest_by_type_2_type_1 import ReleaseViewLatestByType2Type1
+from ..models.release_view_latest_by_type_3_type_1 import ReleaseViewLatestByType3Type1
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.release_breaking_item import ReleaseBreakingItem
+    from ..models.release_notes import ReleaseNotes
     from ..models.release_view_gates import ReleaseViewGates
     from ..models.release_view_members_item import ReleaseViewMembersItem
 
@@ -38,10 +43,16 @@ class ReleaseView:
         loosens_guardrail (bool):
         acknowledged_at (None | str):
         awaits_acknowledgement (bool): A loosening withdrawal no other person has acknowledged yet.
+        latest_by (None | ReleaseViewLatestByType1 | ReleaseViewLatestByType2Type1 | ReleaseViewLatestByType3Type1):
+            admin_fix while an admin's release_repoint fix serves this release as its workspace's latest (ADR-0085 d13;
+            ADR-0089 d7); null otherwise. Since v0.9.0.
         members (list[ReleaseViewMembersItem]):
         degraded (list[UUID]):
         gates (ReleaseViewGates): ADR-0086 d6's gates; tests and impact read not_built until they are built (decision 1
             of 2026-11-29).
+        notes (ReleaseNotes | Unset): A release's notes, generated on read against the newest release of its node
+            published before it, each item with its line diff against that baseline, which is the change set (ADR-0085 d10,
+            d11, O6). Never names a reviewer (ADR-0077 d2). Served by the release reads. Since v0.9.0.
     """
 
     release_id: UUID
@@ -58,9 +69,16 @@ class ReleaseView:
     loosens_guardrail: bool
     acknowledged_at: None | str
     awaits_acknowledgement: bool
+    latest_by: (
+        None
+        | ReleaseViewLatestByType1
+        | ReleaseViewLatestByType2Type1
+        | ReleaseViewLatestByType3Type1
+    )
     members: list[ReleaseViewMembersItem]
     degraded: list[UUID]
     gates: ReleaseViewGates
+    notes: ReleaseNotes | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -100,6 +118,16 @@ class ReleaseView:
 
         awaits_acknowledgement = self.awaits_acknowledgement
 
+        latest_by: None | str
+        if (
+            isinstance(self.latest_by, ReleaseViewLatestByType1)
+            or isinstance(self.latest_by, ReleaseViewLatestByType2Type1)
+            or isinstance(self.latest_by, ReleaseViewLatestByType3Type1)
+        ):
+            latest_by = self.latest_by.value
+        else:
+            latest_by = self.latest_by
+
         members = []
         for members_item_data in self.members:
             members_item = members_item_data.to_dict()
@@ -111,6 +139,10 @@ class ReleaseView:
             degraded.append(degraded_item)
 
         gates = self.gates.to_dict()
+
+        notes: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.notes, Unset):
+            notes = self.notes.to_dict()
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -130,17 +162,21 @@ class ReleaseView:
                 "loosens_guardrail": loosens_guardrail,
                 "acknowledged_at": acknowledged_at,
                 "awaits_acknowledgement": awaits_acknowledgement,
+                "latest_by": latest_by,
                 "members": members,
                 "degraded": degraded,
                 "gates": gates,
             }
         )
+        if notes is not UNSET:
+            field_dict["notes"] = notes
 
         return field_dict
 
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.release_breaking_item import ReleaseBreakingItem
+        from ..models.release_notes import ReleaseNotes
         from ..models.release_view_gates import ReleaseViewGates
         from ..models.release_view_members_item import ReleaseViewMembersItem
 
@@ -203,6 +239,50 @@ class ReleaseView:
 
         awaits_acknowledgement = d.pop("awaits_acknowledgement")
 
+        def _parse_latest_by(
+            data: object,
+        ) -> (
+            None
+            | ReleaseViewLatestByType1
+            | ReleaseViewLatestByType2Type1
+            | ReleaseViewLatestByType3Type1
+        ):
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                latest_by_type_1 = ReleaseViewLatestByType1(data)
+
+                return latest_by_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                latest_by_type_2_type_1 = ReleaseViewLatestByType2Type1(data)
+
+                return latest_by_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                latest_by_type_3_type_1 = ReleaseViewLatestByType3Type1(data)
+
+                return latest_by_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                None
+                | ReleaseViewLatestByType1
+                | ReleaseViewLatestByType2Type1
+                | ReleaseViewLatestByType3Type1,
+                data,
+            )
+
+        latest_by = _parse_latest_by(d.pop("latest_by"))
+
         members = []
         _members = d.pop("members")
         for members_item_data in _members:
@@ -219,6 +299,13 @@ class ReleaseView:
 
         gates = ReleaseViewGates.from_dict(d.pop("gates"))
 
+        _notes = d.pop("notes", UNSET)
+        notes: ReleaseNotes | Unset
+        if isinstance(_notes, Unset):
+            notes = UNSET
+        else:
+            notes = ReleaseNotes.from_dict(_notes)
+
         release_view = cls(
             release_id=release_id,
             workspace_id=workspace_id,
@@ -234,9 +321,11 @@ class ReleaseView:
             loosens_guardrail=loosens_guardrail,
             acknowledged_at=acknowledged_at,
             awaits_acknowledgement=awaits_acknowledgement,
+            latest_by=latest_by,
             members=members,
             degraded=degraded,
             gates=gates,
+            notes=notes,
         )
 
         release_view.additional_properties = d

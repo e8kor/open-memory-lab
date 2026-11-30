@@ -379,7 +379,7 @@ export interface paths {
         put?: never;
         /**
          * A person exports a workspace's subtree as a signed bundle encrypted to named age recipients (ADR-0084).
-         * @description Requires: a key used_by person that is not an admin key and carries no profile, with reader effective access on every node of the subtree. Any other key is refused before any lookup with access.verb_ceiling, details.reason export_person_only. No recipient, or one that is not an age X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle, format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every version ever promoted and the exporter's own held, rejected, demoted and withdrawn versions, never another key's; an erased version travels as a marker. mode release, release and since are refused request.validation, details.reason releases_unbuilt, until releases are built; history is the default in a user root and must be named elsewhere. The tenant's export policy (own_root by default) refuses with export.disabled; a subtree node the key cannot read refuses the whole export with export.not_readable. Journals workspace.exported with the manifest digest, the counts and the recipients' fingerprints, and counts the bytes on the exports meter. Each call exports again under a new salt, so it takes no Idempotency-Key. Since v0.8.3.
+         * @description Requires: a key used_by person that is not an admin key and carries no profile, with reader effective access on every node of the subtree. Any other key is refused before any lookup with access.verb_ceiling, details.reason export_person_only. No recipient, or one that is not an age X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle, format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every version ever promoted and the exporter's own held, rejected, demoted and withdrawn versions, never another key's; an erased version travels as a marker. release mode (since v0.9.0, #543) carries exactly one published release's manifest: the one release names, or the workspace's newest published release, its members as the cut approved them and no superseded version, an erased member as its marker; since names a base label and carries only the members that differ from it, the claim keys the release dropped, and both manifest digests. history is the default in a user root and release elsewhere. In a user root release mode, release and since are request.validation, details.reason user_root; release or since with mode history is details.reason history_mode; a label the workspace never published is access.not_found, and the default release mode on a workspace with no published release is release.none_published. The tenant's export policy (own_root by default) refuses with export.disabled; a subtree node the key cannot read refuses the whole export with export.not_readable. Journals workspace.exported with the manifest digest, the counts and the recipients' fingerprints, and counts the bytes on the exports meter. Each call exports again under a new salt, so it takes no Idempotency-Key. Since v0.8.3.
          */
         post: operations["exportWorkspace"];
         delete?: never;
@@ -550,6 +550,66 @@ export interface paths {
          * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person; an admin, agent or service key is refused access.verb_ceiling before any lookup (ADR-0085 d4, d13). The withdrawer's own person is review.ratifier_is_proposer; a release with no loosening withdrawal waiting is workspace.release_refused, details.reason state. Journals workspace.release_withdrawal_acknowledged. Since v0.9.0.
          */
         post: operations["acknowledgeReleaseWithdrawal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/workspaces/{workspace}/releases/{release}/gates/{gate}/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A ratifier waives one case or finding of gate 3 or 4 (ADR-0086 d6).
+         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that may publish the release; the proposer's own key, a key of the proposer's person, and agent, admin and service keys are gate.override_not_ratifier. scan and review have no override and publish is the person's act: request.validation, details.field gate. Until ADR-0086's test runs and ADR-0087's impact report are built, tests and impact are recorded not_built and no override waives them, so every override is refused request.validation, details.field gate (decision 1 of 2026-11-29). Journals nothing while refused. Since v0.9.0.
+         */
+        post: operations["overrideReleaseGate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/workspaces/{workspace}/consumers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The keys a release of the workspace reaches, by binding, with the public reach as its own bucket (ADR-0085 d8).
+         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace, or an admin key; any other key is access.verb_ceiling. Counts every live, unexpired bearer key of the tenant that is not an admin's and reads the node: by_binding through its own scope, via_public only through the node's or an ancestor's public flag (decision 5 of 2026-11-29). scopes names each grant node on the node's chain with the keys it brings. keys, with each key's name, is served to an admin key alone. Journals nothing. Since v0.9.0.
+         */
+        get: operations["getConsumers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/workspaces/{workspace}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write, as the caller's own held writes, what returns the workspace's subtree to a published release (ADR-0085 d11).
+         * @description Requires: a person's key (used_by person) that is not an admin's and reads the workspace, and what a supersession needs for each write (a key without the reviewer role supersedes only its own claims, access.author_only). For the published or withdrawn release whose label is to, writes a held supersession back to the release's text for every member whose claim's promoted tip now differs, and a held retirement for every promoted claim key of the subtree the release did not have; each is reviewed and cut like any change, and nothing served changes. A claim whose tip is not promoted is skipped and named. Each write is idempotent on the release and the version it supersedes (decision 13 of 2026-11-29). Since v0.9.0.
+         */
+        post: operations["restoreRelease"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1906,6 +1966,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/admin/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every release of the tenant, candidates included, read with a reason (ADR-0085 d13).
+         * @description Requires: admin key role, counting as a person (a person-linked admin key or an admin session; admin.read_requires_person otherwise, ADR-0097 d16). reason is 1 to 1,024 bytes, stored in clear and scanned; a missing one is request.validation, details.field reason. No investigation is needed, since a release read serves manifests and never claim text (A2 of 2026-11-30). Journals one memory.admin_read naming release_ids and the reason. Since v0.9.0.
+         */
+        get: operations["adminListReleases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/admin/releases/{release}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One release of the tenant by its id, with its manifest, overlays and gate records, read with a reason (ADR-0085 d13).
+         * @description Requires: as adminListReleases. Journals one memory.admin_read naming the release and the reason. Since v0.9.0.
+         */
+        get: operations["adminGetRelease"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/admin/fixes": {
         parameters: {
             query?: never;
@@ -1921,7 +2021,7 @@ export interface paths {
         put?: never;
         /**
          * Take a marked break-glass fix that serves at once and waits for a person to confirm or revert it.
-         * @description Requires: admin key role, used by a person and linked to that person (ADR-0089 d1, the operator's decision of 2026-11-19); another admin key answers admin.fix_requires_person, details.reason not_used_by_person or unlinked, every other role access.verb_ceiling. act is demote (an approved version; the claim's tip returns to its latest earlier approved version, or none), edit (body and optional title replace the served tip), retire (the served tip is retired, reason as its body) or erase (every version of the claim is crypto-shredded: at once, marked sole_admin, in a tenant that has never had two live admin persons; otherwise every approved version of the claim is demoted at once as the fix, the bytes are kept, and the shred waits, unexpiring, on a second admin person's POST /v2/admin/acts/{act}/confirm, while a decline leaves the claim demoted (ADR-0097 d4). An erase of a version that is not approved, outside sole_admin, has nothing to demote: it answers 202 with the pending shred act alone and makes no fix, the operator's decision of 2026-11-27). reason is 1 to 1,024 bytes, stored in clear and scanned. One commit journals the lifecycle event the act causes, then admin.fix naming it. An edit's body is scanned as its kind requires: a veto answers submission.scan_veto and a hold admin.fix_held_by_scan. In a frozen workspace an edit or retirement answers workspace.frozen. A demotion of a version that is not approved answers admin.fix_target_not_promoted. Not idempotent. Since v0.8.4.
+         * @description Requires: admin key role, used by a person and linked to that person (ADR-0089 d1, the operator's decision of 2026-11-19); another admin key answers admin.fix_requires_person, details.reason not_used_by_person or unlinked, every other role access.verb_ceiling. act is demote (an approved version; the claim's tip returns to its latest earlier approved version, or none), edit (body and optional title replace the served tip), retire (the served tip is retired, reason as its body) or erase (every version of the claim is crypto-shredded: at once, marked sole_admin, in a tenant that has never had two live admin persons; otherwise every approved version of the claim is demoted at once as the fix, the bytes are kept, and the shred waits, unexpiring, on a second admin person's POST /v2/admin/acts/{act}/confirm, while a decline leaves the claim demoted (ADR-0097 d4). An erase of a version that is not approved, outside sole_admin, has nothing to demote: it answers 202 with the pending shred act alone and makes no fix, the operator's decision of 2026-11-27). reason is 1 to 1,024 bytes, stored in clear and scanned. One commit journals the lifecycle event the act causes, then admin.fix naming it. An edit's body is scanned as its kind requires: a veto answers submission.scan_veto and a hold admin.fix_held_by_scan. In a frozen workspace an edit or retirement answers workspace.frozen. A demotion of a version that is not approved answers admin.fix_target_not_promoted. Since v0.9.0 act may roll a release back (ADR-0085 d13; ADR-0089 A3 of 2026-11-30): release_withdraw withdraws a published release at once, journalled workspace.release_withdrawn naming the fix; release_repoint re-points the release's workspace's latest to that earlier published release, journalled workspace.release_repointed and read latest_by admin_fix until a person's next publish there, which settles the fix superseded. Each sets loosens_guardrail when the served set loosens and is confirmed or reverted only by a person other than the admin's own. A release that is not published answers workspace.release_refused, details.reason state; a re-point to a release not earlier than the workspace's newest, or the one latest serves there now, details.reason not_earlier. Not idempotent. Since v0.8.4.
          */
         post: operations["adminFix"];
         delete?: never;
@@ -2446,12 +2546,21 @@ export interface components {
             /** Format: uuid */
             fix_id: string;
             /** @enum {string} */
-            act: "demote" | "edit" | "retire" | "erase";
-            /** Format: uuid */
-            target_artifact_id: string;
+            act: "demote" | "edit" | "retire" | "erase" | "release_withdraw" | "release_repoint";
+            /**
+             * Format: uuid
+             * @description The version the fix named; absent on a release rollback, which serves release_id.
+             */
+            target_artifact_id?: string;
+            /**
+             * Format: uuid
+             * @description The release a release_withdraw or release_repoint named; absent on every other act. Since v0.9.0.
+             */
+            release_id?: string;
             /** Format: uuid */
             workspace_id: string;
-            claim_key: string;
+            /** @description Null on a release rollback, which names no claim. */
+            claim_key: string | null;
             /**
              * Format: uuid
              * @description The version the fix took out of service.
@@ -2483,7 +2592,7 @@ export interface components {
             restored_artifact_id: string | null;
             /**
              * Format: uuid
-             * @description The later fix that took over this one's mark, for a superseded fix; null otherwise.
+             * @description The later fix that took over this one's mark, for a superseded fix, or, for a release_repoint, the release whose publish ended the re-point; null otherwise.
              */
             superseded_by: string | null;
             /** Format: uuid */
@@ -2651,6 +2760,12 @@ export interface components {
         };
         /** @description A release with its manifest, the members that dropped out since the cut and its gate records. */
         ReleaseView: components["schemas"]["Release"] & {
+            notes?: components["schemas"]["ReleaseNotes"];
+            /**
+             * @description admin_fix while an admin's release_repoint fix serves this release as its workspace's latest (ADR-0085 d13; ADR-0089 d7); null otherwise. Since v0.9.0.
+             * @enum {string|null}
+             */
+            latest_by: "admin_fix" | null;
             members: {
                 /** Format: uuid */
                 artifact_id: string;
@@ -2673,11 +2788,72 @@ export interface components {
                 server_version: string;
             };
         };
+        BindingCounts: {
+            tip: number;
+            latest: number;
+            pin: number;
+        };
+        /** @description Who a release of the workspace reaches (ADR-0085 d8; decision 5 of 2026-11-29). Since v0.9.0. */
+        Consumers: {
+            /** Format: uuid */
+            workspace_id: string;
+            by_binding: components["schemas"]["BindingCounts"];
+            via_public: components["schemas"]["BindingCounts"];
+            scopes: {
+                /** Format: uuid */
+                workspace_id: string;
+                keys: number;
+            }[];
+            /** @description Served to an admin key alone. */
+            keys?: {
+                /** Format: uuid */
+                key_id: string;
+                name: string | null;
+                /** @enum {string} */
+                binding: "tip" | "latest" | "pin";
+                via_public: boolean;
+            }[];
+        };
+        /** @description A release's notes, generated on read against the newest release of its node published before it, each item with its line diff against that baseline, which is the change set (ADR-0085 d10, d11, O6). Never names a reviewer (ADR-0077 d2). Served by the release reads. Since v0.9.0. */
+        ReleaseNotes: {
+            baseline: {
+                /** Format: uuid */
+                release_id: string;
+                label: string | null;
+            } | null;
+            /**
+             * Format: uuid
+             * @description The last cut before this one
+             */
+            last_cut: string | null;
+            /** @description not_built until ADR-0086's test runs are built. */
+            tests: string;
+            /** @description not_built until ADR-0087's impact report is built. */
+            impact: string;
+            items: {
+                /** Format: uuid */
+                workspace_id: string;
+                claim_key: string;
+                kind: string;
+                /** @enum {string} */
+                change: "added" | "changed" | "retired" | "dropped";
+                /** Format: uuid */
+                artifact_id: string | null;
+                version: number | null;
+                from_version: number | null;
+                breaking: boolean;
+                /** @description The approving reviewer's kind (used_by). */
+                reviewer: string | null;
+                same_user: boolean | null;
+                /** @description Lines prefixed ' ' kept, '-' removed, '+' added. */
+                diff: string[];
+            }[];
+        };
         /**
          * @description The closed error vocabulary; identical to docs/api/errors.md by construction. The oauth codes other than oauth.connect_refused and oauth.attach_refused travel inside RFC error bodies on the OAuth endpoints, at the start of error_description, or on the authorization page; oauth.connect_refused answers on /v2 in this envelope, and oauth.attach_refused, an /mcp tool result, is answered by no served tool since oml_attach left the catalog (ADR-0031, ADR-0039 d2, d9).
          * @enum {string}
          */
-        ErrorCode: "auth.missing" | "auth.invalid" | "access.verb_ceiling" | "admin.investigation_required" | "admin.read_requires_person" | "admin.fix_requires_person" | "admin.fix_target_not_promoted" | "admin.fix_held_by_scan" | "admin.fix_superseded" | "admin.fix_not_revertible" | "admin.fix_settled" | "access.grant_refused" | "access.not_found" | "access.author_only" | "access.issuer_ceiling" | "access.role_exclusive" | "access.banned" | "request.validation" | "request.idempotency_key_required" | "request.payload_too_large" | "request.workspace_unresolved" | "request.unsupported_media" | "oauth.client_invalid" | "oauth.redirect_refused" | "oauth.pkce_required" | "oauth.resource_mismatch" | "oauth.authorization_expired" | "oauth.connect_code_invalid" | "oauth.authorization_code_invalid" | "oauth.refresh_invalid" | "oauth.origin_refused" | "oauth.attach_refused" | "oauth.connect_refused" | "idempotency.in_progress" | "idempotency.digest_mismatch" | "submission.scan_veto" | "submission.format_invalid" | "submission.attachment_missing" | "submission.simulation_id_required" | "submission.lineage_required" | "submission.tip_conflict" | "submission.version_conflict" | "submission.claim_key_conflict" | "submission.similar_exists" | "submission.universe_refused" | "submission.user_root_refused" | "workspace.frozen" | "workspace.in_progress_refused" | "workspace.held_remaining" | "workspace.admin_key_under_root" | "workspace.public_refused" | "workspace.release_refused" | "operator.recover_refused" | "workspace.transition_refused" | "review.author_in_lineage" | "review.person_required" | "review.ratifier_is_proposer" | "review.serve_invalid" | "release.none_published" | "simulation.audience_refused" | "simulation.ended" | "simulation.taint_refused" | "simulation.tip_refused" | "vocab.cycle_refused" | "vocab.prefix_conflict" | "vocab.unknown_curie" | "vocab.inactive_curie" | "upload.session_invalid" | "upload.digest_mismatch" | "upload.expired" | "upload.too_large" | "upload.part_size" | "upload.part_number" | "upload.incomplete" | "upload.session_limit" | "upload.tenant_limit" | "upload.storage_failed" | "bundle.format_unknown" | "bundle.layout" | "bundle.path_unsafe" | "bundle.too_large" | "bundle.line_too_long" | "bundle.depth" | "bundle.duplicate" | "bundle.unreferenced_body" | "bundle.malformed" | "bundle.digest_mismatch" | "bundle.signature_invalid" | "bundle.signature_unexpected" | "bundle.unencrypted" | "bundle.decrypt_failed" | "bundle.io" | "import.target_not_in_progress" | "import.over_quota" | "import.bundle_older" | "import.since_mismatch" | "import.source_key_changed" | "import.busy" | "export.disabled" | "export.not_readable" | "export.busy" | "export.too_large" | "memory.not_held" | "lifecycle.erased" | "name.taken" | "limit.rate" | "limit.quota" | "proposal.pending" | "export.not_ready" | "settings.retired_key" | "settings.invalid" | "system.internal" | "system.unavailable";
+        ErrorCode: "auth.missing" | "auth.invalid" | "access.verb_ceiling" | "admin.investigation_required" | "admin.read_requires_person" | "admin.fix_requires_person" | "gate.override_not_ratifier" | "admin.fix_target_not_promoted" | "admin.fix_held_by_scan" | "admin.fix_superseded" | "admin.fix_not_revertible" | "admin.fix_settled" | "access.grant_refused" | "access.not_found" | "access.author_only" | "access.issuer_ceiling" | "access.role_exclusive" | "access.banned" | "request.validation" | "request.idempotency_key_required" | "request.payload_too_large" | "request.workspace_unresolved" | "request.unsupported_media" | "oauth.client_invalid" | "oauth.redirect_refused" | "oauth.pkce_required" | "oauth.resource_mismatch" | "oauth.authorization_expired" | "oauth.connect_code_invalid" | "oauth.authorization_code_invalid" | "oauth.refresh_invalid" | "oauth.origin_refused" | "oauth.attach_refused" | "oauth.connect_refused" | "idempotency.in_progress" | "idempotency.digest_mismatch" | "submission.scan_veto" | "submission.format_invalid" | "submission.attachment_missing" | "submission.simulation_id_required" | "submission.lineage_required" | "submission.tip_conflict" | "submission.version_conflict" | "submission.claim_key_conflict" | "submission.similar_exists" | "submission.universe_refused" | "submission.user_root_refused" | "workspace.frozen" | "workspace.in_progress_refused" | "workspace.held_remaining" | "workspace.admin_key_under_root" | "workspace.public_refused" | "workspace.release_refused" | "operator.recover_refused" | "workspace.transition_refused" | "review.author_in_lineage" | "review.person_required" | "review.ratifier_is_proposer" | "review.serve_invalid" | "release.none_published" | "simulation.audience_refused" | "simulation.ended" | "simulation.taint_refused" | "simulation.tip_refused" | "vocab.cycle_refused" | "vocab.prefix_conflict" | "vocab.unknown_curie" | "vocab.inactive_curie" | "upload.session_invalid" | "upload.digest_mismatch" | "upload.expired" | "upload.too_large" | "upload.part_size" | "upload.part_number" | "upload.incomplete" | "upload.session_limit" | "upload.tenant_limit" | "upload.storage_failed" | "bundle.format_unknown" | "bundle.layout" | "bundle.path_unsafe" | "bundle.too_large" | "bundle.line_too_long" | "bundle.depth" | "bundle.duplicate" | "bundle.unreferenced_body" | "bundle.malformed" | "bundle.digest_mismatch" | "bundle.signature_invalid" | "bundle.signature_unexpected" | "bundle.unencrypted" | "bundle.decrypt_failed" | "bundle.io" | "import.target_not_in_progress" | "import.over_quota" | "import.bundle_older" | "import.since_mismatch" | "import.source_key_changed" | "import.busy" | "export.disabled" | "export.not_readable" | "export.busy" | "export.too_large" | "memory.not_held" | "lifecycle.erased" | "name.taken" | "limit.rate" | "limit.quota" | "proposal.pending" | "export.not_ready" | "settings.retired_key" | "settings.invalid" | "system.internal" | "system.unavailable";
         ExportRequest: {
             /**
              * @description history is the default in a user root; release is refused until releases are built.
@@ -5069,6 +5245,8 @@ export interface components {
             releases_degraded?: number;
             /** @description Withdrawals that loosened a guardrail and no other person has acknowledged: doctor's release.withdrawal_unacknowledged (ADR-0085 d9, d12). Since v0.9.0. */
             release_withdrawals_unacknowledged?: number;
+            /** @description Workspaces whose latest an admin's release_repoint fix serves until a person's next publish there: doctor's release.repointed (ADR-0085 d13; A3 of 2026-11-30). Since v0.9.0. */
+            releases_repointed?: number;
             /** @description Keys the tenant's server issuer issued that are not one of the four session-key shapes (<user>-web, <user>-review, <user>-curate, <user>-admin): doctor's key.issuer_unexpected_shape, critical (ADR-0097 d18). Since v0.8.6. */
             key_issuer_unexpected_shape?: number;
             /** @description 1 when no mail relay is configured (mail.host and mail.from unset), so recovery and settlement notices are journalled and shown in-product only: doctor's notice.mail_unconfigured (ADR-0097 d20). Since v0.8.6. */
@@ -6977,6 +7155,135 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Release"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    overrideReleaseGate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+                /** @description A candidate's id, or a published release's label. */
+                release: components["parameters"]["ReleaseRef"];
+                gate: "scan" | "review" | "tests" | "impact" | "publish";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: string;
+                    /** @description The one test case a tests override waives. */
+                    case?: string;
+                    /** @description The one finding an impact override waives. */
+                    finding?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The override, once gates 3 and 4 are built. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getConsumers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The consumers. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Consumers"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreRelease: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The published label to restore to. */
+                    to: string;
+                };
+            };
+        };
+        responses: {
+            /** @description What each claim key got. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            /** Format: uuid */
+                            workspace_id: string;
+                            claim_key: string;
+                            /** @enum {string} */
+                            action: "superseded" | "retired" | "skipped";
+                            /**
+                             * Format: uuid
+                             * @description The held write; null when skipped.
+                             */
+                            artifact_id: string | null;
+                        }[];
+                    };
                 };
             };
             default: components["responses"]["Error"];
@@ -10835,6 +11142,77 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    adminListReleases: {
+        parameters: {
+            query: {
+                reason: string;
+                /** @description A node by name */
+                workspace?: string;
+                state?: "proposed" | "published" | "withdrawn" | "refused";
+            };
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The releases. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Release"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminGetRelease: {
+        parameters: {
+            query: {
+                reason: string;
+            };
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                release: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The release. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseView"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     adminListFixes: {
         parameters: {
             query?: {
@@ -10895,10 +11273,10 @@ export interface operations {
                  */
                 "application/json": {
                     /** @enum {string} */
-                    act: "demote" | "edit" | "retire" | "erase";
+                    act: "demote" | "edit" | "retire" | "erase" | "release_withdraw" | "release_repoint";
                     /**
                      * Format: uuid
-                     * @description The version the act names.
+                     * @description The version the act names; for release_withdraw and release_repoint, the release.
                      */
                     target: string;
                     reason: string;
