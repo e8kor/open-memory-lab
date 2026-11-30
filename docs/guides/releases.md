@@ -91,7 +91,7 @@ oml workspaces release acknowledge payments 1.2.0
 `oml workspaces release list payments` lists the workspace's releases, and `oml workspaces
 release show payments 1.2.0` shows one with its manifest, by id or label. An agent key is shown
 published and withdrawn releases only. `degraded` names the members that dropped out since the
-cut, by a demotion, an erasure or an admin's retire fix; `oml doctor` counts such releases as
+cut, by a demotion, an erasure or an admin's retire or edit fix; `oml doctor` counts such releases as
 `release.degraded`.
 
 ## When an admin rolls a release back

@@ -1114,3 +1114,34 @@ async fn the_proposer_person_cannot_override_a_gate() {
         );
     }
 }
+
+/// A member an admin's edit fix overlays reads `degraded`, as a retire
+/// fix's does (ADR-0089 d5; B10 of 2026-11-30).
+#[tokio::test]
+async fn a_member_an_admin_edit_fix_overlays_reads_degraded() {
+    use oml_app::types::{Bearer, FixAct};
+    let r = rig().await;
+    let a = r.approved("a", "team", MemoryKind::Memory).await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    let ops = ops(&r).await;
+    r.app
+        .admin_fix(
+            Bearer::Session(&ops),
+            &oml_app::app::FixRequest {
+                act: FixAct::Edit,
+                target: a,
+                reason: "ticket 79: the text is wrong".to_owned(),
+                body: Some("the team keeps a, corrected".to_owned()),
+                title: None,
+            },
+        )
+        .await
+        .expect("an edit fix");
+    let view = r
+        .app
+        .read_release(r.alice.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("1.0.0");
+    assert_eq!(view.degraded, vec![a]);
+}

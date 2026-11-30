@@ -30,7 +30,8 @@ pub struct ReleaseView {
     pub record: ReleaseRecord,
     pub members: Vec<ReleaseMember>,
     /// The members no longer served at the cut's version: demoted, erased,
-    /// or replaced by an admin's retire fix (d1, O4). A non-empty list reads
+    /// or overlaid by an admin's retire or edit fix (d1, O4; B10 of
+    /// 2026-11-30). A non-empty list reads
     /// `degraded`.
     pub degraded: Vec<Uuid>,
     pub gates: Value,
@@ -746,7 +747,7 @@ where
                 Some(row) => row.status == MemoryStatus::Promoted,
                 None => false,
             };
-            if !served || self.admin_retired(tenant_id, m).await? {
+            if !served || self.admin_overlaid(tenant_id, m).await? {
                 degraded.push(m.memory_id);
             }
         }
@@ -772,17 +773,17 @@ where
         })
     }
 
-    /// Whether an admin's retire fix took the member's claim out of service
-    /// (O4): the claim's tip is a retirement a fix served. A reviewed
-    /// retirement waits for the next cut and does not count.
-    async fn admin_retired(&self, tenant_id: Uuid, m: &ReleaseMember) -> Result<bool, AppError> {
+    /// Whether an admin's fix overlays the member (O4; ADR-0089 d5; B10 of
+    /// 2026-11-30): the claim's tip is a later version a fix served, a
+    /// retirement or an edit. A reviewed retirement or supersession waits
+    /// for the next cut and does not count.
+    async fn admin_overlaid(&self, tenant_id: Uuid, m: &ReleaseMember) -> Result<bool, AppError> {
         Ok(self
             .journal
             .claim_tip(tenant_id, m.workspace_id, &m.claim_key)
             .await?
             .is_some_and(|tip| {
                 tip.memory_id != m.memory_id
-                    && tip.retirement
                     && tip.approval.as_ref().is_some_and(|a| a.fix.is_some())
             }))
     }
