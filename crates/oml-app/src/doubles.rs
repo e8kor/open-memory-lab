@@ -418,6 +418,8 @@ struct TenantState {
         ),
     >,
     release_pointers: BTreeMap<Uuid, oml_domain::release::LatestPointer>,
+    /// Each release's gate records, in the order recorded (migration 0083).
+    release_gates: BTreeMap<Uuid, Vec<oml_domain::release::GateRecord>>,
     outbox: Vec<OutboxRow>,
     idempotency: BTreeMap<(Uuid, Uuid, String), IdempotencyRecord>,
     /// The scopes an act claimed and has not settled or released, each with
@@ -1590,9 +1592,32 @@ fn release_proposed_fold(
     }
     record.proposed_seq = seq;
     record.proposed_at = at.clone();
+    state.release_gates.insert(
+        record.release_id,
+        gate_records(
+            &record.manifest_digest,
+            &oml_domain::release::PROPOSAL_GATES,
+        ),
+    );
     oml_domain::release::sort_members(&mut members);
     state.releases.insert(record.release_id, (record, members));
     Ok(())
+}
+
+/// The gate records a fold writes (ADR-0086 d6; decision 1 of 2026-11-29).
+fn gate_records(
+    digest: &str,
+    gates: &[(oml_domain::release::Gate, oml_domain::release::GateOutcome)],
+) -> Vec<oml_domain::release::GateRecord> {
+    gates
+        .iter()
+        .map(|(gate, outcome)| oml_domain::release::GateRecord {
+            gate: *gate,
+            manifest_digest: digest.to_owned(),
+            outcome: *outcome,
+            server_version: env!("CARGO_PKG_VERSION").to_owned(),
+        })
+        .collect()
 }
 
 fn propose_transition_fold(
@@ -3204,6 +3229,7 @@ fn apply_fold(
             label,
             publisher_key_id,
             publisher_person,
+            ends_repoint,
         } => {
             use oml_domain::release::ReleaseState;
             let (row, _) = release_row(state, release_id, ReleaseState::Proposed)?;
@@ -3216,13 +3242,34 @@ fn apply_fold(
                 )));
             }
             let (row, _) = state.releases.get_mut(&release_id).expect("checked");
+            let digest = row.manifest_digest.clone();
             row.state = ReleaseState::Published;
             row.label = Some(label);
             row.publisher_key_id = Some(publisher_key_id);
             row.publisher_person = publisher_person;
             row.published_at = Some(at.clone());
             row.published_seq = Some(seq);
-            state.release_pointers.remove(&workspace_id);
+            state
+                .release_gates
+                .entry(release_id)
+                .or_default()
+                .extend(gate_records(&digest, &oml_domain::release::PUBLISH_GATES));
+            let ended = state.release_pointers.remove(&workspace_id);
+            if ended.and_then(|p| p.fix_id) != ends_repoint {
+                return Err(StoreError::Backend(format!(
+                    "the publish names re-point fix {ends_repoint:?}, the store holds another"
+                )));
+            }
+            if let Some(fix_id) = ends_repoint
+                && let Some(f) = state
+                    .fixes
+                    .get_mut(&fix_id)
+                    .filter(|f| f.state == crate::types::FixState::Unconfirmed)
+            {
+                f.state = crate::types::FixState::Superseded;
+                f.superseded_by = Some(release_id);
+                f.settled_at = Some(at.clone());
+            }
         }
         MetadataFold::ReleaseWithdrawn {
             release_id,
@@ -3276,6 +3323,36 @@ fn apply_fold(
                 )));
             }
             state.release_pointers.insert(pointer.workspace_id, pointer);
+        }
+        MetadataFold::ReleasePointerCleared {
+            workspace_id,
+            fix_id,
+        } => {
+            if state
+                .release_pointers
+                .get(&workspace_id)
+                .and_then(|p| p.fix_id)
+                != Some(fix_id)
+            {
+                return Err(StoreError::Backend(format!(
+                    "workspace {workspace_id} holds no re-point of fix {fix_id}"
+                )));
+            }
+            state.release_pointers.remove(&workspace_id);
+        }
+        MetadataFold::ReleaseReinstated { release_id } => {
+            use oml_domain::release::ReleaseState;
+            release_row(state, release_id, ReleaseState::Withdrawn)?;
+            let (row, _) = state.releases.get_mut(&release_id).expect("checked");
+            row.state = ReleaseState::Published;
+            row.withdrawn_by_key_id = None;
+            row.withdrawn_by_person = None;
+            row.withdrawn_at = None;
+            row.withdraw_reason = None;
+            row.loosens_guardrail = false;
+            row.acknowledged_by_key_id = None;
+            row.acknowledged_by_person = None;
+            row.acknowledged_at = None;
         }
         MetadataFold::TransitionRatified {
             transition_id,
@@ -6842,6 +6919,22 @@ impl JournalStore for MemStore {
         }))
     }
 
+    async fn release_gates(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Vec<oml_domain::release::GateRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state
+            .release_gates
+            .get(&release_id)
+            .cloned()
+            .unwrap_or_default())
+    }
+
     async fn release_pointer(
         &self,
         tenant_id: Uuid,
@@ -7351,6 +7444,14 @@ impl WebStore for MemStore {
     async fn live_admin_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
         Ok(self.tenant_keys(tenant_id, |k| {
             k.revoked_at.is_none() && k.role == Role::Admin
+        }))
+    }
+
+    async fn live_reading_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        Ok(self.tenant_keys(tenant_id, |k| {
+            k.revoked_at.is_none()
+                && k.credential == crate::types::Credential::Bearer
+                && k.role != Role::Admin
         }))
     }
 

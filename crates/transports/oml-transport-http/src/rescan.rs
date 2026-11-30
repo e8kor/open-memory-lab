@@ -136,6 +136,11 @@ fn report_json(
             "release_withdrawals_unacknowledged".to_owned(),
             json!(fixes.release_withdrawals_unacknowledged),
         );
+        // Doctor's `release.repointed` (ADR-0085 d13; A3 of 2026-11-30).
+        obj.insert(
+            "releases_repointed".to_owned(),
+            json!(fixes.releases_repointed),
+        );
         // Doctor's `admin.recovery_pending`, `admin.recovery_overdue`,
         // `auth.log_coverage` and `auth.log_write_failed` (ADR-0097 d19;
         // answers 22, 24).

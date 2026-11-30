@@ -37,15 +37,22 @@ from .generated.api.memories import (
 from .generated.api.review import post_verdict, review_next
 from .generated.api.workspaces import (
     acknowledge_release_withdrawal,
+    get_consumers,
     get_release,
     get_workspace,
     list_releases,
     propose_release,
     ratify_release,
+    restore_release,
     withdraw_release,
 )
 from .generated.client import Client
 from .generated.models import (
+    Anchor,
+    ClaimKind,
+    Consumers,
+    DocumentFields,
+    EventsPage,
     KeyBinding,
     KeyBindingAnswer,
     KeyBindingKind,
@@ -53,24 +60,21 @@ from .generated.models import (
     KeyBindingRequest,
     ListReleasesResponse200,
     ListReleasesState,
-    RatifyReleaseBody,
-    Release,
-    ReleaseView,
-    WithdrawReleaseBody,
-    Anchor,
-    ClaimKind,
-    DocumentFields,
-    EventsPage,
     Memory,
     MemoryPage,
     MemorySummary,
     Origin,
     OriginKind,
+    RatifyReleaseBody,
     RecallRequest,
     RecallRequestMatch,
     RecallRequestSearch,
     RecallRequestSourcesType0,
     RecallResponse,
+    Release,
+    ReleaseView,
+    RestoreReleaseBody,
+    RestoreReleaseResponse200,
     Serve,
     ServedSkill,
     SkillFields,
@@ -83,6 +87,7 @@ from .generated.models import (
     VerdictRequest,
     VerdictRequestVerdict,
     VerdictResult,
+    WithdrawReleaseBody,
     WithdrawRequest,
     WithdrawResult,
     WorkspaceView,
@@ -767,6 +772,24 @@ class OmlClient:
         return self._send(
             lambda: acknowledge_release_withdrawal.sync_detailed(
                 workspace, release, client=self._api
+            )
+        ).parsed
+
+    def consumers(self, workspace: str) -> Consumers:
+        """The keys a release of the workspace reaches, counted by binding,
+        with those that read it only through a public flag in `via_public`; a
+        person's reviewer key reads the counts and an admin key the names too
+        (ADR-0085 d8)."""
+        return self._send(lambda: get_consumers.sync_detailed(workspace, client=self._api)).parsed
+
+    def restore(self, workspace: str, to: str) -> RestoreReleaseResponse200:
+        """Write, as this person's own held writes, the supersessions back to
+        release `to`'s text and the retirements of keys it did not have; each
+        is reviewed and cut like any change, and each is idempotent on the
+        release and the version it supersedes (ADR-0085 d11)."""
+        return self._send(
+            lambda: restore_release.sync_detailed(
+                workspace, client=self._api, body=RestoreReleaseBody(to=to)
             )
         ).parsed
 

@@ -773,6 +773,10 @@ pub enum MetadataFold {
         label: String,
         publisher_key_id: Uuid,
         publisher_person: Option<oml_domain::name::Name>,
+        /// The unconfirmed `release_repoint` fix whose re-point this publish
+        /// ends: settled `superseded`, naming this release, in the same
+        /// transaction (ADR-0089, lane A's reading of 2026-11-30).
+        ends_repoint: Option<Uuid>,
     },
     /// `workspace.release_withdrawn`: the `published` row becomes
     /// `withdrawn`, keeping its label, with who withdrew it, why, and
@@ -797,6 +801,22 @@ pub enum MetadataFold {
     /// `latest` to `pointer.release_id`, a published release of that
     /// workspace (d13). The store refuses any other release.
     ReleasePointerSet(oml_domain::release::LatestPointer),
+    /// The revert of a `release_repoint` fix (`admin.fix_reverted`): the
+    /// workspace's re-point ends, compare-and-delete on `fix_id`; a pointer
+    /// another act set, or none, is refused (ADR-0089 d8; lane A's reading
+    /// of 2026-11-30).
+    ReleasePointerCleared {
+        workspace_id: Uuid,
+        fix_id: Uuid,
+    },
+    /// The revert of a `release_withdraw` fix (`admin.fix_reverted`): the
+    /// `withdrawn` row returns to `published`, its withdrawal and
+    /// acknowledgement cleared; the journal keeps both events. A row that
+    /// is not `withdrawn` is refused (ADR-0089 d8; lane A's reading of
+    /// 2026-11-30).
+    ReleaseReinstated {
+        release_id: Uuid,
+    },
     /// `claim_edge.proposed`: the edge row, pending with no ratifier. The
     /// store refuses an endpoint or a proposer key its tenant does not hold,
     /// an edge id it holds already, an edge that is not pending, and a
@@ -2337,6 +2357,14 @@ pub trait JournalStore: Retriever + Send + Sync {
         workspace_id: Uuid,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
+    /// The gate records of `release_id`, in the order they were recorded
+    /// (ADR-0086 d6; migration 0083).
+    fn release_gates(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<oml_domain::release::GateRecord>, StoreError>> + Send;
+
     /// The live admin re-point of `workspace_id`'s `latest`, if any (d13).
     fn release_pointer(
         &self,
@@ -2625,6 +2653,15 @@ pub trait WebStore: JournalStore {
     /// `binding.tip_agent_key` reads which of them lie outside every
     /// in-progress audience (ADR-0085 d7, d12; decision 4 of 2026-11-29).
     fn live_tip_agent_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
+
+    /// Every live bearer key of the tenant whose role is not `admin`, in
+    /// name order: the keys a release's consumers read counts by binding
+    /// (ADR-0085 d8). Reserved keys are revoked at issuance and not among
+    /// them.
+    fn live_reading_keys(
         &self,
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;

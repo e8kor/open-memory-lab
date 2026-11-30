@@ -768,3 +768,42 @@ are built in v0.9.0 (#414, #472).
   - *Rejected:* #472's person-run rollback, which ADR-0084 d11 already gives to review; refusing
     the whole rollback when one member moved, which blocks containment for the members that did
     not.
+
+## The operator's decision of 2026-11-30, and the readings lane A takes to build it (v0.9.0)
+
+- **A3 — A release rollback is two admin fix kinds, `release_withdraw` and `release_repoint`
+  (amends d2, d15; ADR-0085 d13; decided by the operator, 2026-11-30).** d2's "roll back a release"
+  is built as two fix acts under `POST /v2/admin/fixes {act, target, reason}`, each riding an
+  `admin.act` of kind `fix`, classed narrowing, with decision 6's `loosens_guardrail` and alert:
+  - `release_withdraw`: the target is a published release; it is withdrawn at once, journalled as
+    `workspace.release_withdrawn` naming the fix, and `latest` readers read the previous release.
+  - `release_repoint`: the target is an earlier published release of a workspace; that
+    workspace's `latest` resolves to it at once, read `latest_by: "admin_fix"`, until a person's
+    next publish there.
+  - Both reuse a fix's confirmation, revert and settlement (d8, d15). `admin_fixes.act` is widened
+    in migration 0080, which no release has shipped. The CLI is `oml admin fix release-withdraw`
+    and `oml admin fix release-repoint`, in place of d15's `release-rollback`.
+  - *Rejected:* one `release_rollback` act with a mode field, which gives one act two effects and
+    two inverses.
+- **Readings lane A takes to build A3 [lane reading, for the operator].** Each follows from d5, d8
+  and ADR-0085 D1; the operator may reverse any of them.
+  - **A release fix is settled under the strict rule.** A published release is production wherever
+    its workspace sits (ADR-0085 D1), so only a person other than the admin's own confirms or
+    reverts a release fix, never `same_user`.
+  - **A fix's row names the release.** Its target is the release's id, its workspace the release's
+    node, and its claim key is empty: a release fix replaces and serves no version.
+  - **Revert.** Reverting a `release_repoint` ends the re-point, and `latest` resolves as it did
+    before the fix. Reverting a `release_withdraw` returns the release to `published`, which is d8's
+    "undone by re-pointing" for a withdrawal: `latest` resolves to it again. Either revert is
+    refused `admin.fix_superseded` once the workspace's `latest` has moved on since the fix (a
+    person's publish there, or another re-point), so a person fixes forward.
+  - **Confirming a loosening withdrawal acknowledges it.** The confirming person is another person
+    than the admin's, as ADR-0085 d9's acknowledgement needs, so the confirmation's commit also
+    journals `workspace.release_withdrawal_acknowledged`, and one alert ends, not two.
+  - **A person's next publish settles an open re-point.** The publish that ends a re-point
+    (ADR-0085 d13) settles that re-point's unconfirmed fix `superseded`, naming the published
+    release, in the publish's own commit, so no fix stays queued for an effect that has ended.
+  - **Two effect events.** ADR-0085 d12 lists no event for a re-point. The re-point and its end
+    are journalled `workspace.release_repointed` (`release_id` null when a revert ends it), and a
+    withdrawal's revert `workspace.release_reinstated`, each naming the fix, as ADR-0097 d2 has
+    every effect's own event name its act.

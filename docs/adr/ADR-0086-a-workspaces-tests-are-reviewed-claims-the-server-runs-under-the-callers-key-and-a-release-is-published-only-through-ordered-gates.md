@@ -192,3 +192,24 @@ written, marked, and the decision below governs. Nothing here is built.
   - *Rejected:* no caps, which leaves a run-cost denial of service open to any key that may start a
     run; keeping full results for good, which keeps every case's query text and hits beyond the
     release page's use for them.
+
+## Readings lane A takes to build #420 under decision 1 (2026-11-30) [lane reading, for the operator]
+
+The release write side (v0.9.0 lane A) builds d6's gate records while #419 and #421 are not built.
+Each reading follows from decision 1; the operator may reverse any of them.
+
+- **The gate records are stored, against the manifest digest.** Migration 0083 adds
+  `release_gates`: a proposal records gates 1 and 2 as `passed`, a publish records gates 3 and 4 as
+  `not_built` and gate 5 as `passed`, each row carrying the candidate's manifest digest and the
+  server version, and the release reads serve them. A gate not recorded yet reads `pending`.
+- **An override is refused while gates 3 and 4 are `not_built`.** The route of d6 is built and
+  refuses by name: a key that may not ratify, `gate.override_not_ratifier`; `scan`, `review` and
+  `publish`, `request.validation`, `details.field: gate`; `tests` and `impact`, the same with the
+  message `not_built`, since decision 1 says no override is recorded for a gate the server could
+  not run. Nothing is journalled.
+- **Not built here: the gate list and `workspace.gates_set`, `GET /v2/review/gates` and the Gate
+  overrides To do group.** No workspace stores a review policy object today (ADR-0012 d3's policy
+  is the constant `{k: 1, required_roles: [reviewer]}`), so the list needs a stored policy first,
+  and while gates 3 and 4 are `not_built` it could only switch off gate 1, and no gate ever blocks
+  a candidate for the To do group to list. The recommendation is to build the three with #419 and
+  #421.

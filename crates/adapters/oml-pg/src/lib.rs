@@ -6259,6 +6259,7 @@ async fn apply_fold(
             label,
             publisher_key_id,
             publisher_person,
+            ends_repoint,
         } => {
             releases::fold_ratified(
                 tx,
@@ -6266,7 +6267,10 @@ async fn apply_fold(
                 seq,
                 at,
                 release_id,
-                &label,
+                releases::Published {
+                    label: &label,
+                    ends_repoint,
+                },
                 releases::Actor {
                     key_id: publisher_key_id,
                     person: publisher_person.as_ref(),
@@ -6312,6 +6316,15 @@ async fn apply_fold(
         }
         MetadataFold::ReleasePointerSet(pointer) => {
             releases::fold_pointer_set(tx, tenant_id, &pointer).await?;
+        }
+        MetadataFold::ReleasePointerCleared {
+            workspace_id,
+            fix_id,
+        } => {
+            releases::fold_pointer_cleared(tx, tenant_id, workspace_id, fix_id).await?;
+        }
+        MetadataFold::ReleaseReinstated { release_id } => {
+            releases::fold_reinstated(tx, tenant_id, release_id).await?;
         }
         MetadataFold::TransitionRatified {
             transition_id,
@@ -7099,6 +7112,8 @@ async fn meter_plan(
         | MetadataFold::ReleaseWithdrawn { .. }
         | MetadataFold::ReleaseAcknowledged { .. }
         | MetadataFold::ReleasePointerSet(_)
+        | MetadataFold::ReleasePointerCleared { .. }
+        | MetadataFold::ReleaseReinstated { .. }
         | MetadataFold::ClaimEdgeProposed(_)
         | MetadataFold::ClaimEdgeRatified { .. }
         | MetadataFold::BriefEdgeProposed(_)
@@ -12557,6 +12572,14 @@ impl JournalStore for PgStore {
         self.pg_release_pointer(tenant_id, workspace_id).await
     }
 
+    async fn release_gates(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Vec<oml_app::domain::release::GateRecord>, StoreError> {
+        self.pg_release_gates(tenant_id, release_id).await
+    }
+
     async fn pending_transitions(
         &self,
         tenant_id: Uuid,
@@ -14091,6 +14114,15 @@ impl WebStore for PgStore {
     async fn live_admin_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
         self.keys_where(tenant_id, "revoked_at IS NULL AND role = 'admin'", |q| q)
             .await
+    }
+
+    async fn live_reading_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        self.keys_where(
+            tenant_id,
+            "revoked_at IS NULL AND credential = 'bearer' AND role <> 'admin'",
+            |q| q,
+        )
+        .await
     }
 
     async fn live_tip_agent_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {

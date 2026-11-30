@@ -85,6 +85,14 @@ Update the plugin with `claude plugin update oml@open-memory-lab`. Then set its 
 
 ## Upgrading to v0.9.0
 
+### An unflagged export of a shared workspace exports its latest release
+
+`oml workspaces export` on a workspace outside a user root, with neither `--history` nor
+`--release`, was refused before v0.9.0. It now exports the workspace's newest published release,
+or answers `release.none_published` when it has none; pass `--history` for the record as before
+([ADR-0084](../adr/ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md)
+d2; #543).
+
 ### Federated recall reads each source at its latest release
 
 From v0.9.0 a federated source is read at its latest published release, for every key, whatever its

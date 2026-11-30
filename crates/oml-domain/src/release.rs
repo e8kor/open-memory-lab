@@ -80,6 +80,9 @@ pub enum ReleaseRefusal {
     /// release no longer proposed, a withdrawal of one not published, an
     /// acknowledgement of one with nothing to acknowledge).
     State,
+    /// An admin's re-point names a release that is not earlier than its
+    /// workspace's `latest` (ADR-0085 d13; A3 of 2026-11-30).
+    NotEarlier,
 }
 
 impl ReleaseRefusal {
@@ -96,6 +99,7 @@ impl ReleaseRefusal {
             ReleaseRefusal::LabelTaken => "label_taken",
             ReleaseRefusal::Scan => "scan",
             ReleaseRefusal::State => "state",
+            ReleaseRefusal::NotEarlier => "not_earlier",
         }
     }
 }
@@ -382,7 +386,7 @@ pub struct LatestPointer {
     pub workspace_id: Uuid,
     pub release_id: Uuid,
     pub latest_by: LatestBy,
-    pub act_id: Option<Uuid>,
+    pub fix_id: Option<Uuid>,
     pub at: EventTime,
 }
 
@@ -506,3 +510,256 @@ mod tests {
         );
     }
 }
+
+/// How a claim key moved between the baseline and the next manifest
+/// (ADR-0085 d10): added, changed, retired (its tip is a retirement now) or
+/// dropped (gone otherwise).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteChange {
+    Added,
+    Changed,
+    Retired,
+    Dropped,
+}
+
+impl NoteChange {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NoteChange::Added => "added",
+            NoteChange::Changed => "changed",
+            NoteChange::Retired => "retired",
+            NoteChange::Dropped => "dropped",
+        }
+    }
+}
+
+/// One item of a release's notes (ADR-0085 d10): a claim key, by kind, with
+/// the version it moved to (none when it left), and whether it breaks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteItem {
+    pub workspace_id: Uuid,
+    pub claim_key: String,
+    pub kind: MemoryKind,
+    pub change: NoteChange,
+    /// The next manifest's member, for an added or changed key.
+    pub memory_id: Option<Uuid>,
+    pub version: Option<u32>,
+    /// The baseline's version, for a changed, retired or dropped key.
+    pub from_version: Option<u32>,
+    /// A skill retired or dropped, a guardrail retired, dropped or of lower
+    /// severity, or a document key removed (d10).
+    pub breaking: bool,
+}
+
+/// The notes of `next` against `baseline` (ADR-0085 d10), by kind and then
+/// claim: every claim key added, changed (another version), retired or
+/// dropped. `retired` names the claim keys whose tip is a retirement now,
+/// which the caller reads; every other key that left is dropped. The
+/// breaking flag is [`breaking_items`]'s.
+#[must_use]
+pub fn release_notes(
+    baseline: &[ReleaseMember],
+    next: &[ReleaseMember],
+    retired: &std::collections::BTreeSet<(Uuid, String)>,
+) -> Vec<NoteItem> {
+    let breaking: std::collections::BTreeSet<(Uuid, String)> = breaking_items(baseline, next)
+        .into_iter()
+        .map(|b| (b.workspace_id, b.claim_key))
+        .collect();
+    let old: BTreeMap<(Uuid, &str), &ReleaseMember> =
+        baseline.iter().map(|m| (m.claim(), m)).collect();
+    let new: BTreeMap<(Uuid, &str), &ReleaseMember> = next.iter().map(|m| (m.claim(), m)).collect();
+    let mut items = Vec::new();
+    for (claim, m) in &new {
+        let change = match old.get(claim) {
+            None => NoteChange::Added,
+            Some(o) if o.version != m.version || o.digest != m.digest => NoteChange::Changed,
+            Some(_) => continue,
+        };
+        items.push(NoteItem {
+            workspace_id: m.workspace_id,
+            claim_key: m.claim_key.clone(),
+            kind: m.kind,
+            change,
+            memory_id: Some(m.memory_id),
+            version: Some(m.version),
+            from_version: old.get(claim).map(|o| o.version),
+            breaking: breaking.contains(&(m.workspace_id, m.claim_key.clone())),
+        });
+    }
+    for (claim, o) in &old {
+        if new.contains_key(claim) {
+            continue;
+        }
+        let key = (o.workspace_id, o.claim_key.clone());
+        items.push(NoteItem {
+            workspace_id: o.workspace_id,
+            claim_key: o.claim_key.clone(),
+            kind: o.kind,
+            change: if retired.contains(&key) {
+                NoteChange::Retired
+            } else {
+                NoteChange::Dropped
+            },
+            memory_id: None,
+            version: None,
+            from_version: Some(o.version),
+            breaking: breaking.contains(&key),
+        });
+    }
+    items.sort_by(|a, b| {
+        (a.kind.as_str(), a.workspace_id, &a.claim_key).cmp(&(
+            b.kind.as_str(),
+            b.workspace_id,
+            &b.claim_key,
+        ))
+    });
+    items
+}
+
+/// The most lines a side of [`line_diff`] compares; past it the diff is the
+/// whole old text removed and the whole new text added.
+pub const LINE_DIFF_MAX_LINES: usize = 2_000;
+
+/// A line diff of `old` against `new` (ADR-0085 d11's change set): each
+/// line prefixed `' '` kept, `'-'` removed or `'+'` added, by the longest
+/// common subsequence of lines. Computed on read and never stored.
+#[must_use]
+pub fn line_diff(old: &str, new: &str) -> Vec<String> {
+    let a: Vec<&str> = old.lines().collect();
+    let b: Vec<&str> = new.lines().collect();
+    if a.len() > LINE_DIFF_MAX_LINES || b.len() > LINE_DIFF_MAX_LINES {
+        return a
+            .iter()
+            .map(|l| format!("-{l}"))
+            .chain(b.iter().map(|l| format!("+{l}")))
+            .collect();
+    }
+    // lcs[i][j]: the common length of a[i..] and b[j..].
+    let mut lcs = vec![vec![0_u32; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            lcs[i][j] = if a[i] == b[j] {
+                lcs[i + 1][j + 1] + 1
+            } else {
+                lcs[i + 1][j].max(lcs[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j, mut out) = (0, 0, Vec::new());
+    while i < a.len() && j < b.len() {
+        if a[i] == b[j] {
+            out.push(format!(" {}", a[i]));
+            i += 1;
+            j += 1;
+        } else if lcs[i + 1][j] >= lcs[i][j + 1] {
+            out.push(format!("-{}", a[i]));
+            i += 1;
+        } else {
+            out.push(format!("+{}", b[j]));
+            j += 1;
+        }
+    }
+    out.extend(a[i..].iter().map(|l| format!("-{l}")));
+    out.extend(b[j..].iter().map(|l| format!("+{l}")));
+    out
+}
+
+/// One of ADR-0086 d6's ordered gates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Gate {
+    Scan,
+    Review,
+    Tests,
+    Impact,
+    Publish,
+}
+
+impl Gate {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Gate::Scan => "scan",
+            Gate::Review => "review",
+            Gate::Tests => "tests",
+            Gate::Impact => "impact",
+            Gate::Publish => "publish",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "scan" => Gate::Scan,
+            "review" => Gate::Review,
+            "tests" => Gate::Tests,
+            "impact" => Gate::Impact,
+            "publish" => Gate::Publish,
+            _ => return None,
+        })
+    }
+
+    /// Whether a ratifier may override the gate (d6): only tests and
+    /// impact; scan and review have no override and publish is the
+    /// person's own act.
+    #[must_use]
+    pub fn overridable(self) -> bool {
+        matches!(self, Gate::Tests | Gate::Impact)
+    }
+}
+
+/// How a gate stands on a release (ADR-0086 d6; decision 1 of 2026-11-29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateOutcome {
+    Passed,
+    /// A gate the server could not run, never one a person waived.
+    NotBuilt,
+}
+
+impl GateOutcome {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GateOutcome::Passed => "passed",
+            GateOutcome::NotBuilt => "not_built",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "passed" => Some(GateOutcome::Passed),
+            "not_built" => Some(GateOutcome::NotBuilt),
+            _ => None,
+        }
+    }
+}
+
+/// A gate recorded against a candidate's manifest digest (ADR-0086 d6;
+/// migration 0083).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateRecord {
+    pub gate: Gate,
+    pub manifest_digest: String,
+    pub outcome: GateOutcome,
+    /// The server version that recorded it.
+    pub server_version: String,
+}
+
+/// The gates a proposal records (decision 1 of 2026-11-29): gate 1, the
+/// re-scan the cut passed, and gate 2, review, which the manifest
+/// guarantees.
+pub const PROPOSAL_GATES: [(Gate, GateOutcome); 2] = [
+    (Gate::Scan, GateOutcome::Passed),
+    (Gate::Review, GateOutcome::Passed),
+];
+
+/// The gates a publish records (decision 1 of 2026-11-29): tests and
+/// impact `not_built` until #419 and #421 build them, and gate 5, the
+/// person's publish.
+pub const PUBLISH_GATES: [(Gate, GateOutcome); 3] = [
+    (Gate::Tests, GateOutcome::NotBuilt),
+    (Gate::Impact, GateOutcome::NotBuilt),
+    (Gate::Publish, GateOutcome::Passed),
+];

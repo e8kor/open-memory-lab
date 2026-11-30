@@ -30,10 +30,17 @@ pub struct ReleaseView {
     pub record: ReleaseRecord,
     pub members: Vec<ReleaseMember>,
     /// The members no longer served at the cut's version: demoted, erased,
-    /// or replaced by an admin's retire fix (d1, O4). A non-empty list reads
+    /// or overlaid by an admin's retire or edit fix (d1, O4; B10 of
+    /// 2026-11-30). A non-empty list reads
     /// `degraded`.
     pub degraded: Vec<Uuid>,
     pub gates: Value,
+    /// `admin_fix` while an admin's re-point serves this release as its
+    /// workspace's `latest` (ADR-0085 d13; ADR-0089 d7), else absent.
+    pub latest_by: Option<oml_domain::release::LatestBy>,
+    /// The notes, generated on read with each item's line diff (d10, d11);
+    /// served by the release reads, absent elsewhere.
+    pub notes: Option<super::release_notes::ReleaseNotes>,
 }
 
 /// The gate records of decision 1 of 2026-11-29 (ADR-0086 d6): gates 1, 2
@@ -47,6 +54,25 @@ fn gate_records(published: bool) -> Value {
         "publish": if published { "passed" } else { "pending" },
         "server_version": env!("CARGO_PKG_VERSION"),
     })
+}
+
+/// The gate records as a release read serves them (ADR-0086 d6; migration
+/// 0083): each gate's stored outcome, `pending` for a gate not recorded
+/// yet, and the server version that recorded the last.
+fn stored_gates(stored: &[oml_domain::release::GateRecord]) -> Value {
+    let mut v = json!({
+        "scan": "pending",
+        "review": "pending",
+        "tests": "pending",
+        "impact": "pending",
+        "publish": "pending",
+        "server_version": env!("CARGO_PKG_VERSION"),
+    });
+    for g in stored {
+        v[g.gate.as_str()] = json!(g.outcome.as_str());
+        v["server_version"] = json!(g.server_version);
+    }
+    v
 }
 
 fn refused(workspace_id: Uuid, reason: ReleaseRefusal, members: Vec<Uuid>) -> AppError {
@@ -290,6 +316,7 @@ where
                 "breaking": breaking,
                 "proposed_by_key_id": caller.key.key_id.to_string(),
                 "proposer_person": person.as_str(),
+                "gates": { "scan": "passed", "review": "passed" },
             }),
         )?;
         let record = ReleaseRecord {
@@ -329,6 +356,8 @@ where
             members,
             degraded: Vec::new(),
             gates: gate_records(false),
+            latest_by: None,
+            notes: None,
         })
     }
 
@@ -362,6 +391,13 @@ where
         let person = self.release_person(&caller, workspace_id, VERB).await?;
         let prev = self.head_event(tenant_id).await?;
         let mut record = self.release_of(tenant_id, workspace_id, release_id).await?;
+        // The admin re-point this publish ends, read after the head, so the
+        // fix it settles `superseded` is the one the store ends (d13).
+        let ends_repoint = self
+            .journal
+            .release_pointer(tenant_id, workspace_id)
+            .await?
+            .and_then(|p| p.fix_id);
         if record.state != ReleaseState::Proposed {
             return Err(refused(workspace_id, ReleaseRefusal::State, Vec::new()));
         }
@@ -398,6 +434,7 @@ where
                 "ratified_by_key_id": caller.key.key_id.to_string(),
                 "publisher_person": person.as_str(),
                 "gates": gates,
+                "ends_repoint": ends_repoint.map(|id| id.to_string()),
             }),
         )?;
         record.state = ReleaseState::Published;
@@ -413,6 +450,7 @@ where
                 label,
                 publisher_key_id: caller.key.key_id,
                 publisher_person: Some(person),
+                ends_repoint,
             },
             None,
         )
@@ -423,6 +461,8 @@ where
             members,
             degraded: Vec::new(),
             gates,
+            latest_by: None,
+            notes: None,
         })
     }
 
@@ -685,7 +725,10 @@ where
         {
             return Err(AppError::NotFound);
         }
-        self.release_view(record).await
+        let notes = self.notes_of(&record).await?;
+        let mut view = self.release_view(record).await?;
+        view.notes = Some(notes);
+        Ok(view)
     }
 
     /// A release with its manifest, degraded members and gate records.
@@ -704,31 +747,96 @@ where
                 Some(row) => row.status == MemoryStatus::Promoted,
                 None => false,
             };
-            if !served || self.admin_retired(tenant_id, m).await? {
+            if !served || self.admin_overlaid(tenant_id, m).await? {
                 degraded.push(m.memory_id);
             }
         }
-        let published = record.state != ReleaseState::Proposed;
+        let gates = stored_gates(
+            &self
+                .journal
+                .release_gates(tenant_id, record.release_id)
+                .await?,
+        );
+        let latest_by = self
+            .journal
+            .release_pointer(tenant_id, record.workspace_id)
+            .await?
+            .filter(|p| p.release_id == record.release_id)
+            .map(|p| p.latest_by);
         Ok(ReleaseView {
             record,
             members,
             degraded,
-            gates: gate_records(published),
+            gates,
+            latest_by,
+            notes: None,
         })
     }
 
-    /// Whether an admin's retire fix took the member's claim out of service
-    /// (O4): the claim's tip is a retirement a fix served. A reviewed
-    /// retirement waits for the next cut and does not count.
-    async fn admin_retired(&self, tenant_id: Uuid, m: &ReleaseMember) -> Result<bool, AppError> {
+    /// Whether an admin's fix overlays the member (O4; ADR-0089 d5; B10 of
+    /// 2026-11-30): the claim's tip is a later version a fix served, a
+    /// retirement or an edit. A reviewed retirement or supersession waits
+    /// for the next cut and does not count.
+    async fn admin_overlaid(&self, tenant_id: Uuid, m: &ReleaseMember) -> Result<bool, AppError> {
         Ok(self
             .journal
             .claim_tip(tenant_id, m.workspace_id, &m.claim_key)
             .await?
             .is_some_and(|tip| {
                 tip.memory_id != m.memory_id
-                    && tip.retirement
                     && tip.approval.as_ref().is_some_and(|a| a.fix.is_some())
             }))
+    }
+
+    /// `POST /v2/workspaces/{w}/releases/{id}/gates/{gate}/override
+    /// {reason}` (ADR-0086 d6; decision 1 of 2026-11-29): a ratifier waives
+    /// one case or finding of gate 3 or 4. Until #419 and #421 build those
+    /// gates there is nothing to waive, so every override is refused and
+    /// nothing is journalled: an agent, admin or service key, or a key of
+    /// the proposer's person or the proposer's own key, is
+    /// [`AppError::GateOverrideNotRatifier`]; `scan` and `review`, which
+    /// have no override, `publish`, and an unknown gate are
+    /// `request.validation`, `details.field: gate`; `tests` and `impact`,
+    /// recorded `not_built`, are the same, `not_built` (lane A's reading of
+    /// 2026-11-30, for the operator).
+    ///
+    /// # Errors
+    /// The refusals above, the caller's access, and the store's.
+    pub async fn override_gate(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        workspace: Reference,
+        release_id: Uuid,
+        gate: &str,
+    ) -> Result<(), AppError> {
+        const VERB: &str = "override_gate";
+        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let key = &caller.key;
+        if key.role == Role::Admin || key.used_by != UsedBy::Person {
+            return Err(AppError::GateOverrideNotRatifier);
+        }
+        let tenant_id = key.tenant_id;
+        let workspace_id = self.resolve(key, NamedKind::Workspace, &workspace).await?;
+        self.release_key(&caller, workspace_id, VERB).await?;
+        let record = self.release_of(tenant_id, workspace_id, release_id).await?;
+        let person = self.counted_person_of(key).await?;
+        if record.proposer_key_id == key.key_id
+            || (person.is_some() && record.proposer_person == person)
+        {
+            return Err(AppError::GateOverrideNotRatifier);
+        }
+        let refused = |message: &str| AppError::AdminField {
+            field: "gate",
+            message: message.to_owned(),
+        };
+        match oml_domain::release::Gate::parse(gate) {
+            None => Err(refused("gate is tests or impact")),
+            Some(g) if !g.overridable() => Err(refused(
+                "scan and review have no override, and publish is the person's own act",
+            )),
+            Some(_) => Err(refused(
+                "not_built: this server records tests and impact as not_built, which no override waives",
+            )),
+        }
     }
 }

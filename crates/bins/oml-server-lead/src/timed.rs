@@ -636,6 +636,18 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn release_gates(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<oml_app::domain::release::GateRecord>, StoreError>> + Send
+    {
+        timed(
+            "release_gates",
+            self.inner.release_gates(tenant_id, release_id),
+        )
+    }
+
     fn release_pointer(
         &self,
         tenant_id: Uuid,
@@ -1807,6 +1819,13 @@ impl<J: WebStore> WebStore for Timed<J> {
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send {
         timed("live_admin_keys", self.inner.live_admin_keys(tenant_id))
+    }
+
+    fn live_reading_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send {
+        timed("live_reading_keys", self.inner.live_reading_keys(tenant_id))
     }
 
     fn live_tip_agent_keys(

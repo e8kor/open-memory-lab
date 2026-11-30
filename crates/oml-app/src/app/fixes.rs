@@ -433,7 +433,11 @@ where
                     "target": req.target.to_string(),
                 }),
                 Some(reason),
-                json!({ "memory_id": req.target.to_string() }),
+                if req.act.on_release() {
+                    json!({ "release_id": req.target.to_string() })
+                } else {
+                    json!({ "memory_id": req.target.to_string() })
+                },
                 prev.as_ref(),
             )
             .await?;
@@ -504,6 +508,21 @@ where
                 self.rewrite_fix(&admin, admin_person, req, prev.as_ref(), fix_id, reason)
                     .await?
             }
+            FixAct::ReleaseWithdraw | FixAct::ReleaseRepoint => {
+                self.release_fix(
+                    &super::release_fixes::ReleaseFixAct {
+                        admin: &admin,
+                        admin_person,
+                        act: req.act,
+                        target: req.target,
+                        fix_id,
+                        act_id,
+                        reason,
+                    },
+                    prev.as_ref(),
+                )
+                .await?
+            }
         };
         let last = &links.last().expect("a fix's lifecycle event").event;
         let fix_event = self.seal(
@@ -542,11 +561,13 @@ where
         // A production fix that loosens a guardrail is offensive narrowing:
         // loud at once, to every admin person and every reviewer person of
         // the fix's workspace, in the fix's own commit (ADR-0097 d20, d24).
-        let production = self
-            .journal
-            .workspace(admin.tenant_id, fix.workspace_id)
-            .await?
-            .is_some_and(|w| w.status != WorkspaceStatus::Development);
+        // A published release is production wherever it sits (ADR-0085 D1).
+        let production = fix.act.on_release()
+            || self
+                .journal
+                .workspace(admin.tenant_id, fix.workspace_id)
+                .await?
+                .is_some_and(|w| w.status != WorkspaceStatus::Development);
         if fix.loosens_guardrail && production {
             let detail = json!({
                 "act": act.record.act.as_str(),
@@ -570,7 +591,7 @@ where
             links.push(commit_request(event, fold, None));
         }
         match self.commit_requests(links).await {
-            Err(StoreError::TipMoved { .. }) => {
+            Err(StoreError::TipMoved { .. }) if !fix.act.on_release() => {
                 return Err(AppError::TipConflict {
                     current_tip: self
                         .journal
@@ -1200,7 +1221,8 @@ where
             }),
         )?;
         let at = event.envelope.at.clone();
-        self.commit(
+        let then = self.release_fix_confirmed(key, &fix, &event).await?;
+        let links = std::iter::once(commit_request(
             event,
             MetadataFold::AdminFixSettled {
                 fix_id,
@@ -1211,8 +1233,10 @@ where
                 served_id: fix.served_id,
             },
             None,
-        )
-        .await?;
+        ))
+        .chain(then)
+        .collect();
+        self.commit_requests(links).await?;
         Ok(FixRecord {
             state: FixState::Confirmed,
             settled_by_key_id: Some(key.key_id),
@@ -1246,6 +1270,11 @@ where
         let (fix, same_user) = self.settle_checks(&caller, fix_id).await?;
         if fix.act == FixAct::Erase {
             return Err(AppError::FixNotRevertible);
+        }
+        if fix.act.on_release() {
+            return self
+                .revert_release_fix(key, &fix, same_user, prev.as_ref())
+                .await;
         }
         let original = match fix.replaced_id {
             Some(id) => self.journal.memory(tenant_id, id).await?,
@@ -1608,7 +1637,10 @@ where
             .is_some_and(|w| w.status == WorkspaceStatus::Development);
         // The admin's person's own root, whichever reading made the key
         // that person's (the operator's decision of 2026-11-20).
+        // A release fix is never loose: a published release is production
+        // wherever it sits (ADR-0085 D1; lane A's reading of 2026-11-30).
         let loose = development
+            && !fix.act.on_release()
             && self
                 .in_root_of_person(key.tenant_id, person, fix.workspace_id)
                 .await?
@@ -1908,6 +1940,10 @@ pub struct FixStats {
     /// Withdrawals that loosened a guardrail and no other person has
     /// acknowledged (`release.withdrawal_unacknowledged`, ADR-0085 d9, d12).
     pub release_withdrawals_unacknowledged: u64,
+    /// Workspaces whose `latest` an admin's `release_repoint` fix serves,
+    /// until a person's next publish there (`release.repointed`, ADR-0085
+    /// d13; A3 of 2026-11-30).
+    pub releases_repointed: u64,
 }
 
 impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
@@ -2042,10 +2078,14 @@ where
             if release.awaits_acknowledgement() {
                 stats.release_withdrawals_unacknowledged += 1;
             }
-            if release.state == oml_domain::release::ReleaseState::Published
-                && !self.release_view(release).await?.degraded.is_empty()
-            {
-                stats.releases_degraded += 1;
+            if release.state == oml_domain::release::ReleaseState::Published {
+                let view = self.release_view(release).await?;
+                if !view.degraded.is_empty() {
+                    stats.releases_degraded += 1;
+                }
+                if view.latest_by.is_some() {
+                    stats.releases_repointed += 1;
+                }
             }
         }
         if all.is_empty() {

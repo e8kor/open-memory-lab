@@ -1,9 +1,10 @@
-//! Workspace export in `history` mode (ADR-0084 d1-d5, d10, d13, d15;
-//! #425): a person's key writes a signed `oml-bundle/1` of one workspace's
-//! subtree, encrypted to the age recipients the request names, and the
-//! export is journalled as `workspace.exported` with its bytes counted on
-//! the `exports` meter. `release` mode and `since` wait for releases (#414)
-//! and are refused (reading I3).
+//! Workspace export (ADR-0084 d1-d5, d8, d10, d13, d15; #425, #543): a
+//! person's key writes a signed `oml-bundle/1` of one workspace's subtree,
+//! encrypted to the age recipients the request names, and the export is
+//! journalled as `workspace.exported` with its bytes counted on the
+//! `exports` meter. `history` mode carries the record; `release` mode, the
+//! default outside a user root, carries exactly one published release's
+//! manifest, and `since` the signed difference from an earlier one.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -29,6 +30,14 @@ use crate::types::{
     AppError, Bearer, ClaimEdgeSelection, KeyRecord, MemoryRecord, WorkspaceRecord,
 };
 
+/// The release a `release` export carries, its base and what it dropped
+/// (ADR-0084 d2, d8).
+struct Released {
+    release: oml_bundle::ReleaseRef,
+    since: Option<oml_bundle::ReleaseRef>,
+    dropped: Vec<String>,
+}
+
 /// How many journal events one read of the export's journal walk takes.
 const EVENT_PAGE: usize = 500;
 
@@ -42,9 +51,11 @@ pub struct ExportRequest {
     pub mode: Option<String>,
     /// age X25519 public keys, `age1…`; at least one (d5).
     pub recipients: Vec<String>,
-    /// A release label: refused until releases are built (reading I3).
+    /// In `release` mode, the published label exported; absent takes the
+    /// workspace's latest published release (d2).
     pub release: Option<String>,
-    /// A base release label: refused until releases are built (I3).
+    /// In `release` mode, the base label: the bundle carries the signed
+    /// difference from it (d8).
     pub since: Option<String>,
 }
 
@@ -74,29 +85,38 @@ pub struct Exported {
     pub signer_fingerprint: String,
 }
 
-/// The mode an export takes, refusing what is not built (d2, reading I3).
-fn export_mode(req: &ExportRequest, in_user_root: bool) -> Result<(), AppError> {
-    let unbuilt = |field| AppError::ExportModeRefused {
-        field,
-        reason: "releases_unbuilt",
-    };
-    if req.release.is_some() {
-        return Err(unbuilt("release"));
-    }
-    if req.since.is_some() {
-        return Err(unbuilt("since"));
-    }
-    match req.mode.as_deref() {
-        Some("history") => Ok(()),
-        Some("release") => Err(unbuilt("mode")),
+/// The mode an export takes (d2, d8): `history`, or `release`, the
+/// default outside a user root. A user root has no release, so `release`
+/// mode, `release` and `since` refuse there, `user_root`; `release` and
+/// `since` are release mode's and refuse in `history`, `history_mode`.
+fn export_mode(req: &ExportRequest, in_user_root: bool) -> Result<Mode, AppError> {
+    let refused = |field, reason| AppError::ExportModeRefused { field, reason };
+    let mode = match req.mode.as_deref() {
+        Some("history") => Mode::History,
+        Some("release") => Mode::Release,
         // A user root takes `history`; elsewhere the default is `release`.
-        None if in_user_root => Ok(()),
-        None => Err(unbuilt("mode")),
-        Some(_) => Err(AppError::ExportModeRefused {
-            field: "mode",
-            reason: "mode is history or release",
-        }),
+        None if in_user_root && req.release.is_none() && req.since.is_none() => Mode::History,
+        None => Mode::Release,
+        Some(_) => return Err(refused("mode", "mode is history or release")),
+    };
+    if mode == Mode::History {
+        if req.release.is_some() {
+            return Err(refused("release", "history_mode"));
+        }
+        if req.since.is_some() {
+            return Err(refused("since", "history_mode"));
+        }
+    } else if in_user_root {
+        let field = if req.since.is_some() {
+            "since"
+        } else if req.release.is_some() {
+            "release"
+        } else {
+            "mode"
+        };
+        return Err(refused(field, "user_root"));
     }
+    Ok(mode)
 }
 
 /// Every recipient parses as an age X25519 public key, and there is at
@@ -194,10 +214,13 @@ where
     /// workspace's subtree in `history` mode as a signed bundle encrypted to
     /// `recipients` (ADR-0084 d1-d5, d10, d13). In order: a key not used by
     /// a person, or an admin key, is `access.verb_ceiling`; no recipient is
-    /// `bundle.unencrypted`; `release`, `since` and a `release` mode are
-    /// `request.validation` (`releases_unbuilt`); a workspace the key cannot
+    /// `bundle.unencrypted`; `release`, `since` or a `release` mode in a
+    /// user root, or `release` or `since` in `history` mode, are
+    /// `request.validation` (`user_root`, `history_mode`); a workspace the key cannot
     /// read is `access.not_found`; the tenant's policy is `export.disabled`;
-    /// a node of the subtree the key cannot read is `export.not_readable`.
+    /// a node of the subtree the key cannot read is `export.not_readable`;
+    /// in `release` mode a label the node never published is
+    /// `access.not_found` and no published release `release.none_published`.
     /// Journalled as `workspace.exported`, its bytes on the `exports` meter.
     pub async fn export_workspace(
         &self,
@@ -222,8 +245,8 @@ where
         let recipients = recipient_fingerprints(&req.recipients)?;
         // What the request alone decides is refused before any read; the
         // default mode needs the workspace's place.
-        if req.mode.is_some() || req.release.is_some() || req.since.is_some() {
-            export_mode(req, true)?;
+        if req.mode.is_some() {
+            export_mode(req, false)?;
         }
         let tenant_id = key.tenant_id;
         // I13: one export per tenant builds its bundle at a time.
@@ -241,7 +264,7 @@ where
             .await?
             .unwrap_or_default();
         let in_user_root = ancestry.iter().any(|w| w.user_root);
-        export_mode(req, in_user_root)?;
+        let mode = export_mode(req, in_user_root)?;
         match self.journal.export_policy(tenant_id).await? {
             ExportPolicy::Off => return Err(AppError::ExportDisabled { reason: None }),
             ExportPolicy::OwnRoot => {
@@ -287,21 +310,29 @@ where
                 max_bytes: self.uploads.max_bytes,
             });
         }
-        let rows = self
-            .journal
-            .export_versions(tenant_id, &nodes, &own_keys)
-            .await?;
-        // The store reads by the rule; the use case holds it again, so a
-        // store that regressed leaks nothing (d2, R3).
-        let rows: Vec<MemoryRecord> = rows
-            .into_iter()
-            .filter(|m| {
-                nodes.contains(&m.workspace_id)
-                    && (m.status == MemoryStatus::Promoted
-                        || (m.status == MemoryStatus::Erased && m.promoted_at.is_some())
-                        || own_keys.contains(&m.author_key_id))
-            })
-            .collect();
+        let (rows, released) = if mode == Mode::Release {
+            let (rows, released) = self
+                .export_release_rows(tenant_id, workspace_id, &nodes, req)
+                .await?;
+            (rows, Some(released))
+        } else {
+            let rows = self
+                .journal
+                .export_versions(tenant_id, &nodes, &own_keys)
+                .await?;
+            // The store reads by the rule; the use case holds it again, so a
+            // store that regressed leaks nothing (d2, R3).
+            let rows: Vec<MemoryRecord> = rows
+                .into_iter()
+                .filter(|m| {
+                    nodes.contains(&m.workspace_id)
+                        && (m.status == MemoryStatus::Promoted
+                            || (m.status == MemoryStatus::Erased && m.promoted_at.is_some())
+                            || own_keys.contains(&m.author_key_id))
+                })
+                .collect();
+            (rows, None)
+        };
         // I17: what the bundle carries whole; a version's lineage and the
         // verdicts name nothing else.
         let whole: BTreeSet<Uuid> = rows
@@ -320,7 +351,14 @@ where
         let mut bodies = BTreeMap::new();
         let mut counts = ExportCounts::default();
         for m in &rows {
-            let Some(state) = line_state(m.status) else {
+            // A release member is exported as the cut approved it, whatever
+            // its claim's tip is now (d2).
+            let status = if released.is_some() && m.status != MemoryStatus::Erased {
+                MemoryStatus::Promoted
+            } else {
+                m.status
+            };
+            let Some(state) = line_state(status) else {
                 // d13: the artifact id, the version and the fact of erasure.
                 versions.push(VersionEntry::Erased(ErasureMarker {
                     artifact_id: m.memory_id.to_string(),
@@ -500,10 +538,13 @@ where
                     tenant_name,
                 },
                 workspaces: vec![paths.get(&workspace_id).cloned().unwrap_or_default()],
-                mode: Mode::History,
-                release: None,
-                since: None,
-                dropped: Vec::new(),
+                mode,
+                release: released.as_ref().map(|r| r.release.clone()),
+                since: released.as_ref().and_then(|r| r.since.clone()),
+                dropped: released
+                    .as_ref()
+                    .map(|r| r.dropped.clone())
+                    .unwrap_or_default(),
                 exported_at: self.clock.now().as_str().to_owned(),
                 exporter_pseudonym,
                 event_keys: vec![hex_lower(public.as_bytes())],
@@ -555,7 +596,9 @@ where
             json!({
                 "workspace_id": workspace_id.to_string(),
                 "manifest_digest": manifest_digest,
-                "mode": "history",
+                "mode": if mode == Mode::Release { "release" } else { "history" },
+                "release": released.as_ref().map(|r| r.release.label.clone()),
+                "since": released.as_ref().and_then(|r| r.since.as_ref().map(|s| s.label.clone())),
                 "counts": {
                     "workspaces": counts.workspaces,
                     "versions": counts.versions,
@@ -584,6 +627,93 @@ where
             recipients,
             signer_fingerprint: server_id,
         })
+    }
+
+    /// A `release` export's rows (ADR-0084 d2, d8; #543): the members of
+    /// the release `req.release` names on the node, or of its newest
+    /// published one, as the cut approved them, an erased member as its
+    /// marker and a member a fix demoted since left out; with `since`, only
+    /// the members that differ from the base release's, and the claim keys
+    /// the release dropped. A label the node never published is
+    /// `access.not_found`; a node with no published release is
+    /// `release.none_published`.
+    async fn export_release_rows(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        nodes: &[Uuid],
+        req: &ExportRequest,
+    ) -> Result<(Vec<MemoryRecord>, Released), AppError> {
+        use oml_domain::release::ReleaseState;
+        let published: Vec<oml_domain::release::ReleaseRecord> = self
+            .journal
+            .releases(tenant_id, Some(workspace_id), Some(ReleaseState::Published))
+            .await?;
+        let by_label = |label: &str| {
+            published
+                .iter()
+                .find(|r| r.label.as_deref() == Some(label))
+                .cloned()
+                .ok_or(AppError::NotFound)
+        };
+        let release = match req.release.as_deref() {
+            Some(label) => by_label(label)?,
+            None => published
+                .iter()
+                .max_by_key(|r| r.published_seq)
+                .cloned()
+                .ok_or(AppError::NonePublished {
+                    workspace: workspace_id,
+                    binding: "latest",
+                })?,
+        };
+        let base = match req.since.as_deref() {
+            Some(label) => Some(by_label(label)?),
+            None => None,
+        };
+        let members = self
+            .journal
+            .release_members(tenant_id, release.release_id)
+            .await?;
+        let mut dropped = Vec::new();
+        let mut keep: Vec<&oml_domain::release::ReleaseMember> = members.iter().collect();
+        if let Some(base) = &base {
+            let old = self
+                .journal
+                .release_members(tenant_id, base.release_id)
+                .await?;
+            let old_by: BTreeMap<(Uuid, &str), &str> =
+                old.iter().map(|m| (m.claim(), m.digest.as_str())).collect();
+            keep.retain(|m| old_by.get(&m.claim()) != Some(&m.digest.as_str()));
+            let now: BTreeSet<(Uuid, &str)> = members.iter().map(|m| m.claim()).collect();
+            dropped = old
+                .iter()
+                .filter(|m| !now.contains(&m.claim()))
+                .map(|m| m.claim_key.clone())
+                .collect();
+        }
+        let mut rows = Vec::with_capacity(keep.len());
+        for m in keep {
+            if !nodes.contains(&m.workspace_id) {
+                continue;
+            }
+            match self.journal.memory(tenant_id, m.memory_id).await? {
+                Some(row) if row.status != MemoryStatus::Demoted => rows.push(row),
+                _ => {}
+            }
+        }
+        let reference = |r: &oml_domain::release::ReleaseRecord| oml_bundle::ReleaseRef {
+            label: r.label.clone().unwrap_or_default(),
+            manifest_digest: r.manifest_digest.clone(),
+        };
+        Ok((
+            rows,
+            Released {
+                release: reference(&release),
+                since: base.as_ref().map(reference),
+                dropped,
+            },
+        ))
     }
 
     /// The exporter's own key set (ADR-0084 I6 as written): for a key acting

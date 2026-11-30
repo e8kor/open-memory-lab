@@ -43,6 +43,10 @@ export type SkillsQuery = NonNullable<operations["getSkills"]["parameters"]["que
 export type Release = Schemas["Release"];
 export type ReleaseView = Schemas["ReleaseView"];
 export type KeyBinding = Schemas["KeyBinding"];
+export type Consumers = Schemas["Consumers"];
+export type Restored = {
+  items: { workspace_id: string; claim_key: string; action: "superseded" | "retired" | "skipped"; artifact_id: string | null }[];
+};
 export type KeyBindingAnswer = Schemas["KeyBindingAnswer"];
 export type ReleasesQuery = NonNullable<operations["listReleases"]["parameters"]["query"]>;
 export type ReleaseList =
@@ -630,6 +634,35 @@ export class OmlClient {
       }),
     );
     return answer.data as Release;
+  }
+
+  /**
+   * The keys a release of the workspace reaches, counted by binding, with those that read it only
+   * through a public flag in `via_public`; an admin key is also given their names (ADR-0085 d8).
+   */
+  async consumers(workspace: string): Promise<Consumers> {
+    const answer = await this.#send((signal) =>
+      this.#api.GET("/v2/workspaces/{workspace}/consumers", {
+        params: { path: { workspace } },
+        signal,
+      }),
+    );
+    return answer.data as Consumers;
+  }
+
+  /**
+   * Write, as this person's own held writes, the supersessions back to release `to`'s text and the
+   * retirements of keys it did not have; each is reviewed and cut like any change (ADR-0085 d11).
+   */
+  async restore(workspace: string, to: string): Promise<Restored> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/restore", {
+        params: { path: { workspace } },
+        body: { to },
+        signal,
+      }),
+    );
+    return answer.data as Restored;
   }
 
   /**

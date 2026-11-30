@@ -124,6 +124,8 @@ class RescanReport:
             erasure or an admin retire fix: doctor's release.degraded (ADR-0085 d1, d12, O4). Since v0.9.0.
         release_withdrawals_unacknowledged (int | Unset): Withdrawals that loosened a guardrail and no other person has
             acknowledged: doctor's release.withdrawal_unacknowledged (ADR-0085 d9, d12). Since v0.9.0.
+        releases_repointed (int | Unset): Workspaces whose latest an admin's release_repoint fix serves until a person's
+            next publish there: doctor's release.repointed (ADR-0085 d13; A3 of 2026-11-30). Since v0.9.0.
         key_issuer_unexpected_shape (int | Unset): Keys the tenant's server issuer issued that are not one of the four
             session-key shapes (<user>-web, <user>-review, <user>-curate, <user>-admin): doctor's
             key.issuer_unexpected_shape, critical (ADR-0097 d18). Since v0.8.6.
@@ -185,6 +187,7 @@ class RescanReport:
     operator_settlements_due: int | Unset = UNSET
     releases_degraded: int | Unset = UNSET
     release_withdrawals_unacknowledged: int | Unset = UNSET
+    releases_repointed: int | Unset = UNSET
     key_issuer_unexpected_shape: int | Unset = UNSET
     mail_unconfigured: int | Unset = UNSET
     mail_delivery_failures: int | Unset = UNSET
@@ -314,6 +317,8 @@ class RescanReport:
 
         release_withdrawals_unacknowledged = self.release_withdrawals_unacknowledged
 
+        releases_repointed = self.releases_repointed
+
         key_issuer_unexpected_shape = self.key_issuer_unexpected_shape
 
         mail_unconfigured = self.mail_unconfigured
@@ -434,6 +439,8 @@ class RescanReport:
             field_dict["release_withdrawals_unacknowledged"] = (
                 release_withdrawals_unacknowledged
             )
+        if releases_repointed is not UNSET:
+            field_dict["releases_repointed"] = releases_repointed
         if key_issuer_unexpected_shape is not UNSET:
             field_dict["key_issuer_unexpected_shape"] = key_issuer_unexpected_shape
         if mail_unconfigured is not UNSET:
@@ -619,6 +626,8 @@ class RescanReport:
             "release_withdrawals_unacknowledged", UNSET
         )
 
+        releases_repointed = d.pop("releases_repointed", UNSET)
+
         key_issuer_unexpected_shape = d.pop("key_issuer_unexpected_shape", UNSET)
 
         mail_unconfigured = d.pop("mail_unconfigured", UNSET)
@@ -684,6 +693,7 @@ class RescanReport:
             operator_settlements_due=operator_settlements_due,
             releases_degraded=releases_degraded,
             release_withdrawals_unacknowledged=release_withdrawals_unacknowledged,
+            releases_repointed=releases_repointed,
             key_issuer_unexpected_shape=key_issuer_unexpected_shape,
             mail_unconfigured=mail_unconfigured,
             mail_delivery_failures=mail_delivery_failures,

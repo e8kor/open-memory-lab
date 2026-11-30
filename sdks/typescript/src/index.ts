@@ -61,6 +61,7 @@ export {
   OperatorError,
   ProposalError,
   ReleaseError,
+  GateError,
   RequestError,
   ReviewError,
   ServerError,

@@ -3067,6 +3067,130 @@ impl<T: Transport> Client<T> {
         .await
     }
 
+    /// `GET /v2/workspaces/{workspace}/releases[?state=]`: the node's
+    /// releases as the openapi `Release` objects (ADR-0085 d12, D3).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn releases(
+        &self,
+        call: &Call<'_>,
+        workspace: &str,
+        state: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut path = format!("/v2/workspaces/{}/releases", encode(workspace));
+        if let Some(state) = state {
+            path.push_str(&format!("?state={}", encode(state)));
+        }
+        self.get(Some(call), path).await
+    }
+
+    /// `GET /v2/workspaces/{workspace}/releases/{release}`: one release by
+    /// its candidate id or published label, with its manifest, notes, gate
+    /// records and overlays (ADR-0085 d10, d12).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn release(
+        &self,
+        call: &Call<'_>,
+        workspace: &str,
+        release: &str,
+    ) -> Result<Value, Error> {
+        self.get(
+            Some(call),
+            format!(
+                "/v2/workspaces/{}/releases/{}",
+                encode(workspace),
+                encode(release)
+            ),
+        )
+        .await
+    }
+
+    /// `POST /v2/workspaces/{workspace}/releases`: cuts a candidate named by
+    /// an id, holding no label (ADR-0085 d1, d4, D3).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn propose_release(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        workspace: &str,
+    ) -> Result<Value, Error> {
+        self.post(
+            call,
+            format!("/v2/workspaces/{}/releases", encode(workspace)),
+            idempotency_key,
+            &serde_json::json!({}),
+        )
+        .await
+    }
+
+    /// `POST .../releases/{release}/ratify`, `ratify` (publish), `withdraw`
+    /// or `acknowledge` (ADR-0085 d4, d9, D3): `body` is `{label}` for a
+    /// publish, `{reason}` for a withdrawal and `{}` otherwise.
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn release_act(
+        &self,
+        call: &Call<'_>,
+        workspace: &str,
+        release: &str,
+        act: &str,
+        body: &Value,
+    ) -> Result<Value, Error> {
+        self.send(
+            Method::POST,
+            Some(call),
+            format!(
+                "/v2/workspaces/{}/releases/{}/{}",
+                encode(workspace),
+                encode(release),
+                encode(act)
+            ),
+            None,
+            Some(body),
+        )
+        .await
+    }
+
+    /// `GET /v2/workspaces/{workspace}/consumers`: the keys a release of the
+    /// node reaches, by binding, with the public reach apart (ADR-0085 d8).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn consumers(&self, call: &Call<'_>, workspace: &str) -> Result<Value, Error> {
+        self.get(
+            Some(call),
+            format!("/v2/workspaces/{}/consumers", encode(workspace)),
+        )
+        .await
+    }
+
+    /// `POST /v2/workspaces/{workspace}/restore {to}`: the caller's own held
+    /// writes that return the subtree to release `to` (ADR-0085 d11).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn restore(
+        &self,
+        call: &Call<'_>,
+        workspace: &str,
+        to: &str,
+    ) -> Result<Value, Error> {
+        self.send(
+            Method::POST,
+            Some(call),
+            format!("/v2/workspaces/{}/restore", encode(workspace)),
+            None,
+            Some(&serde_json::json!({ "to": to })),
+        )
+        .await
+    }
+
     /// `POST /v2/keys/{key}/denials` on `workspace` with a `reason`
     /// (ADR-0096 d4).
     ///

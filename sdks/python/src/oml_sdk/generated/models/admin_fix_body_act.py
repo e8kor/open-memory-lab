@@ -5,6 +5,8 @@ class AdminFixBodyAct(StrEnum):
     DEMOTE = "demote"
     EDIT = "edit"
     ERASE = "erase"
+    RELEASE_REPOINT = "release_repoint"
+    RELEASE_WITHDRAW = "release_withdraw"
     RETIRE = "retire"
 
     def __str__(self) -> str:

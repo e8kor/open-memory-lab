@@ -678,10 +678,10 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
         .with_details(json!({ "field": "/recipients" })),
         AppError::ExportModeRefused { field, reason } => ApiError::validation(format!(
             "{field} cannot be taken: {}",
-            if reason == "releases_unbuilt" {
-                "releases are not built, so an export is history mode only"
-            } else {
-                reason
+            match reason {
+                "user_root" => "a user root has no release, so it exports in history mode",
+                "history_mode" => "release and since are release mode's",
+                other => other,
             }
         ))
         .with_details(json!({ "field": format!("/{field}"), "reason": reason })),
@@ -1239,6 +1239,12 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             "the investigation was closed while the read was made",
         )
         .with_details(json!({ "field": "investigation" })),
+        AppError::GateOverrideNotRatifier => ApiError::new(
+            StatusCode::FORBIDDEN,
+            "gate.override_not_ratifier",
+            "A gate is overridden only by a person who may publish the release: never the proposer's key, a key of the proposer's person, or an agent, admin or service key (ADR-0086 d6).",
+            "this key may not ratify the release, so it overrides none of its gates",
+        ),
         AppError::FixRequiresPerson { reason } => ApiError::new(
             StatusCode::FORBIDDEN,
             "admin.fix_requires_person",

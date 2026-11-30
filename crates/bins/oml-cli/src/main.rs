@@ -814,6 +814,16 @@ enum WorkspacesCommand {
         #[command(subcommand)]
         command: WorkspacePublicCommand,
     },
+    /// Write, as this person's own held writes, the supersessions back to
+    /// a release's text and the retirements of keys it did not have; each
+    /// is reviewed and cut like any change.
+    Restore {
+        /// Workspace id or name.
+        workspace: String,
+        /// The published label to restore to.
+        #[arg(long)]
+        to: String,
+    },
     /// Cut, publish, withdraw and read a workspace's releases. One person's
     /// reviewer key cuts a candidate, another person's publishes it with a
     /// label; a person's key only.
@@ -843,10 +853,12 @@ enum WorkspacesCommand {
         /// The default in a person's own root.
         #[arg(long, conflicts_with_all = ["release", "since"])]
         history: bool,
-        /// Release mode, one published release (refused until releases are built).
+        /// Release mode, one published release by its label; without it, and
+        /// without --history, a shared workspace exports its latest published
+        /// release.
         #[arg(long)]
         release: Option<String>,
-        /// The difference since a base release (refused until releases are built).
+        /// Release mode, the signed difference since a base release's label.
         #[arg(long)]
         since: Option<String>,
     },
@@ -1017,13 +1029,16 @@ enum AdminCommand {
     },
     /// Take a marked break-glass fix that serves at once and waits for a
     /// person to confirm or revert it: demote an approved version, edit or
-    /// retire the served tip, or erase the claim. Journals admin.fix with
-    /// the lifecycle event it causes; an admin key used by a person only.
+    /// retire the served tip, erase the claim, withdraw a published release
+    /// (release-withdraw), or re-point its workspace's latest to an earlier
+    /// published release until a person's next publish there
+    /// (release-repoint). Journals admin.fix with the lifecycle event it
+    /// causes; an admin key used by a person only.
     Fix {
-        /// demote, edit, retire or erase.
-        #[arg(value_parser = ["demote", "edit", "retire", "erase"])]
+        /// demote, edit, retire, erase, release-withdraw or release-repoint.
+        #[arg(value_parser = ["demote", "edit", "retire", "erase", "release-withdraw", "release-repoint"])]
         act: String,
-        /// The version's artifact id.
+        /// The version's artifact id, or for a release act the release's id.
         target: String,
         /// Why; stored in clear and scanned.
         #[arg(long)]
@@ -1076,6 +1091,23 @@ enum AdminCommand {
         #[arg(long)]
         reverse: bool,
     },
+    /// List every release of the tenant, candidates included, or with a
+    /// release id show one with its manifest, overlays and gate records.
+    /// Journals one memory.admin_read with the reason; needs no
+    /// investigation, since a release holds no claim text.
+    Releases {
+        /// A release's id, to show that one.
+        release: Option<String>,
+        /// Why the releases are read; stored in clear and scanned.
+        #[arg(long)]
+        reason: String,
+        /// Only this workspace's releases (id, name, or qualified name).
+        #[arg(long, conflicts_with = "release")]
+        workspace: Option<String>,
+        /// proposed, published, withdrawn or refused.
+        #[arg(long, conflicts_with = "release")]
+        state: Option<String>,
+    },
     /// List the tenant's admin fixes no person has confirmed or reverted,
     /// or with --all every fix.
     Fixes {
@@ -1125,6 +1157,13 @@ enum WorkspacePublicCommand {
 
 #[derive(Subcommand)]
 enum WorkspaceReleaseCommand {
+    /// Count the keys a release of the workspace reaches, by binding, with
+    /// the keys that read it only through a public flag apart; an admin key
+    /// is also shown their names. Journals nothing.
+    Consumers {
+        /// Workspace id or name.
+        workspace: String,
+    },
     /// Cut a release candidate of the workspace's subtree, named by an id;
     /// journals workspace.release_proposed.
     Propose {
@@ -2928,6 +2967,34 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
         }
 
         Command::Workspaces {
+            command: WorkspacesCommand::Restore { workspace, to },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let (_, done) = client.post(
+                &format!("/v2/workspaces/{}/restore", segment(workspace)?),
+                &json!({ "to": to }),
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&done);
+            } else {
+                for d in done["items"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+                {
+                    println!(
+                        "{} {} {}",
+                        field(d, "action"),
+                        field(d, "claim_key"),
+                        field(d, "artifact_id")
+                    );
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Workspaces {
             command: WorkspacesCommand::Release { command },
         } => {
             let client = resolve(cli, &stored)?;
@@ -2935,6 +3002,31 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 Ok(format!("/v2/workspaces/{}/releases", segment(w)?))
             };
             let (_, response) = match command {
+                WorkspaceReleaseCommand::Consumers { workspace } => {
+                    let (_, c) =
+                        client.get(&format!("/v2/workspaces/{}/consumers", segment(workspace)?))?;
+                    if cli.json {
+                        print_json(&c);
+                    } else {
+                        for (bucket, label) in
+                            [("by_binding", "scope"), ("via_public", "via_public")]
+                        {
+                            println!(
+                                "{label}: tip {} latest {} pin {}",
+                                c[bucket]["tip"], c[bucket]["latest"], c[bucket]["pin"]
+                            );
+                        }
+                        for k in c["keys"].as_array().map(Vec::as_slice).unwrap_or_default() {
+                            println!(
+                                "key {} {} {}",
+                                field(k, "key_id"),
+                                field(k, "name"),
+                                field(k, "binding")
+                            );
+                        }
+                    }
+                    return Ok(ExitCode::SUCCESS);
+                }
                 WorkspaceReleaseCommand::Propose { workspace } => {
                     client.post(&base(workspace)?, &json!({}), &write_opts())?
                 }
@@ -3586,6 +3678,9 @@ fn release_printed(r: &Value) -> String {
     );
     if r.get("awaits_acknowledgement").and_then(Value::as_bool) == Some(true) {
         line.push_str("; loosened a guardrail, awaits acknowledgement by another person");
+    }
+    if r.get("latest_by").and_then(Value::as_str) == Some("admin_fix") {
+        line.push_str("; latest by admin fix until a person's next publish");
     }
     line
 }
@@ -5604,12 +5699,16 @@ fn print_fixes(cli: &Cli, answer: &Value) -> Result<ExitCode, CliError> {
                 )
             })
             .unwrap_or_default();
+        let serves = match f["release_id"].as_str() {
+            Some(release) => format!("release {release}"),
+            None => format!("serves {}", field(f, "served_artifact_id")),
+        };
         format!(
-            "{}  {}  {}  serves {}  loosens_guardrail {}  age {}s{}  {}",
+            "{}  {}  {}  {}  loosens_guardrail {}  age {}s{}  {}",
             field(f, "fix_id"),
             field(f, "act"),
             field(f, "state"),
-            field(f, "served_artifact_id"),
+            serves,
             f["loosens_guardrail"],
             f["age_seconds"],
             acts,
@@ -5732,7 +5831,8 @@ fn run_admin(
             body,
             title,
         } => {
-            let mut sent = json!({ "act": act, "target": target, "reason": reason });
+            let mut sent =
+                json!({ "act": act.replace('-', "_"), "target": target, "reason": reason });
             if let Some(body) = body {
                 sent["body"] = json!(if body == "-" {
                     let mut text = String::new();
@@ -5812,6 +5912,41 @@ fn run_admin(
                 print_json(&settled);
             } else {
                 println!("{}", admin_act_line(&settled));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        AdminCommand::Releases {
+            release,
+            reason,
+            workspace,
+            state,
+        } => {
+            let path = match release {
+                Some(release) => format!(
+                    "/v2/admin/releases/{}?{}",
+                    segment(release)?,
+                    query_string(&[("reason", reason.clone())])
+                ),
+                None => {
+                    let mut params = vec![("reason", reason.clone())];
+                    if let Some(w) = workspace {
+                        params.push(("workspace", w.clone()));
+                    }
+                    if let Some(st) = state {
+                        params.push(("state", st.clone()));
+                    }
+                    format!("/v2/admin/releases?{}", query_string(&params))
+                }
+            };
+            let response = client.get(&path)?.1;
+            if cli.json {
+                print_json(&response);
+            } else if let Some(items) = response.get("items").and_then(Value::as_array) {
+                for r in items {
+                    println!("{}", release_printed(r));
+                }
+            } else {
+                println!("{}", release_printed(&response));
             }
             return Ok(ExitCode::SUCCESS);
         }
@@ -8611,7 +8746,7 @@ fn flagged_creates_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 35] = [
+    const LINES: [(&str, &str, &str); 36] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -8746,6 +8881,11 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "release_withdrawals_unacknowledged",
             "release.withdrawal_unacknowledged",
             "withdrawal(s) that loosened a guardrail and that no other person has acknowledged; another person acknowledges each with oml workspaces release acknowledge <workspace> <release>",
+        ),
+        (
+            "releases_repointed",
+            "release.repointed",
+            "workspace(s) whose latest an admin's release-repoint fix serves until a person's next publish there; a person confirms or reverts the fix with oml review fixes",
         ),
         (
             "operator_settlements_due",
@@ -10231,6 +10371,7 @@ mod tests {
                 "admin.dispute_open: not read; an admin key reads it".to_owned(),
                 "release.degraded: not read; an admin key reads it".to_owned(),
                 "release.withdrawal_unacknowledged: not read; an admin key reads it".to_owned(),
+                "release.repointed: not read; an admin key reads it".to_owned(),
                 "operator.settlement_due: not read; an admin key reads it".to_owned(),
                 "key.issuer_unexpected_shape: not read; an admin key reads it".to_owned(),
                 "notice.mail_unconfigured: not read; an admin key reads it".to_owned(),

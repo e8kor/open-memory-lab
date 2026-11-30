@@ -171,6 +171,12 @@ pub const ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v2/workspaces/{workspace}/releases/{release}/acknowledge",
     ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/releases/{release}/gates/{gate}/override",
+    ),
+    ("GET", "/v2/workspaces/{workspace}/consumers"),
+    ("POST", "/v2/workspaces/{workspace}/restore"),
     ("POST", "/v2/workspaces/{workspace}/transitions"),
     (
         "POST",
@@ -204,6 +210,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/admin/investigations/{investigation_id}/close"),
     ("POST", "/v2/admin/fixes"),
     ("GET", "/v2/admin/fixes"),
+    ("GET", "/v2/admin/releases"),
+    ("GET", "/v2/admin/releases/{release}"),
     ("GET", "/v2/admin/acts"),
     ("POST", "/v2/admin/acts/{act}/confirm"),
     ("POST", "/v2/admin/acts/{act}/decline"),
@@ -487,6 +495,11 @@ where
             ("POST", "/v2/workspaces/{workspace}/releases/{release}/acknowledge") => {
                 post(Self::acknowledge_release_route)
             }
+            ("POST", "/v2/workspaces/{workspace}/releases/{release}/gates/{gate}/override") => {
+                post(Self::override_gate_route)
+            }
+            ("GET", "/v2/workspaces/{workspace}/consumers") => get(Self::consumers_route),
+            ("POST", "/v2/workspaces/{workspace}/restore") => post(Self::restore_release_route),
             ("POST", "/v2/workspaces/{workspace}/transitions") => post(Self::propose_transition),
             ("POST", "/v2/workspaces/{workspace}/transitions/{transition_id}/ratify") => {
                 post(Self::ratify_transition)
@@ -521,6 +534,8 @@ where
             }
             ("POST", "/v2/admin/fixes") => post(Self::fix_route),
             ("GET", "/v2/admin/fixes") => get(Self::admin_fixes_route),
+            ("GET", "/v2/admin/releases") => get(Self::admin_releases_route),
+            ("GET", "/v2/admin/releases/{release}") => get(Self::admin_release_route),
             ("GET", "/v2/admin/acts") => get(Self::admin_acts_route),
             ("POST", "/v2/admin/acts/{act}/confirm") => post(Self::admin_act_confirm_route),
             ("POST", "/v2/admin/acts/{act}/decline") => post(Self::admin_act_decline_route),

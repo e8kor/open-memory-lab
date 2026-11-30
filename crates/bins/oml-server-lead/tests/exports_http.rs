@@ -294,7 +294,7 @@ async fn every_export_refusal_carries_its_code_and_status() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (c, details) = code(&body);
     assert_eq!(c, "request.validation");
-    assert_eq!(details["reason"], "releases_unbuilt");
+    assert_eq!(details["reason"], "user_root", "ada's root has no release");
 
     // universe lies outside ada's root: the default policy refuses it.
     let (status, _, body) = call(r, "/v2/workspaces/universe/exports", &person, ok).await;
