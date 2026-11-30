@@ -1349,6 +1349,312 @@ async fn a_copys_row_binds_no_upload_and_the_sweep_ends_it_when_stopped<S: Journ
     assert_eq!(row.state, ImportState::Failed);
 }
 
+/// ADR-0089 d2, d8 and decision 7 (#472; lane E's readings of
+/// 2026-11-30): an admin's import rollback demotes a version that
+/// replaced a tip as a member fix and marks a held one in the store's
+/// provenance, lists once and is confirmed with its member, and a revert
+/// clears its own marks alone.
+async fn an_import_rollback_demotes_marks_confirms_and_reverts_on_the_store<
+    S: oml_app::ports::WebStore + oml_app::ports::ConnectionStore + Clone,
+>(
+    store: S,
+) {
+    let rig = rig(store).await;
+    // eve is an admin person and the person of her root: her console
+    // session's admin key takes the rollback, and her review key settles it
+    // in her own development root, marked same_user (ADR-0089 d8).
+    let (eve, _) = rig
+        .app
+        .allow_web_email(
+            rig.admin.as_str(),
+            &oml_app::types::WebEmailRequest {
+                email: oml_app::domain::web::Email::parse("eve@example.com").expect("an email"),
+                user: name("eve"),
+                admin: true,
+            },
+        )
+        .await
+        .expect("eve's entry");
+    rig.app.web_ensure_keys(&eve).await.expect("eve's keys");
+    let token = rig
+        .app
+        .web_session_open(&eve, 3600, None)
+        .await
+        .expect("a session")
+        .token;
+    let session = rig
+        .app
+        .web_session(&token)
+        .await
+        .expect("a read")
+        .expect("a live session");
+    let ops = rig
+        .app
+        .web_caller(&session, oml_app::app::Capacity::Admin)
+        .await
+        .expect("eve-admin");
+    let review = rig
+        .app
+        .web_caller(&session, oml_app::app::Capacity::Review)
+        .await
+        .expect("eve-review");
+    // eve's contributor key, issued once her entry stands, imports into
+    // her root.
+    let writer = rig
+        .app
+        .issue_key(
+            rig.admin.as_str(),
+            &IssueKeyRequest {
+                profile: None,
+                role: Role::Contributor,
+                name: fresh("import-key"),
+                principal: "eve/desk".to_owned(),
+                used_by: Some(UsedBy::Person),
+                default_workspace: None,
+                crew: None,
+                grants: [Role::Submitter, Role::Reader]
+                    .into_iter()
+                    .map(|role| GrantRequest {
+                        node: Reference::parse("eve").expect("a reference"),
+                        role,
+                        deny: Vec::new(),
+                        covers: Covers::Subtree,
+                        create: false,
+                    })
+                    .collect(),
+                connect_code: false,
+                user: Some(name("eve")),
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                person: None,
+                create_workspaces: Vec::new(),
+                binding: None,
+            },
+        )
+        .await
+        .expect("eve's contributor key")
+        .value;
+    let first_up = upload(&rig, &writer, &first_bundle()).await;
+    let first = imported(
+        import(
+            &rig,
+            &writer,
+            &request(first_up, "notes", Some(fingerprint(&source_key()))),
+        )
+        .await,
+    );
+    let approve = |id: Uuid| {
+        let app = &rig.app;
+        let review = &review;
+        async move {
+            app.post_verdict_attested(
+                oml_app::types::Bearer::Session(review),
+                id,
+                oml_app::types::Verdict::Approve,
+                None,
+                true,
+            )
+            .await
+            .expect("approve");
+        }
+    };
+    let members = rig
+        .store
+        .import_members(rig.tenant_id, first.import_id)
+        .await
+        .expect("members");
+    assert_eq!(members.len(), 2, "{members:?}");
+    for m in &members {
+        approve(m.memory_id).await;
+    }
+    // A second import changes deploy-day, approved, and adds canary, held.
+    let up = upload(
+        &rig,
+        &writer,
+        &bundle_of(
+            vec![
+                line("art-1", 2, "deploy-day", "Deploys go out on Wednesdays."),
+                line("art-2", 1, "rollback", "A rollback is one command."),
+                line("art-3", 1, "canary", "A canary takes one hour."),
+            ],
+            "2026-11-18T09:00:00.000000Z",
+            &source_key(),
+        ),
+    )
+    .await;
+    let second = imported(
+        import(
+            &rig,
+            &writer,
+            &request(up, "notes", Some(fingerprint(&source_key()))),
+        )
+        .await,
+    );
+    let written = rig
+        .store
+        .import_members(rig.tenant_id, second.import_id)
+        .await
+        .expect("members");
+    assert_eq!(written.len(), 2, "{written:?}");
+    let by_outcome = |outcome: &str| {
+        written
+            .iter()
+            .find(|w| w.outcome == outcome)
+            .map(|w| w.memory_id)
+            .expect("a member")
+    };
+    let (changed, canary) = (by_outcome("changed"), by_outcome("new"));
+    approve(changed).await;
+    let fix = rig
+        .app
+        .admin_fix(
+            oml_app::types::Bearer::Session(&ops),
+            &oml_app::app::FixRequest {
+                act: oml_app::types::FixAct::ImportRollback,
+                target: second.import_id,
+                reason: "ticket 88: the bundle carried a bad rule".to_owned(),
+                body: None,
+                title: None,
+            },
+        )
+        .await
+        .expect("rolled back")
+        .fix()
+        .cloned()
+        .expect("a fix");
+    let mut outcomes: Vec<(Uuid, &str)> = fix
+        .members
+        .iter()
+        .map(|m| (m.memory_id, m.outcome.as_str()))
+        .collect();
+    outcomes.sort();
+    let mut expected = vec![(changed, "demoted"), (canary, "marked")];
+    expected.sort();
+    assert_eq!(outcomes, expected);
+    let demoted = rig
+        .store
+        .memory(rig.tenant_id, changed)
+        .await
+        .expect("read")
+        .expect("the row");
+    assert_eq!(demoted.status, MemoryStatus::Demoted);
+    let provenance = rig
+        .store
+        .import_provenance(rig.tenant_id, canary)
+        .await
+        .expect("read")
+        .expect("provenance");
+    assert_eq!(provenance["rolled_back"], true, "{provenance}");
+    let listed = rig.store.fixes(rig.tenant_id, true).await.expect("fixes");
+    assert_eq!(listed.len(), 1, "the rollback alone");
+    assert_eq!(listed[0].members, fix.members);
+    let member = fix
+        .members
+        .iter()
+        .find_map(|m| m.fix_id)
+        .expect("a member fix");
+    let read = rig
+        .store
+        .fix(rig.tenant_id, member)
+        .await
+        .expect("read")
+        .expect("the member fix");
+    assert_eq!(read.parent_id, Some(fix.fix_id));
+    // ada confirms the rollback in her own root, and its member with it.
+    rig.app
+        .confirm_fix(oml_app::types::Bearer::Session(&review), fix.fix_id)
+        .await
+        .expect("ada confirms");
+    let read = rig
+        .store
+        .fix(rig.tenant_id, member)
+        .await
+        .expect("read")
+        .expect("the member fix");
+    assert_eq!(read.state, oml_app::types::FixState::Confirmed);
+    // A third import adds pager, held: its rollback marks it alone, and
+    // its revert clears that mark and no other.
+    let third_up = upload(
+        &rig,
+        &writer,
+        &bundle_of(
+            vec![
+                line("art-1", 2, "deploy-day", "Deploys go out on Wednesdays."),
+                line("art-2", 1, "rollback", "A rollback is one command."),
+                line("art-3", 1, "canary", "A canary takes one hour."),
+                line("art-4", 1, "pager", "The pager rotates weekly."),
+            ],
+            "2026-11-19T09:00:00.000000Z",
+            &source_key(),
+        ),
+    )
+    .await;
+    let third = imported(
+        import(
+            &rig,
+            &writer,
+            &request(third_up, "notes", Some(fingerprint(&source_key()))),
+        )
+        .await,
+    );
+    let marked_only = rig
+        .app
+        .admin_fix(
+            oml_app::types::Bearer::Session(&ops),
+            &oml_app::app::FixRequest {
+                act: oml_app::types::FixAct::ImportRollback,
+                target: third.import_id,
+                reason: "ticket 89: the pager rule is wrong".to_owned(),
+                body: None,
+                title: None,
+            },
+        )
+        .await
+        .expect("rolled back")
+        .fix()
+        .cloned()
+        .expect("a fix");
+    let pager = marked_only
+        .members
+        .iter()
+        .find(|m| m.claim_key == "pager")
+        .expect("pager");
+    assert_eq!(pager.outcome, "marked", "{:?}", marked_only.members);
+    let pager = pager.memory_id;
+    let reverted = rig
+        .app
+        .revert_fix(oml_app::types::Bearer::Session(&review), marked_only.fix_id)
+        .await
+        .expect("ada reverts");
+    assert_eq!(reverted.state, oml_app::types::FixState::Reverted);
+    let provenance = rig
+        .store
+        .import_provenance(rig.tenant_id, pager)
+        .await
+        .expect("read")
+        .expect("provenance");
+    assert!(provenance.get("rolled_back").is_none(), "{provenance}");
+    let still = rig
+        .store
+        .import_provenance(rig.tenant_id, canary)
+        .await
+        .expect("read")
+        .expect("provenance");
+    assert_eq!(still["rolled_back"], true, "another rollback's mark stays");
+}
+
+/// Runs the import rollback law over the store `make` returns; it needs
+/// the web store for the admin's console session.
+pub async fn run_import_rollback_suite<S, F, Fut>(make: F)
+where
+    S: oml_app::ports::WebStore + oml_app::ports::ConnectionStore + Clone,
+    F: Fn() -> Fut,
+    Fut: core::future::Future<Output = S>,
+{
+    an_import_rollback_demotes_marks_confirms_and_reverts_on_the_store(make().await).await;
+}
+
 /// Runs every import law over the store `make` returns.
 pub async fn run_import_suite<S, F, Fut>(make: F)
 where

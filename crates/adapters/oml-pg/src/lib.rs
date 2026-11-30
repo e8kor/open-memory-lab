@@ -4844,9 +4844,10 @@ async fn apply_fold(
             sqlx::query(
                 "INSERT INTO admin_fixes (tenant_id, id, act, target_id, workspace_id, \
                         claim_key, replaced_id, served_id, reason, loosens_guardrail, \
-                        admin_key_id, lifecycle_event_id, fixed_at, fixed_seq, admin_person) \
+                        admin_key_id, lifecycle_event_id, fixed_at, fixed_seq, admin_person, \
+                        parent_id, members) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, \
-                        ($13)::timestamptz, $14, $15)",
+                        ($13)::timestamptz, $14, $15, $16, $17)",
             )
             .bind(tenant_id)
             .bind(fix.fix_id)
@@ -4863,9 +4864,37 @@ async fn apply_fold(
             .bind(at.as_str())
             .bind(seq)
             .bind(fix.admin_person.as_str())
+            .bind(fix.parent_id)
+            .bind(
+                (fix.act == oml_app::types::FixAct::ImportRollback)
+                    .then(|| serde_json::to_value(&fix.members))
+                    .transpose()
+                    .map_err(backend)?,
+            )
             .execute(&mut **tx)
             .await
             .map_err(backend)?;
+            // An import rollback's held members read `rolled_back` in
+            // their provenance, by primary key (ADR-0089 d2; lane E's
+            // reading of 2026-11-30).
+            let marked: Vec<Uuid> = fix
+                .members
+                .iter()
+                .filter(|m| m.outcome == "marked")
+                .map(|m| m.memory_id)
+                .collect();
+            if !marked.is_empty() {
+                sqlx::query(
+                    "UPDATE memories SET import_provenance = \
+                            COALESCE(import_provenance, '{}'::jsonb) || '{\"rolled_back\": true}'::jsonb \
+                      WHERE tenant_id = $1 AND id = ANY($2)",
+                )
+                .bind(tenant_id)
+                .bind(&marked)
+                .execute(&mut **tx)
+                .await
+                .map_err(backend)?;
+            }
             if let Some(served) = fix.served_id {
                 // An unconfirmed fix whose mark this one takes over leaves
                 // the queue: settled `superseded` by this fix, at its seq,
@@ -4934,6 +4963,58 @@ async fn apply_fold(
             .map_err(backend)?;
             if settled.rows_affected() != 1 {
                 return Err(StoreError::FixSettled { fix_id });
+            }
+            // An import rollback settles its members with it: confirmed with
+            // it, or, at its revert, each member a revert did not restore
+            // settled superseded by the rollback; its held members' marks
+            // are cleared (ADR-0089 d2, d8; lane E's reading of 2026-11-30).
+            let confirmed = state == oml_app::types::FixState::Confirmed;
+            sqlx::query(
+                "UPDATE admin_fixes SET \
+                        state = CASE WHEN $3 THEN 'confirmed' ELSE 'superseded' END, \
+                        settled_by_key_id = CASE WHEN $3 THEN $4 END, \
+                        settled_same_user = CASE WHEN $3 THEN $5 END, \
+                        superseded_by = CASE WHEN $3 THEN NULL ELSE $2 END, \
+                        settled_at = ($6)::timestamptz, settled_seq = $7 \
+                  WHERE tenant_id = $1 AND parent_id = $2 AND state = 'unconfirmed'",
+            )
+            .bind(tenant_id)
+            .bind(fix_id)
+            .bind(confirmed)
+            .bind(settled_by_key_id)
+            .bind(same_user)
+            .bind(at.as_str())
+            .bind(seq)
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if confirmed {
+                sqlx::query(
+                    "UPDATE memories m SET admin_fix_confirmed = true, admin_fix_same_user = $3 \
+                       FROM admin_fixes f \
+                      WHERE f.tenant_id = $1 AND f.parent_id = $2 AND f.state = 'confirmed' \
+                        AND m.tenant_id = $1 AND m.id = f.served_id AND m.admin_fix_id = f.id",
+                )
+                .bind(tenant_id)
+                .bind(fix_id)
+                .bind(same_user)
+                .execute(&mut **tx)
+                .await
+                .map_err(backend)?;
+            } else {
+                sqlx::query(
+                    "UPDATE memories SET import_provenance = import_provenance - 'rolled_back' \
+                      WHERE tenant_id = $1 AND id IN ( \
+                            SELECT (e->>'memory_id')::uuid \
+                              FROM admin_fixes f, jsonb_array_elements(f.members) e \
+                             WHERE f.tenant_id = $1 AND f.id = $2 AND f.members IS NOT NULL \
+                               AND e->>'outcome' = 'marked')",
+                )
+                .bind(tenant_id)
+                .bind(fix_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(backend)?;
             }
             // The served version, by its primary key: confirmed and
             // same_user as judged, or marked reverted; one row, or the
@@ -9837,6 +9918,41 @@ impl JournalStore for PgStore {
         Ok(())
     }
 
+    async fn import_members(
+        &self,
+        tenant_id: Uuid,
+        import_id: Uuid,
+    ) -> Result<Vec<oml_app::types::ImportedVersion>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        // The import's own rows (ADR-0084 I14), in the order the import
+        // wrote the versions.
+        let rows: Vec<(Uuid, String, i64, String)> = sqlx::query_as(
+            "SELECT v.memory_id, v.source_artifact_id, v.source_version, v.outcome \
+               FROM import_versions v JOIN memories m \
+                 ON m.tenant_id = v.tenant_id AND m.id = v.memory_id \
+              WHERE v.tenant_id = $1 AND v.import_id = $2 \
+              ORDER BY m.created_at, v.memory_id",
+        )
+        .bind(tenant_id)
+        .bind(import_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.into_iter()
+            .map(|(memory_id, source_artifact_id, version, outcome)| {
+                Ok(oml_app::types::ImportedVersion {
+                    memory_id,
+                    source_artifact_id,
+                    source_version: u64::try_from(version).map_err(backend)?,
+                    outcome,
+                    provenance: Value::Null,
+                })
+            })
+            .collect()
+    }
+
     async fn import_provenance(
         &self,
         tenant_id: Uuid,
@@ -13747,10 +13863,12 @@ impl PgStore {
                     to_char(fixed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
                     AS fixed_at_s, settled_by_key_id, settled_same_user, \
                     to_char(settled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-                    AS settled_at_s, restored_id, admin_person, superseded_by \
+                    AS settled_at_s, restored_id, admin_person, superseded_by, parent_id, \
+                    members \
                FROM admin_fixes \
               WHERE tenant_id = $1 AND ($2::uuid IS NULL OR id = $2) \
                 AND (NOT $3 OR state = 'unconfirmed') \
+                AND ($2::uuid IS NOT NULL OR parent_id IS NULL) \
               ORDER BY fixed_at, id",
         )
         .bind(tenant_id)
@@ -13796,6 +13914,14 @@ impl PgStore {
                         .map_err(backend)?,
                     restored_id: row.try_get("restored_id").map_err(backend)?,
                     superseded_by: row.try_get("superseded_by").map_err(backend)?,
+                    parent_id: row.try_get("parent_id").map_err(backend)?,
+                    members: row
+                        .try_get::<Option<Value>, _>("members")
+                        .map_err(backend)?
+                        .map(serde_json::from_value)
+                        .transpose()
+                        .map_err(backend)?
+                        .unwrap_or_default(),
                 })
             })
             .collect()

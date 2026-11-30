@@ -2093,6 +2093,15 @@ fn apply_fold(
                     }),
                 }));
             }
+            // An import rollback's held members read `rolled_back` in
+            // their provenance (ADR-0089 d2; lane E's reading).
+            for member in fix.members.iter().filter(|m| m.outcome == "marked") {
+                let provenance = state
+                    .import_provenance
+                    .entry(member.memory_id)
+                    .or_insert_with(|| serde_json::json!({}));
+                provenance["rolled_back"] = Value::Bool(true);
+            }
             state.fixes.insert(fix.fix_id, *fix);
         }
         MetadataFold::AdminFixSettled {
@@ -2115,6 +2124,49 @@ fn apply_fold(
             fix.settled_same_user = Some(same_user);
             fix.settled_at = Some(at.clone());
             fix.restored_id = restored_id;
+            let marked: Vec<Uuid> = fix
+                .members
+                .iter()
+                .filter(|m| m.outcome == "marked")
+                .map(|m| m.memory_id)
+                .collect();
+            // An import rollback settles its members with it, as the
+            // store's update does (ADR-0089 d2, d8; lane E's reading).
+            let confirmed = settled == crate::types::FixState::Confirmed;
+            let mut served_members = Vec::new();
+            for member in state.fixes.values_mut().filter(|f| {
+                f.parent_id == Some(fix_id) && f.state == crate::types::FixState::Unconfirmed
+            }) {
+                member.settled_at = Some(at.clone());
+                if confirmed {
+                    member.state = crate::types::FixState::Confirmed;
+                    member.settled_by_key_id = Some(settled_by_key_id);
+                    member.settled_same_user = Some(same_user);
+                    served_members.extend(member.served_id.map(|id| (id, member.fix_id)));
+                } else {
+                    member.state = crate::types::FixState::Superseded;
+                    member.superseded_by = Some(fix_id);
+                }
+            }
+            for (served, member_id) in served_members {
+                if let Some(approval) = state
+                    .memories
+                    .get_mut(&served)
+                    .and_then(|m| m.approval.as_mut())
+                    && let Some(mut mark) = approval.fix.filter(|f| f.fix_id == member_id)
+                {
+                    mark.confirmed = true;
+                    approval.same_user = Some(same_user);
+                    approval.fix = Some(mark);
+                }
+            }
+            if !confirmed {
+                for id in marked {
+                    if let Some(Value::Object(provenance)) = state.import_provenance.get_mut(&id) {
+                        provenance.remove("rolled_back");
+                    }
+                }
+            }
             // The served version, by its id: confirmed and `same_user` as
             // judged, or marked reverted (ADR-0089 d7, d17).
             if let Some(served) = served_id {
@@ -4710,6 +4762,29 @@ impl JournalStore for MemStore {
         Ok(())
     }
 
+    async fn import_members(
+        &self,
+        tenant_id: Uuid,
+        import_id: Uuid,
+    ) -> Result<Vec<crate::types::ImportedVersion>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|state| {
+                state
+                    .lock()
+                    .expect("tenant lock")
+                    .import_versions
+                    .iter()
+                    .filter(|(id, _)| *id == import_id)
+                    .map(|(_, v)| crate::types::ImportedVersion {
+                        provenance: Value::Null,
+                        ..v.clone()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     async fn import_provenance(
         &self,
         tenant_id: Uuid,
@@ -5982,6 +6057,8 @@ impl JournalStore for MemStore {
             .fixes
             .values()
             .filter(|f| !unconfirmed_only || f.state == crate::types::FixState::Unconfirmed)
+            // A rollback's members are settled with it and listed in it.
+            .filter(|f| f.parent_id.is_none())
             .cloned()
             .collect();
         all.sort_by(|a, b| (a.fixed_at.as_str(), a.fix_id).cmp(&(b.fixed_at.as_str(), b.fix_id)));

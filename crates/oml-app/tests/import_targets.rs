@@ -189,6 +189,8 @@ struct Rig {
     bob: IssuedKey,
     /// An agent's reviewer key.
     agent: IssuedKey,
+    /// The first import's versions, which hold `team`'s id.
+    first_ids: std::sync::Mutex<Vec<Uuid>>,
 }
 
 /// A tenant with `team` under `universe`, `standard` and open; dan's
@@ -264,6 +266,7 @@ async fn rig() -> Rig {
         alice,
         bob,
         agent,
+        first_ids: std::sync::Mutex::new(Vec::new()),
     }
 }
 
@@ -786,4 +789,295 @@ async fn a_copy_of_a_shared_workspace_with_no_published_release_is_none_publishe
         matches!(refused, Err(AppError::NonePublished { .. })),
         "{refused:?}"
     );
+}
+
+// ---- #472: the import rollback (ADR-0089 d2, d8; decision 7 of
+// 2026-11-29; lane E's readings of 2026-11-30).
+
+/// `ops`, the tenant's admin person, through an admin console session: a
+/// fix needs an admin key counting as a person (ADR-0089 d1).
+async fn ops(r: &Rig) -> oml_app::app::Caller {
+    let entry = counted::entry_of(&r.app, r.admin(), "ops", true).await;
+    counted::session_of(&r.app, &entry, oml_app::app::Capacity::Admin).await
+}
+
+/// `claim_key`'s source line at `version`, as a later export carries it.
+fn line_v(artifact_id: &str, claim_key: &str, version: u64, text: &str) -> VersionLine {
+    VersionLine {
+        version,
+        replaces: (version > 1).then_some(version - 1),
+        ..line(artifact_id, claim_key, text)
+    }
+}
+
+impl Rig {
+    async fn imported(&self, bytes: Vec<u8>) -> ImportRecord {
+        match self.import_bytes("team", bytes).await {
+            Ok(ImportAnswer::Imported(record)) => record,
+            other => panic!("expected an import, got {other:?}"),
+        }
+    }
+
+    /// The import's versions by claim key.
+    async fn written_by(&self, import: &ImportRecord) -> std::collections::BTreeMap<String, Uuid> {
+        let mut out = std::collections::BTreeMap::new();
+        for v in self
+            .store
+            .import_members(self.boot.tenant_id, import.import_id)
+            .await
+            .expect("members")
+        {
+            let m = self
+                .store
+                .memory(self.boot.tenant_id, v.memory_id)
+                .await
+                .expect("read")
+                .expect("the row");
+            out.insert(m.claim_key, m.memory_id);
+        }
+        out
+    }
+
+    async fn tip(&self, claim_key: &str) -> Option<Uuid> {
+        let first = *self.first_ids.lock().expect("ids").first().expect("an id");
+        let team = self
+            .store
+            .memory(self.boot.tenant_id, first)
+            .await
+            .expect("read")
+            .expect("the row")
+            .workspace_id;
+        self.store
+            .claim_tip(self.boot.tenant_id, team, claim_key)
+            .await
+            .expect("read")
+            .map(|t| t.memory_id)
+    }
+
+    async fn rollback(
+        &self,
+        ops: &oml_app::app::Caller,
+        import: &ImportRecord,
+    ) -> Result<oml_app::types::FixRecord, AppError> {
+        self.app
+            .admin_fix(
+                oml_app::types::Bearer::Session(ops),
+                &oml_app::app::FixRequest {
+                    act: oml_app::types::FixAct::ImportRollback,
+                    target: import.import_id,
+                    reason: "ticket 88: the bundle carried a bad rule".to_owned(),
+                    body: None,
+                    title: None,
+                },
+            )
+            .await
+            .map(|o| o.fix().cloned().expect("a fix"))
+    }
+}
+
+fn outcome_of(fix: &oml_app::types::FixRecord, claim_key: &str) -> String {
+    fix.members
+        .iter()
+        .find(|m| m.claim_key == claim_key)
+        .map_or_else(|| "absent".to_owned(), |m| m.outcome.clone())
+}
+
+/// The first import's two keys approved, then a second import that
+/// changes `deploy-day` (approved) and adds `canary` (held).
+async fn two_imports(r: &Rig) -> (ImportRecord, ImportRecord) {
+    let first = r.imported(bundle()).await;
+    for id in r.written_by(&first).await.values() {
+        r.approve(&r.alice, *id).await.expect("approve");
+    }
+    let ids = r.written_by(&first).await;
+    r.first_ids.lock().expect("ids").extend(ids.values());
+    let second = r
+        .imported(bundle_of(
+            vec![
+                VersionEntry::Version(Box::new(line_v(
+                    "art-1",
+                    "deploy-day",
+                    2,
+                    "Deploys go out on Wednesdays.",
+                ))),
+                VersionEntry::Version(Box::new(line(
+                    "art-2",
+                    "rollback",
+                    "A rollback is one command.",
+                ))),
+                VersionEntry::Version(Box::new(line(
+                    "art-3",
+                    "canary",
+                    "A canary takes one hour.",
+                ))),
+            ],
+            "2026-11-18T09:00:00.000000Z",
+        ))
+        .await;
+    let changed = r.written_by(&second).await["deploy-day"];
+    r.approve(&r.alice, changed).await.expect("approve");
+    (first, second)
+}
+
+#[tokio::test]
+async fn an_import_rollback_demotes_what_replaced_a_tip_and_marks_what_is_held() {
+    let r = rig().await;
+    let (first, second) = two_imports(&r).await;
+    let before = r.written_by(&first).await["deploy-day"];
+    let changed = r.written_by(&second).await["deploy-day"];
+    let canary = r.written_by(&second).await["canary"];
+    let ops = ops(&r).await;
+    let fix = r.rollback(&ops, &second).await.expect("rolled back");
+    assert_eq!(fix.act, oml_app::types::FixAct::ImportRollback);
+    assert_eq!(fix.target_id, second.import_id);
+    assert_eq!(outcome_of(&fix, "deploy-day"), "demoted");
+    assert_eq!(outcome_of(&fix, "canary"), "marked");
+    assert_eq!(r.status(changed).await, MemoryStatus::Demoted);
+    assert_eq!(
+        r.tip("deploy-day").await,
+        Some(before),
+        "the tip it replaced"
+    );
+    assert_eq!(
+        r.status(canary).await,
+        MemoryStatus::Held,
+        "nothing deleted"
+    );
+    let provenance = r
+        .store
+        .import_provenance(r.boot.tenant_id, canary)
+        .await
+        .expect("read")
+        .expect("provenance");
+    assert_eq!(provenance["rolled_back"], true);
+}
+
+#[tokio::test]
+async fn an_import_rollback_retires_each_key_it_created_and_names_a_moved_member_superseded() {
+    let r = rig().await;
+    let (first, _) = two_imports(&r).await;
+    let ops = ops(&r).await;
+    let fix = r.rollback(&ops, &first).await.expect("rolled back");
+    // The second import moved deploy-day on; rollback is still the first's.
+    assert_eq!(outcome_of(&fix, "deploy-day"), "superseded");
+    assert_eq!(outcome_of(&fix, "rollback"), "retired");
+    let tip = r.tip("rollback").await.expect("a tip");
+    let row = r
+        .store
+        .memory(r.boot.tenant_id, tip)
+        .await
+        .expect("read")
+        .expect("the row");
+    assert!(row.retirement, "the key is retired");
+    assert_eq!(row.status, MemoryStatus::Promoted);
+}
+
+#[tokio::test]
+async fn a_rollback_is_listed_once_and_confirmed_whole_never_by_one_member() {
+    let r = rig().await;
+    let (_, second) = two_imports(&r).await;
+    let ops = ops(&r).await;
+    let fix = r.rollback(&ops, &second).await.expect("rolled back");
+    let member = fix
+        .members
+        .iter()
+        .find_map(|m| m.fix_id)
+        .expect("a member fix");
+    let listed = r.store.fixes(r.boot.tenant_id, true).await.expect("fixes");
+    assert_eq!(listed.len(), 1, "the rollback alone: {listed:?}");
+    let alone = r.app.confirm_fix(r.bob.value.as_str(), member).await;
+    assert!(matches!(alone, Err(AppError::NotFound)), "{alone:?}");
+    let confirmed = r
+        .app
+        .confirm_fix(r.bob.value.as_str(), fix.fix_id)
+        .await
+        .expect("bob confirms");
+    assert_eq!(confirmed.state, oml_app::types::FixState::Confirmed);
+    let member = r
+        .store
+        .fix(r.boot.tenant_id, member)
+        .await
+        .expect("read")
+        .expect("the member");
+    assert_eq!(member.state, oml_app::types::FixState::Confirmed);
+}
+
+#[tokio::test]
+async fn reverting_a_rollback_restores_member_by_member_and_clears_the_marks() {
+    let r = rig().await;
+    let (_, second) = two_imports(&r).await;
+    let canary = r.written_by(&second).await["canary"];
+    let ops = ops(&r).await;
+    let fix = r.rollback(&ops, &second).await.expect("rolled back");
+    let reverted = r
+        .app
+        .revert_fix(r.bob.value.as_str(), fix.fix_id)
+        .await
+        .expect("bob reverts");
+    assert_eq!(reverted.state, oml_app::types::FixState::Reverted);
+    assert_eq!(outcome_of(&reverted, "deploy-day"), "restored");
+    assert_eq!(outcome_of(&reverted, "canary"), "unmarked");
+    let tip = r.tip("deploy-day").await.expect("a tip");
+    let row = r
+        .store
+        .memory(r.boot.tenant_id, tip)
+        .await
+        .expect("read")
+        .expect("the row");
+    assert_eq!(row.body, "Deploys go out on Wednesdays.");
+    assert_eq!(row.status, MemoryStatus::Promoted);
+    let provenance = r
+        .store
+        .import_provenance(r.boot.tenant_id, canary)
+        .await
+        .expect("read")
+        .expect("provenance");
+    assert!(provenance.get("rolled_back").is_none(), "{provenance}");
+}
+
+/// The rollback reads the chain head before it classifies a member, so an
+/// approval committed between its reads is classified as it stands
+/// (ADR-0097 d2; lesson (a) of v0.8.6).
+#[tokio::test]
+async fn a_rollback_sent_while_a_member_is_approved_classifies_the_approval() {
+    let r = rig().await;
+    let (_, second) = two_imports(&r).await;
+    let canary = r.written_by(&second).await["canary"];
+    let ops = ops(&r).await;
+    let racing = App::new(
+        r.store.clone(),
+        MemSigner::new([7; 32]),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    );
+    let alice = r.alice.value.clone();
+    r.store.before_next_head_read(async move {
+        racing
+            .post_verdict_attested(alice.as_str(), canary, Verdict::Approve, None, true)
+            .await
+            .expect("an approval between the rollback's reads");
+    });
+    let fix = r.rollback(&ops, &second).await.expect("rolled back");
+    assert_eq!(outcome_of(&fix, "canary"), "retired", "{fix:?}");
+}
+
+#[tokio::test]
+async fn a_rollback_of_an_import_the_tenant_never_ran_is_not_found() {
+    let r = rig().await;
+    let ops = ops(&r).await;
+    let refused = r
+        .app
+        .admin_fix(
+            oml_app::types::Bearer::Session(&ops),
+            &oml_app::app::FixRequest {
+                act: oml_app::types::FixAct::ImportRollback,
+                target: Uuid::from_u128(7),
+                reason: "ticket 88".to_owned(),
+                body: None,
+                title: None,
+            },
+        )
+        .await;
+    assert!(matches!(refused, Err(AppError::NotFound)), "{refused:?}");
 }

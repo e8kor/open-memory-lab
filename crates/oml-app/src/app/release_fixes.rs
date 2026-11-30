@@ -200,6 +200,8 @@ where
             settled_at: None,
             restored_id: None,
             superseded_by: None,
+            parent_id: None,
+            members: Vec::new(),
         };
         Ok((vec![commit_request(event, fold, None)], fix))
     }

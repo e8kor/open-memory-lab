@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, Self, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -12,6 +12,10 @@ from ..models.fix_act import FixAct
 from ..models.fix_acts_item import FixActsItem
 from ..models.fix_state import FixState
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.fix_members_item import FixMembersItem
+
 
 T = TypeVar("T", bound="Fix")
 
@@ -26,7 +30,7 @@ class Fix:
             fix_id (UUID):
             act (FixAct):
             workspace_id (UUID):
-            claim_key (None | str): Null on a release rollback, which names no claim.
+            claim_key (None | str): Null on a release or import rollback, which names no claim.
             replaced_artifact_id (None | UUID): The version the fix took out of service.
             served_artifact_id (None | UUID): The version the fix made the claim's served tip, or null.
             reason (str):
@@ -45,6 +49,11 @@ class Fix:
                 release_id.
             release_id (UUID | Unset): The release a release_withdraw or release_repoint named; absent on every other act.
                 Since v0.9.0.
+            import_id (UUID | Unset): The import an import_rollback named; absent on every other act. Since v0.9.0.
+            members (list[FixMembersItem] | Unset): An import_rollback's members, each version the import recorded: demoted
+                or retired by the member fix fix_id, marked import_rolled_back while held, or left, superseded when its claim
+                had moved on and skipped with its state otherwise (ADR-0089 d2; decision 7 of 2026-11-29). On a revert's answer,
+                each names what the revert did: restored, superseded or unmarked. Absent on every other act. Since v0.9.0.
             admin_key_id (UUID | Unset):
             admin_person (str | Unset): The person the admin key acted for when it fixed, recorded then; the settlement
                 compares it, never the key's link as it stands (ADR-0089, the operator's decision of 2026-11-19).
@@ -68,6 +77,8 @@ class Fix:
     superseded_by: None | UUID
     target_artifact_id: UUID | Unset = UNSET
     release_id: UUID | Unset = UNSET
+    import_id: UUID | Unset = UNSET
+    members: list[FixMembersItem] | Unset = UNSET
     admin_key_id: UUID | Unset = UNSET
     admin_person: str | Unset = UNSET
     acts: list[FixActsItem] | Unset = UNSET
@@ -134,6 +145,17 @@ class Fix:
         if not isinstance(self.release_id, Unset):
             release_id = str(self.release_id)
 
+        import_id: str | Unset = UNSET
+        if not isinstance(self.import_id, Unset):
+            import_id = str(self.import_id)
+
+        members: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.members, Unset):
+            members = []
+            for members_item_data in self.members:
+                members_item = members_item_data.to_dict()
+                members.append(members_item)
+
         admin_key_id: str | Unset = UNSET
         if not isinstance(self.admin_key_id, Unset):
             admin_key_id = str(self.admin_key_id)
@@ -172,6 +194,10 @@ class Fix:
             field_dict["target_artifact_id"] = target_artifact_id
         if release_id is not UNSET:
             field_dict["release_id"] = release_id
+        if import_id is not UNSET:
+            field_dict["import_id"] = import_id
+        if members is not UNSET:
+            field_dict["members"] = members
         if admin_key_id is not UNSET:
             field_dict["admin_key_id"] = admin_key_id
         if admin_person is not UNSET:
@@ -183,6 +209,8 @@ class Fix:
 
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        from ..models.fix_members_item import FixMembersItem
+
         d = dict(src_dict)
         fix_id = UUID(d.pop("fix_id"))
 
@@ -307,6 +335,22 @@ class Fix:
         else:
             release_id = UUID(_release_id)
 
+        _import_id = d.pop("import_id", UNSET)
+        import_id: UUID | Unset
+        if isinstance(_import_id, Unset):
+            import_id = UNSET
+        else:
+            import_id = UUID(_import_id)
+
+        _members = d.pop("members", UNSET)
+        members: list[FixMembersItem] | Unset = UNSET
+        if _members is not UNSET:
+            members = []
+            for members_item_data in _members:
+                members_item = FixMembersItem.from_dict(members_item_data)
+
+                members.append(members_item)
+
         _admin_key_id = d.pop("admin_key_id", UNSET)
         admin_key_id: UUID | Unset
         if isinstance(_admin_key_id, Unset):
@@ -343,6 +387,8 @@ class Fix:
             superseded_by=superseded_by,
             target_artifact_id=target_artifact_id,
             release_id=release_id,
+            import_id=import_id,
+            members=members,
             admin_key_id=admin_key_id,
             admin_person=admin_person,
             acts=acts,

@@ -4455,6 +4455,10 @@ pub enum FixAct {
     /// published release, until a person's next publish there (ADR-0085
     /// d13; A3 of 2026-11-30).
     ReleaseRepoint,
+    /// Roll one import back (ADR-0089 d2; decision 7 of 2026-11-29;
+    /// #472): the target is the import; each member is demoted, retired,
+    /// marked, or named superseded or skipped.
+    ImportRollback,
 }
 
 impl FixAct {
@@ -4467,6 +4471,7 @@ impl FixAct {
             Self::Erase => "erase",
             Self::ReleaseWithdraw => "release_withdraw",
             Self::ReleaseRepoint => "release_repoint",
+            Self::ImportRollback => "import_rollback",
         }
     }
 
@@ -4479,6 +4484,7 @@ impl FixAct {
             "erase" => Some(Self::Erase),
             "release_withdraw" => Some(Self::ReleaseWithdraw),
             "release_repoint" => Some(Self::ReleaseRepoint),
+            "import_rollback" => Some(Self::ImportRollback),
             _ => None,
         }
     }
@@ -4489,6 +4495,29 @@ impl FixAct {
     pub const fn on_release(self) -> bool {
         matches!(self, Self::ReleaseWithdraw | Self::ReleaseRepoint)
     }
+
+    /// Whether the act names no claim: a release rollback, or an import
+    /// rollback, whose members are fixes of their own.
+    #[must_use]
+    pub const fn claimless(self) -> bool {
+        self.on_release() || matches!(self, Self::ImportRollback)
+    }
+}
+
+/// One member of an import rollback and what the rollback did to it
+/// (ADR-0089 d2; decision 7 of 2026-11-29): `demoted` or `retired`, by
+/// the member fix `fix_id`; `marked` `import_rolled_back`, held; or left,
+/// `superseded` when its claim moved on, `skipped` when it was no longer
+/// held or promoted (`state` names how it stood).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FixMember {
+    pub memory_id: Uuid,
+    pub claim_key: String,
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 /// Where a fix stands: unconfirmed until a person confirms or reverts it
@@ -4560,6 +4589,12 @@ pub struct FixRecord {
     /// The later fix that took over this one's mark, for a fix
     /// [`FixState::Superseded`] (ADR-0089 d17).
     pub superseded_by: Option<Uuid>,
+    /// The import rollback this fix is a member of, settled with it alone
+    /// (ADR-0089 d2; lane E's reading of 2026-11-30).
+    pub parent_id: Option<Uuid>,
+    /// An import rollback's members, each with its outcome; empty for
+    /// every other act.
+    pub members: Vec<FixMember>,
 }
 
 /// One email the server hands to the mail relay (ADR-0097 d20; answer

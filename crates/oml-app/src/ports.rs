@@ -1461,6 +1461,16 @@ pub trait JournalStore: Retriever + Send + Sync {
         version: &crate::types::ImportedVersion,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
+    /// Every version the import `import_id` recorded, in the order it
+    /// wrote them, with each one's outcome (ADR-0084 d11, I14): the members
+    /// an import rollback reads (ADR-0089 d2; #472). `provenance` is not
+    /// read and answers null.
+    fn import_members(
+        &self,
+        tenant_id: Uuid,
+        import_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<crate::types::ImportedVersion>, StoreError>> + Send;
+
     /// The version's `import_provenance`, or `None` for a version no
     /// import wrote (ADR-0084 d4).
     fn import_provenance(

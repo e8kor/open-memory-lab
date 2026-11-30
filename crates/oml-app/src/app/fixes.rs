@@ -435,6 +435,8 @@ where
                 Some(reason),
                 if req.act.on_release() {
                     json!({ "release_id": req.target.to_string() })
+                } else if req.act == FixAct::ImportRollback {
+                    json!({ "import_id": req.target.to_string() })
                 } else {
                     json!({ "memory_id": req.target.to_string() })
                 },
@@ -501,12 +503,26 @@ where
                     settled_at: None,
                     restored_id: None,
                     superseded_by: None,
+                    parent_id: None,
+                    members: Vec::new(),
                 };
                 (vec![commit_request(event, fold, None)], fix)
             }
             FixAct::Edit | FixAct::Retire => {
                 self.rewrite_fix(&admin, admin_person, req, prev.as_ref(), fix_id, reason)
                     .await?
+            }
+            FixAct::ImportRollback => {
+                self.import_rollback_fix(
+                    &admin,
+                    admin_person,
+                    req.target,
+                    act_id,
+                    prev.as_ref(),
+                    fix_id,
+                    reason,
+                )
+                .await?
             }
             FixAct::ReleaseWithdraw | FixAct::ReleaseRepoint => {
                 self.release_fix(
@@ -524,27 +540,37 @@ where
                 .await?
             }
         };
-        let last = &links.last().expect("a fix's lifecycle event").event;
+        // An import rollback whose members all stood still has no lifecycle
+        // event of its own: its admin.fix follows the act's.
+        let last = links
+            .last()
+            .map(|l| &l.event)
+            .or(prev.as_ref())
+            .expect("a fix's lifecycle event");
+        let mut payload = json!({
+            "act_id": act_id.to_string(),
+            "fix_id": fix.fix_id.to_string(),
+            "act": fix.act.as_str(),
+            "targets": [fix.target_id.to_string()],
+            "workspace_id": fix.workspace_id.to_string(),
+            "claim_key": fix.claim_key,
+            "replaced_artifact_id": fix.replaced_id.map(|id| id.to_string()),
+            "served_artifact_id": fix.served_id.map(|id| id.to_string()),
+            "reason": fix.reason,
+            "loosens_guardrail": fix.loosens_guardrail,
+            "lifecycle_event_id": fix.lifecycle_event_id.to_string(),
+            "admin_person": fix.admin_person.as_str(),
+        });
+        if fix.act == FixAct::ImportRollback {
+            payload["members"] = json!(fix.members);
+        }
         let fix_event = self.seal(
             Some(last),
             admin.tenant_id,
             event_types::ADMIN_FIX,
             &admin.principal,
             Some(admin.key_id),
-            json!({
-                "act_id": act_id.to_string(),
-                "fix_id": fix.fix_id.to_string(),
-                "act": fix.act.as_str(),
-                "targets": [fix.target_id.to_string()],
-                "workspace_id": fix.workspace_id.to_string(),
-                "claim_key": fix.claim_key,
-                "replaced_artifact_id": fix.replaced_id.map(|id| id.to_string()),
-                "served_artifact_id": fix.served_id.map(|id| id.to_string()),
-                "reason": fix.reason,
-                "loosens_guardrail": fix.loosens_guardrail,
-                "lifecycle_event_id": fix.lifecycle_event_id.to_string(),
-                "admin_person": fix.admin_person.as_str(),
-            }),
+            payload,
         )?;
         let fix = FixRecord {
             fixed_at: fix_event.envelope.at.clone(),
@@ -591,6 +617,10 @@ where
             links.push(commit_request(event, fold, None));
         }
         match self.commit_requests(links).await {
+            // A member's claim moved while the rollback was planned.
+            Err(StoreError::TipMoved { .. }) if fix.act == FixAct::ImportRollback => {
+                return Err(AppError::TipConflict { current_tip: None });
+            }
             Err(StoreError::TipMoved { .. }) if !fix.act.on_release() => {
                 return Err(AppError::TipConflict {
                     current_tip: self
@@ -609,6 +639,185 @@ where
             fix: Box::new(fix),
             act: act_record,
         })
+    }
+
+    /// An import rollback (ADR-0089 d2; decision 7 of 2026-11-29; lane E's
+    /// readings of 2026-11-30; #472): each version the import recorded, as
+    /// the head the act read stands. A promoted tip whose key the import
+    /// created is retired, one that replaced a tip is demoted, each as a
+    /// member fix of its own sealed on `prev`; a held version is marked
+    /// `import_rolled_back`; a promoted version no longer its claim's tip is
+    /// left, `superseded`; any other is `skipped`. A running import is
+    /// [`AppError::AdminField`] on `/target`; another tenant's or none is
+    /// [`AppError::NotFound`].
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one fix act's inputs, as the other fix kinds take them"
+    )]
+    async fn import_rollback_fix(
+        &self,
+        admin: &KeyRecord,
+        admin_person: &Name,
+        import_id: Uuid,
+        act_id: Uuid,
+        prev: Option<&SignedEnvelope>,
+        fix_id: Uuid,
+        reason: &str,
+    ) -> Result<(Vec<CommitRequest>, FixRecord), AppError> {
+        let tenant_id = admin.tenant_id;
+        let import = self
+            .journal
+            .import_record(tenant_id, import_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        if import.state == oml_domain::import::ImportState::Running {
+            return Err(AppError::AdminField {
+                field: "/target",
+                message: "import_running: the import has not ended".to_owned(),
+            });
+        }
+        let mut links: Vec<CommitRequest> = Vec::new();
+        let mut last = prev.cloned();
+        let mut members = Vec::new();
+        let mut loosens = false;
+        for written in self.journal.import_members(tenant_id, import_id).await? {
+            let Some(m) = self.journal.memory(tenant_id, written.memory_id).await? else {
+                continue;
+            };
+            let member = |outcome: &str, fix_id: Option<Uuid>, state: Option<&str>| {
+                crate::types::FixMember {
+                    memory_id: m.memory_id,
+                    claim_key: m.claim_key.clone(),
+                    outcome: outcome.to_owned(),
+                    fix_id,
+                    state: state.map(ToOwned::to_owned),
+                }
+            };
+            let act = match m.status {
+                MemoryStatus::Held => {
+                    members.push(member("marked", None, None));
+                    continue;
+                }
+                MemoryStatus::Promoted if !m.is_tip => {
+                    members.push(member("superseded", None, None));
+                    continue;
+                }
+                MemoryStatus::Promoted if written.outcome == "new" => FixAct::Retire,
+                MemoryStatus::Promoted => FixAct::Demote,
+                other => {
+                    members.push(member("skipped", None, Some(other.as_str())));
+                    continue;
+                }
+            };
+            let member_id = self.ids.new_id();
+            let (member_links, fix) = if act == FixAct::Retire {
+                self.rewrite_fix(
+                    admin,
+                    admin_person,
+                    &FixRequest {
+                        act,
+                        target: m.memory_id,
+                        reason: reason.to_owned(),
+                        body: None,
+                        title: None,
+                    },
+                    last.as_ref(),
+                    member_id,
+                    reason,
+                )
+                .await?
+            } else {
+                self.demote_fix(
+                    admin,
+                    admin_person,
+                    m.memory_id,
+                    last.as_ref(),
+                    member_id,
+                    reason,
+                )
+                .await?
+            };
+            let fix = FixRecord {
+                parent_id: Some(fix_id),
+                ..fix
+            };
+            let tail = member_links
+                .last()
+                .map(|l| l.event.clone())
+                .or(last.clone());
+            let event = self.seal(
+                tail.as_ref(),
+                tenant_id,
+                event_types::ADMIN_FIX,
+                &admin.principal,
+                Some(admin.key_id),
+                json!({
+                    "act_id": act_id.to_string(),
+                    "fix_id": fix.fix_id.to_string(),
+                    "parent_fix_id": fix_id.to_string(),
+                    "act": fix.act.as_str(),
+                    "targets": [fix.target_id.to_string()],
+                    "workspace_id": fix.workspace_id.to_string(),
+                    "claim_key": fix.claim_key,
+                    "replaced_artifact_id": fix.replaced_id.map(|id| id.to_string()),
+                    "served_artifact_id": fix.served_id.map(|id| id.to_string()),
+                    "reason": fix.reason,
+                    "loosens_guardrail": fix.loosens_guardrail,
+                    "lifecycle_event_id": fix.lifecycle_event_id.to_string(),
+                    "admin_person": fix.admin_person.as_str(),
+                }),
+            )?;
+            loosens |= fix.loosens_guardrail;
+            members.push(member(
+                if act == FixAct::Retire {
+                    "retired"
+                } else {
+                    "demoted"
+                },
+                Some(member_id),
+                None,
+            ));
+            last = Some(event.clone());
+            let fix = FixRecord {
+                fixed_at: event.envelope.at.clone(),
+                ..fix
+            };
+            links.extend(member_links);
+            links.push(commit_request(
+                event,
+                MetadataFold::AdminFixRecorded(Box::new(fix)),
+                None,
+            ));
+        }
+        let first = links
+            .first()
+            .map(|l| &l.event)
+            .or(prev)
+            .ok_or_else(|| AppError::Store(StoreError::Backend("no act event".to_owned())))?;
+        let fix = FixRecord {
+            fix_id,
+            act: FixAct::ImportRollback,
+            target_id: import_id,
+            workspace_id: import.target_workspace_id,
+            claim_key: String::new(),
+            replaced_id: None,
+            served_id: None,
+            reason: reason.to_owned(),
+            loosens_guardrail: loosens,
+            admin_key_id: admin.key_id,
+            admin_person: admin_person.clone(),
+            lifecycle_event_id: first.envelope.event_id,
+            state: FixState::Unconfirmed,
+            fixed_at: first.envelope.at.clone(),
+            settled_by_key_id: None,
+            settled_same_user: None,
+            settled_at: None,
+            restored_id: None,
+            superseded_by: None,
+            parent_id: None,
+            members,
+        };
+        Ok((links, fix))
     }
 
     /// An erase's demotion half (ADR-0097 d4): every promoted version of
@@ -684,6 +893,8 @@ where
             settled_at: None,
             restored_id: None,
             superseded_by: None,
+            parent_id: None,
+            members: Vec::new(),
         };
         Ok((links, fix))
     }
@@ -750,6 +961,8 @@ where
             settled_at: None,
             restored_id: None,
             superseded_by: None,
+            parent_id: None,
+            members: Vec::new(),
         };
         Ok((vec![commit_request(planned.event, planned.fold, None)], fix))
     }
@@ -913,6 +1126,8 @@ where
             settled_at: None,
             restored_id: None,
             superseded_by: None,
+            parent_id: None,
+            members: Vec::new(),
         };
         let mut held = commit_request(
             submitted,
@@ -1188,6 +1403,31 @@ where
         let key = &caller.key;
         let prev = self.head_event(key.tenant_id).await?;
         let (fix, same_user) = self.settle_checks(&caller, fix_id).await?;
+        // An import rollback is confirmed whole: R2 by key and by person over
+        // each retirement the admin wrote, as for a retire fix (lane E's
+        // reading of 2026-11-30).
+        let same_user = if fix.act == FixAct::ImportRollback {
+            let mut same_user = same_user;
+            for member in self.rollback_member_fixes(key.tenant_id, &fix).await? {
+                if let (FixAct::Retire, Some(served)) = (member.act, member.served_id) {
+                    let served = self
+                        .journal
+                        .memory(key.tenant_id, served)
+                        .await?
+                        .ok_or(AppError::NotFound)?;
+                    check_reviewer(
+                        key.role,
+                        &key.principal,
+                        key.key_id,
+                        &served.lineage_closure(),
+                    )?;
+                    same_user = self.lineage_person_rule(key, &served, same_user).await?;
+                }
+            }
+            same_user
+        } else {
+            same_user
+        };
         // An edit or retirement serves a version the admin wrote over the
         // claim's lineage: R2 by key and by person over that lineage, so a
         // person never confirms a fix of a claim they wrote outside their
@@ -1276,6 +1516,159 @@ where
                 .revert_release_fix(key, &fix, same_user, prev.as_ref())
                 .await;
         }
+        if fix.act == FixAct::ImportRollback {
+            return self
+                .revert_import_rollback(key, fix, same_user, prev.as_ref())
+                .await;
+        }
+        let (server, mut links) = self.server_key(tenant_id, prev.as_ref()).await?;
+        let last = links
+            .last()
+            .map(|l: &CommitRequest| l.event.clone())
+            .or(prev);
+        let (member, restored_id, same_user) = self
+            .revert_member(key, &server, &fix, same_user, last.as_ref())
+            .await?;
+        let at = member
+            .last()
+            .map(|l| l.event.envelope.at.clone())
+            .expect("a revert's event");
+        links.extend(member);
+        match self.commit_requests(links).await {
+            Err(StoreError::TipMoved { .. }) => return Err(AppError::FixSuperseded),
+            other => other?,
+        };
+        Ok(FixRecord {
+            state: FixState::Reverted,
+            settled_by_key_id: Some(key.key_id),
+            settled_same_user: Some(same_user),
+            settled_at: Some(at),
+            restored_id: Some(restored_id),
+            ..fix
+        })
+    }
+
+    /// An import rollback's revert (ADR-0089 d8; lane E's reading of
+    /// 2026-11-30): member by member, each member fix whose claim still
+    /// serves what the rollback made it serve restored as its own revert
+    /// restores it, journalled `admin.fix_reverted` naming the member's
+    /// fix; a member whose claim moved, or whose fix a later one took over,
+    /// is left and named `superseded`; then the rollback's own
+    /// `admin.fix_reverted`, which settles the members left `superseded`
+    /// and clears every `import_rolled_back` mark, in one commit.
+    async fn revert_import_rollback(
+        &self,
+        key: &KeyRecord,
+        fix: FixRecord,
+        same_user: bool,
+        prev: Option<&SignedEnvelope>,
+    ) -> Result<FixRecord, AppError> {
+        let tenant_id = key.tenant_id;
+        let (server, mut links) = self.server_key(tenant_id, prev).await?;
+        let mut last = links
+            .last()
+            .map(|l: &CommitRequest| l.event.clone())
+            .or(prev.cloned());
+        let mut members = fix.members.clone();
+        for member in &mut members {
+            let Some(member_id) = member.fix_id else {
+                if member.outcome == "marked" {
+                    member.outcome = "unmarked".to_owned();
+                }
+                continue;
+            };
+            let Some(member_fix) = self
+                .journal
+                .fix(tenant_id, member_id)
+                .await?
+                .filter(|f| f.state == FixState::Unconfirmed)
+            else {
+                member.outcome = "superseded".to_owned();
+                continue;
+            };
+            match self
+                .revert_member(key, &server, &member_fix, same_user, last.as_ref())
+                .await
+            {
+                Ok((member_links, _, _)) => {
+                    last = member_links.last().map(|l| l.event.clone());
+                    links.extend(member_links);
+                    member.outcome = "restored".to_owned();
+                }
+                Err(AppError::FixSuperseded) => member.outcome = "superseded".to_owned(),
+                Err(e) => return Err(e),
+            }
+        }
+        let reverted = self.seal(
+            last.as_ref(),
+            tenant_id,
+            event_types::ADMIN_FIX_REVERTED,
+            &key.principal,
+            Some(key.key_id),
+            json!({
+                "fix_id": fix.fix_id.to_string(),
+                "same_user": same_user,
+                "members": members,
+            }),
+        )?;
+        let at = reverted.envelope.at.clone();
+        links.push(commit_request(
+            reverted,
+            MetadataFold::AdminFixSettled {
+                fix_id: fix.fix_id,
+                state: FixState::Reverted,
+                settled_by_key_id: key.key_id,
+                same_user,
+                restored_id: None,
+                served_id: None,
+            },
+            None,
+        ));
+        match self.commit_requests(links).await {
+            Err(StoreError::TipMoved { .. }) => return Err(AppError::FixSuperseded),
+            other => other?,
+        };
+        Ok(FixRecord {
+            state: FixState::Reverted,
+            settled_by_key_id: Some(key.key_id),
+            settled_same_user: Some(same_user),
+            settled_at: Some(at),
+            members,
+            ..fix
+        })
+    }
+
+    /// The member fixes of an import rollback, as its members name them.
+    async fn rollback_member_fixes(
+        &self,
+        tenant_id: Uuid,
+        fix: &FixRecord,
+    ) -> Result<Vec<FixRecord>, AppError> {
+        let mut out = Vec::new();
+        for id in fix.members.iter().filter_map(|m| m.fix_id) {
+            if let Some(member) = self.journal.fix(tenant_id, id).await? {
+                out.push(member);
+            }
+        }
+        Ok(out)
+    }
+
+    /// One demote, edit or retire fix's revert, sealed on `last`: a new
+    /// version carrying the text the fix took out of service, authored by
+    /// `server` and promoted by `key`'s verdict, then `admin.fix_reverted`
+    /// (ADR-0089 d8, d17 c5). Returns its links, the restored version and
+    /// the verdict's `same_user`. A fix whose claim moved on is
+    /// [`AppError::FixSuperseded`].
+    async fn revert_member(
+        &self,
+        key: &KeyRecord,
+        server: &KeyRecord,
+        fix: &FixRecord,
+        same_user: bool,
+        last: Option<&SignedEnvelope>,
+    ) -> Result<(Vec<CommitRequest>, Uuid, bool), AppError> {
+        let tenant_id = key.tenant_id;
+        let fix_id = fix.fix_id;
         let original = match fix.replaced_id {
             Some(id) => self.journal.memory(tenant_id, id).await?,
             None => None,
@@ -1308,7 +1701,7 @@ where
             // tip again, replacing the version it carries the text of.
             None => original.clone(),
         };
-        let (server, mut links) = self.server_key(tenant_id, prev.as_ref()).await?;
+        let mut links: Vec<CommitRequest> = Vec::new();
         let admin_principal = self
             .journal
             .key(tenant_id, fix.admin_key_id)
@@ -1316,7 +1709,7 @@ where
             .map(|k| k.principal);
         let restored = self
             .fix_version(
-                &server,
+                server,
                 &replaced,
                 FixVersion {
                     kind: original.kind,
@@ -1359,14 +1752,7 @@ where
             key.crew_id.is_some(),
             key.profile.is_some(),
         )?;
-        let last = links.last().map(|l: &CommitRequest| l.event.clone());
-        let submitted = self.submission_event(
-            last.as_ref().or(prev.as_ref()),
-            &server,
-            &restored,
-            &replaced,
-            fix_id,
-        )?;
+        let submitted = self.submission_event(last, server, &restored, &replaced, fix_id)?;
         let verdict = self.seal(
             Some(&submitted),
             tenant_id,
@@ -1407,7 +1793,6 @@ where
                 "derives_from": original.memory_id.to_string(),
             }),
         )?;
-        let at = reverted.envelope.at.clone();
         let restored_id = restored.memory_id;
         let mut held = commit_request(
             submitted,
@@ -1445,18 +1830,7 @@ where
             },
             None,
         ));
-        match self.commit_requests(links).await {
-            Err(StoreError::TipMoved { .. }) => return Err(AppError::FixSuperseded),
-            other => other?,
-        };
-        Ok(FixRecord {
-            state: FixState::Reverted,
-            settled_by_key_id: Some(key.key_id),
-            settled_same_user: Some(same_user),
-            settled_at: Some(at),
-            restored_id: Some(restored_id),
-            ..fix
-        })
+        Ok((links, restored_id, same_user))
     }
 
     /// A reserved key of the server: role reader with no grant, `used_by:
@@ -1586,6 +1960,9 @@ where
             .journal
             .fix(key.tenant_id, fix_id)
             .await?
+            // A rollback's member is settled with the rollback alone (lane
+            // E's reading of 2026-11-30).
+            .filter(|f| f.parent_id.is_none())
             .ok_or(AppError::NotFound)?;
         self.require_access(caller, fix.workspace_id, Role::Reviewer, "fix")
             .await
@@ -1647,8 +2024,28 @@ where
             && self
                 .journal
                 .member_of_no_release(key.tenant_id, fix.target_id)
-                .await?;
+                .await?
+            && self.rollback_members_unreleased(key.tenant_id, fix).await?;
         Ok(loose.then_some(true))
+    }
+
+    /// Whether no member of an import rollback is a member of a release;
+    /// true for every other act, whose target the caller checks.
+    async fn rollback_members_unreleased(
+        &self,
+        tenant_id: Uuid,
+        fix: &FixRecord,
+    ) -> Result<bool, AppError> {
+        for member in &fix.members {
+            if !self
+                .journal
+                .member_of_no_release(tenant_id, member.memory_id)
+                .await?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Whether `key` settles `fix` as a person other than the fix's admin's:

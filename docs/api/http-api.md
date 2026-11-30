@@ -2103,8 +2103,8 @@ Requires: admin key role, used by a person and linked to that person (the operat
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `act` | `demote` \| `edit` \| `retire` \| `erase` \| `release_withdraw` \| `release_repoint` | yes |  |
-| `target` | string | yes | The version the act names; for release_withdraw and release_repoint, the release. |
+| `act` | `demote` \| `edit` \| `retire` \| `erase` \| `release_withdraw` \| `release_repoint` \| `import_rollback` | yes |  |
+| `target` | string | yes | The version the act names; for release_withdraw and release_repoint, the release; for import_rollback, the import. |
 | `reason` | string | yes |  |
 | `body` | string | no | An edit's new body; refused on every other act. |
 | `title` | string | no | An edit's new title, where its format takes one; refused on every other act. |

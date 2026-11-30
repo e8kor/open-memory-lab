@@ -6058,6 +6058,8 @@ pub async fn a_fix_marks_its_served_version_and_settles_once<S: JournalStore>(st
         settled_at: None,
         restored_id: None,
         superseded_by: None,
+        parent_id: None,
+        members: Vec::new(),
     };
     rig.commit(
         store,
@@ -6329,6 +6331,8 @@ pub async fn a_fix_marks_a_legacy_row_with_no_approval_at_the_fixs_time<S, F>(
         settled_at: None,
         restored_id: None,
         superseded_by: None,
+        parent_id: None,
+        members: Vec::new(),
     };
     rig.commit(
         store,
@@ -10857,6 +10861,8 @@ pub async fn a_fix_that_takes_over_a_mark_supersedes_the_earlier_unconfirmed_fix
         settled_at: None,
         restored_id: None,
         superseded_by: None,
+        parent_id: None,
+        members: Vec::new(),
     };
     let second = FixRecord {
         fix_id: Uuid::from_u128(0x4991),

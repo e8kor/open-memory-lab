@@ -297,6 +297,17 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn import_members(
+        &self,
+        tenant_id: Uuid,
+        import_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<oml_app::types::ImportedVersion>, StoreError>> + Send {
+        timed(
+            "import_members",
+            self.inner.import_members(tenant_id, import_id),
+        )
+    }
+
     fn import_provenance(
         &self,
         tenant_id: Uuid,

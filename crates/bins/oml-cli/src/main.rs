@@ -1073,13 +1073,17 @@ enum AdminCommand {
     /// retire the served tip, erase the claim, withdraw a published release
     /// (release-withdraw), or re-point its workspace's latest to an earlier
     /// published release until a person's next publish there
-    /// (release-repoint). Journals admin.fix with the lifecycle event it
-    /// causes; an admin key used by a person only.
+    /// (release-repoint), or roll an import back (import-rollback): demote
+    /// what it promoted, retire the keys it created, mark what is still
+    /// held, and name each member it left. Journals admin.fix with the
+    /// lifecycle event it causes; an admin key used by a person only.
     Fix {
-        /// demote, edit, retire, erase, release-withdraw or release-repoint.
-        #[arg(value_parser = ["demote", "edit", "retire", "erase", "release-withdraw", "release-repoint"])]
+        /// demote, edit, retire, erase, release-withdraw, release-repoint or
+        /// import-rollback.
+        #[arg(value_parser = ["demote", "edit", "retire", "erase", "release-withdraw", "release-repoint", "import-rollback"])]
         act: String,
-        /// The version's artifact id, or for a release act the release's id.
+        /// The version's artifact id, for a release act the release's id,
+        /// for import-rollback the import's id.
         target: String,
         /// Why; stored in clear and scanned.
         #[arg(long)]

@@ -152,6 +152,8 @@ from .feedback import Feedback
 from .fix import Fix
 from .fix_act import FixAct
 from .fix_acts_item import FixActsItem
+from .fix_members_item import FixMembersItem
+from .fix_members_item_outcome import FixMembersItemOutcome
 from .fix_state import FixState
 from .gate_list import GateList
 from .gate_list_gates_item import GateListGatesItem
@@ -743,6 +745,8 @@ __all__ = (
     "Fix",
     "FixAct",
     "FixActsItem",
+    "FixMembersItem",
+    "FixMembersItemOutcome",
     "FixState",
     "GateList",
     "GateListGatesItem",
