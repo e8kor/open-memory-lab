@@ -4789,9 +4789,7 @@ async fn apply_fold(
             .await
             .map_err(backend)?;
             if kept.rows_affected() == 0 {
-                return Err(StoreError::Backend(format!(
-                    "notice {notice_id} is not an open import erasure notice"
-                )));
+                return Err(StoreError::NoticeNotOpen { notice_id });
             }
         }
         MetadataFold::RecoveryRequested(recovery) => {

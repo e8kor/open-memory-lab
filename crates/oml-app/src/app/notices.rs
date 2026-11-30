@@ -337,7 +337,10 @@ where
     /// `import.erasure_notice_kept` with the scanned reason; the notice is
     /// cleared for every recipient. Any other notice, or one that is not the
     /// person's or is already cleared, is [`AppError::NotFound`]; an empty
-    /// or long reason is [`AppError::AdminField`].
+    /// or long reason is [`AppError::AdminField`]. A Keep is the person's
+    /// own act: a key not used by a person, an agent's or a service's key
+    /// that counts as the person included, is [`AppError::VerbCeiling`]
+    /// (the fix-round reading of 2026-12-01).
     ///
     /// # Errors
     /// The above, the caller's authentication, and the store's.
@@ -348,6 +351,12 @@ where
         reason: &str,
     ) -> Result<NoticeRecord, AppError> {
         let caller = self.authenticate_bearer(bearer.into()).await?.key;
+        if caller.used_by != oml_domain::UsedBy::Person {
+            return Err(AppError::VerbCeiling {
+                role: caller.role,
+                verb: "keep_erasure_notice",
+            });
+        }
         let reason = reason.trim();
         if reason.is_empty() || reason.len() > super::fixes::FIX_REASON_MAX_BYTES {
             return Err(AppError::AdminField {
@@ -396,7 +405,9 @@ where
             )
             .await
         {
-            Err(AppError::Store(StoreError::Backend(_))) => return Err(AppError::NotFound),
+            Err(AppError::Store(StoreError::NoticeNotOpen { .. })) => {
+                return Err(AppError::NotFound);
+            }
             other => {
                 other?;
             }

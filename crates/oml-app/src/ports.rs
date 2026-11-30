@@ -67,6 +67,10 @@ pub enum StoreError {
     /// committing transaction; the commit wrote nothing (ADR-0089 d8).
     #[error("fix {fix_id} is no longer unconfirmed")]
     FixSettled { fix_id: Uuid },
+    /// A Keep found the import erasure notice no longer open inside the
+    /// committing transaction; the commit wrote nothing (ADR-0084 d13).
+    #[error("notice {notice_id} is not an open import erasure notice")]
+    NoticeNotOpen { notice_id: Uuid },
     /// A fix's mark found no version to mark where the fix names one; the
     /// commit wrote nothing (ADR-0089 d7).
     #[error("fix {fix_id} names a served version the store does not hold")]
