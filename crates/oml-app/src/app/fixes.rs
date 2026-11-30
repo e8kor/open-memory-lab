@@ -710,7 +710,7 @@ where
                 }
             };
             let member_id = self.ids.new_id();
-            let (member_links, fix) = if act == FixAct::Retire {
+            let taken = if act == FixAct::Retire {
                 self.rewrite_fix(
                     admin,
                     admin_person,
@@ -725,7 +725,7 @@ where
                     member_id,
                     reason,
                 )
-                .await?
+                .await
             } else {
                 self.demote_fix(
                     admin,
@@ -735,7 +735,22 @@ where
                     member_id,
                     reason,
                 )
-                .await?
+                .await
+            };
+            // A member the act cannot take is skipped and named with why,
+            // and the rest of the import is still rolled back: decision 7
+            // rejects refusing the whole rollback for one member (the
+            // fix-round reading of 2026-12-01). The store's failures and a
+            // moved head still refuse the act.
+            let (member_links, fix) = match taken {
+                Ok(taken) => taken,
+                Err(e) => match unrollable(&e) {
+                    Some(why) => {
+                        members.push(member("skipped", None, Some(why)));
+                        continue;
+                    }
+                    None => return Err(e),
+                },
             };
             let fix = FixRecord {
                 parent_id: Some(fix_id),
@@ -2630,4 +2645,24 @@ struct FixVersion {
     /// Principals and key ids its lineage gains beyond its author's and
     /// the replaced version's.
     lineage: (Vec<String>, Vec<Uuid>),
+}
+
+/// Why an import rollback's member act refused one member, named on the
+/// member as its `state`: an imported retirement, which no demotion takes;
+/// a vocabulary claim, which is neither demoted nor retired; a frozen
+/// workspace; or another refusal of that member alone. `None` for a
+/// failure of the act itself, the store's or a moved head, which refuses
+/// the whole rollback.
+fn unrollable(e: &AppError) -> Option<&'static str> {
+    match e {
+        AppError::Store(_) => None,
+        AppError::DemoteKindUnsupported {
+            retirement: true, ..
+        } => Some("retirement"),
+        AppError::DemoteKindUnsupported { .. }
+        | AppError::TermRetirement
+        | AppError::VocabularyTarget(_) => Some("vocabulary"),
+        AppError::WorkspaceFrozen { .. } => Some("frozen"),
+        _ => Some("refused"),
+    }
 }
