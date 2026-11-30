@@ -143,6 +143,74 @@ fn view_json(v: &ReleaseView) -> Value {
     out
 }
 
+/// Runs one of the console's release acts once its caller is resolved:
+/// under the request's `Idempotency-Key` when one is sent, claimed as the
+/// cut claims it, so a form sent twice to two `oml-web` processes acts
+/// once and the second answers the first's response; without one, at once
+/// (ADR-0070 d3 layer 4, d5; review finding console-5). `digest` names the
+/// act and its body.
+async fn keyed_act<J, S, C, I, Sc, F, Fut>(
+    st: &ApiState<J, S, C, I, Sc>,
+    headers: &HeaderMap,
+    act: &'static str,
+    digest: &str,
+    work: F,
+) -> Result<Response, ApiError>
+where
+    J: JournalStore + ConnectionStore + WebStore + Clone + 'static,
+    S: Signer + 'static,
+    C: Clock + 'static,
+    I: IdGen + 'static,
+    Sc: Scanner + 'static,
+    F: FnOnce(ApiState<J, S, C, I, Sc>, Acting<'static>) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, ApiError>> + Send + 'static,
+{
+    let caller: Arc<Caller> = Arc::new(st.acting_caller(headers, None).await?);
+    let acting: Acting<'static> = Acting::Session(caller.clone());
+    if headers.get("idempotency-key").is_none() {
+        let value = work(st.clone(), acting).await?;
+        return Ok(json_response(StatusCode::OK, &value));
+    }
+    let idem = idempotency_key(headers)?;
+    let claim = match st.claim(&caller, act, &idem, digest).await? {
+        console::Claimed::Replayed(replayed) => return Ok(replayed),
+        console::Claimed::Act(claim) => claim,
+    };
+    let done = work(st.clone(), acting);
+    claim
+        .run(async move {
+            done.await
+                .map(|value| console::Acted::new(StatusCode::OK, value))
+                .map_err(console::ActFailure::first)
+        })
+        .await
+}
+
+/// The release `value` names on `node` for an act on a published release:
+/// its id, or a published or withdrawn release's label, resolved under the
+/// caller's own read (openapi `ReleaseRef`; review finding write-6).
+async fn published_id<J, S, C, I, Sc>(
+    st: &ApiState<J, S, C, I, Sc>,
+    acting: &Acting<'_>,
+    node: &oml_app::domain::name::Reference,
+    value: &str,
+) -> Result<Uuid, ApiError>
+where
+    J: JournalStore + ConnectionStore + WebStore + Clone + 'static,
+    S: Signer + 'static,
+    C: Clock + 'static,
+    I: IdGen + 'static,
+    Sc: Scanner + 'static,
+{
+    if let Ok(id) = Uuid::parse_str(value) {
+        return Ok(id);
+    }
+    st.app
+        .release_by_label(acting.bearer(), node.clone(), value)
+        .await
+        .map_err(|e| map_app_error(e, ErrorContext::Write))
+}
+
 fn release_id(value: &str) -> Result<Uuid, ApiError> {
     Uuid::parse_str(value).map_err(|_| {
         ApiError::validation("release is a candidate's id")
@@ -331,17 +399,21 @@ where
     ) -> Response {
         let inner = async {
             st.require_writes_open()?;
-            let acting = acting(&headers, None)?;
+            acting(&headers, None)?;
             let node = reference("workspace", &workspace)?;
             let id = release_id(&release)?;
             let req: RatifyBody = parse_json(&headers, &body)?;
-            let view = retry_chain(|| {
-                st.app
-                    .publish_release(acting.bearer(), node.clone(), id, &req.label)
+            let digest = console::act_digest(&format!("{workspace}/{release}/ratify"), &body);
+            keyed_act(&st, &headers, "workspace.release_ratify", &digest, move |st, acting| async move {
+                retry_chain(|| {
+                    st.app
+                        .publish_release(acting.bearer(), node.clone(), id, &req.label)
+                })
+                .await
+                .map(|view| view_json(&view))
+                .map_err(|e| map_app_error(e, ErrorContext::Write))
             })
             .await
-            .map_err(|e| map_app_error(e, ErrorContext::Write))?;
-            Ok(json_response(StatusCode::OK, &view_json(&view)))
         };
         finish(&rid, inner.await)
     }
@@ -357,17 +429,25 @@ where
     ) -> Response {
         let inner = async {
             st.require_writes_open()?;
-            let acting = acting(&headers, None)?;
+            acting(&headers, None)?;
             let node = reference("workspace", &workspace)?;
-            let id = release_id(&release)?;
             let req: WithdrawBody = parse_json(&headers, &body)?;
-            let record = retry_chain(|| {
-                st.app
-                    .withdraw_release(acting.bearer(), node.clone(), id, req.reason.as_deref())
+            let digest = console::act_digest(&format!("{workspace}/{release}/withdraw"), &body);
+            keyed_act(&st, &headers, "workspace.release_withdraw", &digest, move |st, acting| async move {
+                let id = published_id(&st, &acting, &node, &release).await?;
+                retry_chain(|| {
+                    st.app.withdraw_release(
+                        acting.bearer(),
+                        node.clone(),
+                        id,
+                        req.reason.as_deref(),
+                    )
+                })
+                .await
+                .map(|record| release_json(&record))
+                .map_err(|e| map_app_error(e, ErrorContext::Write))
             })
             .await
-            .map_err(|e| map_app_error(e, ErrorContext::Write))?;
-            Ok(json_response(StatusCode::OK, &release_json(&record)))
         };
         finish(&rid, inner.await)
     }
@@ -382,16 +462,20 @@ where
     ) -> Response {
         let inner = async {
             st.require_writes_open()?;
-            let acting = acting(&headers, None)?;
+            acting(&headers, None)?;
             let node = reference("workspace", &workspace)?;
-            let id = release_id(&release)?;
-            let record = retry_chain(|| {
-                st.app
-                    .acknowledge_release_withdrawal(acting.bearer(), node.clone(), id)
+            let digest = console::act_digest(&format!("{workspace}/{release}/acknowledge"), &Bytes::new());
+            keyed_act(&st, &headers, "workspace.release_acknowledge", &digest, move |st, acting| async move {
+                let id = published_id(&st, &acting, &node, &release).await?;
+                retry_chain(|| {
+                    st.app
+                        .acknowledge_release_withdrawal(acting.bearer(), node.clone(), id)
+                })
+                .await
+                .map(|record| release_json(&record))
+                .map_err(|e| map_app_error(e, ErrorContext::Write))
             })
             .await
-            .map_err(|e| map_app_error(e, ErrorContext::Write))?;
-            Ok(json_response(StatusCode::OK, &release_json(&record)))
         };
         finish(&rid, inner.await)
     }
@@ -545,24 +629,27 @@ where
     ) -> Response {
         let inner = async {
             st.require_writes_open()?;
-            let acting = acting(&headers, None)?;
+            acting(&headers, None)?;
             let node = reference("workspace", &workspace)?;
             let req: RestoreBody = parse_json(&headers, &body)?;
+            let digest = console::act_digest(&format!("{workspace}/restore"), &body);
+            keyed_act(&st, &headers, "workspace.restore", &digest, move |st, acting| async move {
             let done = st
                 .app
                 .restore_release(acting.bearer(), node, &req.to)
                 .await
                 .map_err(|e| map_app_error(e, ErrorContext::Write))?;
-            Ok(json_response(
-                StatusCode::OK,
-                &json!({ "items": done.iter().map(|d| json!({
+            Ok(
+                json!({ "items": done.iter().map(|d| json!({
                     "workspace_id": d.workspace_id,
                     "claim_key": d.claim_key,
                     "action": d.action,
                     "artifact_id": d.artifact_id,
                     "reason": d.reason,
                 })).collect::<Vec<_>>() }),
-            ))
+            )
+            })
+            .await
         };
         finish(&rid, inner.await)
     }
