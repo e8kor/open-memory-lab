@@ -24,7 +24,9 @@ class Import:
         import_id (str):
         state (ImportState):
         target_workspace_id (str):
-        upload_id (str):
+        upload_id (None | str): The bound upload; null for a same-server copy, which stages nothing (ADR-0084 d14; C1 of
+            2026-11-30).
+        copy (bool): Whether this import is a same-server copy, whose source is this server and tenant. Since v0.9.0.
         source (ImportSource):
         manifest_digest (str):
         signer_fingerprint (str):
@@ -41,7 +43,8 @@ class Import:
     import_id: str
     state: ImportState
     target_workspace_id: str
-    upload_id: str
+    upload_id: None | str
+    copy: bool
     source: ImportSource
     manifest_digest: str
     signer_fingerprint: str
@@ -60,7 +63,10 @@ class Import:
 
         target_workspace_id = self.target_workspace_id
 
+        upload_id: None | str
         upload_id = self.upload_id
+
+        copy = self.copy
 
         source = self.source.to_dict()
 
@@ -94,6 +100,7 @@ class Import:
                 "state": state,
                 "target_workspace_id": target_workspace_id,
                 "upload_id": upload_id,
+                "copy": copy,
                 "source": source,
                 "manifest_digest": manifest_digest,
                 "signer_fingerprint": signer_fingerprint,
@@ -122,7 +129,14 @@ class Import:
 
         target_workspace_id = d.pop("target_workspace_id")
 
-        upload_id = d.pop("upload_id")
+        def _parse_upload_id(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        upload_id = _parse_upload_id(d.pop("upload_id"))
+
+        copy = d.pop("copy")
 
         source = ImportSource.from_dict(d.pop("source"))
 
@@ -159,6 +173,7 @@ class Import:
             state=state,
             target_workspace_id=target_workspace_id,
             upload_id=upload_id,
+            copy=copy,
             source=source,
             manifest_digest=manifest_digest,
             signer_fingerprint=signer_fingerprint,

@@ -2594,7 +2594,7 @@ Requires: the key that opened the session, or access.not_found (as amended 2026-
 | Operation | What it does |
 |---|---|
 | `GET /v2/imports` | The imports a key ran, or as a person's web session every key of the person's, newest first. |
-| `POST /v2/imports` | Plan or run an import of a completed upload into an in-progress workspace; every version lands held. |
+| `POST /v2/imports` | Plan or run an import of a completed upload, or a same-server copy of a workspace, into a workspace; every version lands held. |
 | `GET /v2/imports/{import_id}` | An import's state, position, counts and refusals. |
 
 ### `GET /v2/imports`
@@ -2612,7 +2612,7 @@ The imports a key ran, or as a person's web session every key of the person's, n
 
 ### `POST /v2/imports`
 
-Plan or run an import of a completed upload into an in-progress workspace; every version lands held.
+Plan or run an import of a completed upload, or a same-server copy of a workspace, into a workspace; every version lands held.
 
 Requires: a contributor key used by a person; any other key, a submitter key included, is access.verb_ceiling with details.reason import_person_only. upload_id is a completed upload session of purpose import that this key opened, holding the decrypted bundle; another key's is access.not_found, one in another state upload.session_invalid, one past its expiry 410 upload.expired. target is a development workspace, in progress or standard, or a protected one, that the key writes, or a bare name this key may create, which the import creates standard; a frozen target is 409 import.target_frozen with details.workspace_id, and a taken name name.taken (D4, d9).
 
@@ -2620,7 +2620,8 @@ Requires: a contributor key used by a person; any other key, a submitter key inc
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `upload_id` | string | yes |  |
+| `upload_id` | string | no | A completed upload session of purpose import holding the decrypted bundle; absent with from. |
+| `from` | string | no | <workspace> or <workspace>@<label>, the workspace by id or name: a same-server copy of it, with no file between (C1 of 2026-11-30); absent with upload_id. allow_older, expect_key and expect_tenant are refused with it. |
 | `target` | string | yes | An in-progress workspace by id or name, or a bare name the import creates in progress. |
 | `dry_run` | boolean | no |  |
 | `allow_older` | boolean | no |  |

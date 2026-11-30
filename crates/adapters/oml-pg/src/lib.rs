@@ -9617,23 +9617,26 @@ impl JournalStore for PgStore {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, import.tenant_id).await?;
         // The bind, the pin and the row are one transaction (ADR-0004 d3;
-        // I4, I12): a session past its expiry at `at` binds nothing.
-        let bound = sqlx::query(
-            "UPDATE upload_sessions SET state = 'bound', expires_at = NULL, \
+        // I4, I12): a session past its expiry at `at` binds nothing. A
+        // same-server copy binds no upload (ADR-0084 d14; C1).
+        if let Some(upload_id) = import.upload_id {
+            let bound = sqlx::query(
+                "UPDATE upload_sessions SET state = 'bound', expires_at = NULL, \
                     bound_at = COALESCE(bound_at, ($4)::timestamptz) \
               WHERE tenant_id = $1 AND id = $2 AND key_id = $3 AND state = 'completed' \
                 AND expires_at > ($4)::timestamptz",
-        )
-        .bind(import.tenant_id)
-        .bind(import.upload_id)
-        .bind(import.importer_key_id)
-        .bind(at.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(backend)?
-        .rows_affected();
-        if bound != 1 {
-            return Ok(oml_app::types::ImportBegin::NotBindable);
+            )
+            .bind(import.tenant_id)
+            .bind(upload_id)
+            .bind(import.importer_key_id)
+            .bind(at.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(backend)?
+            .rows_affected();
+            if bound != 1 {
+                return Ok(oml_app::types::ImportBegin::NotBindable);
+            }
         }
         // R11, I12: the first import from a source pins its signer here;
         // an empty exported_at bounds no later bundle's age.
@@ -9672,9 +9675,9 @@ impl JournalStore for PgStore {
         sqlx::query(
             "INSERT INTO imports (tenant_id, id, target_workspace_id, importer_key_id, upload_id, \
                     source_server_id, source_tenant_id, manifest_digest, signer_fingerprint, \
-                    authenticated, allow_older, state, counts, refusals, created_at) \
+                    authenticated, allow_older, state, counts, refusals, created_at, copy) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
-                    ($15)::timestamptz)",
+                    ($15)::timestamptz, $5 IS NULL)",
         )
         .bind(import.tenant_id)
         .bind(import.import_id)
@@ -9709,7 +9712,7 @@ impl JournalStore for PgStore {
         set_tenant(&mut tx, tenant_id).await?;
         // I11: the import ends failed and its staging key goes in one
         // transaction; the upload sweep removes the objects.
-        let uploads: Vec<Uuid> = sqlx::query_scalar(
+        let stopped: Vec<Option<Uuid>> = sqlx::query_scalar(
             "UPDATE imports SET state = 'failed', ended_at = ($3)::timestamptz \
               WHERE tenant_id = $1 AND state = 'running' AND created_at < ($2)::timestamptz \
                 AND NOT (id = ANY($4)) \
@@ -9722,6 +9725,8 @@ impl JournalStore for PgStore {
         .fetch_all(&mut *tx)
         .await
         .map_err(backend)?;
+        // A same-server copy's row has no upload (ADR-0084 d14; C1).
+        let uploads: Vec<Uuid> = stopped.iter().flatten().copied().collect();
         if !uploads.is_empty() {
             sqlx::query(
                 "UPDATE upload_sessions SET part_key = NULL \
@@ -9745,7 +9750,7 @@ impl JournalStore for PgStore {
         .await
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
-        Ok(uploads.len() as u64)
+        Ok(stopped.len() as u64)
     }
 
     async fn flagged_creates(&self, tenant_id: Uuid) -> Result<Vec<(Uuid, u64)>, StoreError> {

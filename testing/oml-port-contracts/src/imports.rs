@@ -723,7 +723,7 @@ fn begun<S>(rig: &Rig<S>, upload_id: Uuid, target: Uuid, signer: &SigningKey) ->
         ),
         target_workspace_id: target,
         importer_key_id: rig.writer_id,
-        upload_id,
+        upload_id: Some(upload_id),
         source_server_id: "00000000-0000-4000-8000-0000000000f2".to_owned(),
         source_tenant_id: SOURCE_TENANT.to_owned(),
         manifest_digest: "sha256:00".to_owned(),
@@ -1314,6 +1314,41 @@ async fn a_new_target_is_created_standard<S: JournalStore + Clone>(store: S) {
     assert!(!ancestry[0].in_progress);
 }
 
+/// C1 of 2026-11-30 (ADR-0084 d14): a same-server copy's row binds no
+/// upload and reads back with none, and the sweep ends it `failed` once it
+/// stops, with no staging key to shred.
+async fn a_copys_row_binds_no_upload_and_the_sweep_ends_it_when_stopped<S: JournalStore + Clone>(
+    store: S,
+) {
+    let rig = rig(store).await;
+    let target = imported_target(&rig, "notes").await.target_workspace_id;
+    let at = rig.clock_now();
+    let mut copy = begun(&rig, Uuid::nil(), target, &source_key());
+    copy.upload_id = None;
+    copy.source_server_id = SOURCE_SERVER.to_owned();
+    assert_eq!(
+        rig.store.import_begin(&copy, &at).await.expect("begin"),
+        ImportBegin::Begun
+    );
+    let row = rig
+        .store
+        .import_record(rig.tenant_id, copy.import_id)
+        .await
+        .expect("read")
+        .expect("the row");
+    assert_eq!(row.upload_id, None);
+    rig.clock.advance(3_601);
+    let sweep = rig.app.sweep_uploads(rig.tenant_id).await.expect("sweep");
+    assert_eq!(sweep.imports_stopped, 1);
+    let row = rig
+        .store
+        .import_record(rig.tenant_id, copy.import_id)
+        .await
+        .expect("read")
+        .expect("the row");
+    assert_eq!(row.state, ImportState::Failed);
+}
+
 /// Runs every import law over the store `make` returns.
 pub async fn run_import_suite<S, F, Fut>(make: F)
 where
@@ -1338,4 +1373,5 @@ where
     an_import_that_fails_shreds_its_upload_key(make().await).await;
     an_import_stopped_for_an_hour_is_ended_and_shredded_by_the_sweep(make().await).await;
     a_new_target_is_created_standard(make().await).await;
+    a_copys_row_binds_no_upload_and_the_sweep_ends_it_when_stopped(make().await).await;
 }

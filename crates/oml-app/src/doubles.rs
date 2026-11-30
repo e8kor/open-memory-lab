@@ -4538,12 +4538,15 @@ impl JournalStore for MemStore {
         use oml_domain::upload::UploadState;
         let state = self.tenant(import.tenant_id);
         let mut state = state.lock().expect("tenant lock");
-        let bindable = state.uploads.get(&import.upload_id).is_some_and(|(s, _)| {
-            s.state == UploadState::Completed
-                && s.key_id == import.importer_key_id
-                && s.expires_at
-                    .as_ref()
-                    .is_some_and(|e| e.unix_micros() > at.unix_micros())
+        // A same-server copy binds no upload (ADR-0084 d14; C1).
+        let bindable = import.upload_id.is_none_or(|upload_id| {
+            state.uploads.get(&upload_id).is_some_and(|(s, _)| {
+                s.state == UploadState::Completed
+                    && s.key_id == import.importer_key_id
+                    && s.expires_at
+                        .as_ref()
+                        .is_some_and(|e| e.unix_micros() > at.unix_micros())
+            })
         });
         if !bindable {
             return Ok(ImportBegin::NotBindable);
@@ -4573,13 +4576,15 @@ impl JournalStore for MemStore {
                 },
             );
         }
-        let (session, _) = state
-            .uploads
-            .get_mut(&import.upload_id)
-            .expect("checked bindable above");
-        session.state = UploadState::Bound;
-        session.expires_at = None;
-        session.bound_at = Some(at.clone());
+        if let Some(upload_id) = import.upload_id {
+            let (session, _) = state
+                .uploads
+                .get_mut(&upload_id)
+                .expect("checked bindable above");
+            session.state = UploadState::Bound;
+            session.expires_at = None;
+            session.bound_at = Some(at.clone());
+        }
         state.imports.insert(import.import_id, import.clone());
         Ok(ImportBegin::Begun)
     }
@@ -4603,6 +4608,8 @@ impl JournalStore for MemStore {
             {
                 import.state = oml_domain::import::ImportState::Failed;
                 import.ended_at = Some(at.clone());
+                // A copy's row has no upload, and counts as stopped all
+                // the same.
                 uploads.push(import.upload_id);
             }
         }
@@ -4612,7 +4619,7 @@ impl JournalStore for MemStore {
             .imports
             .values()
             .filter(|i| i.state != oml_domain::import::ImportState::Running)
-            .map(|i| i.upload_id)
+            .filter_map(|i| i.upload_id)
             .collect();
         for id in &ended {
             if let Some((session, _)) = state.uploads.get_mut(id)

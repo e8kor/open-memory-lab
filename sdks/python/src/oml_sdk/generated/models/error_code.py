@@ -45,6 +45,7 @@ class ErrorCode(StrEnum):
     IDEMPOTENCY_IN_PROGRESS = "idempotency.in_progress"
     IMPORT_BUNDLE_OLDER = "import.bundle_older"
     IMPORT_BUSY = "import.busy"
+    IMPORT_COPY_TARGET_PROTECTED = "import.copy_target_protected"
     IMPORT_OVER_QUOTA = "import.over_quota"
     IMPORT_SINCE_MISMATCH = "import.since_mismatch"
     IMPORT_SOURCE_KEY_CHANGED = "import.source_key_changed"

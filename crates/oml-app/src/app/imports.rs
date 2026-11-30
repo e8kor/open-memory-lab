@@ -29,7 +29,10 @@ use oml_domain::{EventTime, MemoryKind, Role, UsedBy, WorkspaceStatus};
 
 use super::busy::BusyGuard;
 use super::{App, BULK_CHAIN_RETRIES, Caller};
-use crate::ports::{Clock, IdGen, JournalStore, MetadataFold, Scanner, Signer, StoreError};
+use crate::ports::{
+    Clock, ConnectionStore, IdGen, JournalStore, MetadataFold, Scanner, Signer, StoreError,
+    WebStore,
+};
 use crate::types::{
     AppError, Bearer, ImportBegin, ImportEnded, ImportLedgerEntry, ImportListing, ImportRecord,
     ImportRefusal, ImportTargetView, ImportTip as ImportTipRow, ImportedVersion, ImportedWrite,
@@ -54,6 +57,38 @@ pub struct ImportRequest {
     pub expect_key: Option<String>,
     /// The source tenant id the importer expects (R13).
     pub expect_tenant: Option<String>,
+}
+
+/// A same-server copy (ADR-0084 d14; decision 10 of 2026-11-29; C1 of
+/// 2026-11-30): `POST /v2/imports {from, target, dry_run?}`.
+#[derive(Debug, Clone)]
+pub struct CopyRequest {
+    /// The source workspace, by id or name.
+    pub from: Reference,
+    /// The source's published release, by label; `None` takes the
+    /// workspace's default, `history` in a user root and the latest
+    /// published release elsewhere.
+    pub release: Option<String>,
+    /// An open workspace, or a bare name the copy creates.
+    pub target: Reference,
+    /// Plan only: nothing is written.
+    pub dry_run: bool,
+}
+
+/// Where a copy's versions come from: the source workspace and the
+/// release label it streamed, `None` for a user root's history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopySource {
+    pub workspace_id: Uuid,
+    pub release: Option<String>,
+}
+
+/// What an import reads its bundle from: a bound upload, or this server's
+/// own copy of a workspace, which stages nothing.
+#[derive(Debug)]
+enum Staged {
+    Upload(Box<UploadSession>),
+    Copy(CopySource),
 }
 
 /// The plan as a dry run answers it, and as an import carries it.
@@ -104,7 +139,7 @@ pub struct ImportJob {
     planned: ImportPlan,
     verified: VerifiedBundle,
     view: ImportTargetView,
-    session: UploadSession,
+    staged: Staged,
     _busy: BusyGuard,
 }
 
@@ -170,25 +205,17 @@ where
         req: &ImportRequest,
     ) -> Result<ImportStart, AppError> {
         let caller = self.authenticate(api_key).await?;
-        let key = &caller.key;
-        // d11: a person's contributor key, and no other, imports (I1's
-        // shape): an import acts on a tree the key must read (ADR-0093 d6).
-        if key.role != Role::Contributor || key.used_by != UsedBy::Person {
-            return Err(AppError::ImportPersonOnly {
-                role: key.role,
-                used_by: key.used_by,
-            });
-        }
+        require_importer(&caller)?;
         // The upload's state first: a bound or expired upload is refused
         // by its own reason whatever else runs (ADR-0084 I13).
         let session = self.import_upload(&caller, req.upload_id).await?;
         // I13: one import or dry run per tenant, and a bounded number in
         // the process, hold a bundle in memory at a time.
-        let mut busy = self
+        let busy = self
             .imports_busy
-            .try_enter(key.tenant_id)
+            .try_enter(caller.key.tenant_id)
             .ok_or(AppError::ImportBusy)?;
-        let target = self.import_target(&caller, &req.target).await?;
+        let target = self.import_target(&caller, &req.target, false).await?;
 
         let bytes = self.upload_bytes(&session).await?;
         let verified = oml_bundle::read_bundle(
@@ -204,6 +231,39 @@ where
         )
         .map_err(AppError::Bundle)?;
         drop(bytes);
+        self.import_planned(
+            api_key,
+            caller,
+            &Planning {
+                dry_run: req.dry_run,
+                allow_older: req.allow_older,
+                expect_key: req.expect_key.is_some(),
+            },
+            busy,
+            target,
+            verified,
+            Staged::Upload(Box::new(session)),
+        )
+        .await
+    }
+
+    /// The plan, the meters' pre-pass and, unless a dry run, the begun
+    /// import, for an upload's bundle or a copy's (ADR-0084 d6-d8, d14).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one import's inputs, read once by its two entries"
+    )]
+    async fn import_planned(
+        &self,
+        api_key: &str,
+        caller: Caller,
+        planning: &Planning,
+        mut busy: BusyGuard,
+        target: Target,
+        verified: VerifiedBundle,
+        staged: Staged,
+    ) -> Result<ImportStart, AppError> {
+        let key = &caller.key;
         let manifest = &verified.contents.manifest;
         let manifest_digest =
             sha256_digest(&manifest_signed_bytes(manifest).map_err(AppError::Bundle)?);
@@ -223,7 +283,7 @@ where
         };
         // R11: the first import from a source pins the key it names, so
         // it names one.
-        if view.ledger.is_none() && req.expect_key.is_none() {
+        if view.ledger.is_none() && !planning.expect_key {
             return Err(AppError::ImportExpectKeyRequired);
         }
         // Equivalence is the format's diff (ADR-0056 d11) once the claim
@@ -234,16 +294,21 @@ where
             .equivalence_candidates(key.tenant_id, &verified, &view)
             .await?;
         let formats = self.formats.clone();
-        let plan = plan::plan_import(&verified, &target_view(&view), req.allow_older, &|v, t| {
-            Uuid::parse_str(&t.artifact_id)
-                .ok()
-                .and_then(|id| compared.get(&id))
-                .is_some_and(|target| {
-                    bundle_body(v, &verified).is_ok_and(|body| {
-                        equivalent_versions(&*formats, v, &body, &ComparedVersion::of(target))
+        let plan = plan::plan_import(
+            &verified,
+            &target_view(&view),
+            planning.allow_older,
+            &|v, t| {
+                Uuid::parse_str(&t.artifact_id)
+                    .ok()
+                    .and_then(|id| compared.get(&id))
+                    .is_some_and(|target| {
+                        bundle_body(v, &verified).is_ok_and(|body| {
+                            equivalent_versions(&*formats, v, &body, &ComparedVersion::of(target))
+                        })
                     })
-                })
-        })
+            },
+        )
         .map_err(AppError::Bundle)?;
         let (edges_proposable, edges_reported) = edge_counts(&verified);
 
@@ -279,7 +344,7 @@ where
             edges_proposable,
             edges_reported,
         };
-        if req.dry_run {
+        if planning.dry_run {
             return Ok(ImportStart::Planned(Box::new(planned)));
         }
 
@@ -300,7 +365,10 @@ where
             import_id: self.ids.new_id(),
             target_workspace_id: target_id,
             importer_key_id: key.key_id,
-            upload_id: session.upload_id,
+            upload_id: match &staged {
+                Staged::Upload(session) => Some(session.upload_id),
+                Staged::Copy(_) => None,
+            },
             source_server_id: planned.source.server_id.clone(),
             source_tenant_id: planned.source.tenant_id.clone(),
             manifest_digest: planned.manifest_digest.clone(),
@@ -327,6 +395,11 @@ where
                 }));
             }
             ImportBegin::NotBindable => {
+                let Staged::Upload(session) = &staged else {
+                    return Err(AppError::Store(StoreError::Backend(
+                        "a copy binds no upload".to_owned(),
+                    )));
+                };
                 let state = self
                     .journal
                     .upload_session(key.tenant_id, session.upload_id)
@@ -353,7 +426,7 @@ where
             planned,
             verified,
             view,
-            session,
+            staged,
             _busy: busy,
         })))
     }
@@ -376,10 +449,18 @@ where
                 &job.verified,
                 &job.view,
                 &tips,
+                match &job.staged {
+                    Staged::Copy(copy) => Some(copy),
+                    Staged::Upload(_) => None,
+                },
                 code_of,
             )
             .await;
-        let shred_failure = self.shred_bound_upload(&job.session).await.err();
+        // A copy staged nothing, so it has no key to shred (ADR-0084 d14).
+        let shred_failure = match &job.staged {
+            Staged::Upload(session) => self.shred_bound_upload(session).await.err(),
+            Staged::Copy(_) => None,
+        };
         let import = match run {
             Ok(()) => self
                 .journal
@@ -519,7 +600,14 @@ where
     /// progress or `standard`, or a `protected` one, that the caller writes;
     /// a `frozen` one is `import.target_frozen`. An absent bare name is one
     /// the import creates `standard`.
-    async fn import_target(&self, caller: &Caller, target: &Reference) -> Result<Target, AppError> {
+    /// A copy (`copy`) lands in an open workspace alone: a `protected` one
+    /// is `import.copy_target_protected` (ADR-0084 d14, decision 10).
+    async fn import_target(
+        &self,
+        caller: &Caller,
+        target: &Reference,
+        copy: bool,
+    ) -> Result<Target, AppError> {
         let key = &caller.key;
         let id = self.resolve(key, NamedKind::Workspace, target).await?;
         let Some(ancestry) = self.journal.workspace_ancestry(key.tenant_id, id).await? else {
@@ -532,6 +620,9 @@ where
             .await?;
         let node = ancestry.first().ok_or(AppError::NotFound)?;
         match node.status {
+            WorkspaceStatus::Protected if copy => {
+                Err(AppError::ImportCopyTargetProtected { workspace_id: id })
+            }
             WorkspaceStatus::Development | WorkspaceStatus::Protected => Ok(Target::Existing(id)),
             WorkspaceStatus::Frozen => Err(AppError::ImportTargetFrozen { workspace_id: id }),
         }
@@ -573,6 +664,7 @@ where
         verified: &VerifiedBundle,
         view: &ImportTargetView,
         tips: &BTreeMap<(String, u64), &VersionLine>,
+        copy: Option<&CopySource>,
         code_of: &(dyn Fn(AppError) -> String + Send + Sync),
     ) -> Result<(), AppError> {
         let key = &caller.key;
@@ -741,7 +833,7 @@ where
             release_manifest_digest: manifest.release.as_ref().map(|r| r.manifest_digest.clone()),
             signer_fingerprint: planned.plan.signer_fingerprint.clone(),
         };
-        let payload = json!({
+        let mut payload = json!({
             "import_id": import.import_id.to_string(),
             "workspace_id": import.target_workspace_id.to_string(),
             "manifest_digest": planned.manifest_digest,
@@ -756,8 +848,18 @@ where
             "authenticated": planned.plan.authenticated,
             "allow_older": planned.plan.allow_older_used,
             "signer_fingerprint": planned.plan.signer_fingerprint,
-            "upload_digest": self.upload_digest(import).await?,
         });
+        // A copy names its source workspace and release and has no upload
+        // (ADR-0084 d14; C1 of 2026-11-30).
+        match copy {
+            Some(copy) => {
+                payload["copy"] = json!({
+                    "workspace_id": copy.workspace_id.to_string(),
+                    "release": copy.release,
+                });
+            }
+            None => payload["upload_digest"] = json!(self.upload_digest(import).await?),
+        }
         let mut attempt = 0;
         loop {
             let prev = self.head_event(key.tenant_id).await?;
@@ -851,7 +953,7 @@ where
     async fn upload_digest(&self, import: &ImportRecord) -> Result<String, AppError> {
         Ok(self
             .journal
-            .upload_session(import.tenant_id, import.upload_id)
+            .upload_session(import.tenant_id, import.upload_id.unwrap_or_default())
             .await?
             .map(|s| format!("sha256:{}", s.sha256))
             .unwrap_or_default())
@@ -874,6 +976,16 @@ where
         record: &ImportedWrite,
     ) -> Result<(Uuid, bool), AppError> {
         let (source_id, source_version) = key.source.clone().unwrap_or_default();
+        // A copy keeps `derives_from` to the source version it carries, so
+        // R2's lineage closure excludes the source's authors (ADR-0084 d14).
+        let derives_from: Vec<Uuid> = if import.upload_id.is_none() {
+            source
+                .and_then(|v| Uuid::parse_str(&v.artifact_id).ok())
+                .into_iter()
+                .collect()
+        } else {
+            Vec::new()
+        };
         let idempotency_key = import_idempotency_key(
             &import.target_workspace_id.to_string(),
             &bundle.contents.manifest.source,
@@ -893,7 +1005,7 @@ where
                         kind: fields.kind,
                         body: fields.body,
                         workspace: Some(Reference::Id(import.target_workspace_id)),
-                        derives_from: Vec::new(),
+                        derives_from: derives_from.clone(),
                         severity: fields.severity,
                         rule: fields.rule,
                         kind_fields: fields.kind_fields,
@@ -924,7 +1036,11 @@ where
                         body,
                         kind: fields.as_ref().map(|f| f.kind),
                         retirement: retire,
-                        derives_from: Vec::new(),
+                        derives_from: if retire {
+                            Vec::new()
+                        } else {
+                            derives_from.clone()
+                        },
                         reason: None,
                         workspace: None,
                         refuse_vocabulary_target: false,
@@ -1024,6 +1140,136 @@ where
             )),
         }
     }
+}
+
+impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
+where
+    J: WebStore + ConnectionStore,
+    S: Signer,
+    C: Clock,
+    I: IdGen,
+    Sc: Scanner,
+{
+    /// The same-server copy run in one call, as [`App::import_bundle`] runs
+    /// an upload's import.
+    pub async fn import_copy(
+        &self,
+        api_key: &str,
+        req: &CopyRequest,
+        code_of: &(dyn Fn(AppError) -> String + Send + Sync),
+    ) -> Result<ImportAnswer, AppError> {
+        match self.import_copy_start(api_key, req).await? {
+            ImportStart::Planned(plan) => Ok(ImportAnswer::Planned(*plan)),
+            ImportStart::Started(job) => self
+                .import_finish(*job, code_of)
+                .await
+                .import
+                .map(ImportAnswer::Imported),
+        }
+    }
+
+    /// `POST /v2/imports {from, target}`: a person's contributor key copies
+    /// a workspace's subtree into an open workspace of this server, with no
+    /// file between (ADR-0084 d14; decision 10 of 2026-11-29; C1 of
+    /// 2026-11-30). The source is assembled as an export of its default
+    /// mode would carry it, approved versions alone, signed under this
+    /// server's key and never encrypted or staged; then it is planned and
+    /// written as any import, each version deriving from the source version
+    /// it carries. In order: a key that is not a person's contributor key
+    /// is `access.verb_ceiling`; a target that is protected is
+    /// `import.copy_target_protected`, frozen `import.target_frozen`; a
+    /// source the key cannot read is `access.not_found`, a node below it
+    /// `export.not_readable`; a label in a user root is
+    /// `request.validation`, `user_root`; an unknown label is
+    /// `access.not_found` and no published release
+    /// `release.none_published`.
+    pub async fn import_copy_start(
+        &self,
+        api_key: &str,
+        req: &CopyRequest,
+    ) -> Result<ImportStart, AppError> {
+        let caller = self.authenticate(api_key).await?;
+        require_importer(&caller)?;
+        let tenant_id = caller.key.tenant_id;
+        let busy = self
+            .imports_busy
+            .try_enter(tenant_id)
+            .ok_or(AppError::ImportBusy)?;
+        let target = self.import_target(&caller, &req.target, true).await?;
+        let source = self
+            .resolve(&caller.key, NamedKind::Workspace, &req.from)
+            .await?;
+        self.require_access(&caller, source, Role::Reader, "import")
+            .await?;
+        let ancestry = self
+            .journal
+            .workspace_ancestry(tenant_id, source)
+            .await?
+            .unwrap_or_default();
+        let export = super::ExportRequest {
+            mode: None,
+            recipients: Vec::new(),
+            release: req.release.clone(),
+            since: None,
+        };
+        let mode = super::exports::export_mode(&export, ancestry.iter().any(|w| w.user_root))?;
+        let built = self
+            .export_bundle(&caller, source, &ancestry, mode, &export, true)
+            .await?;
+        let release = built.manifest.release.as_ref().map(|r| r.label.clone());
+        let verified = oml_bundle::read_bundle(
+            built.tar.as_slice(),
+            &VerifyOptions {
+                limits: Limits {
+                    max_total_bytes: self.uploads.max_bytes,
+                    ..Limits::default()
+                },
+                expect_key: Some(self.signer.fingerprint()),
+                expect_tenant: Some(tenant_id.to_string()),
+            },
+        )
+        .map_err(AppError::Bundle)?;
+        drop(built);
+        self.import_planned(
+            api_key,
+            caller,
+            &Planning {
+                dry_run: req.dry_run,
+                allow_older: false,
+                // This server's own key, pinned by the first copy (R11).
+                expect_key: true,
+            },
+            busy,
+            target,
+            verified,
+            Staged::Copy(CopySource {
+                workspace_id: source,
+                release,
+            }),
+        )
+        .await
+    }
+}
+
+/// What the plan reads of the request that started it.
+struct Planning {
+    dry_run: bool,
+    allow_older: bool,
+    /// Whether the request named the source key's fingerprint (R11).
+    expect_key: bool,
+}
+
+/// d11: a person's contributor key, and no other, imports (I1's shape):
+/// an import acts on a tree the key must read (ADR-0093 d6).
+fn require_importer(caller: &Caller) -> Result<(), AppError> {
+    let key = &caller.key;
+    if key.role != Role::Contributor || key.used_by != UsedBy::Person {
+        return Err(AppError::ImportPersonOnly {
+            role: key.role,
+            used_by: key.used_by,
+        });
+    }
+    Ok(())
 }
 
 /// Whether a planned key's write is a retirement (d8, I15): a removal, or

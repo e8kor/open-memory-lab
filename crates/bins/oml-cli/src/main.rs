@@ -904,15 +904,24 @@ enum WorkspacesCommand {
     /// new name created standard; a frozen one is refused. The bundle is decrypted here, twice, and
     /// verified before upload; nothing decrypted is written to disk. Every
     /// version lands held by this key. A contributor key used by a person only.
+    /// With --from, a same-server copy of a workspace into an open one, with
+    /// no file between.
     Import {
         /// The encrypted bundle (`.oml-bundle`).
-        file: std::path::PathBuf,
+        #[arg(required_unless_present = "from", conflicts_with = "from")]
+        file: Option<std::path::PathBuf>,
         /// Target workspace, by id or name; an absent name is created.
         #[arg(long)]
         into: String,
         /// A file holding the age identity the bundle is encrypted to.
-        #[arg(long)]
-        identity: std::path::PathBuf,
+        #[arg(long, required_unless_present = "from", conflicts_with = "from")]
+        identity: Option<std::path::PathBuf>,
+        /// A workspace of this server to copy, `<workspace>` or
+        /// `<workspace>@<label>`: its approved versions in a user root, the
+        /// named release or else the latest published one elsewhere. The
+        /// target is an open workspace, never a protected one.
+        #[arg(long, conflicts_with_all = ["expect_key", "expect_tenant", "allow_older", "upload"])]
+        from: Option<String>,
         /// The source key's fingerprint, checked out of band; required on
         /// the first import from a source, which pins it. A target name
         /// that does not exist yet is refused without it before anything is
@@ -2893,26 +2902,33 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     file,
                     into,
                     identity,
+                    from,
                     expect_key,
                     expect_tenant,
                     dry_run,
                     allow_older,
                     upload,
                 },
-        } => run_workspaces_import(
-            cli,
-            &stored,
-            &ImportArgs {
-                file,
-                into,
-                identity,
-                expect_key: expect_key.as_deref(),
-                expect_tenant: expect_tenant.as_deref(),
-                dry_run: *dry_run,
-                allow_older: *allow_older,
-                upload: upload.as_deref(),
-            },
-        ),
+        } => match (from, file, identity) {
+            (Some(from), _, _) => run_workspaces_copy(cli, &stored, from, into, *dry_run),
+            (None, Some(file), Some(identity)) => run_workspaces_import(
+                cli,
+                &stored,
+                &ImportArgs {
+                    file,
+                    into,
+                    identity,
+                    expect_key: expect_key.as_deref(),
+                    expect_tenant: expect_tenant.as_deref(),
+                    dry_run: *dry_run,
+                    allow_older: *allow_older,
+                    upload: upload.as_deref(),
+                },
+            ),
+            _ => Err(CliError::local(
+                "an import names a bundle file and --identity, or --from",
+            )),
+        },
 
         Command::Edges { command } => run_edges(cli, &stored, command),
 
@@ -4732,6 +4748,55 @@ fn run_workspaces_import(
         let import = &response["import"];
         println!(
             "import {} {}: {} held for review; {} refused",
+            field(import, "import_id"),
+            field(import, "state"),
+            import["counts"],
+            import["refusals"].as_array().map_or(0, Vec::len),
+        );
+    }
+    Ok(if failed {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// `oml workspaces import --from <workspace>[@<label>] --into <path>`: a
+/// same-server copy (ADR-0084 d14; C1 of 2026-11-30), with no file and no
+/// upload; the copy runs after its request answers, read until it ends.
+fn run_workspaces_copy(
+    cli: &Cli,
+    stored: &Credentials,
+    from: &str,
+    into: &str,
+    dry_run: bool,
+) -> Result<ExitCode, CliError> {
+    use oml_cli::import::{LONG_TIMEOUT, POLL_EVERY};
+    let client = resolve(cli, stored)?;
+    let (_, mut response) = client.lasting(LONG_TIMEOUT).post(
+        "/v2/imports",
+        &json!({ "from": from, "target": into, "dry_run": dry_run }),
+        &CallOpts {
+            auth: true,
+            idempotency: false,
+        },
+    )?;
+    if response.get("plan").is_none() {
+        while response["import"]["state"] == "running" {
+            std::thread::sleep(POLL_EVERY);
+            let id = segment(field(&response["import"], "import_id"))?;
+            response = client.get(&format!("/v2/imports/{id}"))?.1;
+        }
+    }
+    let failed = response["import"]["state"] == "failed";
+    if cli.json {
+        print_json(&response);
+    } else if let Some(plan) = response.get("plan") {
+        println!("plan (nothing written): {} from {from}", plan["counts"]);
+    } else {
+        let import = &response["import"];
+        println!(
+            "copy {} {}: {} held for review; {} refused",
             field(import, "import_id"),
             field(import, "state"),
             import["counts"],

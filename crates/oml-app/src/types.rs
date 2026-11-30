@@ -5392,6 +5392,11 @@ pub enum AppError {
     /// (`import.target_frozen`; ADR-0084 D4, ADR-0009 d5).
     #[error("the import target is a frozen workspace (ADR-0084 D4)")]
     ImportTargetFrozen { workspace_id: Uuid },
+    /// A same-server copy names a `protected` target: there is no return
+    /// path into a protected workspace (`import.copy_target_protected`;
+    /// ADR-0084 d14, decision 10 of 2026-11-29).
+    #[error("a same-server copy lands in an open workspace, never a protected one (ADR-0084 d14)")]
+    ImportCopyTargetProtected { workspace_id: Uuid },
     /// An approval of an imported version in a `protected` workspace, or
     /// one with a published or withdrawn release, from a key that is not a
     /// person's reviewer key counting as a person other than the importer's
@@ -6075,7 +6080,9 @@ pub struct ImportRecord {
     pub import_id: Uuid,
     pub target_workspace_id: Uuid,
     pub importer_key_id: Uuid,
-    pub upload_id: Uuid,
+    /// The bound upload; `None` for a same-server copy, which stages no
+    /// bundle (ADR-0084 d14; C1 of 2026-11-30).
+    pub upload_id: Option<Uuid>,
     pub source_server_id: String,
     pub source_tenant_id: String,
     pub manifest_digest: String,

@@ -52,8 +52,8 @@ pub use fixes::{
     SERVER_KEY_PRINCIPAL, server_issuer_id,
 };
 pub use imports::{
-    ComparedVersion, ImportAnswer, ImportFinished, ImportJob, ImportPlan, ImportRequest,
-    ImportStart, equivalent_versions,
+    ComparedVersion, CopyRequest, CopySource, ImportAnswer, ImportFinished, ImportJob, ImportPlan,
+    ImportRequest, ImportStart, equivalent_versions,
 };
 pub use investigations::{INVESTIGATION_OPEN_LONG_SECONDS, INVESTIGATION_REASON_MAX_BYTES};
 pub use metering::{AccountLimits, UsageDriftReport};

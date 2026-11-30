@@ -538,6 +538,13 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             "the import target is a frozen workspace",
         )
         .with_details(json!({ "workspace_id": workspace_id.to_string() })),
+        AppError::ImportCopyTargetProtected { workspace_id } => ApiError::new(
+            StatusCode::CONFLICT,
+            "import.copy_target_protected",
+            "A same-server copy lands held in an open workspace; work reaches a protected one through a release (ADR-0084 d14, decision 10).",
+            "the copy's target is a protected workspace",
+        )
+        .with_details(json!({ "workspace_id": workspace_id.to_string() })),
         AppError::ImportedNeedsPerson => ApiError::new(
             StatusCode::FORBIDDEN,
             "review.person_required",

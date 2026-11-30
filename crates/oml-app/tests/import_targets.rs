@@ -661,3 +661,129 @@ async fn a_keep_with_a_reason_clears_the_erasure_notice_for_every_reviewer() {
     let stats = r.app.import_stats(r.boot.tenant_id).await.expect("stats");
     assert_eq!(stats.erasure_notices, 0);
 }
+
+// ---- #471: the same-server copy's targets and its release source
+// (ADR-0084 d14; decision 10 of 2026-11-29; C1 of 2026-11-30).
+
+impl Rig {
+    async fn copy(
+        &self,
+        from: &str,
+        release: Option<&str>,
+        target: &str,
+    ) -> Result<ImportAnswer, AppError> {
+        self.app
+            .import_copy(
+                self.importer.value.as_str(),
+                &oml_app::app::CopyRequest {
+                    from: by_name(from),
+                    release: release.map(ToOwned::to_owned),
+                    target: by_name(target),
+                    dry_run: false,
+                },
+                &|e| format!("{e:?}"),
+            )
+            .await
+    }
+
+    /// A memory dan writes in `team` that alice approves.
+    async fn team_fact(&self, idem: &str, body: &str) -> Uuid {
+        let id = self
+            .app
+            .submit_memory(
+                self.importer.value.as_str(),
+                &oml_app::types::SubmitRequest {
+                    on_similar: Default::default(),
+                    anchor: None,
+                    origin: None,
+                    idempotency_key: idem.to_owned(),
+                    claim_key: Some(idem.to_owned()),
+                    verb: None,
+                    kind: oml_app::domain::MemoryKind::Memory,
+                    body: body.to_owned(),
+                    workspace: Some(by_name("team")),
+                    derives_from: Vec::new(),
+                    severity: None,
+                    rule: None,
+                    kind_fields: None,
+                    valid_from: None,
+                    valid_until: None,
+                    format: None,
+                    title: None,
+                },
+            )
+            .await
+            .expect("submit")
+            .receipt
+            .memory_id;
+        self.approve(&self.alice, id).await.expect("approve");
+        id
+    }
+}
+
+#[tokio::test]
+async fn a_copy_into_a_protected_workspace_is_refused_copy_target_protected() {
+    let r = rig().await;
+    r.move_team(WorkspaceStatus::Protected).await;
+    let refused = r.copy("team", None, "team").await;
+    assert!(
+        matches!(refused, Err(AppError::ImportCopyTargetProtected { .. })),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_copy_from_a_release_lands_its_members_held_in_an_open_workspace() {
+    let r = rig().await;
+    let member = r
+        .team_fact("deploy-day", "Deploys go out on Tuesdays.")
+        .await;
+    r.release_team().await;
+    // A later approval is no member of 1.0.0, so the copy leaves it out.
+    r.team_fact("rollback", "A rollback is one command.").await;
+    r.app
+        .create_workspace(r.admin(), &name("copy"), Some(by_name("team")), None)
+        .await
+        .expect("copy");
+    let record = match r.copy("team", Some("1.0.0"), "copy").await {
+        Ok(ImportAnswer::Imported(record)) => record,
+        other => panic!("expected a copy, got {other:?}"),
+    };
+    assert_eq!(record.counts.get("new"), Some(&1), "{record:?}");
+    let rows = r
+        .store
+        .export_versions(
+            r.boot.tenant_id,
+            &[record.target_workspace_id],
+            &[r.importer.key_id],
+        )
+        .await
+        .expect("rows");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].claim_key, "deploy-day");
+    assert_eq!(rows[0].status, MemoryStatus::Held);
+    assert_eq!(rows[0].derives_from, vec![member]);
+    let events = r
+        .store
+        .events_range(r.boot.tenant_id, 1, 10_000)
+        .await
+        .expect("events");
+    let imported = events
+        .iter()
+        .rev()
+        .find(|e| e.envelope.event_type == "workspace.imported")
+        .expect("journalled");
+    assert_eq!(imported.envelope.payload["copy"]["release"], "1.0.0");
+}
+
+#[tokio::test]
+async fn a_copy_of_a_shared_workspace_with_no_published_release_is_none_published() {
+    let r = rig().await;
+    r.team_fact("deploy-day", "Deploys go out on Tuesdays.")
+        .await;
+    let refused = r.copy("team", None, "team").await;
+    assert!(
+        matches!(refused, Err(AppError::NonePublished { .. })),
+        "{refused:?}"
+    );
+}

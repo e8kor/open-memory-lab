@@ -128,7 +128,8 @@ def sync_detailed(
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
 ) -> Response[ErrorEnvelope | ImportAnswer | ImportStatus]:
-    """Plan or run an import of a completed upload into an in-progress workspace; every version lands held.
+    """Plan or run an import of a completed upload, or a same-server copy of a workspace, into a workspace;
+    every version lands held.
 
      Requires: a contributor key used by a person; any other key, a submitter key included, is
     access.verb_ceiling with details.reason import_person_only (ADR-0084 d11; ADR-0093 d6). upload_id is
@@ -160,13 +161,24 @@ def sync_detailed(
     done or failed. The import journals workspace.imported, listing each version it wrote, and the
     upload's key is nulled when it ends; an import running for more than an hour that the server is not
     running ends failed at the next sweep. No Idempotency-Key is taken: the upload binds once. Since
-    v0.8.3.
+    v0.8.3. from, in place of upload_id, is a same-server copy (ADR-0084 d14; decision 10 of 2026-11-29;
+    C1 of 2026-11-30; since v0.9.0): the workspace from names, read by this key on every node of its
+    subtree (export.not_readable otherwise), is streamed as an export of its default mode would carry
+    it, its approved versions alone in a user root and the release @<label> names, or else its latest
+    published one, elsewhere (a label in a user root is request.validation with details.reason
+    user_root; none published is release.none_published), signed under this server's key and never
+    encrypted or staged; it is planned and written as an upload's bundle is, each version deriving from
+    the source version it carries, and its row has no upload_id. Its target is an open workspace: a
+    protected one is 409 import.copy_target_protected with details.workspace_id. No export policy
+    applies, nothing counts on exports and no workspace.exported is journalled. Both upload_id and from,
+    or neither, is request.validation with details.field /from.
 
     Args:
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
-        body (ImportRequest): An import of a completed upload (ADR-0084 d15, I4).
+        body (ImportRequest): An import of a completed upload (ADR-0084 d15, I4), or a same-server
+            copy of a workspace (d14); exactly one of upload_id and from.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -198,7 +210,8 @@ def sync(
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
 ) -> ErrorEnvelope | ImportAnswer | ImportStatus | None:
-    """Plan or run an import of a completed upload into an in-progress workspace; every version lands held.
+    """Plan or run an import of a completed upload, or a same-server copy of a workspace, into a workspace;
+    every version lands held.
 
      Requires: a contributor key used by a person; any other key, a submitter key included, is
     access.verb_ceiling with details.reason import_person_only (ADR-0084 d11; ADR-0093 d6). upload_id is
@@ -230,13 +243,24 @@ def sync(
     done or failed. The import journals workspace.imported, listing each version it wrote, and the
     upload's key is nulled when it ends; an import running for more than an hour that the server is not
     running ends failed at the next sweep. No Idempotency-Key is taken: the upload binds once. Since
-    v0.8.3.
+    v0.8.3. from, in place of upload_id, is a same-server copy (ADR-0084 d14; decision 10 of 2026-11-29;
+    C1 of 2026-11-30; since v0.9.0): the workspace from names, read by this key on every node of its
+    subtree (export.not_readable otherwise), is streamed as an export of its default mode would carry
+    it, its approved versions alone in a user root and the release @<label> names, or else its latest
+    published one, elsewhere (a label in a user root is request.validation with details.reason
+    user_root; none published is release.none_published), signed under this server's key and never
+    encrypted or staged; it is planned and written as an upload's bundle is, each version deriving from
+    the source version it carries, and its row has no upload_id. Its target is an open workspace: a
+    protected one is 409 import.copy_target_protected with details.workspace_id. No export policy
+    applies, nothing counts on exports and no workspace.exported is journalled. Both upload_id and from,
+    or neither, is request.validation with details.field /from.
 
     Args:
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
-        body (ImportRequest): An import of a completed upload (ADR-0084 d15, I4).
+        body (ImportRequest): An import of a completed upload (ADR-0084 d15, I4), or a same-server
+            copy of a workspace (d14); exactly one of upload_id and from.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -263,7 +287,8 @@ async def asyncio_detailed(
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
 ) -> Response[ErrorEnvelope | ImportAnswer | ImportStatus]:
-    """Plan or run an import of a completed upload into an in-progress workspace; every version lands held.
+    """Plan or run an import of a completed upload, or a same-server copy of a workspace, into a workspace;
+    every version lands held.
 
      Requires: a contributor key used by a person; any other key, a submitter key included, is
     access.verb_ceiling with details.reason import_person_only (ADR-0084 d11; ADR-0093 d6). upload_id is
@@ -295,13 +320,24 @@ async def asyncio_detailed(
     done or failed. The import journals workspace.imported, listing each version it wrote, and the
     upload's key is nulled when it ends; an import running for more than an hour that the server is not
     running ends failed at the next sweep. No Idempotency-Key is taken: the upload binds once. Since
-    v0.8.3.
+    v0.8.3. from, in place of upload_id, is a same-server copy (ADR-0084 d14; decision 10 of 2026-11-29;
+    C1 of 2026-11-30; since v0.9.0): the workspace from names, read by this key on every node of its
+    subtree (export.not_readable otherwise), is streamed as an export of its default mode would carry
+    it, its approved versions alone in a user root and the release @<label> names, or else its latest
+    published one, elsewhere (a label in a user root is request.validation with details.reason
+    user_root; none published is release.none_published), signed under this server's key and never
+    encrypted or staged; it is planned and written as an upload's bundle is, each version deriving from
+    the source version it carries, and its row has no upload_id. Its target is an open workspace: a
+    protected one is 409 import.copy_target_protected with details.workspace_id. No export policy
+    applies, nothing counts on exports and no workspace.exported is journalled. Both upload_id and from,
+    or neither, is request.validation with details.field /from.
 
     Args:
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
-        body (ImportRequest): An import of a completed upload (ADR-0084 d15, I4).
+        body (ImportRequest): An import of a completed upload (ADR-0084 d15, I4), or a same-server
+            copy of a workspace (d14); exactly one of upload_id and from.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -331,7 +367,8 @@ async def asyncio(
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
 ) -> ErrorEnvelope | ImportAnswer | ImportStatus | None:
-    """Plan or run an import of a completed upload into an in-progress workspace; every version lands held.
+    """Plan or run an import of a completed upload, or a same-server copy of a workspace, into a workspace;
+    every version lands held.
 
      Requires: a contributor key used by a person; any other key, a submitter key included, is
     access.verb_ceiling with details.reason import_person_only (ADR-0084 d11; ADR-0093 d6). upload_id is
@@ -363,13 +400,24 @@ async def asyncio(
     done or failed. The import journals workspace.imported, listing each version it wrote, and the
     upload's key is nulled when it ends; an import running for more than an hour that the server is not
     running ends failed at the next sweep. No Idempotency-Key is taken: the upload binds once. Since
-    v0.8.3.
+    v0.8.3. from, in place of upload_id, is a same-server copy (ADR-0084 d14; decision 10 of 2026-11-29;
+    C1 of 2026-11-30; since v0.9.0): the workspace from names, read by this key on every node of its
+    subtree (export.not_readable otherwise), is streamed as an export of its default mode would carry
+    it, its approved versions alone in a user root and the release @<label> names, or else its latest
+    published one, elsewhere (a label in a user root is request.validation with details.reason
+    user_root; none published is release.none_published), signed under this server's key and never
+    encrypted or staged; it is planned and written as an upload's bundle is, each version deriving from
+    the source version it carries, and its row has no upload_id. Its target is an open workspace: a
+    protected one is 409 import.copy_target_protected with details.workspace_id. No export policy
+    applies, nothing counts on exports and no workspace.exported is journalled. Both upload_id and from,
+    or neither, is request.validation with details.field /from.
 
     Args:
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
-        body (ImportRequest): An import of a completed upload (ADR-0084 d15, I4).
+        body (ImportRequest): An import of a completed upload (ADR-0084 d15, I4), or a same-server
+            copy of a workspace (d14); exactly one of upload_id and from.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
