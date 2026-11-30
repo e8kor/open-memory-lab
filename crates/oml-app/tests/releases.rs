@@ -868,3 +868,178 @@ async fn an_admin_release_read_needs_a_reason_and_is_journalled_without_an_inves
         .unwrap_err();
     assert!(matches!(err, AppError::VerbCeiling { .. }), "{err:?}");
 }
+
+// ---- #416: consumers, notes and the change set, and restore --to
+// (ADR-0085 d8, d10, d11; decisions 5 and 13 of 2026-11-29).
+
+async fn changed(r: &Rig, idem: &str, target: Uuid, body: &str) -> Uuid {
+    let id = r
+        .app
+        .supersede(
+            r.writer.value.as_str(),
+            &SupersedeRequest {
+                idempotency_key: idem.to_owned(),
+                on_similar: Default::default(),
+                target_id: target,
+                body: body.to_owned(),
+                kind: None,
+                retirement: false,
+                derives_from: Vec::new(),
+                reason: None,
+                workspace: None,
+                refuse_vocabulary_target: false,
+                severity: None,
+                rule: None,
+                kind_fields: None,
+                valid_from: None,
+                valid_until: None,
+                anchor: None,
+                format: None,
+                title: None,
+                origin: None,
+                expected_version: 1,
+            },
+        )
+        .await
+        .expect("a supersession")
+        .receipt
+        .memory_id;
+    r.approve(id).await;
+    id
+}
+
+#[tokio::test]
+async fn consumers_names_keys_only_to_an_admin_key() {
+    let r = rig().await;
+    let person = r
+        .app
+        .consumers(r.alice.value.as_str(), by_name("team"))
+        .await
+        .expect("a reviewer person reads the counts");
+    assert!(
+        person.keys.is_none(),
+        "a person is shown counts, never names"
+    );
+    let total = person.by_binding.tip + person.by_binding.latest + person.by_binding.pin;
+    assert_eq!(total, 4, "alice, bob, carol and the writer read team");
+    assert_eq!(
+        person.via_public,
+        oml_app::app::BindingCounts::default(),
+        "team is not public"
+    );
+    let admin = r
+        .app
+        .consumers(r.admin(), by_name("team"))
+        .await
+        .expect("the admin reads names");
+    let keys = admin.keys.expect("names for an admin");
+    assert!(
+        keys.iter()
+            .any(|k| k.key_id == r.alice.key_id && k.name.is_some()),
+        "{keys:?}"
+    );
+    let err = r
+        .app
+        .consumers(r.writer.value.as_str(), by_name("team"))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::VerbCeiling { .. }), "{err:?}");
+}
+
+#[tokio::test]
+async fn the_notes_name_each_added_changed_and_dropped_key_with_its_breaking_flag_and_line_diff() {
+    use oml_app::domain::release::NoteChange;
+    let r = rig().await;
+    let a = r.approved("a", "team", MemoryKind::Memory).await;
+    let g = r.approved("g", "team", MemoryKind::Guardrail).await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    changed(&r, "a2", a, "the team keeps a in mind\nand one more line").await;
+    r.retire("g-gone", g).await;
+    r.approved("b", "team", MemoryKind::Memory).await;
+    let second = r.cut(&r.alice).await;
+    let view = r
+        .app
+        .read_release(r.alice.value.as_str(), by_name("team"), &second.to_string())
+        .await
+        .expect("the candidate");
+    let notes = view.notes.expect("notes on read");
+    assert_eq!(notes.baseline.map(|b| b.0), Some(first));
+    let change = |key: &str| {
+        notes
+            .items
+            .iter()
+            .find(|i| i.item.claim_key == format!("claim-{key}"))
+            .unwrap_or_else(|| panic!("{key} in the notes"))
+            .clone()
+    };
+    let a = change("a");
+    assert_eq!(a.item.change, NoteChange::Changed);
+    assert!(!a.item.breaking);
+    assert!(
+        a.diff.iter().any(|l| l == "+and one more line"),
+        "{:?}",
+        a.diff
+    );
+    let g = change("g");
+    assert_eq!(g.item.change, NoteChange::Retired);
+    assert!(g.item.breaking, "a retired guardrail breaks");
+    assert_eq!(change("b").item.change, NoteChange::Added);
+}
+
+#[tokio::test]
+async fn restore_to_a_label_writes_held_supersessions_and_retirements_only() {
+    use oml_app::domain::MemoryStatus;
+    use oml_app::ports::JournalStore as _;
+    let r = rig().await;
+    let dave = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reviewer,
+                UsedBy::Person,
+                "dave",
+                vec![grant("team", Role::Reader), grant("team", Role::Reviewer)],
+            ),
+            Some("a person's reviewer key, which supersedes others' claims"),
+        )
+        .await
+        .expect("dave");
+    let a = r.approved("a", "team", MemoryKind::Memory).await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    let a2 = changed(&r, "a2", a, "a changed text").await;
+    let b = r.approved("b", "team", MemoryKind::Memory).await;
+    let done = r
+        .app
+        .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("restored");
+    assert_eq!(done.len(), 2, "{done:?}");
+    for d in &done {
+        let id = d.artifact_id.expect("a write");
+        let m = r
+            .store
+            .memory(r.boot.tenant_id, id)
+            .await
+            .expect("read")
+            .expect("held");
+        assert_eq!(m.status, MemoryStatus::Held, "{d:?}");
+        assert_eq!(m.author_key_id, dave.key_id, "the caller's own write");
+        match d.action {
+            "superseded" => assert_eq!(m.body, "the team keeps a in mind"),
+            "retired" => assert!(m.retirement),
+            other => panic!("{other}"),
+        }
+    }
+    for id in [a2, b] {
+        let m = r
+            .store
+            .memory(r.boot.tenant_id, id)
+            .await
+            .expect("read")
+            .expect("held");
+        assert_eq!(m.status, MemoryStatus::Promoted, "nothing served changes");
+    }
+}

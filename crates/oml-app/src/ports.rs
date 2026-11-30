@@ -2649,6 +2649,15 @@ pub trait WebStore: JournalStore {
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
 
+    /// Every live bearer key of the tenant whose role is not `admin`, in
+    /// name order: the keys a release's consumers read counts by binding
+    /// (ADR-0085 d8). Reserved keys are revoked at issuance and not among
+    /// them.
+    fn live_reading_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
+
     /// Every key of the tenant `issuer` issued, revoked ones included, in
     /// name order: doctor reads the server issuer's issuances against the
     /// four session-key shapes (ADR-0097 d18).

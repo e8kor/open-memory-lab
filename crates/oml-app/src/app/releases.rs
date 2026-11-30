@@ -37,6 +37,9 @@ pub struct ReleaseView {
     /// `admin_fix` while an admin's re-point serves this release as its
     /// workspace's `latest` (ADR-0085 d13; ADR-0089 d7), else absent.
     pub latest_by: Option<oml_domain::release::LatestBy>,
+    /// The notes, generated on read with each item's line diff (d10, d11);
+    /// served by the release reads, absent elsewhere.
+    pub notes: Option<super::release_notes::ReleaseNotes>,
 }
 
 /// The gate records of decision 1 of 2026-11-29 (ADR-0086 d6): gates 1, 2
@@ -333,6 +336,7 @@ where
             degraded: Vec::new(),
             gates: gate_records(false),
             latest_by: None,
+            notes: None,
         })
     }
 
@@ -437,6 +441,7 @@ where
             degraded: Vec::new(),
             gates,
             latest_by: None,
+            notes: None,
         })
     }
 
@@ -699,7 +704,10 @@ where
         {
             return Err(AppError::NotFound);
         }
-        self.release_view(record).await
+        let notes = self.notes_of(&record).await?;
+        let mut view = self.release_view(record).await?;
+        view.notes = Some(notes);
+        Ok(view)
     }
 
     /// A release with its manifest, degraded members and gate records.
@@ -735,6 +743,7 @@ where
             degraded,
             gates: gate_records(published),
             latest_by,
+            notes: None,
         })
     }
 

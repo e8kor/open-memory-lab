@@ -814,6 +814,16 @@ enum WorkspacesCommand {
         #[command(subcommand)]
         command: WorkspacePublicCommand,
     },
+    /// Write, as this person's own held writes, the supersessions back to
+    /// a release's text and the retirements of keys it did not have; each
+    /// is reviewed and cut like any change.
+    Restore {
+        /// Workspace id or name.
+        workspace: String,
+        /// The published label to restore to.
+        #[arg(long)]
+        to: String,
+    },
     /// Cut, publish, withdraw and read a workspace's releases. One person's
     /// reviewer key cuts a candidate, another person's publishes it with a
     /// label; a person's key only.
@@ -843,10 +853,12 @@ enum WorkspacesCommand {
         /// The default in a person's own root.
         #[arg(long, conflicts_with_all = ["release", "since"])]
         history: bool,
-        /// Release mode, one published release (refused until releases are built).
+        /// Release mode, one published release by its label; without it, and
+        /// without --history, a shared workspace exports its latest published
+        /// release.
         #[arg(long)]
         release: Option<String>,
-        /// The difference since a base release (refused until releases are built).
+        /// Release mode, the signed difference since a base release's label.
         #[arg(long)]
         since: Option<String>,
     },
@@ -1145,6 +1157,13 @@ enum WorkspacePublicCommand {
 
 #[derive(Subcommand)]
 enum WorkspaceReleaseCommand {
+    /// Count the keys a release of the workspace reaches, by binding, with
+    /// the keys that read it only through a public flag apart; an admin key
+    /// is also shown their names. Journals nothing.
+    Consumers {
+        /// Workspace id or name.
+        workspace: String,
+    },
     /// Cut a release candidate of the workspace's subtree, named by an id;
     /// journals workspace.release_proposed.
     Propose {
@@ -2948,6 +2967,34 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
         }
 
         Command::Workspaces {
+            command: WorkspacesCommand::Restore { workspace, to },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let (_, done) = client.post(
+                &format!("/v2/workspaces/{}/restore", segment(workspace)?),
+                &json!({ "to": to }),
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&done);
+            } else {
+                for d in done["items"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+                {
+                    println!(
+                        "{} {} {}",
+                        field(d, "action"),
+                        field(d, "claim_key"),
+                        field(d, "artifact_id")
+                    );
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Workspaces {
             command: WorkspacesCommand::Release { command },
         } => {
             let client = resolve(cli, &stored)?;
@@ -2955,6 +3002,31 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 Ok(format!("/v2/workspaces/{}/releases", segment(w)?))
             };
             let (_, response) = match command {
+                WorkspaceReleaseCommand::Consumers { workspace } => {
+                    let (_, c) =
+                        client.get(&format!("/v2/workspaces/{}/consumers", segment(workspace)?))?;
+                    if cli.json {
+                        print_json(&c);
+                    } else {
+                        for (bucket, label) in
+                            [("by_binding", "scope"), ("via_public", "via_public")]
+                        {
+                            println!(
+                                "{label}: tip {} latest {} pin {}",
+                                c[bucket]["tip"], c[bucket]["latest"], c[bucket]["pin"]
+                            );
+                        }
+                        for k in c["keys"].as_array().map(Vec::as_slice).unwrap_or_default() {
+                            println!(
+                                "key {} {} {}",
+                                field(k, "key_id"),
+                                field(k, "name"),
+                                field(k, "binding")
+                            );
+                        }
+                    }
+                    return Ok(ExitCode::SUCCESS);
+                }
                 WorkspaceReleaseCommand::Propose { workspace } => {
                     client.post(&base(workspace)?, &json!({}), &write_opts())?
                 }

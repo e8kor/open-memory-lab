@@ -7400,6 +7400,14 @@ impl WebStore for MemStore {
         }))
     }
 
+    async fn live_reading_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        Ok(self.tenant_keys(tenant_id, |k| {
+            k.revoked_at.is_none()
+                && k.credential == crate::types::Credential::Bearer
+                && k.role != Role::Admin
+        }))
+    }
+
     async fn live_tip_agent_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
         Ok(self.tenant_keys(tenant_id, |k| {
             k.revoked_at.is_none()

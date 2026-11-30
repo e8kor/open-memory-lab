@@ -34,6 +34,41 @@ struct RatifyBody {
     label: String,
 }
 
+/// openapi.yaml `RestoreRequest`, closed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreBody {
+    to: String,
+}
+
+/// The notes of a release read (openapi.yaml `ReleaseNotes`): never a
+/// reviewer's name (ADR-0077 d2).
+fn notes_json(n: &oml_app::app::ReleaseNotes) -> Value {
+    json!({
+        "baseline": n.baseline.as_ref().map(|(id, label)| json!({ "release_id": id, "label": label })),
+        "last_cut": n.last_cut,
+        "tests": "not_built",
+        "impact": "not_built",
+        "items": n.items.iter().map(|i| json!({
+            "workspace_id": i.item.workspace_id,
+            "claim_key": i.item.claim_key,
+            "kind": i.item.kind.as_str(),
+            "change": i.item.change.as_str(),
+            "artifact_id": i.item.memory_id,
+            "version": i.item.version,
+            "from_version": i.item.from_version,
+            "breaking": i.item.breaking,
+            "reviewer": i.reviewer.map(|u| u.as_str()),
+            "same_user": i.same_user,
+            "diff": i.diff,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn counts_json(c: &oml_app::app::BindingCounts) -> Value {
+    json!({ "tip": c.tip, "latest": c.latest, "pin": c.pin })
+}
+
 /// openapi.yaml `ReleaseWithdrawRequest`, closed.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,6 +126,9 @@ fn view_json(v: &ReleaseView) -> Value {
             "latest_by".to_owned(),
             json!(v.latest_by.map(oml_app::domain::release::LatestBy::as_str)),
         );
+        if let Some(notes) = &v.notes {
+            obj.insert("notes".to_owned(), notes_json(notes));
+        }
     }
     out
 }
@@ -367,6 +405,92 @@ where
                 .await
                 .map_err(|e| map_app_error(e, ErrorContext::Write))?;
             Ok(json_response(StatusCode::OK, &view_json(&view)))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `GET /v2/workspaces/{workspace}/consumers`, operation
+    /// `getConsumers`: the keys a release of the node reaches, by binding,
+    /// with the public reach as its own bucket; names to an admin key alone
+    /// (ADR-0085 d8; decision 5 of 2026-11-29).
+    pub(crate) async fn consumers_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path(workspace): Path<String>,
+        Query(params): Query<HashMap<String, String>>,
+        headers: HeaderMap,
+    ) -> Response {
+        let inner = async {
+            let acting = acting(&headers, None)?;
+            if let Some(other) = params.keys().next() {
+                return Err(
+                    ApiError::validation(format!("unknown query parameter {other}"))
+                        .with_details(json!({ "field": other })),
+                );
+            }
+            let node = reference("workspace", &workspace)?;
+            let c = st
+                .app
+                .consumers(acting.bearer(), node)
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            let mut out = json!({
+                "workspace_id": c.workspace_id,
+                "by_binding": counts_json(&c.by_binding),
+                "via_public": counts_json(&c.via_public),
+                "scopes": c.scopes.iter().map(|(w, n)| json!({ "workspace_id": w, "keys": n })).collect::<Vec<_>>(),
+            });
+            if let (Some(keys), Some(obj)) = (&c.keys, out.as_object_mut()) {
+                obj.insert(
+                    "keys".to_owned(),
+                    json!(
+                        keys.iter()
+                            .map(|k| json!({
+                                "key_id": k.key_id,
+                                "name": k.name,
+                                "binding": k.binding,
+                                "via_public": k.via_public,
+                            }))
+                            .collect::<Vec<_>>()
+                    ),
+                );
+            }
+            Ok(json_response(StatusCode::OK, &out))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `POST /v2/workspaces/{workspace}/restore {to}`, operation
+    /// `restoreRelease`: the caller's own held supersessions and
+    /// retirements that return the subtree to the release `to` (ADR-0085
+    /// d11; decision 13 of 2026-11-29). Each write is idempotent on the
+    /// release and the version it supersedes.
+    pub(crate) async fn restore_release_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path(workspace): Path<String>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        let inner = async {
+            st.require_writes_open()?;
+            let acting = acting(&headers, None)?;
+            let node = reference("workspace", &workspace)?;
+            let req: RestoreBody = parse_json(&headers, &body)?;
+            let done = st
+                .app
+                .restore_release(acting.bearer(), node, &req.to)
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(
+                StatusCode::OK,
+                &json!({ "items": done.iter().map(|d| json!({
+                    "workspace_id": d.workspace_id,
+                    "claim_key": d.claim_key,
+                    "action": d.action,
+                    "artifact_id": d.artifact_id,
+                })).collect::<Vec<_>>() }),
+            ))
         };
         finish(&rid, inner.await)
     }

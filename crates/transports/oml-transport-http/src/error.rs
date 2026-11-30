@@ -678,10 +678,10 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
         .with_details(json!({ "field": "/recipients" })),
         AppError::ExportModeRefused { field, reason } => ApiError::validation(format!(
             "{field} cannot be taken: {}",
-            if reason == "releases_unbuilt" {
-                "releases are not built, so an export is history mode only"
-            } else {
-                reason
+            match reason {
+                "user_root" => "a user root has no release, so it exports in history mode",
+                "history_mode" => "release and since are release mode's",
+                other => other,
             }
         ))
         .with_details(json!({ "field": format!("/{field}"), "reason": reason })),

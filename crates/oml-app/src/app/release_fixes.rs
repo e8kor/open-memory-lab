@@ -485,6 +485,9 @@ where
             .ok_or(AppError::NotFound)?;
         self.journal_release_read(&admin, reason, &[release_id])
             .await?;
-        self.release_view(record).await
+        let notes = self.notes_of(&record).await?;
+        let mut view = self.release_view(record).await?;
+        view.notes = Some(notes);
+        Ok(view)
     }
 }

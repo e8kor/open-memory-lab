@@ -1010,7 +1010,7 @@ paths:
       tags: [workspaces]
       operationId: exportWorkspace
       summary: A person exports a workspace's subtree as a signed bundle encrypted to named age recipients (ADR-0084).
-      description: 'Requires: a key used_by person that is not an admin key and carries no profile, with reader effective access on every node of the subtree. Any other key is refused before any lookup with access.verb_ceiling, details.reason export_person_only. No recipient, or one that is not an age X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle, format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every version ever promoted and the exporter''s own held, rejected, demoted and withdrawn versions, never another key''s; an erased version travels as a marker. mode release, release and since are refused request.validation, details.reason releases_unbuilt, until releases are built; history is the default in a user root and must be named elsewhere. The tenant''s export policy (own_root by default) refuses with export.disabled; a subtree node the key cannot read refuses the whole export with export.not_readable. Journals workspace.exported with the manifest digest, the counts and the recipients'' fingerprints, and counts the bytes on the exports meter. Each call exports again under a new salt, so it takes no Idempotency-Key. Since v0.8.3.'
+      description: 'Requires: a key used_by person that is not an admin key and carries no profile, with reader effective access on every node of the subtree. Any other key is refused before any lookup with access.verb_ceiling, details.reason export_person_only. No recipient, or one that is not an age X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle, format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every version ever promoted and the exporter''s own held, rejected, demoted and withdrawn versions, never another key''s; an erased version travels as a marker. release mode (since v0.9.0, #543) carries exactly one published release''s manifest: the one release names, or the workspace''s newest published release, its members as the cut approved them and no superseded version, an erased member as its marker; since names a base label and carries only the members that differ from it, the claim keys the release dropped, and both manifest digests. history is the default in a user root and release elsewhere. In a user root release mode, release and since are request.validation, details.reason user_root; release or since with mode history is details.reason history_mode; a label the workspace never published is access.not_found, and the default release mode on a workspace with no published release is release.none_published. The tenant''s export policy (own_root by default) refuses with export.disabled; a subtree node the key cannot read refuses the whole export with export.not_readable. Journals workspace.exported with the manifest digest, the counts and the recipients'' fingerprints, and counts the bytes on the exports meter. Each call exports again under a new salt, so it takes no Idempotency-Key. Since v0.8.3.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
@@ -1333,6 +1333,72 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Release' }
+        default: { $ref: '#/components/responses/Error' }
+  /v2/workspaces/{workspace}/consumers:
+    get:
+      tags: [workspaces]
+      operationId: getConsumers
+      summary: The keys a release of the workspace reaches, by binding, with the public reach as its own bucket (ADR-0085 d8).
+      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace, or an admin key; any other key is access.verb_ceiling. Counts every live, unexpired bearer key of the tenant that is not an admin''s and reads the node: by_binding through its own scope, via_public only through the node''s or an ancestor''s public flag (decision 5 of 2026-11-29). scopes names each grant node on the node''s chain with the keys it brings. keys, with each key''s name, is served to an admin key alone. Journals nothing. Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+      responses:
+        '200':
+          description: The consumers.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Consumers' }
+        default: { $ref: '#/components/responses/Error' }
+  /v2/workspaces/{workspace}/restore:
+    post:
+      tags: [workspaces]
+      operationId: restoreRelease
+      summary: Write, as the caller's own held writes, what returns the workspace's subtree to a published release (ADR-0085 d11).
+      description: 'Requires: a person''s key (used_by person) that is not an admin''s and reads the workspace, and what a supersession needs for each write (a key without the reviewer role supersedes only its own claims, access.author_only). For the published or withdrawn release whose label is to, writes a held supersession back to the release''s text for every member whose claim''s promoted tip now differs, and a held retirement for every promoted claim key of the subtree the release did not have; each is reviewed and cut like any change, and nothing served changes. A claim whose tip is not promoted is skipped and named. Each write is idempotent on the release and the version it supersedes (decision 13 of 2026-11-29). Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [to]
+              properties:
+                to: { type: string, description: The published label to restore to. }
+      responses:
+        '200':
+          description: What each claim key got.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [workspace_id, claim_key, action, artifact_id]
+                      properties:
+                        workspace_id: { type: string, format: uuid }
+                        claim_key: { type: string }
+                        action: { type: string, enum: [superseded, retired, skipped] }
+                        artifact_id: { type: [string, 'null'], format: uuid, description: The held write; null when skipped. }
         default: { $ref: '#/components/responses/Error' }
   /v2/workspaces/{workspace}/transitions:
     post:
@@ -5543,6 +5609,7 @@ components:
         - type: object
           required: [members, degraded, gates, latest_by]
           properties:
+            notes: { $ref: '#/components/schemas/ReleaseNotes' }
             latest_by:
               type: [string, 'null']
               enum: [admin_fix, null]
@@ -5576,6 +5643,77 @@ components:
                 impact: { type: string }
                 publish: { type: string }
                 server_version: { type: string }
+    BindingCounts:
+      type: object
+      additionalProperties: false
+      required: [tip, latest, pin]
+      properties:
+        tip: { type: integer, minimum: 0 }
+        latest: { type: integer, minimum: 0 }
+        pin: { type: integer, minimum: 0 }
+    Consumers:
+      type: object
+      additionalProperties: false
+      description: Who a release of the workspace reaches (ADR-0085 d8; decision 5 of 2026-11-29). Since v0.9.0.
+      required: [workspace_id, by_binding, via_public, scopes]
+      properties:
+        workspace_id: { type: string, format: uuid }
+        by_binding: { $ref: '#/components/schemas/BindingCounts' }
+        via_public: { $ref: '#/components/schemas/BindingCounts' }
+        scopes:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [workspace_id, keys]
+            properties:
+              workspace_id: { type: string, format: uuid }
+              keys: { type: integer, minimum: 0 }
+        keys:
+          type: array
+          description: Served to an admin key alone.
+          items:
+            type: object
+            additionalProperties: false
+            required: [key_id, name, binding, via_public]
+            properties:
+              key_id: { type: string, format: uuid }
+              name: { type: [string, 'null'] }
+              binding: { type: string, enum: [tip, latest, pin] }
+              via_public: { type: boolean }
+    ReleaseNotes:
+      type: object
+      additionalProperties: false
+      description: "A release's notes, generated on read against the newest release of its node published before it, each item with its line diff against that baseline, which is the change set (ADR-0085 d10, d11, O6). Never names a reviewer (ADR-0077 d2). Served by the release reads. Since v0.9.0."
+      required: [baseline, last_cut, tests, impact, items]
+      properties:
+        baseline:
+          type: [object, 'null']
+          required: [release_id, label]
+          properties:
+            release_id: { type: string, format: uuid }
+            label: { type: [string, 'null'] }
+        last_cut: { type: [string, 'null'], format: uuid, description: The last cut before this one, whatever its state. }
+        tests: { type: string, description: not_built until ADR-0086's test runs are built. }
+        impact: { type: string, description: not_built until ADR-0087's impact report is built. }
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [workspace_id, claim_key, kind, change, artifact_id, version, from_version, breaking, reviewer, same_user, diff]
+            properties:
+              workspace_id: { type: string, format: uuid }
+              claim_key: { type: string }
+              kind: { type: string }
+              change: { type: string, enum: [added, changed, retired, dropped] }
+              artifact_id: { type: [string, 'null'], format: uuid }
+              version: { type: [integer, 'null'] }
+              from_version: { type: [integer, 'null'] }
+              breaking: { type: boolean }
+              reviewer: { type: [string, 'null'], description: The approving reviewer's kind (used_by). }
+              same_user: { type: [boolean, 'null'] }
+              diff: { type: array, items: { type: string }, description: "Lines prefixed ' ' kept, '-' removed, '+' added." }
     ErrorCode:
       type: string
       description: The closed error vocabulary; identical to docs/api/errors.md by construction. The oauth codes other than oauth.connect_refused and oauth.attach_refused travel inside RFC error bodies on the OAuth endpoints, at the start of error_description, or on the authorization page; oauth.connect_refused answers on /v2 in this envelope, and oauth.attach_refused, an /mcp tool result, is answered by no served tool since oml_attach left the catalog (ADR-0031, ADR-0039 d2, d9).
