@@ -221,23 +221,36 @@ fn view(
     );
     let mut body = crumbs(place, Kind::Skill, None, false);
     let _ = write!(body, r#"<h1 class="mono">{}</h1>"#, text(&place.reference));
-    body.push_str(&kinds_nav(
-        &place.reference,
-        None,
-        place.view.approved_by_kind.as_ref(),
-        Some(brief_members(place)),
-        false,
-    ));
+    // The kinds nav marks the Releases tab as the page, not the brief's.
+    let encoded = attr(&encode(&place.reference));
+    body.push_str(
+        &kinds_nav(
+            &place.reference,
+            None,
+            place.view.approved_by_kind.as_ref(),
+            Some(brief_members(place)),
+            false,
+        )
+        .replace(r#"kind=brief" aria-current="page""#, r#"kind=brief""#)
+        .replace(
+            &format!(r#"?workspace={encoded}&amp;kind=releases">"#),
+            &format!(r#"?workspace={encoded}&amp;kind=releases" aria-current="page">"#),
+        ),
+    );
     let status = place.view.status.as_str();
     let counts = tab_counts(consumers);
     body.push_str(r#"<nav class="oml-views" aria-label="Release stages">"#);
     for s in Stage::ALL {
+        let keys = |n: u64| {
+            format!(
+                r#" <span class="n">{n} {}</span>"#,
+                if n == 1 { "key" } else { "keys" }
+            )
+        };
         let n = match (s, counts) {
-            (Stage::Drafts, Some((tip, _))) => format!(r#" <span class="n">{tip} keys</span>"#),
-            (Stage::Published, Some((_, released))) => {
-                format!(r#" <span class="n">{released} keys</span>"#)
-            }
-            (Stage::Candidate, Some(_)) => r#" <span class="n">0 keys</span>"#.to_owned(),
+            (Stage::Drafts, Some((tip, _))) => keys(tip),
+            (Stage::Published, Some((_, released))) => keys(released),
+            (Stage::Candidate, Some(_)) => keys(0),
             (_, None) => String::new(),
         };
         let _ = write!(

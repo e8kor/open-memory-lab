@@ -595,10 +595,10 @@ where
 
 /// The caller and the one query parameter, `workspace`, of the two release
 /// review lists.
-fn review_list_params(
-    headers: &HeaderMap,
+fn review_list_params<'h>(
+    headers: &'h HeaderMap,
     params: &HashMap<String, String>,
-) -> Result<(Acting, Option<oml_app::domain::name::Reference>), ApiError> {
+) -> Result<(Acting<'h>, Option<oml_app::domain::name::Reference>), ApiError> {
     let acting = acting(headers, None)?;
     if let Some(other) = params.keys().find(|k| k.as_str() != "workspace") {
         return Err(

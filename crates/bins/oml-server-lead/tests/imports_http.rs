@@ -199,6 +199,58 @@ async fn an_imported_document_is_cut_into_its_passages_again_on_the_target() {
     finish(rig).await;
 }
 
+/// A re-import whose JSON claim differs only in key order writes nothing and
+/// counts it `equivalent` (ADR-0084 decision 12; ADR-0056 d11; #473).
+#[tokio::test]
+async fn a_reimported_json_claim_whose_keys_are_reordered_is_planned_equivalent() {
+    let Some(rig) = rig().await else { return };
+    let r = &rig.router;
+    let (admin, _) = bootstrap(r).await;
+    let ada = ada_key(r, &admin, "ada-laptop", "person").await;
+    let fingerprint = oml_bundle::key_fingerprint(&source_key().verifying_key());
+    let json_line = |version: u64, text: &str| {
+        let mut l = line("art-j", "config/limits", text);
+        l.version = version;
+        l.replaces = (version > 1).then_some(version - 1);
+        l.format = Some("application/json".to_owned());
+        l.title = Some("The limits".to_owned());
+        l
+    };
+    let run = |bytes: Vec<u8>| {
+        let ada = ada.clone();
+        let fingerprint = fingerprint.clone();
+        async move {
+            let up = upload(r, &ada, &bytes).await;
+            let (status, body) = json_call(
+                r,
+                "POST",
+                "/v2/imports",
+                Some(&ada),
+                json!({ "upload_id": up, "target": "notes", "expect_key": fingerprint }),
+            )
+            .await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+            ended(
+                r,
+                &ada,
+                body["import"]["import_id"].as_str().expect("an id"),
+            )
+            .await
+        }
+    };
+    let first = run(bundle_with(vec![json_line(1, "{\"a\":1,\"b\":2}")])).await;
+    assert_eq!(first["counts"]["new"], 1, "{first}");
+    let again = run(bundle_with(vec![json_line(
+        2,
+        "{\n  \"b\": 2,\n  \"a\": 1\n}",
+    )]))
+    .await;
+    assert_eq!(again["counts"]["equivalent"], 1, "{again}");
+    assert!(again["counts"].get("changed").is_none(), "{again}");
+    assert_eq!(again["position"], 0, "nothing was written: {again}");
+    finish(rig).await;
+}
+
 async fn finish(rig: Rig) {
     drop(rig.router);
     rig.store.pool().close().await;

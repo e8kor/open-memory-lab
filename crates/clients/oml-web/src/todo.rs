@@ -588,7 +588,7 @@ async fn todo_body(
             false => {
                 let _ = write!(
                     body,
-                    r#"<div class="oml-empty"><p>Nothing waits for this account.</p><p class="desc">Held writes of other keys that {} may judge, admin fixes it may confirm or revert, and brief proposals it may ratify, appear here. This account's own writes and their state are under <a href="{USER_MEMORIES_PATH}?view=submitted">Memories, Submitted</a>.</p></div>"#,
+                    r#"<div class="oml-empty"><p>Nothing waits for this account.</p><p class="desc">Held writes of other keys that {} may judge, admin fixes it may confirm or revert, brief proposals it may ratify, and releases it may publish or acknowledge, appear here. This account's own writes and their state are under <a href="{USER_MEMORIES_PATH}?view=submitted">Memories, Submitted</a>.</p></div>"#,
                     code(&reviewer)
                 );
             }
@@ -660,15 +660,13 @@ async fn release_lists(ctx: &Ctx<'_>, chosen: &Chosen) -> Option<(Value, Value)>
     }
     let credential = ctx.session.credential(Capacity::Review);
     let (ids_a, ids_b) = (ctx.calls.next_ids(), ctx.calls.next_ids());
+    let (call_a, call_b) = (
+        call_as(&credential, &ids_a, ctx.acting_id()),
+        call_as(&credential, &ids_b, ctx.acting_id()),
+    );
     let (ratify, withdrawals) = tokio::join!(
-        ctx.web.api.review_releases(
-            &call_as(&credential, &ids_a, ctx.acting_id()),
-            chosen.value()
-        ),
-        ctx.web.api.review_withdrawals(
-            &call_as(&credential, &ids_b, ctx.acting_id()),
-            chosen.value()
-        ),
+        ctx.web.api.review_releases(&call_a, chosen.value()),
+        ctx.web.api.review_withdrawals(&call_b, chosen.value()),
     );
     Some((ratify.ok()?, withdrawals.ok()?))
 }

@@ -400,6 +400,39 @@ mod tests {
     use super::*;
     use axum::http::HeaderValue;
 
+    /// The Releases view's routes honour `OML-Acting-Key`, and no other
+    /// workspace route does (ADR-0085 d16; #417).
+    #[test]
+    fn the_release_routes_alone_of_a_workspace_honour_the_acting_key() {
+        for (method, path) in [
+            (Method::GET, "/v2/review/releases"),
+            (Method::GET, "/v2/review/withdrawals"),
+            (Method::GET, "/v2/workspaces/team/releases"),
+            (Method::GET, "/v2/workspaces/team/releases/1.0.0"),
+            (Method::GET, "/v2/workspaces/team/consumers"),
+            (Method::POST, "/v2/workspaces/team/releases"),
+            (Method::POST, "/v2/workspaces/team/releases/r1/ratify"),
+            (Method::POST, "/v2/workspaces/team/releases/r1/withdraw"),
+            (Method::POST, "/v2/workspaces/team/releases/r1/acknowledge"),
+            (Method::POST, "/v2/workspaces/team/restore"),
+        ] {
+            assert!(acts_as_linked_key(&method, path), "{method} {path}");
+        }
+        for (method, path) in [
+            (Method::GET, "/v2/workspaces/team"),
+            (Method::POST, "/v2/workspaces/team/mode"),
+            (
+                Method::POST,
+                "/v2/workspaces/team/releases/r1/gates/tests/override",
+            ),
+            (Method::POST, "/v2/workspaces//releases"),
+            (Method::DELETE, "/v2/workspaces/team/releases"),
+            (Method::POST, "/v2/workspaces/team/exports"),
+        ] {
+            assert!(!acts_as_linked_key(&method, path), "{method} {path}");
+        }
+    }
+
     /// An instant for the gate's clock, in microseconds since the epoch.
     const NOW: i64 = 1_800_000_000_000_000;
 

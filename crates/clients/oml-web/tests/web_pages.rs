@@ -12952,4 +12952,12 @@ async fn the_releases_view_draws_the_stage_tabs_captioned_by_the_place() {
         "{page}"
     );
     assert!(page.contains("Cut a candidate"), "{page}");
+    assert!(
+        page.contains(r#"kind=releases" aria-current="page">Releases</a>"#),
+        "the Releases tab is the page: {page}"
+    );
+    assert!(
+        !page.contains(r#"kind=brief" aria-current="page""#),
+        "{page}"
+    );
 }
