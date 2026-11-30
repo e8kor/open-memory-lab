@@ -529,7 +529,12 @@ where
             if !scoped && !public {
                 continue;
             }
-            let binding = &key.binding.binding;
+            // A pin with no entry on the node's chain resolves as latest
+            // there (B3 of 2026-11-30; review finding write-9).
+            let binding = &match &key.binding.binding {
+                pin @ Binding::Pin(_) if pin.pin_for(&ancestry).is_none() => Binding::Latest,
+                other => other.clone(),
+            };
             if scoped {
                 out.by_binding.add(binding);
                 for g in access.iter().flat_map(|a| a.grants.iter()) {
@@ -541,7 +546,10 @@ where
                 out.via_public.add(binding);
             }
             if let Some(keys) = out.keys.as_mut() {
-                keys.push(consumer_key(&key, public));
+                keys.push(ConsumerKey {
+                    binding: binding.kind(),
+                    ..consumer_key(&key, public)
+                });
             }
         }
         out.scopes = scopes.into_iter().collect();

@@ -86,16 +86,29 @@ where
     Sc: Scanner,
 {
     /// The tenant's persons: its user roots, one per person (ADR-0044 d2),
-    /// counted for decision 4 of 2026-11-29.
+    /// counted for decision 4 of 2026-11-29 (B4). A tenant with no user
+    /// root reads its admin record: one person while it is `sole_admin`
+    /// with at most one admin person, else at least two (the fix-round
+    /// reading F4 of 2026-12-01).
     pub(crate) async fn tenant_persons(&self, tenant_id: Uuid) -> Result<u64, AppError> {
         let universe = self.universe(tenant_id).await?;
-        Ok(self
+        let roots = self
             .journal
             .workspace_children(tenant_id, universe)
             .await?
             .iter()
             .filter(|w| w.user_root)
-            .count() as u64)
+            .count() as u64;
+        if roots > 0 {
+            return Ok(roots);
+        }
+        let standing = self.journal.admin_standing(tenant_id).await?;
+        let admins = standing.persons.len() as u64;
+        Ok(if standing.sole_admin && admins <= 1 {
+            1
+        } else {
+            admins.max(2)
+        })
     }
 
     /// Whether `node` lies inside an in-progress root or at an ancestor of
