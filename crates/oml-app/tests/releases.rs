@@ -2069,3 +2069,298 @@ async fn a_protected_workspace_with_approved_content_and_no_release_is_listed_wi
     assert_eq!(rows[0].approved_not_released, 2);
     assert!(!rows[0].published);
 }
+
+// ---- Review fix round 1 (2026-12-01): the gates (gates-1 to gates-11).
+
+impl Rig {
+    /// A key the admin issues, linked to `person` when it is a person's.
+    async fn issued(
+        &self,
+        role: Role,
+        used_by: UsedBy,
+        principal: &str,
+        grants: Vec<GrantRequest>,
+        person: Option<&str>,
+    ) -> IssuedKey {
+        let key = self
+            .app
+            .issue_key_with_reason(
+                self.admin(),
+                &key_req(role, used_by, principal, grants),
+                Some("a key"),
+            )
+            .await
+            .expect("issued");
+        if let Some(person) = person {
+            counted::link_to(&self.app, self.admin(), key.key_id, person).await;
+        }
+        key
+    }
+
+    /// The squad's `deploy` published, then the team's own `deploy` cut by
+    /// alice: a candidate whose report blocks on the newly shadowed name.
+    async fn shadowing_candidate(&self) -> Uuid {
+        self.app
+            .create_workspace(self.admin(), &name("squad"), Some(by_name("team")), None)
+            .await
+            .expect("squad");
+        skill_at(self, "s1", "squad", "deploy").await;
+        let first = self.cut(&self.alice).await;
+        self.publish(&self.bob, first, "1.0.0").await.expect("1.0.0");
+        skill_at(self, "s2", "team", "deploy").await;
+        self.cut(&self.alice).await
+    }
+}
+
+/// A ratifier whose reads leave out the squad computes a report with
+/// nothing blocking, and the recorded failed gate 4 stays failed: a
+/// recompute never lowers a recorded gate (ADR-0086 d6 gate 4; ADR-0087
+/// d7; D3 of 2026-11-30).
+#[tokio::test]
+async fn a_narrower_ratifiers_report_never_clears_a_recorded_blocking_finding() {
+    let r = rig().await;
+    let id = r.shadowing_candidate().await;
+    r.app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    let dave = r
+        .issued(
+            Role::Reviewer,
+            UsedBy::Person,
+            "dave",
+            vec![
+                GrantRequest {
+                    deny: vec![by_name("squad")],
+                    ..grant("team", Role::Reviewer)
+                },
+                GrantRequest {
+                    deny: vec![by_name("squad")],
+                    ..grant("team", Role::Reader)
+                },
+            ],
+            Some("dave"),
+        )
+        .await;
+    let narrow = r
+        .app
+        .impact_report(dave.value.as_str(), by_name("team"), id)
+        .await
+        .expect("dave's report");
+    assert_eq!(narrow.report["blocking"], serde_json::json!([]));
+    let err = r.publish(&r.carol, id, "1.1.0").await.unwrap_err();
+    assert_eq!(gates_refused(&err), vec![("impact", "failed")], "{err:?}");
+}
+
+/// A run's full result reaches the key that ran it alone; a ratifier of
+/// its candidate reads ids and outcomes, no detail; any other key, an
+/// agent's included, reads nothing (ADR-0086 d3, R3; ADR-0085 D3).
+#[tokio::test]
+async fn a_test_runs_result_is_served_in_full_to_its_own_key_alone() {
+    let r = rig().await;
+    r.fact("refund-runbook", "team", "the refund runbook lists each refund step")
+        .await;
+    r.case(
+        "finds-runbook",
+        "team",
+        "recall",
+        r#"{"query":"refund runbook","expected":["refund-runbook"],"within":3}"#,
+    )
+    .await;
+    let id = r.cut(&r.alice).await;
+    let run = r
+        .run(&r.carol, "team", &format!("candidate:{id}"))
+        .await
+        .expect("a gate run");
+    let read = |key: &IssuedKey| {
+        let (app, key) = (&r.app, key.value.clone());
+        async move {
+            app.read_test_run(key.as_str(), by_name("team"), run.run_id)
+                .await
+        }
+    };
+    let own = read(&r.carol).await.expect("carol's own run");
+    assert_ne!(own.results["cases"][0]["detail"], serde_json::Value::Null);
+    let summary = read(&r.bob).await.expect("a ratifier's summary");
+    assert_eq!(summary.cases.len(), 1, "ids and outcomes");
+    assert_eq!(
+        summary.results["cases"][0]["detail"],
+        serde_json::Value::Null,
+        "no served list for a key other than the run's"
+    );
+    let agent = r
+        .issued(
+            Role::Reader,
+            UsedBy::Agent,
+            "ada",
+            vec![grant("team", Role::Reader)],
+            None,
+        )
+        .await;
+    assert!(matches!(read(&agent).await, Err(AppError::NotFound)));
+    let proposer = read(&r.alice).await;
+    assert!(
+        matches!(proposer, Err(AppError::NotFound)),
+        "the proposer is no ratifier: {proposer:?}"
+    );
+}
+
+/// A release-bound agent key never runs `against: tip` outside an
+/// in-progress audience: a run would read what its binding withholds
+/// (ADR-0085 d7; ADR-0086 d2, d5).
+#[tokio::test]
+async fn a_latest_agent_key_is_refused_a_tip_run() {
+    let r = rig().await;
+    let agent = r
+        .issued(
+            Role::Reader,
+            UsedBy::Agent,
+            "ada",
+            vec![grant("team", Role::Reader)],
+            None,
+        )
+        .await;
+    let err = r.run(&agent, "team", "tip").await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::AdminField {
+                field: "against",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+/// A cached report served to another key names that key in its header,
+/// never the key that computed it (ADR-0087 d1).
+#[tokio::test]
+async fn a_cached_impact_report_names_the_reading_key() {
+    let r = rig().await;
+    let id = r.shadowing_candidate().await;
+    let ci = |principal: &'static str| {
+        r.issued(
+            Role::Reader,
+            UsedBy::Service,
+            principal,
+            vec![grant("team", Role::Reader)],
+            None,
+        )
+    };
+    let first = ci("ci-one").await;
+    let second = ci("ci-two").await;
+    r.app
+        .impact_report(first.value.as_str(), by_name("team"), id)
+        .await
+        .expect("the first read computes");
+    let cached = r
+        .app
+        .impact_report(second.value.as_str(), by_name("team"), id)
+        .await
+        .expect("the second read is served the cache");
+    assert_eq!(
+        cached.report["header"]["key_id"],
+        serde_json::json!(second.key_id.to_string())
+    );
+}
+
+/// A key of the proposer's principal is refused an override, even one
+/// that counts as another person (ADR-0086 d6).
+#[tokio::test]
+async fn a_key_of_the_proposers_principal_is_refused_an_override() {
+    let r = rig().await;
+    let id = r.shadowing_candidate().await;
+    let report = r
+        .app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    let finding = report.report["blocking"][0]
+        .as_str()
+        .expect("a finding")
+        .to_owned();
+    let twin = r
+        .issued(
+            Role::Reviewer,
+            UsedBy::Person,
+            "alice",
+            vec![grant("team", Role::Reviewer), grant("team", Role::Reader)],
+            Some("alex"),
+        )
+        .await;
+    let err = r
+        .app
+        .override_gate(
+            twin.value.as_str(),
+            by_name("team"),
+            id,
+            "impact",
+            "the squad keeps its own deploy",
+            (None, Some(finding.as_str())),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::GateOverrideNotRatifier), "{err:?}");
+}
+
+/// An admin key and a service key are refused an override (ADR-0086 d6).
+#[tokio::test]
+async fn an_admin_or_service_key_is_refused_an_override() {
+    let r = rig().await;
+    let id = r.shadowing_candidate().await;
+    let report = r
+        .app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    let finding = report.report["blocking"][0]
+        .as_str()
+        .expect("a finding")
+        .to_owned();
+    let ci = r
+        .issued(
+            Role::Reader,
+            UsedBy::Service,
+            "ci",
+            vec![grant("team", Role::Reader)],
+            None,
+        )
+        .await;
+    for key in [r.admin().to_owned(), ci.value.as_str().to_owned()] {
+        let err = r
+            .app
+            .override_gate(
+                key.as_str(),
+                by_name("team"),
+                id,
+                "impact",
+                "a waiver",
+                (None, Some(finding.as_str())),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::GateOverrideNotRatifier), "{err:?}");
+    }
+}
+
+/// A suite one case over the cap is refused by name before any case runs
+/// (decision 15 of 2026-11-29).
+#[tokio::test]
+async fn a_suite_over_two_hundred_cases_is_refused_before_any_case_runs() {
+    let r = rig().await;
+    for i in 0..=oml_app::domain::test_case::CASES_PER_SUITE_MAX {
+        r.case(
+            &format!("c{i}"),
+            "team",
+            "recall",
+            r#"{"query":"refund","expected":["refund-runbook"],"within":3}"#,
+        )
+        .await;
+    }
+    let err = r.run(&r.bob, "team", "tip").await.unwrap_err();
+    assert!(
+        matches!(err, AppError::TestSuiteOverCap { limit: 200, used: 201 }),
+        "{err:?}"
+    );
+}
