@@ -515,7 +515,7 @@ where
                 ))
             }
             TestCase::Skill { skill, shadows } => {
-                let (_, offer, rows) =
+                let (scope, offer, rows) =
                     match self.offered_skills(caller, Some(&workspace), false).await {
                         Ok(found) => found,
                         Err(AppError::Store(e)) => return Err(AppError::Store(e)),
@@ -523,16 +523,16 @@ where
                             return Ok((Outcome::Fail, json!({ "reason": refusal_word(&e) })));
                         }
                     };
-                let binding = self.skills_binding(caller, &offer).await?;
-                let released = self
-                    .release_rows(caller, &binding, &[MemoryKind::Skill])
-                    .await?;
+                let own = caller.own_key_ids();
                 let found = offer.offered.iter().find(|o| {
                     o.command == *skill
-                        && released.admits(
+                        && scope.released.admits(
                             o.candidate.node,
                             o.candidate.artifact_id,
-                            o.candidate.held,
+                            o.candidate.held
+                                && rows
+                                    .get(&o.candidate.artifact_id)
+                                    .is_some_and(|r| own.contains(&r.author_key_id)),
                         )
                 });
                 let Some(found) = found else {

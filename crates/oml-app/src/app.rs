@@ -213,6 +213,9 @@ struct PipelineRun {
 struct RecallInstructions {
     ids: Vec<(Uuid, MemoryKind)>,
     skills: BTreeMap<Uuid, SkillHit>,
+    /// The chain nodes whose guardrails apply at the scope, which a
+    /// released node's member guardrails are ranked from (ADR-0037 d4).
+    guardrail_nodes: Vec<Uuid>,
 }
 
 const EVENTS_PAGE: usize = 512;
@@ -606,6 +609,11 @@ struct SkillScope {
     scope_path: String,
     guardrail_scope: GuardrailScope,
     names: BTreeMap<Uuid, String>,
+    /// The offered set's nodes under the key's binding (ADR-0085 d6, D2).
+    binding: bindings::ServedBinding,
+    /// The member skills of the released nodes, which stand in for their
+    /// tips (ADR-0085 d5, d6).
+    released: bindings::ReleaseRows,
 }
 
 /// An offered command as the read serves it, without its body (ADR-0080
@@ -10199,6 +10207,13 @@ where
         // tips leave the hit nodes, its members join the candidates by id,
         // and its steering is the manifest's (ADR-0085 d5, d6).
         let mut released = self.release_rows(caller, &bound, &[]).await?;
+        // At an instant a released workspace serves nothing, as the
+        // listing's does: today's members are not what the key was served
+        // then (ADR-0059 d15, d18; ADR-0085 d6).
+        if req.as_of.is_some() {
+            released.rows.clear();
+            released.ids.clear();
+        }
         hit_nodes.retain(|n| !released.workspaces.contains(n));
         steering.retain(|m| {
             !released.workspaces.contains(&m.workspace_id) || m.status == MemoryStatus::Held
@@ -10311,9 +10326,31 @@ where
             plan.federated.retain(|n| !at_release.skipped.contains(n));
             bound.skipped.extend(at_release.skipped);
             released.workspaces.extend(members.workspaces);
-            released.ids.extend(members.ids);
-            released.rows.extend(members.rows);
+            if req.as_of.is_none() {
+                released.ids.extend(members.ids);
+                released.rows.extend(members.rows);
+            }
         }
+        // The instructions a recall ranks: the offered skills, resolved over
+        // the members of released nodes, and the applicable guardrails, a
+        // released node's members in place of its tips; never a released
+        // descendant's skill or guardrail that is neither offered nor
+        // applicable at the scope (ADR-0092 d3; ADR-0080 d11 answer 5).
+        let instructions: Vec<(Uuid, MemoryKind)> = offered
+            .ids
+            .iter()
+            .copied()
+            .chain(
+                released
+                    .rows
+                    .iter()
+                    .filter(|m| {
+                        m.kind == MemoryKind::Guardrail
+                            && offered.guardrail_nodes.contains(&m.workspace_id)
+                    })
+                    .map(|m| (m.memory_id, m.kind)),
+            )
+            .collect();
         let promoted: BTreeSet<Uuid> = plan.promoted.iter().copied().collect();
         // Under a list, own held rows come from a listed node alone.
         let within = |nodes: &[Uuid]| -> Vec<Uuid> {
@@ -10344,15 +10381,16 @@ where
             reference: plan.reference.clone(),
             promoted_nodes: plan.promoted.clone(),
             kinds: kinds.clone(),
-            instructions: offered
-                .ids
+            instructions: instructions
                 .iter()
                 .copied()
                 .chain(
                     released
                         .rows
                         .iter()
-                        .filter(|m| kinds.contains(&m.kind))
+                        .filter(|m| {
+                            kinds.contains(&m.kind) && !INSTRUCTION_HIT_KINDS.contains(&m.kind)
+                        })
                         .map(|m| (m.memory_id, m.kind)),
                 )
                 .collect(),
@@ -10440,12 +10478,15 @@ where
         // hit; a retirement version is never in force (ADR-0025 d4, d8).
         // The reranker is handed only rows this admits (ADR-0053 d2).
         let own = caller.own_key_ids();
-        let instruction_ids: BTreeSet<Uuid> = offered.ids.iter().map(|(id, _)| *id).collect();
+        let instruction_ids: BTreeSet<Uuid> = instructions.iter().map(|(id, _)| *id).collect();
         let admits = |m: &MemoryRecord| {
-            // A released workspace's rows are its members, promoted still
-            // (ADR-0085 d6).
+            // A released workspace's rows are its members, promoted still,
+            // an instruction among them only as one the scope offers or
+            // applies (ADR-0085 d6; ADR-0092 d3).
             if released.workspaces.contains(&m.workspace_id) && m.status == MemoryStatus::Promoted {
                 return released.ids.contains(&m.memory_id)
+                    && (!INSTRUCTION_HIT_KINDS.contains(&m.kind)
+                        || instruction_ids.contains(&m.memory_id))
                     && !m.retirement
                     && kinds.contains(&m.kind)
                     && (req.include_expired || !m.valid.expired_at(now_us));
@@ -11118,6 +11159,7 @@ where
             .filter(|&i| caller.effective(&ids[i..]).contains(&Role::Reader))
             .map(|i| ids[i])
             .collect();
+        found.guardrail_nodes.clone_from(&listed);
         if listed.is_empty() {
             return Ok(found);
         }
@@ -11227,7 +11269,10 @@ where
                 inside.push(ids[i]);
             }
         }
-        if guardrail_scope == GuardrailScope::Ancestors {
+        // Reach below the scope node is the in-progress view, a `tip` key's
+        // alone: a `latest` or pinned key reads the release and never
+        // another key's held item (ADR-0085 d6).
+        if guardrail_scope == GuardrailScope::Ancestors && caller.serves_others_held() {
             let mut walked = BTreeMap::new();
             let below = self
                 .nodes_walked(caller, scope_node, Role::Reader, Some(&mut walked))
@@ -11268,6 +11313,39 @@ where
                 false,
             )
             .await?;
+        // Every node of the set under the key's binding: a released node
+        // offers its member skills, an admin fix overlaid, in place of its
+        // tips, and the key's own held skills beside them; shadowing is
+        // computed over what is offered (ADR-0085 d5, d6; D2's refusal kept,
+        // decision 3 of 2026-11-29).
+        let binding = self
+            .served_binding(
+                caller,
+                &listed
+                    .iter()
+                    .map(|n| (*n, oml_domain::binding::Reach::Scope))
+                    .collect::<Vec<_>>(),
+                ReadKind::Ordinary,
+            )
+            .await?;
+        let released = self
+            .release_rows(caller, &binding, &[MemoryKind::Skill])
+            .await?;
+        let own = caller.own_key_ids();
+        let rows: Vec<MemoryRecord> = rows
+            .into_iter()
+            .filter(|m| {
+                !released.workspaces.contains(&m.workspace_id)
+                    || (m.status == MemoryStatus::Held && own.contains(&m.author_key_id))
+            })
+            .chain(
+                released
+                    .rows
+                    .iter()
+                    .filter(|m| m.kind == MemoryKind::Skill && nodes.contains_key(&m.workspace_id))
+                    .cloned(),
+            )
+            .collect();
         let mut candidates = Vec::new();
         let mut kept = BTreeMap::new();
         let mut names = BTreeMap::new();
@@ -11282,7 +11360,11 @@ where
                 continue;
             };
             let held = match m.status {
-                MemoryStatus::Promoted if m.is_tip && !m.retirement => false,
+                MemoryStatus::Promoted
+                    if (m.is_tip || released.ids.contains(&m.memory_id)) && !m.retirement =>
+                {
+                    false
+                }
                 MemoryStatus::Held
                     if served_unreviewed(&m, self.scanner.version())
                         && ((m.author_key_id == key.key_id && include_own_held)
@@ -11312,6 +11394,8 @@ where
                 scope_path,
                 guardrail_scope,
                 names,
+                binding,
+                released,
             },
             offer(candidates),
             kept,
@@ -11338,11 +11422,7 @@ where
         let (scope, offer, rows) = self
             .offered_skills(&caller, req.workspace.as_ref(), req.include_own_held)
             .await?;
-        let binding = self.skills_binding(&caller, &offer).await?;
-        // A released workspace offers its member skills alone (d6).
-        let released = self
-            .release_rows(&caller, &binding, &[MemoryKind::Skill])
-            .await?;
+        let own = caller.own_key_ids();
         let versions: Vec<(Uuid, u32)> = offer
             .offered
             .iter()
@@ -11356,10 +11436,17 @@ where
                     .as_ref()
                     .is_none_or(|a| (o.candidate.distance, o.command.clone()) > *a)
             })
-            .filter_map(|o| served_skill(&scope, o, rows.get(&o.candidate.artifact_id)?))
-            .filter(|s| released.admits(s.workspace_id, s.artifact_id, s.unreviewed))
+            .filter_map(|o| {
+                let row = rows.get(&o.candidate.artifact_id)?;
+                let own_held = o.candidate.held && own.contains(&row.author_key_id);
+                scope
+                    .released
+                    .admits(row.workspace_id, row.memory_id, own_held)
+                    .then(|| served_skill(&scope, o, row))
+                    .flatten()
+            })
             .map(|mut s| {
-                s.binding_fallback = binding.falls_back(s.workspace_id);
+                s.binding_fallback = scope.binding.falls_back(s.workspace_id);
                 s
             })
             .take(SKILL_PAGE.saturating_add(1))
@@ -11403,7 +11490,6 @@ where
         let (scope, offer, mut rows) = self
             .offered_skills(&caller, workspace, req.include_own_held)
             .await?;
-        let binding = self.skills_binding(&caller, &offer).await?;
         let found = match &req.workspace_name {
             None => offer.offered.iter().find(|o| o.command == req.command),
             Some(name) => offer.all.iter().find(|o| {
@@ -11430,13 +11516,14 @@ where
         let Some(mut skill) = served_skill(&scope, offered, &row) else {
             return Ok(None);
         };
-        let released = self
-            .release_rows(&caller, &binding, &[MemoryKind::Skill])
-            .await?;
-        if !released.admits(skill.workspace_id, skill.artifact_id, skill.unreviewed) {
+        let own_held = skill.unreviewed && caller.own_key_ids().contains(&row.author_key_id);
+        if !scope
+            .released
+            .admits(skill.workspace_id, skill.artifact_id, own_held)
+        {
             return Ok(None);
         }
-        skill.binding_fallback = binding.falls_back(skill.workspace_id);
+        skill.binding_fallback = scope.binding.falls_back(skill.workspace_id);
         // The set was read without bodies; the one served is read here
         // (ADR-0080 d11). A row gone since, or one whose state, tip or
         // version moved between the two reads, is not served: the header

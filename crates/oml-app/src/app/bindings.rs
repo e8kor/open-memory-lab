@@ -62,10 +62,11 @@ pub(crate) struct ReleaseRows {
 
 impl ReleaseRows {
     /// Whether a served item is admitted: anything outside a released
-    /// workspace, the caller's own held rows, and a member inside one.
+    /// workspace, and inside one the caller's own held rows and a member,
+    /// never another key's held item (ADR-0085 d5, d6).
     #[must_use]
-    pub fn admits(&self, workspace: Uuid, id: Uuid, held: bool) -> bool {
-        !self.workspaces.contains(&workspace) || held || self.ids.contains(&id)
+    pub fn admits(&self, workspace: Uuid, id: Uuid, own_held: bool) -> bool {
+        !self.workspaces.contains(&workspace) || own_held || self.ids.contains(&id)
     }
 }
 
@@ -540,23 +541,6 @@ where
             .unwrap_or_default()
     }
 
-    /// The skill set's workspaces under the key's binding: each node an
-    /// offered skill comes from, the key's own scope (ADR-0085 d6, D2).
-    pub(crate) async fn skills_binding(
-        &self,
-        caller: &Caller,
-        offer: &oml_domain::skills::Offer,
-    ) -> Result<ServedBinding, AppError> {
-        let mut nodes: Vec<(Uuid, Reach)> = Vec::new();
-        for o in &offer.all {
-            if nodes.iter().all(|(n, _)| *n != o.candidate.node) {
-                nodes.push((o.candidate.node, Reach::Scope));
-            }
-        }
-        self.served_binding(caller, &nodes, ReadKind::Ordinary)
-            .await
-    }
-
     /// The members a read serves from its released workspaces, of `kinds`
     /// (every kind when empty), with an admin fix overlaid (ADR-0085 d6;
     /// ADR-0089 d5): a member still its claim's tip is served as cut; for
@@ -579,12 +563,22 @@ where
             return Ok(out);
         }
         let started = std::time::Instant::now();
+        // The release each workspace resolved to: a member is served only
+        // in a workspace its own release serves, so nested releases never
+        // mix, an ancestor's members never serving beside a child's own
+        // release or pin (ADR-0085 d6, B3).
+        let resolved: std::collections::BTreeMap<Uuid, Uuid> = bound
+            .released
+            .iter()
+            .map(|(w, r)| (*w, r.release_id))
+            .collect();
+        out.workspaces = resolved.keys().copied().collect();
         let mut read: BTreeSet<Uuid> = BTreeSet::new();
-        for (workspace, release) in &bound.released {
-            out.workspaces.insert(*workspace);
+        for (_, release) in &bound.released {
             if !read.insert(release.release_id) {
                 continue;
             }
+            let from = |m: &MemoryRecord| resolved.get(&m.workspace_id) == Some(&release.release_id);
             let ids: Vec<Uuid> = self
                 .journal
                 .release_members(tenant_id, release.release_id)
@@ -597,6 +591,9 @@ where
                 continue;
             }
             for member in self.journal.memories(tenant_id, &ids).await? {
+                if !from(&member) {
+                    continue;
+                }
                 if member.status == MemoryStatus::Promoted && member.is_tip {
                     if !member.retirement {
                         out.rows.push(member);
@@ -627,8 +624,6 @@ where
                 }
             }
         }
-        out.rows
-            .retain(|m| out.workspaces.contains(&m.workspace_id));
         out.ids = out.rows.iter().map(|m| m.memory_id).collect();
         self.observer
             .release_read_join(started.elapsed().as_secs_f64());
