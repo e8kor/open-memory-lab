@@ -808,3 +808,43 @@ are built in v0.9.0 (#414, #472).
     are journalled `workspace.release_repointed` (`release_id` null when a revert ends it), and a
     withdrawal's revert `workspace.release_reinstated`, each naming the fix, as ADR-0097 d2 has
     every effect's own event name its act.
+
+## Readings lane E takes to build the import rollback (2026-11-30) [lane reading, for the operator]
+
+The v0.9.0 lane E builds d2's "roll back an import" with decision 7 (#472). Each reading below is
+where the text above is silent; the operator may reverse any of them.
+
+- **The act.** `POST /v2/admin/fixes {act: import_rollback, target: <import id>, reason}`, and
+  `oml admin fix import-rollback <import> --reason`. The target is an import of the admin key's
+  tenant that has ended; a running one is `request.validation`, `details.field: /target`,
+  `details.reason: import_running`. It rides one `admin.act` of kind `fix`, narrowing (ADR-0097
+  d3), and reads the chain head before it classifies a member.
+- **Each member, as the head reads it.** The members are the versions the import recorded
+  (ADR-0084 d11, I14):
+  - a promoted version that is its claim's tip and whose key the import created (outcome `new`)
+    is **retired**, as a retire fix retires it;
+  - a promoted version that is its claim's tip and replaced one (`changed`, `conflict`,
+    `removed`) is **demoted**, restoring the tip it replaced, as a demote fix does;
+  - a held version is **marked** `import_rolled_back`: it stays held, and the held listing's
+    `import_provenance` reads `rolled_back: true`, so its reviewer rejects it;
+  - a promoted version that is no longer its claim's tip is **superseded** (decision 7) and left
+    alone;
+  - a version already rejected, demoted, withdrawn or erased is **skipped**, named with its state.
+  The fix's answer and `admin.fix` name every member with its outcome. A rollback whose members
+  are all superseded or skipped still records the act, so the import's roll back is journalled.
+- **A member's demotion or retirement is a fix of its own under the rollback.** Each is an
+  `admin_fixes` row with the rollback as its parent and its own `admin.fix` event, so the mark
+  on the version it serves, a release's overlay (d5) and d17's superseding of an earlier mark work
+  as for a single fix. The rollback's own row names the import as its target, no claim key, and its
+  members; the fix lists and the doctor count the rollback once, never its members.
+- **Settlement is the rollback's.** A person confirms or reverts the rollback, never one member,
+  under the settlement rule of the import's target workspace. Confirming settles every member fix
+  still unconfirmed, after R2 by key and by person over each retirement the admin wrote, as
+  confirming a retire fix does. Reverting undoes the rollback member by member (d8): each member
+  whose claim still serves what the rollback made it serve is restored as a revert restores a
+  demote or retire fix, each journalled `admin.fix_reverted` naming the member's fix; a member
+  whose claim has moved since is left, its fix settled `superseded` naming the rollback, and named
+  `superseded` in the answer; every `import_rolled_back` mark is cleared. A member the reverting
+  person may not restore under R2 refuses the whole revert, so another person reverts it.
+- **`loosens_guardrail`** is set when a demoted or retired member was an instruction-class tip
+  (d6), as for a single fix.
