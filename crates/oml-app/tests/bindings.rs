@@ -1572,3 +1572,88 @@ async fn a_latest_keys_recall_and_listing_agree_at_an_instant() {
         .collect();
     assert_eq!(recalled, listed, "recall and the listing agree at an instant");
 }
+
+/// An admin adding a child pin to a release cut after the ancestor's
+/// pinned one widens what the key reads there, so it is refused
+/// `admin_widens`, never journalled as an at-once narrowing (ADR-0085 d7,
+/// B3; ADR-0097 d3).
+#[tokio::test]
+async fn admin_adding_a_child_pin_to_a_newer_release_is_refused_admin_widens() {
+    let r = rig().await;
+    let (_, shared) = publish_at(&r, "shared", "1.0.0").await;
+    r.approved(
+        "child-later",
+        "the child runbook names the later pager",
+        "shared-child",
+        MemoryKind::Memory,
+    )
+    .await;
+    let (_, child) = publish_at(&r, "shared-child", "3.0.0").await;
+    let key = bound_key(
+        &r,
+        "pim",
+        UsedBy::Agent,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Pin([(shared, "1.0.0".to_owned())].into())),
+    )
+    .await
+    .expect("a pinned key");
+    let refused = r
+        .app
+        .set_key_binding(
+            r.admin(),
+            Reference::Id(key.key_id),
+            Binding::Pin(
+                [(shared, "1.0.0".to_owned()), (child, "3.0.0".to_owned())].into(),
+            ),
+            Some("pin the child"),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            AppError::Binding {
+                reason: "admin_widens",
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+}
+
+/// A pin names a published release: a withdrawn label is refused
+/// `pin_unpublished` at issuance and on a binding change (ADR-0085 D3, O7).
+#[tokio::test]
+async fn pinning_to_a_withdrawn_label_is_refused_pin_unpublished() {
+    let r = rig().await;
+    let (release, shared) = publish_at(&r, "shared", "1.0.0").await;
+    r.app
+        .withdraw_release(
+            r.reviewer.value.as_str(),
+            by_name("shared"),
+            release,
+            Some("a loosened rule"),
+        )
+        .await
+        .expect("withdrawn");
+    let refused = bound_key(
+        &r,
+        "pim",
+        UsedBy::Agent,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Pin([(shared, "1.0.0".to_owned())].into())),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            AppError::Binding {
+                reason: "pin_unpublished",
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+}
