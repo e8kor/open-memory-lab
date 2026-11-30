@@ -102,7 +102,7 @@ where
     /// Whether `node` lies inside an in-progress root or at an ancestor of
     /// one: the audience of ADR-0080 d16, where d7 admits an agent key at
     /// `tip` outside a user root.
-    async fn in_progress_audience(&self, tenant_id: Uuid, node: Uuid) -> Result<bool, AppError> {
+    pub(crate) async fn in_progress_audience(&self, tenant_id: Uuid, node: Uuid) -> Result<bool, AppError> {
         let ancestry = self
             .journal
             .workspace_ancestry(tenant_id, node)

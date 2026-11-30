@@ -74,6 +74,20 @@ where
             message: r.reason.to_owned(),
         })?;
         let release = match &against {
+            // A release-bound agent key reads the tip only where d7 lets an
+            // agent key bind it, inside or above an in-progress root: a tip
+            // run elsewhere would read what its binding withholds (ADR-0085
+            // d7; ADR-0086 d2, as read 2026-12-01).
+            Against::Tip
+                if caller.key.used_by == UsedBy::Agent
+                    && caller.key.binding.binding.release_bound()
+                    && !self.in_progress_audience(tenant_id, workspace_id).await? =>
+            {
+                return Err(AppError::AdminField {
+                    field: "against",
+                    message: "agent_not_at_tip: a latest or pinned agent key runs against a release, never the tip, outside an in-progress workspace".to_owned(),
+                });
+            }
             Against::Tip => None,
             Against::Release(label) => Some(
                 self.journal
@@ -357,14 +371,12 @@ where
                         members: Vec::new(),
                     });
                 }
-                let overrides = self
+                let prior = self
                     .journal
                     .release_gates(tenant_id, r.release_id)
                     .await?
                     .into_iter()
-                    .find(|g| g.gate == Gate::Tests)
-                    .map(|g| g.overrides)
-                    .unwrap_or_default();
+                    .find(|g| g.gate == Gate::Tests);
                 let mut rec = GateRecord::plain(
                     Gate::Tests,
                     &r.manifest_digest,
@@ -375,7 +387,16 @@ where
                     "scope_digest": scope,
                     "failing": failing,
                 });
-                rec.overrides = overrides;
+                // A run under another key's reads keeps every case still
+                // open on the recorded gate (ADR-0086 d6; D3 of 2026-11-30).
+                rec.carry_open(prior.as_ref());
+                let open = rec.failing();
+                rec.overrides = prior
+                    .map(|g| g.overrides)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|o| open.contains(&o.item))
+                    .collect();
                 rec.outcome = rec.settled_outcome();
                 Some((r.release_id, rec))
             }
@@ -584,8 +605,9 @@ where
         }
     }
 
-    /// `GET /v2/workspaces/{w}/test-runs/{id}` (d3): a run of the node with
-    /// its full result, to a key that reads the node, within its 90 days.
+    /// `GET /v2/workspaces/{w}/test-runs/{id}` (d3): a run of the node
+    /// within its 90 days, with its full result to the key that ran it, and
+    /// its case ids and outcomes alone to a ratifier of its release.
     ///
     /// # Errors
     /// A run the node does not hold, or past its 90 days (absent), the
@@ -606,12 +628,39 @@ where
             .await?;
         let now = self.clock.now().unix_micros();
         let kept = oml_domain::test_case::RESULT_RETENTION_DAYS * 86_400 * 1_000_000;
-        self.journal
+        let mut run = self
+            .journal
             .test_run(caller.key.tenant_id, run_id)
             .await?
             .filter(|r| r.workspace_id == workspace_id)
             .filter(|r| now - r.created_at.unix_micros() <= kept)
-            .ok_or(AppError::NotFound)
+            .ok_or(AppError::NotFound)?;
+        // The full result was computed under the running key's reads: it is
+        // that key's alone. A ratifier of the run's release reads its ids
+        // and outcomes, no detail; any other key reads nothing (d3, R3).
+        if caller.own_key_ids().contains(&run.key_id) {
+            return Ok(run);
+        }
+        let ratifier = match run.release_id {
+            Some(release_id) => match self
+                .journal
+                .release(caller.key.tenant_id, release_id)
+                .await?
+            {
+                Some(record) => self.may_ratify(&caller, &record).await?,
+                None => false,
+            },
+            None => false,
+        };
+        if !ratifier {
+            return Err(AppError::NotFound);
+        }
+        if let Some(cases) = run.results.get_mut("cases").and_then(Value::as_array_mut) {
+            for case in cases {
+                case["detail"] = Value::Null;
+            }
+        }
+        Ok(run)
     }
 }
 

@@ -1283,10 +1283,19 @@ async fn a_recall_case_passes_and_fails_as_specified() {
     assert_eq!(outcome_of(&run, "test/keeps-it-out"), "fail");
     let read = r
         .app
-        .read_test_run(r.carol.value.as_str(), by_name("team"), run.run_id)
+        .read_test_run(r.bob.value.as_str(), by_name("team"), run.run_id)
         .await
-        .expect("the run reads back");
+        .expect("the run reads back to its own key");
     assert_eq!(read.cases, run.cases);
+    assert!(
+        matches!(
+            r.app
+                .read_test_run(r.carol.value.as_str(), by_name("team"), run.run_id)
+                .await,
+            Err(AppError::NotFound)
+        ),
+        "a tip run is its own key's alone (ADR-0086 d3)"
+    );
 }
 
 #[tokio::test]

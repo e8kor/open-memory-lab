@@ -178,6 +178,9 @@ where
         headers: HeaderMap,
     ) -> Response {
         let inner = async {
+            // The read may seal the report and record gate 4, so it waits
+            // on the fork check as every write does (ADR-0002 d7).
+            st.require_writes_open()?;
             let acting = acting(&headers, None)?;
             no_params(&params, &["candidate", "baseline"])?;
             if params.get("baseline").is_some_and(|b| b != "latest") {

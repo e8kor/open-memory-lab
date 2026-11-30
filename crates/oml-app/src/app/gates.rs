@@ -405,9 +405,16 @@ where
             .filter(|r| r.workspace_id == workspace_id)
             .ok_or(AppError::NotFound)?;
         let person = self.counted_person_of(key).await?;
+        // Any key of the proposer's person or principal is refused (d6).
+        let proposer_principal = self
+            .journal
+            .key(tenant_id, record.proposer_key_id)
+            .await?
+            .map(|k| k.principal);
         if record.proposer_key_id == key.key_id
             || (person.is_some() && record.proposer_person == person)
             || person.is_none()
+            || proposer_principal.as_deref() == Some(key.principal.as_str())
         {
             return Err(AppError::GateOverrideNotRatifier);
         }

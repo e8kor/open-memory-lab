@@ -848,6 +848,41 @@ impl GateRecord {
             .unwrap_or_default()
     }
 
+    /// Carries `prior`'s open items into this record when both are of one
+    /// manifest digest and were computed under different read scopes: a
+    /// recompute under another key's reads never lowers a recorded gate,
+    /// and an item one ratifier's report found stays open until a ratifier
+    /// overrides it (ADR-0086 d6; ADR-0087 d7; D3 of 2026-11-30). Under the
+    /// same scope the new record replaces the old.
+    pub fn carry_open(&mut self, prior: Option<&GateRecord>) {
+        let Some(prior) = prior else {
+            return;
+        };
+        if prior.gate != self.gate
+            || prior.manifest_digest != self.manifest_digest
+            || prior.detail.get("scope_digest") == self.detail.get("scope_digest")
+        {
+            return;
+        }
+        let field = match self.gate {
+            Gate::Tests => "failing",
+            Gate::Impact => "blocking",
+            _ => return,
+        };
+        let mut failing = self.failing();
+        for item in prior.open_items() {
+            if !failing.contains(&item) {
+                failing.push(item);
+            }
+        }
+        if let Some(obj) = self.detail.as_object_mut() {
+            obj.insert(
+                field.to_owned(),
+                Value::Array(failing.into_iter().map(Value::String).collect()),
+            );
+        }
+    }
+
     /// The failing items no override waives yet.
     #[must_use]
     pub fn open_items(&self) -> Vec<String> {
