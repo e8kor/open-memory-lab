@@ -369,7 +369,7 @@ struct TenantState {
     /// (ADR-0084 d4, d8, d11).
     imports: BTreeMap<Uuid, crate::types::ImportRecord>,
     import_versions: Vec<(Uuid, crate::types::ImportedVersion)>,
-    import_ledger: BTreeMap<(Uuid, String, String), crate::types::ImportLedgerEntry>,
+    import_ledger: BTreeMap<(Uuid, String, String, String), crate::types::ImportLedgerEntry>,
     import_provenance: BTreeMap<Uuid, Value>,
     events: Vec<crate::domain::SignedEnvelope>,
     memories: BTreeMap<Uuid, MemoryRecord>,
@@ -2246,6 +2246,7 @@ fn apply_fold(
                     ended.target_workspace_id,
                     ended.source_server_id,
                     ended.source_tenant_id,
+                    ended.source_workspace,
                 ))
                 .or_insert_with(|| ended.ledger.clone());
             if ended.ledger.exported_at > entry.exported_at {
@@ -4509,21 +4510,39 @@ impl JournalStore for MemStore {
         target_workspace_id: Uuid,
         source_server_id: &str,
         source_tenant_id: &str,
+        source_workspace: &str,
     ) -> Result<crate::types::ImportTargetView, StoreError> {
         let mut view = crate::types::ImportTargetView::default();
         let Some(state) = self.tenant_existing(tenant_id) else {
             return Ok(view);
         };
         let state = state.lock().expect("tenant lock");
+        // The source workspace's own imports, and those from before v0.9.0,
+        // which named none (the fix-round reading of 2026-12-01).
+        let of_source = |i: &&crate::types::ImportRecord| {
+            i.target_workspace_id == target_workspace_id
+                && i.source_server_id == source_server_id
+                && i.source_tenant_id == source_tenant_id
+        };
         let from_source: BTreeSet<Uuid> = state
             .imports
             .values()
-            .filter(|i| {
-                i.target_workspace_id == target_workspace_id
-                    && i.source_server_id == source_server_id
-                    && i.source_tenant_id == source_tenant_id
-            })
+            .filter(of_source)
+            .filter(|i| i.source_workspace == source_workspace || i.source_workspace.is_empty())
             .map(|i| i.import_id)
+            .collect();
+        let own: BTreeSet<Uuid> = state
+            .imports
+            .values()
+            .filter(of_source)
+            .filter(|i| i.source_workspace == source_workspace)
+            .map(|i| i.import_id)
+            .collect();
+        let own_ids: BTreeSet<Uuid> = state
+            .import_versions
+            .iter()
+            .filter(|(id, _)| own.contains(id))
+            .map(|(_, v)| v.memory_id)
             .collect();
         let written: Vec<&crate::types::ImportedVersion> = state
             .import_versions
@@ -4547,7 +4566,7 @@ impl JournalStore for MemStore {
         let imported_keys: BTreeSet<&str> = state
             .memories
             .values()
-            .filter(|m| written_ids.contains(&m.memory_id))
+            .filter(|m| own_ids.contains(&m.memory_id))
             .map(|m| m.claim_key.as_str())
             .collect();
         view.tips = tips
@@ -4570,14 +4589,33 @@ impl JournalStore for MemStore {
             .iter()
             .map(|v| (v.source_artifact_id.clone(), v.memory_id))
             .collect();
-        view.ledger = state
-            .import_ledger
-            .get(&(
-                target_workspace_id,
-                source_server_id.to_owned(),
-                source_tenant_id.to_owned(),
-            ))
-            .cloned();
+        let row = |workspace: &str| {
+            state
+                .import_ledger
+                .get(&(
+                    target_workspace_id,
+                    source_server_id.to_owned(),
+                    source_tenant_id.to_owned(),
+                    workspace.to_owned(),
+                ))
+                .cloned()
+        };
+        view.ledger = row(source_workspace).or_else(|| row("")).or_else(|| {
+            state
+                .import_ledger
+                .iter()
+                .find(|((t, server, tenant, _), _)| {
+                    *t == target_workspace_id
+                        && server == source_server_id
+                        && tenant == source_tenant_id
+                })
+                .map(|(_, l)| crate::types::ImportLedgerEntry {
+                    exported_at: String::new(),
+                    release_label: None,
+                    release_manifest_digest: None,
+                    signer_fingerprint: l.signer_fingerprint.clone(),
+                })
+        });
         Ok(view)
     }
 
@@ -4603,21 +4641,32 @@ impl JournalStore for MemStore {
         if !bindable {
             return Ok(ImportBegin::NotBindable);
         }
-        // I12: the pin, inserted where none exists, then compared.
+        // I12: the pin, inserted where none exists for the source
+        // workspace, then compared with the source's pin on any of its
+        // workspaces' rows (the fix-round reading of 2026-12-01).
         let ledger_key = (
             import.target_workspace_id,
             import.source_server_id.clone(),
             import.source_tenant_id.clone(),
+            import.source_workspace.clone(),
         );
         let pinned = state
             .import_ledger
-            .get(&ledger_key)
-            .map(|l| l.signer_fingerprint.clone());
-        if let Some(pinned) = pinned {
-            if pinned != import.signer_fingerprint {
-                return Ok(ImportBegin::KeyPinned { pinned });
-            }
-        } else {
+            .iter()
+            .find(|((t, server, tenant, _), _)| {
+                *t == import.target_workspace_id
+                    && *server == import.source_server_id
+                    && *tenant == import.source_tenant_id
+            })
+            .map(|(_, l)| l.signer_fingerprint.clone());
+        if let Some(pinned) = &pinned
+            && *pinned != import.signer_fingerprint
+        {
+            return Ok(ImportBegin::KeyPinned {
+                pinned: pinned.clone(),
+            });
+        }
+        if !state.import_ledger.contains_key(&ledger_key) {
             state.import_ledger.insert(
                 ledger_key,
                 crate::types::ImportLedgerEntry {

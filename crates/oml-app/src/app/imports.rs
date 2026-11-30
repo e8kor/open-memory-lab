@@ -276,6 +276,7 @@ where
                         *id,
                         &manifest.source.server_id,
                         &manifest.source.tenant_id,
+                        source_workspace(manifest),
                     )
                     .await?
             }
@@ -371,6 +372,7 @@ where
             },
             source_server_id: planned.source.server_id.clone(),
             source_tenant_id: planned.source.tenant_id.clone(),
+            source_workspace: source_workspace(manifest).to_owned(),
             manifest_digest: planned.manifest_digest.clone(),
             signer_fingerprint: planned.plan.signer_fingerprint.clone(),
             authenticated: planned.plan.authenticated,
@@ -840,6 +842,7 @@ where
             "source": {
                 "server_id": planned.source.server_id,
                 "tenant_id": planned.source.tenant_id,
+                "workspace": import.source_workspace,
             },
             "exported_at": manifest.exported_at,
             "counts": counts,
@@ -876,6 +879,7 @@ where
                 target_workspace_id: import.target_workspace_id,
                 source_server_id: planned.source.server_id.clone(),
                 source_tenant_id: planned.source.tenant_id.clone(),
+                source_workspace: import.source_workspace.clone(),
                 counts: counts.clone(),
                 refusals: refusals.clone(),
                 ledger: ledger.clone(),
@@ -1480,6 +1484,13 @@ fn str_member(value: &Value, member: &str) -> Option<String> {
 /// the store's, or the upload's.
 fn fatal(e: &AppError) -> bool {
     matches!(e, AppError::Store(_) | AppError::Upload(_))
+}
+
+/// The source workspace an import's ledger is kept for: the manifest's
+/// first exported path (ADR-0084 d8, d14; the fix-round reading of
+/// 2026-12-01).
+fn source_workspace(manifest: &oml_bundle::Manifest) -> &str {
+    manifest.workspaces.first().map_or("", String::as_str)
 }
 
 pub(super) fn head_moved(e: &AppError) -> bool {
