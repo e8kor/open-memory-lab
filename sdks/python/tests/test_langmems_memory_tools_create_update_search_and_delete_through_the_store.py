@@ -9,9 +9,9 @@ from oml_sdk.langchain import OmlStore
 
 
 def test_langmems_memory_tools_create_update_search_and_delete_through_the_store(
-    oml_server, agent, marker
+    oml_server, progress_agent, marker
 ):
-    store = OmlStore(agent, oml_server.progress_workspace)
+    store = OmlStore(progress_agent, oml_server.progress_workspace)
     namespace = ("memories", marker)
     manage = create_manage_memory_tool(namespace, store=store)
     search = create_search_memory_tool(namespace, store=store)

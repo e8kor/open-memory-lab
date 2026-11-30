@@ -11,7 +11,9 @@ answers: what a workspace test case is and how it is reviewed; who runs a suite,
 recommendations, the override route added (#384), and every other default as drafted · proposed
 the same day · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (gates 3
 and 4 recorded `not_built` while unbuilt; the retention, caps and gate list; the decisions of
-2026-11-29 at the end of this record)
+2026-11-29 at the end of this record) · amended 2026-11-30 by the operator (A7: lane A's readings
+for #420 accepted, and the gate list, `workspace.gates_set`, the gates review list and the Gate
+overrides group built with #419 and #421; at the end of this record)
 
 **Release:** not scheduled; after ADR-0085
 
@@ -193,10 +195,10 @@ written, marked, and the decision below governs. Nothing here is built.
     run; keeping full results for good, which keeps every case's query text and hits beyond the
     release page's use for them.
 
-## Readings lane A takes to build #420 under decision 1 (2026-11-30) [lane reading, for the operator]
+## Readings lane A takes to build #420 under decision 1 (2026-11-30; decided by the operator, 2026-11-30)
 
 The release write side (v0.9.0 lane A) builds d6's gate records while #419 and #421 are not built.
-Each reading follows from decision 1; the operator may reverse any of them.
+Each reading follows from decision 1, and the operator accepted them on 2026-11-30 (A7 below).
 
 - **The gate records are stored, against the manifest digest.** Migration 0083 adds
   `release_gates`: a proposal records gates 1 and 2 as `passed`, a publish records gates 3 and 4 as
@@ -213,6 +215,15 @@ Each reading follows from decision 1; the operator may reverse any of them.
   and while gates 3 and 4 are `not_built` it could only switch off gate 1, and no gate ever blocks
   a candidate for the To do group to list. The recommendation is to build the three with #419 and
   #421.
+
+- **A7 — The gate list, `workspace.gates_set`, `GET /v2/review/gates` and the Gate overrides To do
+  group are built with #419 and #421; until then every override is refused (decided by the
+  operator, 2026-11-30).** The readings above are accepted as written. The gate list in the review
+  policy object (decision 15), its two-person act `workspace.gates_set`, the gates review list and
+  the Gate overrides group wait for the test runs and the impact report, the two gates an override
+  could act on. Until they are built, the override route refuses every request by name, as the
+  second reading says. *Rejected:* building the list and the act now, when the only gate it could
+  switch off is gate 1, the re-scan the default policy applies everywhere.
 
 ## Readings lane D takes to build #419 and #420 (2026-11-30) [lane reading, for the operator]
 

@@ -4775,6 +4775,24 @@ async fn apply_fold(
                 )));
             }
         }
+        MetadataFold::ImportErasureNoticeKept { notice_id } => {
+            let kept = sqlx::query(
+                "UPDATE notices SET dismissed_at = $3::timestamptz \
+                  WHERE tenant_id = $1 AND id = $2 AND kind = 'import_erasure' \
+                    AND dismissed_at IS NULL",
+            )
+            .bind(tenant_id)
+            .bind(notice_id)
+            .bind(at.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if kept.rows_affected() == 0 {
+                return Err(StoreError::Backend(format!(
+                    "notice {notice_id} is not an open import erasure notice"
+                )));
+            }
+        }
         MetadataFold::RecoveryRequested(recovery) => {
             // One requested recovery per tenant: the partial unique index
             // refuses a second (ADR-0097 d19; 0076).
@@ -6138,6 +6156,20 @@ async fn apply_fold(
         }
         MetadataFold::ClaimErased { memory_ids } => {
             erase_claim(tx, tenant_id, &memory_ids).await?;
+            // The erasure an import's erasure notice asked for clears it
+            // (ADR-0084 d13; decision 8 of 2026-11-29).
+            let ids: Vec<String> = memory_ids.iter().map(Uuid::to_string).collect();
+            sqlx::query(
+                "UPDATE notices SET dismissed_at = $3::timestamptz \
+                  WHERE tenant_id = $1 AND kind = 'import_erasure' AND dismissed_at IS NULL \
+                    AND detail->>'artifact_id' = ANY($2)",
+            )
+            .bind(tenant_id)
+            .bind(&ids)
+            .bind(at.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
         }
         MetadataFold::SourceChecked { memory_id, check } => {
             // The version's latest check; the journal keeps every one
@@ -7112,6 +7144,7 @@ async fn meter_plan(
         | MetadataFold::AdminMemoryRead { .. }
         | MetadataFold::NoticeWritten { .. }
         | MetadataFold::NoticeDismissed { .. }
+        | MetadataFold::ImportErasureNoticeKept { .. }
         | MetadataFold::RecoveryRequested(_)
         | MetadataFold::RecoverySettled { .. }
         | MetadataFold::InvestigationOpened { .. }
@@ -9818,6 +9851,52 @@ impl JournalStore for PgStore {
         Ok(provenance.flatten())
     }
 
+    async fn promoted_tip_ids(
+        &self,
+        tenant_id: Uuid,
+        nodes: &[Uuid],
+    ) -> Result<Vec<Uuid>, StoreError> {
+        if nodes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM memories WHERE tenant_id = $1 AND workspace_id = ANY($2) \
+               AND status = 'promoted' AND is_tip AND NOT retirement",
+        )
+        .bind(tenant_id)
+        .bind(nodes)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(ids)
+    }
+
+    async fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Value)>, StoreError> {
+        if memory_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows: Vec<(Uuid, Value)> = sqlx::query_as(
+            "SELECT id, import_provenance FROM memories \
+             WHERE tenant_id = $1 AND id = ANY($2) AND import_provenance IS NOT NULL",
+        )
+        .bind(tenant_id)
+        .bind(memory_ids)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(rows)
+    }
+
     async fn import_failed(
         &self,
         tenant_id: Uuid,
@@ -9926,6 +10005,15 @@ impl JournalStore for PgStore {
         .fetch_one(&mut *tx)
         .await
         .map_err(backend)?;
+        // ADR-0084 d13: open import erasure notices, one per notice.
+        let erasure_notices: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT id) FROM notices \
+              WHERE tenant_id = $1 AND kind = 'import_erasure' AND dismissed_at IS NULL",
+        )
+        .bind(tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         let mut stats = oml_app::types::ImportStats::default();
         for row in &rows {
@@ -9940,6 +10028,7 @@ impl JournalStore for PgStore {
             stats.stopped += u64::try_from(stopped).map_err(backend)?;
         }
         stats.unprovenanced = u64::try_from(unprovenanced).map_err(backend)?;
+        stats.erasure_notices = u64::try_from(erasure_notices).map_err(backend)?;
         Ok(stats)
     }
 

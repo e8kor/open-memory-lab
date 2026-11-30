@@ -900,8 +900,8 @@ enum WorkspacesCommand {
         #[command(subcommand)]
         command: WorkspaceStatusCommand,
     },
-    /// Import an encrypted bundle into an in-progress workspace, or a new
-    /// name created in progress. The bundle is decrypted here, twice, and
+    /// Import an encrypted bundle into an open or protected workspace, or a
+    /// new name created standard; a frozen one is refused. The bundle is decrypted here, twice, and
     /// verified before upload; nothing decrypted is written to disk. Every
     /// version lands held by this key. A contributor key used by a person only.
     Import {
@@ -8609,6 +8609,11 @@ fn imports_doctor(scrape: Option<&Scrape>) -> Vec<String> {
     if let n @ 1.. = scrape.sum("oml_imports_unprovenanced", &[]) {
         lines.push(format!(
             "warn imports_unprovenanced: {n} version(s) carry an import's idempotency key and no import_provenance; this build records both in one commit, so report it as a defect with the versions' ids (ADR-0084 I14)"
+        ));
+    }
+    if let n @ 1.. = scrape.sum("oml_imports_erasure_notices", &[]) {
+        lines.push(format!(
+            "warn imports_erasure_notices: {n} imported version(s) whose source erased them are still served here; each reviewer person of the target reads the notice in To do and erases the version (oml admin fix erase) or keeps it with a reason (ADR-0084 d13)"
         ));
     }
     if let n @ 1.. = scrape.sum("oml_imports_allow_older", &[]) {

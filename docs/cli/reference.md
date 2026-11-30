@@ -70,7 +70,7 @@ Per-command sections below omit these options.
 | `oml workspaces status propose` | Propose the next forward rung; it waits for a second identity |
 | `oml workspaces status ratify` | Ratify a pending proposal under a key that did not propose it |
 | `oml workspaces status pending` | The workspace's live proposals and the review policy in force |
-| `oml workspaces import` | Import an encrypted bundle into an in-progress workspace, or a new name created in progress. |
+| `oml workspaces import` | Import an encrypted bundle into an open or protected workspace, or a new name created standard; a frozen one is refused. |
 | `oml edges propose claim` | Link claims with a label such as supports, contradicts, relates_to, or continues |
 | `oml edges propose brief` | Propose a promoted claim for a workspace's brief |
 | `oml edges ratify` | Ratify a pending edge under a key that did not propose it |
@@ -886,7 +886,7 @@ oml workspaces status pending [OPTIONS] <WORKSPACE>
 
 ### `oml workspaces import`
 
-Import an encrypted bundle into an in-progress workspace, or a new name created in progress. The bundle is decrypted here, twice, and verified before upload; nothing decrypted is written to disk. Every version lands held by this key. A contributor key used by a person only
+Import an encrypted bundle into an open or protected workspace, or a new name created standard; a frozen one is refused. The bundle is decrypted here, twice, and verified before upload; nothing decrypted is written to disk. Every version lands held by this key. A contributor key used by a person only
 
 ```
 oml workspaces import [OPTIONS] --into <INTO> --identity <IDENTITY> <FILE>

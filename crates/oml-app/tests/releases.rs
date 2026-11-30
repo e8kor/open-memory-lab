@@ -1961,3 +1961,111 @@ async fn a_gate_list_ratification_sent_while_another_ratifies_it_finds_it_settle
         .unwrap_err();
     assert!(matches!(err, AppError::NotFound), "{err:?}");
 }
+
+/// The release groups of To do (ADR-0083 d11; A4 of 2026-11-30; #417).
+async fn todo_of(r: &Rig, who: &IssuedKey) -> oml_app::app::ReleaseTodo {
+    r.app
+        .release_todo(who.value.as_str(), None)
+        .await
+        .expect("the release lists")
+}
+
+#[tokio::test]
+async fn releases_to_ratify_never_lists_the_person_own_proposal() {
+    let r = rig().await;
+    r.approved("a", "team", MemoryKind::Memory).await;
+    let id = r.cut(&r.alice).await;
+    assert!(
+        todo_of(&r, &r.alice).await.ratify.is_empty(),
+        "the proposer's own candidate is never listed to them"
+    );
+    let bob = todo_of(&r, &r.bob).await;
+    assert_eq!(
+        bob.ratify.iter().map(|x| x.release_id).collect::<Vec<_>>(),
+        vec![id]
+    );
+    assert!(bob.paths.contains_key(&bob.ratify[0].workspace_id));
+    r.publish(&r.bob, id, "1.0.0").await.expect("published");
+    assert!(todo_of(&r, &r.carol).await.ratify.is_empty(), "published");
+}
+
+#[tokio::test]
+async fn a_loosening_withdrawal_is_an_alert_to_every_reviewer_but_its_withdrawer() {
+    let r = rig().await;
+    r.approved("a", "team", MemoryKind::Memory).await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    r.approved("g", "team", MemoryKind::Guardrail).await;
+    let second = r.cut(&r.alice).await;
+    r.publish(&r.bob, second, "1.1.0").await.expect("1.1.0");
+    r.app
+        .withdraw_release(
+            r.alice.value.as_str(),
+            by_name("team"),
+            second,
+            Some("a bad rule"),
+        )
+        .await
+        .expect("withdrawn");
+    assert!(todo_of(&r, &r.alice).await.withdrawals.is_empty());
+    assert_eq!(todo_of(&r, &r.bob).await.withdrawals.len(), 1);
+    r.app
+        .acknowledge_release_withdrawal(r.bob.value.as_str(), by_name("team"), second)
+        .await
+        .expect("acknowledged");
+    assert!(todo_of(&r, &r.carol).await.withdrawals.is_empty());
+}
+
+#[tokio::test]
+async fn approved_not_in_a_release_counts_the_tips_no_published_release_or_candidate_carries() {
+    let r = rig().await;
+    // An open workspace with no release lists nothing (decision 14 lists
+    // only the protected or frozen ones without a release).
+    r.approved("a", "team", MemoryKind::Memory).await;
+    assert!(todo_of(&r, &r.carol).await.unreleased.is_empty());
+    let id = r.cut(&r.alice).await;
+    r.publish(&r.bob, id, "1.0.0").await.expect("1.0.0");
+    assert!(
+        todo_of(&r, &r.carol).await.unreleased.is_empty(),
+        "all released"
+    );
+    r.approved("b", "team", MemoryKind::Memory).await;
+    r.approved("c", "team", MemoryKind::Memory).await;
+    let rows = todo_of(&r, &r.carol).await.unreleased;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].approved_not_released, 2);
+    assert!(rows[0].published);
+    // A candidate carries them: the row leaves.
+    r.cut(&r.alice).await;
+    assert!(todo_of(&r, &r.carol).await.unreleased.is_empty());
+}
+
+#[tokio::test]
+async fn a_protected_workspace_with_approved_content_and_no_release_is_listed_with_every_tip() {
+    // Decision 14 of 2026-11-29: its `latest` readers are refused (D2) until
+    // someone cuts and publishes.
+    let r = rig().await;
+    r.approved("a", "team", MemoryKind::Memory).await;
+    r.approved("b", "team", MemoryKind::Memory).await;
+    let proposal = r
+        .app
+        .propose_transition(
+            r.admin(),
+            by_name("team"),
+            oml_app::domain::WorkspaceStatus::Protected,
+        )
+        .await
+        .expect("propose protected");
+    r.app
+        .ratify_transition(
+            r.alice.value.as_str(),
+            by_name("team"),
+            proposal.transition_id,
+        )
+        .await
+        .expect("ratify protected");
+    let rows = todo_of(&r, &r.carol).await.unreleased;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].approved_not_released, 2);
+    assert!(!rows[0].published);
+}

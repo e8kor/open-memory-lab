@@ -29,6 +29,7 @@ pub mod once;
 pub mod outcome;
 pub mod pages;
 pub mod picker;
+pub mod releases;
 pub mod render;
 pub mod session;
 pub mod start;

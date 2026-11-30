@@ -1,7 +1,7 @@
 //! Workspace imports (ADR-0084 d6-d11, R11, I4; #426), stated over the
 //! application and run identically over the in-memory double and
 //! PostgreSQL: a person's writer key uploads a decrypted bundle and imports
-//! it into an in-progress workspace; every version lands held by the
+//! it into an open workspace (ADR-0084 D4); every version lands held by the
 //! importer; a re-import writes nothing; the source's key is pinned at the
 //! first import; an older bundle is refused unless allowed; the upload binds
 //! once and its key is nulled when the import ends.
@@ -407,12 +407,12 @@ async fn imported_versions_are_held_and_authored_by_the_importer<S: JournalStore
     }
 }
 
-/// d6: a target that is not in progress is refused by name.
-async fn an_import_into_a_non_in_progress_workspace_is_refused<S: JournalStore + Clone>(store: S) {
+/// D4 (amends d6): a `standard` development workspace another key created
+/// is an import target, and every version lands held there.
+async fn an_import_into_a_standard_workspace_lands_held<S: JournalStore + Clone>(store: S) {
     let rig = rig(store).await;
-    // Another key's standard workspace (ADR-0030 d1, amended 2026-11-18:
-    // only the importing key's own empty one is marked on a retry).
-    rig.app
+    let plain = rig
+        .app
         .create_workspace(
             rig.admin.as_str(),
             &name("plain"),
@@ -420,25 +420,21 @@ async fn an_import_into_a_non_in_progress_workspace_is_refused<S: JournalStore +
             None,
         )
         .await
-        .expect("a standard workspace");
+        .expect("a standard workspace")
+        .workspace
+        .workspace_id;
     let up = upload(&rig, &rig.writer, &first_bundle()).await;
-    let refused = import(
-        &rig,
-        &rig.writer,
-        &request(up, "plain", Some(fingerprint(&source_key()))),
-    )
-    .await;
-    assert!(
-        matches!(refused, Err(AppError::ImportTargetNotInProgress { .. })),
-        "{refused:?}"
+    let done = imported(
+        import(
+            &rig,
+            &rig.writer,
+            &request(up, "plain", Some(fingerprint(&source_key()))),
+        )
+        .await,
     );
-    let session = rig
-        .store
-        .upload_session(rig.tenant_id, up)
-        .await
-        .expect("read")
-        .expect("the session");
-    assert_eq!(session.state, UploadState::Completed, "nothing bound it");
+    assert_eq!(done.target_workspace_id, plain);
+    assert_eq!(done.counts.get("new"), Some(&2));
+    assert_eq!(held_count(&rig, plain).await, 2);
 }
 
 /// R11: a first import from a source names its key; a later bundle under
@@ -703,7 +699,7 @@ fn rename_second_entry(tar: &[u8], new_name: &str) -> Vec<u8> {
     builder.into_inner().expect("finish")
 }
 
-/// An import's target: an in-progress workspace `name` the importing key
+/// An import's target: a `standard` workspace `name` the importing key
 /// created through a first import of `first_bundle`, and its id.
 async fn imported_target<S: JournalStore + Clone>(rig: &Rig<S>, target: &str) -> ImportRecord {
     let up = upload(rig, &rig.writer, &first_bundle()).await;
@@ -1032,8 +1028,8 @@ async fn imported_steering_guardrail_and_skill_versions_land_held<S: JournalStor
         .await,
     );
     assert_eq!(done.counts.get("new"), Some(&3), "{:?}", done.refusals);
-    // ADR-0080 d10, d16: inside the in-progress target the held guardrail
-    // is served unreviewed and asking.
+    // D4: the new target is `standard`, so the held guardrail binds no key
+    // until a person approves it (ADR-0080 d16; ADR-0084 D4).
     let served = rig
         .app
         .guardrails(
@@ -1045,15 +1041,12 @@ async fn imported_steering_guardrail_and_skill_versions_land_held<S: JournalStor
         )
         .await
         .expect("the guardrails read");
-    let row = served
-        .guardrails
-        .iter()
-        .find(|g| g.claim_key == "no-force-push")
-        .expect("the imported guardrail is served inside");
-    assert!(row.unreviewed);
-    assert_eq!(
-        row.effect_inside,
-        Some(oml_app::domain::guardrail::Effect::Ask)
+    assert!(
+        !served
+            .guardrails
+            .iter()
+            .any(|g| g.claim_key == "no-force-push"),
+        "a held guardrail in a standard workspace is served to no key"
     );
     let view = rig
         .store
@@ -1284,14 +1277,9 @@ async fn an_import_stopped_for_an_hour_is_ended_and_shredded_by_the_sweep<
     assert!(finished.import.is_ok(), "{:?}", finished.import);
 }
 
-/// I16 (ADR-0030 d1, amended 2026-11-18): a new target is created in
-/// progress in one commit; a retry against the importing key's own empty
-/// standard workspace marks it.
-async fn a_new_target_is_created_in_progress_and_a_retry_marks_its_own_empty_one<
-    S: JournalStore + Clone,
->(
-    store: S,
-) {
+/// D4 (I16 superseded): a new target is created `standard`, and no mode
+/// act follows its creation.
+async fn a_new_target_is_created_standard<S: JournalStore + Clone>(store: S) {
     let rig = rig(store).await;
     let before = rig
         .store
@@ -1305,14 +1293,17 @@ async fn a_new_target_is_created_in_progress_and_a_retry_marks_its_own_empty_one
         .events_range(rig.tenant_id, 1, 10_000)
         .await
         .expect("events");
-    let created = events[before..]
-        .iter()
-        .position(|e| e.envelope.event_type == "workspace.create")
-        .expect("the create");
-    assert_eq!(
-        events[before + created + 1].envelope.event_type,
-        "workspace.mode_set",
-        "the mark follows the create in the same chain commit"
+    assert!(
+        events[before..]
+            .iter()
+            .any(|e| e.envelope.event_type == "workspace.create"),
+        "the import created its target"
+    );
+    assert!(
+        !events[before..]
+            .iter()
+            .any(|e| e.envelope.event_type == "workspace.mode_set"),
+        "no key marked it in progress"
     );
     let ancestry = rig
         .store
@@ -1320,24 +1311,7 @@ async fn a_new_target_is_created_in_progress_and_a_retry_marks_its_own_empty_one
         .await
         .expect("read")
         .expect("the node");
-    assert!(ancestry[0].in_progress);
-
-    // A crash before the mark of an earlier build left a standard, empty
-    // workspace the importing key created.
-    rig.app
-        .create_workspace(rig.writer.as_str(), &name("retry"), None, None)
-        .await
-        .expect("a standard workspace");
-    let up = upload(&rig, &rig.writer, &first_bundle()).await;
-    let done = imported(
-        import(
-            &rig,
-            &rig.writer,
-            &request(up, "retry", Some(fingerprint(&source_key()))),
-        )
-        .await,
-    );
-    assert_eq!(done.counts.get("new"), Some(&2));
+    assert!(!ancestry[0].in_progress);
 }
 
 /// Runs every import law over the store `make` returns.
@@ -1349,7 +1323,7 @@ where
 {
     a_reimport_of_the_same_bundle_writes_nothing(make().await).await;
     imported_versions_are_held_and_authored_by_the_importer(make().await).await;
-    an_import_into_a_non_in_progress_workspace_is_refused(make().await).await;
+    an_import_into_a_standard_workspace_lands_held(make().await).await;
     the_source_key_is_pinned_at_the_first_import(make().await).await;
     an_older_bundle_is_refused_unless_allow_older(make().await).await;
     the_upload_binds_once_and_its_key_is_nulled_at_the_end(make().await).await;
@@ -1363,5 +1337,5 @@ where
     import_provenance_names_the_source_line_and_the_journal_lists_each_version(make().await).await;
     an_import_that_fails_shreds_its_upload_key(make().await).await;
     an_import_stopped_for_an_hour_is_ended_and_shredded_by_the_sweep(make().await).await;
-    a_new_target_is_created_in_progress_and_a_retry_marks_its_own_empty_one(make().await).await;
+    a_new_target_is_created_standard(make().await).await;
 }

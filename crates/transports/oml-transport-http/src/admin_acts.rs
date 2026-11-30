@@ -62,6 +62,13 @@ struct RevokeBody {
 }
 
 /// A notice as the API serves it (ADR-0097 d20).
+/// `POST /v2/web/notices/{notice}/keep`'s body.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeepBody {
+    reason: String,
+}
+
 fn notice_json(n: &oml_app::types::NoticeRecord) -> Value {
     json!({
         "notice_id": n.notice_id.to_string(),
@@ -198,6 +205,35 @@ where
             let notice = retry_chain(|| st.app.dismiss_notice(acting.bearer(), notice_id))
                 .await
                 .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(StatusCode::OK, &notice_json(&notice)))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `POST /v2/web/notices/{notice}/keep {reason}`: a person keeps an
+    /// imported version whose source was erased, clearing its erasure
+    /// notice (ADR-0084 d13; decision 8 of 2026-11-29).
+    pub(crate) async fn notice_keep_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path(notice): Path<String>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        let inner = async {
+            st.require_writes_open()?;
+            let acting = acting(&headers, None)?;
+            let notice_id = Uuid::parse_str(&notice).map_err(|_| {
+                ApiError::validation("notice is a notice id")
+                    .with_details(json!({ "field": "notice" }))
+            })?;
+            let sent: KeepBody = parse_json(&headers, &body)?;
+            let notice = retry_chain(|| {
+                st.app
+                    .keep_erasure_notice(acting.bearer(), notice_id, &sent.reason)
+            })
+            .await
+            .map_err(|e| map_app_error(e, ErrorContext::Write))?;
             Ok(json_response(StatusCode::OK, &notice_json(&notice)))
         };
         finish(&rid, inner.await)

@@ -158,6 +158,67 @@ where
     I: IdGen + 'static,
     Sc: Scanner + 'static,
 {
+    /// `GET /v2/review/releases[?workspace=]` (A4 of 2026-11-30; ADR-0083
+    /// d11): the candidates the reviewer key may publish, oldest proposal
+    /// first, and the workspaces whose approved content no published
+    /// release carries.
+    pub(crate) async fn review_releases_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Query(params): Query<HashMap<String, String>>,
+        headers: HeaderMap,
+    ) -> Response {
+        let inner = async {
+            let (acting, workspace) = review_list_params(&headers, &params)?;
+            let todo = st
+                .app
+                .release_todo(acting.bearer(), workspace.as_ref())
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(
+                StatusCode::OK,
+                &json!({
+                    "items": todo.ratify.iter().map(|r| listed_json(r, &todo.paths)).collect::<Vec<_>>(),
+                    "unreleased": todo.unreleased.iter().map(|u| json!({
+                        "workspace_id": u.workspace_id,
+                        "workspace_path": todo.paths.get(&u.workspace_id),
+                        "approved_not_released": u.approved_not_released,
+                        "published": u.published,
+                    })).collect::<Vec<_>>(),
+                    "truncated": todo.truncated,
+                }),
+            ))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `GET /v2/review/withdrawals[?workspace=]` (A4 of 2026-11-30;
+    /// ADR-0085 d9): the loosening withdrawals another person made, which
+    /// the reviewer key may acknowledge, oldest proposal first.
+    pub(crate) async fn review_withdrawals_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Query(params): Query<HashMap<String, String>>,
+        headers: HeaderMap,
+    ) -> Response {
+        let inner = async {
+            let (acting, workspace) = review_list_params(&headers, &params)?;
+            let todo = st
+                .app
+                .release_todo(acting.bearer(), workspace.as_ref())
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(
+                StatusCode::OK,
+                &json!({
+                    "items": todo.withdrawals.iter().map(|r| listed_json(r, &todo.paths)).collect::<Vec<_>>(),
+                    "truncated": todo.truncated,
+                }),
+            ))
+        };
+        finish(&rid, inner.await)
+    }
+
     /// `POST /v2/workspaces/{workspace}/releases`, operation
     /// `proposeRelease`: 201 with the candidate. A resubmission under the
     /// same `Idempotency-Key` answers the recorded candidate and cuts
@@ -547,4 +608,36 @@ where
         };
         finish(&rid, inner.await)
     }
+}
+
+/// The caller and the one query parameter, `workspace`, of the two release
+/// review lists.
+fn review_list_params<'h>(
+    headers: &'h HeaderMap,
+    params: &HashMap<String, String>,
+) -> Result<(Acting<'h>, Option<oml_app::domain::name::Reference>), ApiError> {
+    let acting = acting(headers, None)?;
+    if let Some(other) = params.keys().find(|k| k.as_str() != "workspace") {
+        return Err(
+            ApiError::validation(format!("unknown query parameter {other}"))
+                .with_details(json!({ "field": other })),
+        );
+    }
+    let workspace = params
+        .get("workspace")
+        .map(|w| reference("workspace", w))
+        .transpose()?;
+    Ok((acting, workspace))
+}
+
+/// A release on a review list: as served, with its workspace's path.
+fn listed_json(r: &ReleaseRecord, paths: &std::collections::BTreeMap<Uuid, String>) -> Value {
+    let mut v = release_json(r);
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert(
+            "workspace_path".to_owned(),
+            json!(paths.get(&r.workspace_id)),
+        );
+    }
+    v
 }

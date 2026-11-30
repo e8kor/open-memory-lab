@@ -251,6 +251,7 @@ pub struct Metrics {
     imports_allow_older: Gauge,
     imports_stopped: Gauge,
     imports_unprovenanced: Gauge,
+    imports_erasure_notices: Gauge,
     exports: Counter,
     admin_reads: Counter,
     admin_fixes: Family<FixLabels, Counter>,
@@ -428,6 +429,7 @@ impl Default for Metrics {
         let imports_allow_older = Gauge::default();
         let imports_stopped = Gauge::default();
         let imports_unprovenanced = Gauge::default();
+        let imports_erasure_notices = Gauge::default();
         let exports = Counter::default();
         let admin_reads = Counter::default();
         let admin_fixes = Family::<FixLabels, Counter>::default();
@@ -655,6 +657,11 @@ impl Default for Metrics {
             imports_unprovenanced.clone(),
         );
         registry.register(
+            "oml_imports_erasure_notices",
+            "open import erasure notices, each naming an imported version whose source was erased, at the last sweep (ADR-0084 d13)",
+            imports_erasure_notices.clone(),
+        );
+        registry.register(
             "oml_export_refusals",
             "workspace exports refused, by code: export.busy, export.too_large or another the route answered (ADR-0084 I13)",
             export_refusals.clone(),
@@ -741,6 +748,7 @@ impl Default for Metrics {
             imports_allow_older,
             imports_stopped,
             imports_unprovenanced,
+            imports_erasure_notices,
             upload_sessions,
             upload_unbound_bytes,
             upload_stored_bytes,
@@ -860,6 +868,7 @@ impl Metrics {
         allow_older: u64,
         stopped: u64,
         unprovenanced: u64,
+        erasure_notices: u64,
     ) {
         for state in oml_app::domain::import::ImportState::ALL {
             self.imports
@@ -877,6 +886,8 @@ impl Metrics {
             .set(i64::try_from(stopped).unwrap_or(i64::MAX));
         self.imports_unprovenanced
             .set(i64::try_from(unprovenanced).unwrap_or(i64::MAX));
+        self.imports_erasure_notices
+            .set(i64::try_from(erasure_notices).unwrap_or(i64::MAX));
     }
 
     /// One item of a bulk verdict: `approved`, `rejected` or `skipped`

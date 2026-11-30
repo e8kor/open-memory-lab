@@ -28,12 +28,13 @@ use oml_domain::upload::{self, UploadRefusal, UploadState};
 use oml_domain::{EventTime, MemoryKind, Role, UsedBy, WorkspaceStatus};
 
 use super::busy::BusyGuard;
-use super::{App, BULK_CHAIN_RETRIES, Caller, in_progress_root_in};
+use super::{App, BULK_CHAIN_RETRIES, Caller};
 use crate::ports::{Clock, IdGen, JournalStore, MetadataFold, Scanner, Signer, StoreError};
 use crate::types::{
     AppError, Bearer, ImportBegin, ImportEnded, ImportLedgerEntry, ImportListing, ImportRecord,
-    ImportRefusal, ImportTargetView, ImportedVersion, ImportedWrite, KindFields, OnSimilar,
-    ProposeClaimEdge, SubmitRequest, SubmitVerb, SupersedeRequest, UploadSession,
+    ImportRefusal, ImportTargetView, ImportTip as ImportTipRow, ImportedVersion, ImportedWrite,
+    KindFields, OnSimilar, ProposeClaimEdge, SubmitRequest, SubmitVerb, SupersedeRequest,
+    UploadSession,
 };
 
 /// What `POST /v2/imports` asks (ADR-0084 d15, as the coordinator decided
@@ -225,10 +226,23 @@ where
         if view.ledger.is_none() && req.expect_key.is_none() {
             return Err(AppError::ImportExpectKeyRequired);
         }
-        // Equivalence is oml-format's diff (ADR-0056 d11), not linked here
-        // yet: no two differing digests are taken as equivalent.
-        let plan = plan::plan_import(&verified, &target_view(&view), req.allow_older, &|_, _| {
-            false
+        // Equivalence is the format's diff (ADR-0056 d11) once the claim
+        // key, media type, kind fields and valid time match (ADR-0084
+        // decision 12). The target versions it may compare are read first,
+        // since the planner is pure.
+        let compared = self
+            .equivalence_candidates(key.tenant_id, &verified, &view)
+            .await?;
+        let formats = self.formats.clone();
+        let plan = plan::plan_import(&verified, &target_view(&view), req.allow_older, &|v, t| {
+            Uuid::parse_str(&t.artifact_id)
+                .ok()
+                .and_then(|id| compared.get(&id))
+                .is_some_and(|target| {
+                    bundle_body(v, &verified).is_ok_and(|body| {
+                        equivalent_versions(&*formats, v, &body, &ComparedVersion::of(target))
+                    })
+                })
         })
         .map_err(AppError::Bundle)?;
         let (edges_proposable, edges_reported) = edge_counts(&verified);
@@ -272,8 +286,9 @@ where
         let target_id = match target {
             Target::Existing(id) => id,
             Target::New(name) => {
-                // I16: created and marked in progress in one commit.
-                self.create_workspace_as(&caller, &name, None, None, true, None)
+                // D4: created `standard`; a person's reviewer key marks it
+                // in progress afterwards if the team wants (I16 superseded).
+                self.create_workspace_as(&caller, &name, None, None, false, None)
                     .await?
                     .workspace
                     .workspace_id
@@ -428,6 +443,46 @@ where
             .await?)
     }
 
+    /// The target tips an import may find equivalent (ADR-0084 decision
+    /// 12): a key the last import from this source wrote, whose digest the
+    /// bundle's tip does not match, neither side a retirement. Read in one
+    /// statement, by id.
+    async fn equivalence_candidates(
+        &self,
+        tenant_id: Uuid,
+        bundle: &VerifiedBundle,
+        view: &ImportTargetView,
+    ) -> Result<BTreeMap<Uuid, crate::types::MemoryRecord>, AppError> {
+        let tips: BTreeMap<&str, &ImportTipRow> = view
+            .tips
+            .iter()
+            .map(|t| (t.claim_key.as_str(), t))
+            .collect();
+        let mut ids = Vec::new();
+        for entry in &bundle.contents.versions {
+            if let VersionEntry::Version(v) = entry
+                && !v.retirement
+                && let Some(t) = tips.get(v.claim_key.as_str())
+                && t.written_by_import
+                && !t.retirement
+                && t.body_digest != v.plaintext_digest
+                && !ids.contains(&t.memory_id)
+            {
+                ids.push(t.memory_id);
+            }
+        }
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        Ok(self
+            .journal
+            .memories(tenant_id, &ids)
+            .await?
+            .into_iter()
+            .map(|m| (m.memory_id, m))
+            .collect())
+    }
+
     /// The caller's completed import upload; another key's, or none, is
     /// `access.not_found` (ADR-0004 d3).
     async fn import_upload(
@@ -460,8 +515,10 @@ where
         Ok(session)
     }
 
-    /// d6: an existing target is a development workspace in progress the
-    /// caller writes; an absent bare name is one the import creates.
+    /// D4 (amends d6): an existing target is a `development` workspace, in
+    /// progress or `standard`, or a `protected` one, that the caller writes;
+    /// a `frozen` one is `import.target_frozen`. An absent bare name is one
+    /// the import creates `standard`.
     async fn import_target(&self, caller: &Caller, target: &Reference) -> Result<Target, AppError> {
         let key = &caller.key;
         let id = self.resolve(key, NamedKind::Workspace, target).await?;
@@ -474,64 +531,9 @@ where
         self.require_access(caller, id, Role::Submitter, "import")
             .await?;
         let node = ancestry.first().ok_or(AppError::NotFound)?;
-        if node.status == WorkspaceStatus::Development && in_progress_root_in(&ancestry).is_some() {
-            return Ok(Target::Existing(id));
-        }
-        // I16: a standard, empty development workspace this key created is
-        // an earlier import's target whose mark never landed; the retry
-        // sets it.
-        if node.status == WorkspaceStatus::Development
-            && self
-                .journal
-                .workspace_creator_if_empty(key.tenant_id, id)
-                .await?
-                == Some(key.key_id)
-        {
-            self.mark_import_target(caller, id).await?;
-            return Ok(Target::Existing(id));
-        }
-        Err(AppError::ImportTargetNotInProgress { workspace_id: id })
-    }
-
-    /// Marks an import's own empty target `in_progress` under the importing
-    /// key (ADR-0030 d1, amended 2026-11-18).
-    async fn mark_import_target(
-        &self,
-        caller: &Caller,
-        workspace_id: Uuid,
-    ) -> Result<(), AppError> {
-        let key = &caller.key;
-        let mut attempt = 0;
-        loop {
-            let prev = self.head_event(key.tenant_id).await?;
-            let event = self.seal(
-                prev.as_ref(),
-                key.tenant_id,
-                event_types::WORKSPACE_MODE_SET,
-                &key.principal,
-                Some(key.key_id),
-                json!({
-                    "workspace_id": workspace_id.to_string(),
-                    "mode": "in_progress",
-                    "from": "standard",
-                }),
-            )?;
-            match self
-                .commit(
-                    event,
-                    MetadataFold::WorkspaceModeSet {
-                        workspace_id,
-                        in_progress: true,
-                        held_free: Vec::new(),
-                    },
-                    None,
-                )
-                .await
-            {
-                Err(e) if head_moved(&e) && attempt + 1 < BULK_CHAIN_RETRIES => attempt += 1,
-                Err(e) => return Err(e),
-                Ok(_) => return Ok(()),
-            }
+        match node.status {
+            WorkspaceStatus::Development | WorkspaceStatus::Protected => Ok(Target::Existing(id)),
+            WorkspaceStatus::Frozen => Err(AppError::ImportTargetFrozen { workspace_id: id }),
         }
     }
 
@@ -718,12 +720,16 @@ where
         }
         counts.insert("edges_proposed".to_owned(), proposed);
         counts.insert("edges_reported".to_owned(), reported);
-        // d13: a marker for a version already imported is counted; the
-        // notice itself is not built in this release.
+        // d13: a marker for a version already imported is counted, and
+        // writes a notice to each person holding reviewer on the target,
+        // naming the target's version only (decision 8 of 2026-11-29).
         counts.insert(
             "erasure_markers".to_owned(),
             planned.plan.erasure_notices.len() as u64,
         );
+        let notices = self
+            .erasure_notices(key.tenant_id, import, view, &planned.plan.erasure_notices)
+            .await?;
 
         let manifest = &verified.contents.manifest;
         let ledger = ImportLedgerEntry {
@@ -772,12 +778,72 @@ where
                 refusals: refusals.clone(),
                 ledger: ledger.clone(),
             });
-            match self.commit(event, fold, None).await {
+            let mut reqs = vec![super::commit_request(event, fold, None)];
+            for spec in notices.iter().cloned() {
+                let prev = reqs
+                    .last()
+                    .map(|r| r.event.clone())
+                    .expect("the import's event");
+                let (event, fold) = self.notice_link(&prev, None, spec)?;
+                reqs.push(super::commit_request(event, fold, None));
+            }
+            match self.commit_requests(reqs).await.map_err(AppError::from) {
                 Err(e) if head_moved(&e) && attempt + 1 < BULK_CHAIN_RETRIES => attempt += 1,
                 Err(e) => return self.fail_import(import, &counts, &refusals, e).await,
                 Ok(_) => return Ok(()),
             }
         }
+    }
+
+    /// The erasure notices of an import (ADR-0084 d13; decision 8 of
+    /// 2026-11-29): for each marker naming a source version an earlier
+    /// import into this target carried, one notice to every person holding
+    /// reviewer on the target, naming only the target's artifact id and
+    /// version. None where no person holds reviewer there; doctor counts
+    /// the open ones.
+    async fn erasure_notices(
+        &self,
+        tenant_id: Uuid,
+        import: &ImportRecord,
+        view: &ImportTargetView,
+        markers: &[(String, u64)],
+    ) -> Result<Vec<super::notices::NoticeSpec>, AppError> {
+        if markers.is_empty() {
+            return Ok(Vec::new());
+        }
+        // The view lists each imported source version beside the target
+        // version that carries it, row for row.
+        let carried: BTreeMap<(String, u64), Uuid> = view
+            .imported
+            .iter()
+            .cloned()
+            .zip(view.carried.iter().map(|(_, id)| *id))
+            .collect();
+        let ids: Vec<Uuid> = markers
+            .iter()
+            .filter_map(|m| carried.get(m).copied())
+            .collect();
+        let recipients = self
+            .reviewer_persons_of(tenant_id, import.target_workspace_id)
+            .await?;
+        if ids.is_empty() || recipients.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .journal
+            .memories(tenant_id, &ids)
+            .await?
+            .into_iter()
+            .filter(|m| m.status != oml_domain::MemoryStatus::Erased)
+            .map(|m| super::notices::NoticeSpec {
+                kind: oml_domain::notice::NoticeKind::ImportErasure,
+                recipients: recipients.clone(),
+                detail: json!({
+                    "artifact_id": m.memory_id.to_string(),
+                    "version": m.version,
+                }),
+            })
+            .collect())
     }
 
     /// `sha256:` and the upload's declared digest, which completion
@@ -1045,6 +1111,99 @@ impl VersionFields {
             rule,
         })
     }
+}
+
+/// What the equivalence of ADR-0084 decision 12 reads of the target's
+/// version: its claim key, signed fields and source.
+#[derive(Debug, Clone, Copy)]
+pub struct ComparedVersion<'a> {
+    pub claim_key: &'a str,
+    pub kind: MemoryKind,
+    pub media_type: &'a str,
+    pub title: Option<&'a str>,
+    pub kind_fields: Option<&'a KindFields>,
+    /// A guardrail's severity and rule; `None` on every other kind.
+    pub guardrail: Option<(oml_domain::guardrail::Severity, Option<&'a Value>)>,
+    pub anchor: Option<&'a Anchor>,
+    pub valid: &'a oml_domain::valid_time::ValidTime,
+    pub retirement: bool,
+    pub body: &'a str,
+}
+
+impl<'a> ComparedVersion<'a> {
+    /// The fields of a stored version.
+    #[must_use]
+    pub fn of(m: &'a crate::types::MemoryRecord) -> Self {
+        Self {
+            claim_key: &m.claim_key,
+            kind: m.kind,
+            media_type: &m.format.media_type,
+            title: m.format.title.as_deref(),
+            kind_fields: m.kind_fields.as_deref(),
+            guardrail: m
+                .guardrail
+                .as_deref()
+                .map(|g| (g.severity, g.rule.as_ref())),
+            anchor: m.anchor.as_deref(),
+            valid: &m.valid,
+            retirement: m.retirement,
+            body: &m.body,
+        }
+    }
+}
+
+/// ADR-0084 decision 12: a bundle version with source `body` is
+/// equivalent to the target's version when the claim key, media type, kind
+/// fields (a guardrail's severity and rule among them), valid time, title
+/// and anchor match and the media type's format diff answers equivalent.
+/// Prose is equivalent only on an equal digest, which the planner checks
+/// before it asks, so prose never is here. Anything that does not parse is
+/// not equivalent: the import writes the version, held, and a reviewer
+/// reads it.
+#[must_use]
+pub fn equivalent_versions(
+    formats: &dyn crate::ports::Formats,
+    v: &VersionLine,
+    body: &str,
+    target: &ComparedVersion<'_>,
+) -> bool {
+    if v.retirement || target.retirement || v.claim_key != target.claim_key {
+        return false;
+    }
+    let Ok(resolved) = formats.resolve(v.format.as_deref().unwrap_or("text/plain")) else {
+        return false;
+    };
+    if resolved.prose || resolved.media_type != target.media_type {
+        return false;
+    }
+    if v.title.as_deref() != target.title {
+        return false;
+    }
+    let Ok(fields) = VersionFields::of(v, body) else {
+        return false;
+    };
+    let guardrail = target.guardrail.map_or((None, None), |(severity, rule)| {
+        (Some(severity), rule.cloned())
+    });
+    if fields.kind != target.kind
+        || fields.kind_fields.as_ref() != target.kind_fields
+        || guardrail != (fields.severity, fields.rule.clone())
+        || fields.anchor.as_ref() != target.anchor
+    {
+        return false;
+    }
+    let Ok(valid) =
+        oml_domain::valid_time::ValidTime::parse(v.valid_from.as_deref(), v.valid_until.as_deref())
+    else {
+        return false;
+    };
+    if valid != *target.valid {
+        return false;
+    }
+    resolved
+        .adapter
+        .diff(target.body, body)
+        .is_ok_and(|d| d.equivalent)
 }
 
 /// A version's text: inline, or its body by digest (d1). The reader

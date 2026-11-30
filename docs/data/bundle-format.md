@@ -137,7 +137,7 @@ names, but not who holds that key. The plan says which applies.
 
 ## Import plan
 
-An import lands every version held, in an in-progress workspace, and plans each claim key against
+An import lands every version held, in an open or protected workspace, and plans each claim key against
 the target before it writes:
 
 | Outcome | When | Write |

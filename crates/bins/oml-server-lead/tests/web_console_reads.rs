@@ -908,8 +908,9 @@ async fn the_held_listings_store_calls_do_not_grow_with_the_workspaces() {
     // listing, which says whether a row in alice's root that a key an admin
     // issued there wrote is marked `same_user`: that key counts as the
     // admin's person, so its recorded author's person is not alice's (the
-    // operator's decision of 2026-11-20, ADR-0089).
-    assert_eq!(calls, [6, 6], "the held listing's store calls at 6 and 48");
+    // operator's decision of 2026-11-20, ADR-0089). The seventh reads the
+    // page's `import_provenance` in one statement (ADR-0083 d11; #469).
+    assert_eq!(calls, [7, 7], "the held listing's store calls at 6 and 48");
 }
 
 // ---------------------------------------------------------------------------

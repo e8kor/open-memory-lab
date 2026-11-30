@@ -206,6 +206,10 @@ pub mod event_types {
     pub const NOTICE_WRITTEN: &str = "notice.written";
     /// A person dismissed a notice of their own (ADR-0097 d20).
     pub const NOTICE_DISMISSED: &str = "notice.dismissed";
+    /// A person keeps an imported version whose source was erased, on
+    /// purpose, clearing its erasure notice (ADR-0084 d13; decision 8 of
+    /// 2026-11-29).
+    pub const IMPORT_ERASURE_NOTICE_KEPT: &str = "import.erasure_notice_kept";
     /// The operator settled a frozen dispute from the host: the contested
     /// act confirmed or reversed, and nothing else (ADR-0097 d19).
     pub const OPERATOR_SETTLEMENT: &str = "operator.settlement";

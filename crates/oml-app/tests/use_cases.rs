@@ -6457,6 +6457,7 @@ fn default_verdict(verdict: Verdict, reason: Option<&str>, idem: &str) -> Verdic
         verdict,
         reason: reason.map(str::to_owned),
         idempotency_key: idem.to_owned(),
+        attests_not_source_author: false,
     }
 }
 
@@ -10943,6 +10944,7 @@ async fn a_person_key_with_a_crew_bulk_approves_a_memory_and_is_refused_a_guardr
                 artifact_ids: vec![memory, rule],
                 reason: None,
                 idempotency_key: "bulk-1".to_owned(),
+                attests_not_source_author: false,
             },
         )
         .await
@@ -17313,6 +17315,7 @@ async fn a_lane_claim_a_crew_key_holds_is_not_counted_for_its_verdict_without_a_
                 verdict: Verdict::Approve,
                 reason: None,
                 idempotency_key: "v-no-serve".to_owned(),
+                attests_not_source_author: false,
             },
         )
         .await

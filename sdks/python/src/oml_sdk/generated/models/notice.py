@@ -23,7 +23,8 @@ class Notice:
 
     Attributes:
         notice_id (UUID):
-        kind (NoticeKind):
+        kind (NoticeKind): import_erasure since v0.9.0: its detail names the target's artifact_id and version alone, and
+            act_id is null (ADR-0084 d13).
         act_id (None | UUID): The admin act the notice tells about.
         detail (NoticeDetail): The act's kind, its target and the person the acting key counted as.
         at (datetime.datetime):

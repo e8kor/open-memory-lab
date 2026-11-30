@@ -517,6 +517,9 @@ pub enum MetadataFold {
     /// they do not name; a lost one writes nothing and refuses with
     /// [`StoreError::TipMoved`] naming the first id (ADR-0089 d16; ADR-0005
     /// d2, amended 2026-11-17).
+    /// `lifecycle.erase`: the claim's versions are erased, and every
+    /// undismissed `import_erasure` notice naming one of them is cleared,
+    /// since the erasure is the act it asked for (ADR-0084 d13).
     ClaimErased {
         memory_ids: Vec<Uuid>,
     },
@@ -612,6 +615,13 @@ pub enum MetadataFold {
     NoticeDismissed {
         notice_id: Uuid,
         recipient: oml_domain::name::Name,
+    },
+    /// `import.erasure_notice_kept`: every recipient's row of the import
+    /// erasure notice is dismissed (ADR-0084 d13; decision 8 of
+    /// 2026-11-29); a notice with no undismissed row is refused with
+    /// [`StoreError::Backend`], which the use case's own check rules out.
+    ImportErasureNoticeKept {
+        notice_id: Uuid,
     },
     /// `operator.recovery_requested`: the recovery's row, `requested`
     /// (ADR-0097 d19). A tenant holds one requested recovery at a time; a
@@ -1458,6 +1468,24 @@ pub trait JournalStore: Retriever + Send + Sync {
         tenant_id: Uuid,
         memory_id: Uuid,
     ) -> impl Future<Output = Result<Option<Value>, StoreError>> + Send;
+
+    /// The ids of the promoted, non-retirement tips on `nodes`, read in one
+    /// statement: the "approved, not in a release" count (ADR-0083 d11;
+    /// decision 14 of 2026-11-29).
+    fn promoted_tip_ids(
+        &self,
+        tenant_id: Uuid,
+        nodes: &[Uuid],
+    ) -> impl Future<Output = Result<Vec<Uuid>, StoreError>> + Send;
+
+    /// The `import_provenance` of each of `memory_ids` an import wrote,
+    /// read in one statement; a version no import wrote is absent (ADR-0084
+    /// d4; ADR-0083 d11, the held listing's evidence).
+    fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> impl Future<Output = Result<Vec<(Uuid, Value)>, StoreError>> + Send;
 
     /// Ends a `running` import `failed` with its counts and refusals so
     /// far; nothing is journalled for a failure (ADR-0084 d11).

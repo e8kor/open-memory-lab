@@ -7,6 +7,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 
 from ..models.release_state import ReleaseState
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.release_breaking_item import ReleaseBreakingItem
@@ -35,6 +36,8 @@ class Release:
         loosens_guardrail (bool):
         acknowledged_at (None | str):
         awaits_acknowledgement (bool): A loosening withdrawal no other person has acknowledged yet.
+        workspace_path (None | str | Unset): On GET /v2/review/releases and /v2/review/withdrawals alone: the
+            workspace's path as the key reads it. Since v0.9.0.
     """
 
     release_id: UUID
@@ -51,6 +54,7 @@ class Release:
     loosens_guardrail: bool
     acknowledged_at: None | str
     awaits_acknowledgement: bool
+    workspace_path: None | str | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         release_id = str(self.release_id)
@@ -89,6 +93,12 @@ class Release:
 
         awaits_acknowledgement = self.awaits_acknowledgement
 
+        workspace_path: None | str | Unset
+        if isinstance(self.workspace_path, Unset):
+            workspace_path = UNSET
+        else:
+            workspace_path = self.workspace_path
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -109,6 +119,8 @@ class Release:
                 "awaits_acknowledgement": awaits_acknowledgement,
             }
         )
+        if workspace_path is not UNSET:
+            field_dict["workspace_path"] = workspace_path
 
         return field_dict
 
@@ -175,6 +187,15 @@ class Release:
 
         awaits_acknowledgement = d.pop("awaits_acknowledgement")
 
+        def _parse_workspace_path(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        workspace_path = _parse_workspace_path(d.pop("workspace_path", UNSET))
+
         release = cls(
             release_id=release_id,
             workspace_id=workspace_id,
@@ -190,6 +211,7 @@ class Release:
             loosens_guardrail=loosens_guardrail,
             acknowledged_at=acknowledged_at,
             awaits_acknowledgement=awaits_acknowledgement,
+            workspace_path=workspace_path,
         )
 
         return release

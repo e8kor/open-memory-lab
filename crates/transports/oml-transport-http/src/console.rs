@@ -864,6 +864,10 @@ where
                 "review": counts.review,
                 "briefs": counts.briefs,
                 "notices": counts.notices,
+                "imports": counts.imports,
+                "ratify": counts.ratify,
+                "withdrawals": counts.withdrawals,
+                "unreleased": counts.unreleased,
                 "truncated": counts.truncated,
             }),
         ))

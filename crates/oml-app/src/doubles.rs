@@ -1936,6 +1936,22 @@ fn apply_fold(
                 }
             }
         }
+        MetadataFold::ImportErasureNoticeKept { notice_id } => {
+            let mut kept = 0;
+            for n in state.notices.iter_mut().filter(|n| {
+                n.notice_id == notice_id
+                    && n.kind == oml_domain::notice::NoticeKind::ImportErasure
+                    && n.dismissed_at.is_none()
+            }) {
+                n.dismissed_at = Some(at.clone());
+                kept += 1;
+            }
+            if kept == 0 {
+                return Err(StoreError::Backend(format!(
+                    "notice {notice_id} is not an open import erasure notice"
+                )));
+            }
+        }
         MetadataFold::RecoveryRequested(recovery) => {
             if state
                 .recoveries
@@ -3101,6 +3117,20 @@ fn apply_fold(
                 }
             }
             state.queue.retain(|e| !ids.contains(&e.memory_id));
+            // The erasure an import's erasure notice asked for clears it
+            // (ADR-0084 d13; decision 8 of 2026-11-29).
+            for n in &mut state.notices {
+                if n.kind == oml_domain::notice::NoticeKind::ImportErasure
+                    && n.dismissed_at.is_none()
+                    && n.detail
+                        .get("artifact_id")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|a| Uuid::parse_str(a).ok())
+                        .is_some_and(|a| ids.contains(&a))
+                {
+                    n.dismissed_at = Some(at.clone());
+                }
+            }
         }
         MetadataFold::SourceChecked { memory_id, check } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
@@ -4688,6 +4718,47 @@ impl JournalStore for MemStore {
         }))
     }
 
+    async fn promoted_tip_ids(
+        &self,
+        tenant_id: Uuid,
+        nodes: &[Uuid],
+    ) -> Result<Vec<Uuid>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|state| {
+                let state = state.lock().expect("tenant lock");
+                state
+                    .memories
+                    .values()
+                    .filter(|m| {
+                        nodes.contains(&m.workspace_id)
+                            && m.status == MemoryStatus::Promoted
+                            && m.is_tip
+                            && !m.retirement
+                    })
+                    .map(|m| m.memory_id)
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    async fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Value)>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|state| {
+                let state = state.lock().expect("tenant lock");
+                memory_ids
+                    .iter()
+                    .filter_map(|id| state.import_provenance.get(id).map(|v| (*id, v.clone())))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     async fn import_failed(
         &self,
         tenant_id: Uuid,
@@ -4797,6 +4868,15 @@ impl JournalStore for MemStore {
             .filter_map(|(_, record)| record.response.get("memory_id")?.as_str()?.parse().ok())
             .filter(|id: &Uuid| !state.import_provenance.contains_key(id))
             .count() as u64;
+        stats.erasure_notices = state
+            .notices
+            .iter()
+            .filter(|n| {
+                n.kind == oml_domain::notice::NoticeKind::ImportErasure && n.dismissed_at.is_none()
+            })
+            .map(|n| n.notice_id)
+            .collect::<BTreeSet<_>>()
+            .len() as u64;
         Ok(stats)
     }
 
