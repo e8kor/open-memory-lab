@@ -97,6 +97,11 @@ pub struct Restored {
     /// promoted version, so nothing serves to supersede).
     pub action: &'static str,
     pub artifact_id: Option<Uuid>,
+    /// Why a key was skipped: `not_promoted` (its tip is not a promoted
+    /// version), `erased` (the release's version is erased) or
+    /// `vocabulary` (a term, mapping or vocabulary release, never retired);
+    /// `None` for a write.
+    pub reason: Option<&'static str>,
 }
 
 impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
@@ -195,11 +200,17 @@ where
     /// `POST /v2/workspaces/{w}/restore {to}` (ADR-0085 d11; decision 13 of
     /// 2026-11-29): for the published or withdrawn release `to` of the
     /// node, writes as the caller's own held writes a supersession back to
-    /// the release's text for every member whose claim's promoted tip now
-    /// differs, and a retirement for every promoted claim key of the
+    /// the release's version, its kind's fields, title, format, anchor and
+    /// valid time with its text, for every member whose claim's promoted tip
+    /// now differs, and a retirement for every promoted claim key of the
     /// subtree the release did not have. Each write is reviewed and cut
-    /// like any change; a claim whose tip is not promoted is skipped and
-    /// named. The caller's key needs what a supersession needs.
+    /// like any change. A claim whose tip is not promoted, or whose release
+    /// version is erased, and a key of a vocabulary kind, which is never
+    /// retired, are skipped and named with the reason. The writes commit as
+    /// one transaction after the head read that precedes every read they
+    /// are planned from: one refused write refuses the restore and writes
+    /// none (the reading of 2026-12-01). The caller's key needs what a
+    /// supersession needs.
     ///
     /// # Errors
     /// A label the node does not hold or a candidate (absent), a person's
@@ -218,12 +229,36 @@ where
                 verb: "restore_release",
             });
         }
-        let tenant_id = caller.key.tenant_id;
         let workspace_id = self
             .resolve(&caller.key, NamedKind::Workspace, &workspace)
             .await?;
         self.require_access(&caller, workspace_id, Role::Reader, "restore_release")
             .await?;
+        let mut attempt = 0;
+        loop {
+            match self.restore_once(&caller, workspace_id, to).await {
+                Err(e) if super::imports::head_moved(&e) && attempt + 1 < super::BULK_CHAIN_RETRIES => {
+                    attempt += 1;
+                }
+                other => return other,
+            }
+        }
+    }
+
+    /// One attempt of [`Self::restore_release`]: the head first, then the
+    /// release, its members and the tips, then every write staged on that
+    /// head and committed as one chain.
+    async fn restore_once(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+        to: &str,
+    ) -> Result<Vec<Restored>, AppError> {
+        let tenant_id = caller.key.tenant_id;
+        let mut chain = super::StagedChain {
+            head: self.head_event(tenant_id).await?,
+            requests: Vec::new(),
+        };
         let record = self
             .journal
             .releases(tenant_id, Some(workspace_id), None)
@@ -254,64 +289,46 @@ where
             .collect();
         let in_release: BTreeSet<(Uuid, &str)> = members.iter().map(|m| m.claim()).collect();
         let mut out = Vec::new();
-        let write =
-            |m: &crate::types::MemoryRecord, body: String, retirement: bool| SupersedeRequest {
-                idempotency_key: format!(
-                    "restore:{}:{}:{}",
-                    record.release_id, m.memory_id, retirement
-                ),
-                on_similar: Default::default(),
-                target_id: m.memory_id,
-                body,
-                kind: None,
-                retirement,
-                derives_from: Vec::new(),
-                reason: Some(format!("restore to {to}")),
-                workspace: None,
-                refuse_vocabulary_target: false,
-                severity: None,
-                rule: None,
-                kind_fields: None,
-                valid_from: None,
-                valid_until: None,
-                anchor: None,
-                format: None,
-                title: None,
-                origin: None,
-                expected_version: m.version,
-            };
         for member in &members {
             let Some(tip) = tips
                 .iter()
                 .find(|t| t.workspace_id == member.workspace_id && t.claim_key == member.claim_key)
             else {
-                out.push(skipped(member.workspace_id, &member.claim_key));
+                out.push(skipped(member.workspace_id, &member.claim_key, "not_promoted"));
                 continue;
             };
             if tip.status != MemoryStatus::Promoted {
-                out.push(skipped(member.workspace_id, &member.claim_key));
+                out.push(skipped(member.workspace_id, &member.claim_key, "not_promoted"));
                 continue;
             }
-            if !tip.retirement && tip.body_digest == member.digest {
+            if tip.memory_id == member.memory_id {
                 continue;
             }
             let Some(text) = self.journal.memory(tenant_id, member.memory_id).await? else {
-                out.push(skipped(member.workspace_id, &member.claim_key));
+                out.push(skipped(member.workspace_id, &member.claim_key, "erased"));
                 continue;
             };
             if text.status == MemoryStatus::Erased {
-                out.push(skipped(member.workspace_id, &member.claim_key));
+                out.push(skipped(member.workspace_id, &member.claim_key, "erased"));
                 continue;
             }
+            if !tip.retirement && same_version_content(tip, &text) {
+                continue;
+            }
+            let req = restore_request(record.release_id, to, tip, Some(&text));
             let receipt = self
-                .supersede(bearer, &write(tip, text.body.clone(), false))
+                .supersede_pipeline(Bearer::Session(caller), &req, None, None, Some(&mut chain))
                 .await?
+                .ok_or_else(|| {
+                    crate::ports::StoreError::Backend("a staged write answered nothing".to_owned())
+                })?
                 .receipt;
             out.push(Restored {
                 workspace_id: member.workspace_id,
                 claim_key: member.claim_key.clone(),
                 action: "superseded",
                 artifact_id: Some(receipt.memory_id),
+                reason: None,
             });
         }
         for tip in tips.iter().filter(|t| {
@@ -319,30 +336,111 @@ where
                 && !t.retirement
                 && !in_release.contains(&(t.workspace_id, t.claim_key.as_str()))
         }) {
+            // A term, mapping or vocabulary release is never retired
+            // (ADR-0025 d12), so it is named, not written.
+            if matches!(
+                tip.kind,
+                oml_domain::MemoryKind::Term
+                    | oml_domain::MemoryKind::TermMapping
+                    | oml_domain::MemoryKind::VocabRelease
+            ) {
+                out.push(skipped(tip.workspace_id, &tip.claim_key, "vocabulary"));
+                continue;
+            }
+            let req = restore_request(record.release_id, to, tip, None);
             let receipt = self
-                .supersede(
-                    bearer,
-                    &write(tip, format!("retired by restore to {to}"), true),
-                )
+                .supersede_pipeline(Bearer::Session(caller), &req, None, None, Some(&mut chain))
                 .await?
+                .ok_or_else(|| {
+                    crate::ports::StoreError::Backend("a staged write answered nothing".to_owned())
+                })?
                 .receipt;
             out.push(Restored {
                 workspace_id: tip.workspace_id,
                 claim_key: tip.claim_key.clone(),
                 action: "retired",
                 artifact_id: Some(receipt.memory_id),
+                reason: None,
             });
         }
+        self.commit_staged(chain).await?;
         Ok(out)
     }
 }
 
-fn skipped(workspace_id: Uuid, claim_key: &str) -> Restored {
+/// Whether the tip says what the release's version says: the text, kind,
+/// a guardrail's fields, the kind's object, title, format, anchor and valid
+/// time.
+fn same_version_content(
+    tip: &crate::types::MemoryRecord,
+    version: &crate::types::MemoryRecord,
+) -> bool {
+    tip.body_digest == version.body_digest
+        && tip.kind == version.kind
+        && tip.guardrail == version.guardrail
+        && tip.kind_fields == version.kind_fields
+        && tip.format.media_type == version.format.media_type
+        && tip.format.title == version.format.title
+        && tip.anchor == version.anchor
+        && tip.valid == version.valid
+}
+
+/// The held write `restore --to` stages for one tip: a supersession that
+/// re-sends every field of the release's `version`, or, with none, a
+/// retirement of a key the release did not have. Idempotent on the release
+/// and the tip it replaces.
+fn restore_request(
+    release_id: Uuid,
+    to: &str,
+    tip: &crate::types::MemoryRecord,
+    version: Option<&crate::types::MemoryRecord>,
+) -> SupersedeRequest {
+    let retirement = version.is_none();
+    let mut req = SupersedeRequest {
+        idempotency_key: format!("restore:{release_id}:{}:{retirement}", tip.memory_id),
+        on_similar: Default::default(),
+        target_id: tip.memory_id,
+        body: format!("retired by restore to {to}"),
+        kind: None,
+        retirement,
+        derives_from: Vec::new(),
+        reason: Some(format!("restore to {to}")),
+        workspace: None,
+        refuse_vocabulary_target: false,
+        severity: None,
+        rule: None,
+        kind_fields: None,
+        valid_from: None,
+        valid_until: None,
+        anchor: None,
+        format: None,
+        title: None,
+        origin: None,
+        expected_version: tip.version,
+    };
+    if let Some(v) = version {
+        req.body.clone_from(&v.body);
+        req.kind = Some(v.kind);
+        req.severity = v.guardrail.as_ref().map(|g| g.severity);
+        req.rule = v.guardrail.as_ref().and_then(|g| g.rule.clone());
+        req.kind_fields = v.kind_fields.as_deref().cloned();
+        req.valid_from = v.valid.from.as_ref().map(|e| e.as_str().to_owned());
+        req.valid_until = v.valid.until.as_ref().map(|e| e.as_str().to_owned());
+        req.anchor = v.anchor.as_deref().cloned();
+        req.format = Some(v.format.media_type.clone());
+        req.title.clone_from(&v.format.title);
+        req.origin = v.origin_kind;
+    }
+    req
+}
+
+fn skipped(workspace_id: Uuid, claim_key: &str, reason: &'static str) -> Restored {
     Restored {
         workspace_id,
         claim_key: claim_key.to_owned(),
         action: "skipped",
         artifact_id: None,
+        reason: Some(reason),
     }
 }
 

@@ -1482,7 +1482,7 @@ fn fatal(e: &AppError) -> bool {
     matches!(e, AppError::Store(_) | AppError::Upload(_))
 }
 
-fn head_moved(e: &AppError) -> bool {
+pub(super) fn head_moved(e: &AppError) -> bool {
     matches!(
         e,
         AppError::Store(StoreError::SeqConflict { .. } | StoreError::PrevHashConflict { .. })

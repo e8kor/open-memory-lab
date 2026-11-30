@@ -560,6 +560,7 @@ where
                     "claim_key": d.claim_key,
                     "action": d.action,
                     "artifact_id": d.artifact_id,
+                    "reason": d.reason,
                 })).collect::<Vec<_>>() }),
             ))
         };

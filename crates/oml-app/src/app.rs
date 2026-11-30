@@ -1956,6 +1956,15 @@ pub(crate) fn read_as_current(envelope: &Envelope) -> Result<Envelope, StoreErro
 }
 
 /// One event's commit request, with its outbox row.
+/// Writes sealed one after another and committed as one transaction by
+/// [`App::commit_staged`]: `head` is the last link, or the head read before
+/// the first (ADR-0001 d2).
+#[derive(Debug, Default)]
+pub(crate) struct StagedChain {
+    pub(crate) head: Option<SignedEnvelope>,
+    pub(crate) requests: Vec<CommitRequest>,
+}
+
 fn commit_request(
     event: SignedEnvelope,
     fold: MetadataFold,
@@ -3453,6 +3462,15 @@ where
                     .collect(),
             )
             .await?)
+    }
+
+    /// Commits a [`StagedChain`] as one transaction; an empty chain commits
+    /// nothing.
+    pub(crate) async fn commit_staged(&self, chain: StagedChain) -> Result<(), AppError> {
+        if !chain.requests.is_empty() {
+            self.commit_requests(chain.requests).await?;
+        }
+        Ok(())
     }
 
     /// The one path every use case commits through: one request alone, or
@@ -12425,7 +12443,7 @@ where
                 r.kind_fields.as_ref(),
             ),
             PreviewRequest::Supersede(r) => (
-                self.supersede_pipeline(Bearer::Session(&caller), r, None, Some(&mut facts))
+                self.supersede_pipeline(Bearer::Session(&caller), r, None, Some(&mut facts), None)
                     .await
                     .map(|_| ()),
                 &r.body,
@@ -12624,7 +12642,7 @@ where
         req: &SupersedeRequest,
         imported: Option<&crate::types::ImportedWrite>,
     ) -> Result<SupersedeOutcome, AppError> {
-        self.supersede_pipeline(bearer, req, imported, None)
+        self.supersede_pipeline(bearer, req, imported, None, None)
             .await?
             .ok_or_else(|| {
                 StoreError::Backend("a capture stopped at its decision".to_owned()).into()
@@ -12635,13 +12653,18 @@ where
     /// capture. With `preview` it takes no idempotency record and replays
     /// none, sets what it decides on `preview` as it goes, and stops before
     /// anything is sealed, committed or metered, answering `None` (ADR-0082
-    /// d5, d10).
-    async fn supersede_pipeline(
+    /// d5, d10). With `stage` it seals the successor after the chain's last
+    /// staged event, or the head the caller read first, and adds its commit
+    /// to the chain instead of committing it, so several supersessions
+    /// commit as one transaction or not at all (ADR-0085 d11, the reading
+    /// of 2026-12-01).
+    pub(crate) async fn supersede_pipeline(
         &self,
         bearer: Bearer<'_>,
         req: &SupersedeRequest,
         imported: Option<&crate::types::ImportedWrite>,
         mut preview: Option<&mut PreviewFacts>,
+        stage: Option<&mut StagedChain>,
     ) -> Result<Option<SupersedeOutcome>, AppError> {
         let caller = self.authenticate_bearer(bearer).await?;
         let key = &caller.key;
@@ -12690,8 +12713,12 @@ where
         // The head first, then the target, whose closure a claim edge's
         // proposal widens, the ancestors and the ordinal: a commit landing in
         // between moves the head, and the retry reads them all again
-        // (ADR-0001 d2; ADR-0025 d10, ordinals).
-        let prev = self.head_event(key.tenant_id).await?;
+        // (ADR-0001 d2; ADR-0025 d10, ordinals). A staged write extends
+        // the chain it joins, whose first link the caller's head read began.
+        let prev = match stage.as_deref() {
+            Some(chain) => chain.head.clone(),
+            None => self.head_event(key.tenant_id).await?,
+        };
 
         // Step 2: an unreadable target is indistinguishable from none.
         let target = self
@@ -13089,20 +13116,28 @@ where
                     .map_err(|e| AppError::StoredResponse(e.to_string()))?,
             },
         });
+        let fold = MetadataFold::MemoryHeld {
+            imported: imported.cloned().map(Box::new),
+            memory: successor,
+            enqueue: true,
+            findings: findings.into(),
+        };
+        if let Some(chain) = stage {
+            let mut request = commit_request(event.clone(), fold, idempotency);
+            request.ceiling = ceiling;
+            request.written = Some(crate::ports::Written {
+                author_account: self.limits_root_of(key).await?,
+                starts_chain: false,
+            });
+            chain.head = Some(event);
+            chain.requests.push(request);
+            return Ok(Some(SupersedeOutcome {
+                receipt,
+                replayed: false,
+            }));
+        }
         let committed = self
-            .commit_written(
-                event,
-                MetadataFold::MemoryHeld {
-                    imported: imported.cloned().map(Box::new),
-                    memory: successor,
-                    enqueue: true,
-                    findings: findings.into(),
-                },
-                idempotency,
-                key,
-                false,
-                ceiling,
-            )
+            .commit_written(event, fold, idempotency, key, false, ceiling)
             .await;
         if let Err(AppError::Store(StoreError::IdempotencyRecorded)) = committed {
             // An attempt under the same key committed between this one's
