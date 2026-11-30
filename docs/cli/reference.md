@@ -90,7 +90,7 @@ Per-command sections below omit these options.
 | `oml usage eval` | Replay labelled recalls through each pipeline under the original keys' scopes; print only scores |
 | `oml admin read` | Read one memory with text and attribution, or search all organisation memories with --query, --workspace, or --state; journals memory.admin_read |
 | `oml admin investigate` | Open an investigation with the reason every admin read made under it carries, print its id, or with --close end one; with neither, list the key's open investigations. |
-| `oml admin fix` | Take a marked break-glass fix that serves at once and waits for a person to confirm or revert it: demote an approved version, edit or retire the served tip, erase the claim, withdraw a published release (release-withdraw), or re-point its workspace's latest to an earlier published release until a person's next publish there (release-repoint). |
+| `oml admin fix` | Take a marked break-glass fix that serves at once and waits for a person to confirm or revert it: demote an approved version, edit or retire the served tip, erase the claim, withdraw a published release (release-withdraw), or re-point its workspace's latest to an earlier published release until a person's next publish there (release-repoint), or roll an import back (import-rollback): demote what it promoted, retire the keys it created, mark what is still held, and name each member it left. |
 | `oml admin acts` | List the tenant's admin acts that wait on a second admin person, or with --state another state, or all |
 | `oml admin confirm` | Confirm another admin person's pending act as the second admin person; it takes effect now. |
 | `oml admin decline` | Decline a pending admin act, which then never takes effect, or undo a widening act taken at once in a tenant with one admin person: the key, grant, code, limit or admin flag it applied. |
@@ -886,20 +886,21 @@ oml workspaces status pending [OPTIONS] <WORKSPACE>
 
 ### `oml workspaces import`
 
-Import an encrypted bundle into an open or protected workspace, or a new name created standard; a frozen one is refused. The bundle is decrypted here, twice, and verified before upload; nothing decrypted is written to disk. Every version lands held by this key. A contributor key used by a person only
+Import an encrypted bundle into an open or protected workspace, or a new name created standard; a frozen one is refused. The bundle is decrypted here, twice, and verified before upload; nothing decrypted is written to disk. Every version lands held by this key. A contributor key used by a person only. With --from, a same-server copy of a workspace into an open one, with no file between
 
 ```
-oml workspaces import [OPTIONS] --into <INTO> --identity <IDENTITY> <FILE>
+oml workspaces import [OPTIONS] --into <INTO> [FILE]
 ```
 
 | Argument | Meaning |
 |---|---|
-| `<FILE>` | The encrypted bundle (`.oml-bundle`) |
+| `[FILE]` | The encrypted bundle (`.oml-bundle`) |
 
 | Option | Meaning |
 |---|---|
 | `--into <INTO>` | Target workspace, by id or name; an absent name is created |
 | `--identity <IDENTITY>` | A file holding the age identity the bundle is encrypted to |
+| `--from <FROM>` | A workspace of this server to copy, `<workspace>` or `<workspace>@<label>`: its approved versions in a user root, the named release or else the latest published one elsewhere. The target is an open workspace, never a protected one |
 | `--expect-key <EXPECT_KEY>` | The source key's fingerprint, checked out of band; required on the first import from a source, which pins it. A target name that does not exist yet is refused without it before anything is uploaded; for an existing target only the server knows whether it pins this source, so the import request answers |
 | `--expect-tenant <EXPECT_TENANT>` | The source tenant id the bundle must name |
 | `--dry-run` | Print the plan and write nothing |
@@ -1199,7 +1200,7 @@ oml admin investigate [OPTIONS]
 
 ### `oml admin fix`
 
-Take a marked break-glass fix that serves at once and waits for a person to confirm or revert it: demote an approved version, edit or retire the served tip, erase the claim, withdraw a published release (release-withdraw), or re-point its workspace's latest to an earlier published release until a person's next publish there (release-repoint). Journals admin.fix with the lifecycle event it causes; an admin key used by a person only
+Take a marked break-glass fix that serves at once and waits for a person to confirm or revert it: demote an approved version, edit or retire the served tip, erase the claim, withdraw a published release (release-withdraw), or re-point its workspace's latest to an earlier published release until a person's next publish there (release-repoint), or roll an import back (import-rollback): demote what it promoted, retire the keys it created, mark what is still held, and name each member it left. Journals admin.fix with the lifecycle event it causes; an admin key used by a person only
 
 ```
 oml admin fix [OPTIONS] --reason <REASON> <ACT> <TARGET>
@@ -1207,8 +1208,8 @@ oml admin fix [OPTIONS] --reason <REASON> <ACT> <TARGET>
 
 | Argument | Meaning |
 |---|---|
-| `<ACT>` | demote, edit, retire, erase, release-withdraw or release-repoint [possible values: demote, edit, retire, erase, release-withdraw, release-repoint] |
-| `<TARGET>` | The version's artifact id, or for a release act the release's id |
+| `<ACT>` | demote, edit, retire, erase, release-withdraw, release-repoint or import-rollback [possible values: demote, edit, retire, erase, release-withdraw, release-repoint, import-rollback] |
+| `<TARGET>` | The version's artifact id, for a release act the release's id, for import-rollback the import's id |
 
 | Option | Meaning |
 |---|---|
