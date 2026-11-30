@@ -304,8 +304,8 @@ async fn the_proposer_person_cannot_publish_their_own_release() {
         .await
         .expect("an agent reads the published release by its label");
     assert_eq!(read.record.state, ReleaseState::Published);
-    assert_eq!(read.gates["tests"], "not_built");
-    assert_eq!(read.gates["impact"], "not_built");
+    assert_eq!(read.gates["tests"], "off", "no suite");
+    assert_eq!(read.gates["impact"], "passed");
 }
 
 #[tokio::test]
@@ -391,6 +391,31 @@ async fn a_breaking_release_without_a_major_label_is_refused_label_not_major() {
         .expect("read");
     assert_eq!(still.record.state, ReleaseState::Proposed);
     assert_eq!(still.record.label, None);
+    // The breaking item blocks the impact gate until a ratifier
+    // acknowledges it (ADR-0087 d7).
+    let err = r.publish(&r.bob, id, "2.0.0").await.unwrap_err();
+    assert!(matches!(err, AppError::GatesNotCleared { .. }), "{err:?}");
+    let report = r
+        .app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    let finding = report.report["blocking"][0]
+        .as_str()
+        .expect("the breaking finding")
+        .to_owned();
+    assert!(finding.starts_with("breaking:"), "{finding}");
+    r.app
+        .override_gate(
+            r.bob.value.as_str(),
+            by_name("team"),
+            id,
+            "impact",
+            "the guardrail is retired on purpose",
+            (None, Some(finding.as_str())),
+        )
+        .await
+        .expect("bob acknowledges it");
     r.publish(&r.bob, id, "2.0.0").await.expect("2.0.0");
 }
 

@@ -79,14 +79,19 @@ CREATE POLICY tenant_isolation ON gate_lists
     WITH CHECK (tenant_id = NULLIF(current_setting('oml.tenant_id', true), '')::uuid);
 
 ALTER TABLE release_gates ADD COLUMN detail jsonb;
+-- Both checks are added NOT VALID, a catalog change under the lock, then
+-- validated here:
+-- lint:allow validate release_gates holds five rows per release at most and is new in this release, so the scan under this migration's lock is short
 ALTER TABLE release_gates DROP CONSTRAINT release_gates_outcome_check;
 ALTER TABLE release_gates ADD CONSTRAINT release_gates_outcome_check
-    CHECK (outcome IN ('passed', 'failed', 'overridden', 'not_built', 'off'));
+    CHECK (outcome IN ('passed', 'failed', 'overridden', 'not_built', 'off')) NOT VALID;
 -- An override is recorded only on a gate that ran (d6; decision 1).
 ALTER TABLE release_gates DROP CONSTRAINT release_gates_check;
 ALTER TABLE release_gates ADD CONSTRAINT release_gates_check
     CHECK (override_record IS NULL
-           OR (gate IN ('tests', 'impact') AND outcome NOT IN ('not_built', 'off')));
+           OR (gate IN ('tests', 'impact') AND outcome NOT IN ('not_built', 'off'))) NOT VALID;
+ALTER TABLE release_gates VALIDATE CONSTRAINT release_gates_outcome_check;
+ALTER TABLE release_gates VALIDATE CONSTRAINT release_gates_check;
 
 DO $$
 BEGIN

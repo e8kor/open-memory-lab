@@ -55,8 +55,12 @@ CREATE POLICY tenant_isolation ON test_runs
     USING (tenant_id = NULLIF(current_setting('oml.tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('oml.tenant_id', true), '')::uuid);
 
-ALTER TABLE account_activity
-    ADD COLUMN test_runs bigint NOT NULL DEFAULT 0 CHECK (test_runs >= 0);
+ALTER TABLE account_activity ADD COLUMN test_runs bigint NOT NULL DEFAULT 0;
+-- Added NOT VALID, a catalog change under the lock, then validated here:
+-- lint:allow validate every row holds the constant default 0, and account_activity keeps 62 days of one row per account a day, so the scan under this migration's lock is short
+ALTER TABLE account_activity ADD CONSTRAINT account_activity_test_runs_check
+    CHECK (test_runs >= 0) NOT VALID;
+ALTER TABLE account_activity VALIDATE CONSTRAINT account_activity_test_runs_check;
 COMMENT ON COLUMN account_activity.test_runs IS
     'The account''s test runs that UTC day (ADR-0086 d3).';
 

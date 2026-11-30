@@ -8974,7 +8974,7 @@ fn flagged_creates_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 36] = [
+    const LINES: [(&str, &str, &str); 41] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
