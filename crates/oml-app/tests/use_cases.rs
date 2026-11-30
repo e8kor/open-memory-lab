@@ -12607,7 +12607,12 @@ async fn the_status_read_lists_the_live_transition_and_the_policy_in_force() {
     assert_eq!(view.status, WorkspaceStatus::Development);
     assert_eq!(
         view.policy,
-        json!({ "k": 1, "required_roles": ["reviewer"] })
+        json!({
+            "k": 1,
+            "required_roles": ["reviewer"],
+            "gates": ["scan", "tests", "impact"],
+            "gates_default": true,
+        })
     );
     assert_eq!(view.pending, vec![seen_by_another(&first)]);
 
@@ -14703,7 +14708,12 @@ async fn the_workspace_read_serves_the_policy_in_force_and_the_nodes_live_propos
         .expect("the status read");
     assert_eq!(
         info.policy,
-        json!({ "k": 1, "required_roles": ["reviewer"] })
+        json!({
+            "k": 1,
+            "required_roles": ["reviewer"],
+            "gates": ["scan", "tests", "impact"],
+            "gates_default": true,
+        })
     );
     assert_eq!(info.policy, status.policy);
     assert_eq!(info.pending_transitions, vec![seen_by_another(&proposal)]);
