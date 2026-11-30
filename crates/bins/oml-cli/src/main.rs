@@ -8611,7 +8611,7 @@ fn flagged_creates_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 32] = [
+    const LINES: [(&str, &str, &str); 35] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -8666,6 +8666,11 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "release_none_published_refusals",
             "release.none_published",
             "read(s) of latest or pinned keys were refused release.none_published by a protected or frozen workspace with approved content and no published release; two persons cut and publish a release there",
+        ),
+        (
+            "binding_tip_agent_keys",
+            "binding.tip_agent_key",
+            "agent or service key(s) read at tip outside every in-progress workspace, issued before bindings or while the tenant had one person; an admin narrows each with oml keys bind <key> latest",
         ),
         (
             "key_links_pending",

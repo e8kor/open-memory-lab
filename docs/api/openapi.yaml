@@ -8145,6 +8145,7 @@ components:
         fixes_reverted: { type: integer, minimum: 0, description: 'Fixes a person reverted.' }
         key_links_pending: { type: integer, minimum: 0, description: 'Live keys whose link to a person waits on that person''s acceptance (ADR-0085 d16).' }
         binding_fallback_keys: { type: integer, minimum: 0, description: 'Latest or pinned keys this process served the promoted tip, marked binding_fallback, since it started: doctor''s binding.fallback (ADR-0085 d12). Since v0.9.0.' }
+        binding_tip_agent_keys: { type: integer, minimum: 0, description: 'Live agent and service keys at tip outside a user root whose scope lies outside every in-progress workspace: doctor''s binding.tip_agent_key (ADR-0085 d7, d12; decision 4 of 2026-11-29). Since v0.9.0.' }
         release_none_published_refusals: { type: integer, minimum: 0, description: 'Reads this process refused release.none_published since it started: doctor''s release.none_published (ADR-0085 D2). Since v0.9.0.' }
         web_emails_pending: { type: integer, minimum: 0, description: 'Allowlist entries that wait on their person''s acceptance.' }
         admin_acts_pending: { type: integer, minimum: 0, description: 'Admin acts that wait on a second admin person: doctor''s admin.act_pending_confirmation (ADR-0097 d5).' }

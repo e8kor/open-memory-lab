@@ -928,3 +928,285 @@ async fn a_federated_source_with_no_published_release_is_skipped_and_named_none_
         "{sources:?}"
     );
 }
+
+/// `shared` cut by rhea and published by pia, a second person's reviewer
+/// key (ADR-0085 d4): the release's id.
+async fn published(r: &Rig) -> Uuid {
+    let pia = r
+        .key(
+            Role::Reviewer,
+            "pia",
+            vec![
+                grant("shared", Role::Reviewer),
+                grant("shared", Role::Reader),
+            ],
+        )
+        .await;
+    let id = r
+        .app
+        .propose_release(r.reviewer.value.as_str(), by_name("shared"))
+        .await
+        .expect("a candidate")
+        .record
+        .release_id;
+    r.app
+        .publish_release(pia.value.as_str(), by_name("shared"), id, "1.0.0")
+        .await
+        .expect("published");
+    id
+}
+
+/// An admin fix of `act` on `target`, from alice's console session.
+async fn fixed(r: &Rig, act: oml_app::types::FixAct, target: Uuid, body: Option<&str>) -> Uuid {
+    let alice = r.admin_session("alice").await;
+    r.app
+        .admin_fix(
+            Bearer::Session(&alice),
+            &oml_app::app::FixRequest {
+                act,
+                target,
+                reason: "the version is wrong".to_owned(),
+                body: body.map(ToOwned::to_owned),
+                title: None,
+            },
+        )
+        .await
+        .expect("the fix")
+        .fix()
+        .cloned()
+        .expect("a fix record")
+        .served_id
+        .unwrap_or(Uuid::nil())
+}
+
+/// An admin's edit overlays the release for a `latest` key: recall, get
+/// and the listing serve the admin's version instead of the member, marked
+/// `approver.act: admin_fix`, and never the member (ADR-0089 d5; ADR-0085
+/// d6).
+#[tokio::test]
+async fn an_admin_edit_overlays_the_published_member_for_a_latest_key() {
+    let r = rig().await;
+    published(&r).await;
+    let key = latest_reader(&r, "shared").await;
+    assert_eq!(
+        r.recalled(key.value.as_str(), &recall("glossary", Some("shared")))
+            .await,
+        vec![r.approved],
+        "the member before the fix"
+    );
+    let edit = fixed(
+        &r,
+        oml_app::types::FixAct::Edit,
+        r.approved,
+        Some("the shared glossary names every approved term"),
+    )
+    .await;
+    assert_ne!(edit, Uuid::nil(), "an edit serves the admin's version");
+    assert_eq!(
+        r.recalled(key.value.as_str(), &recall("glossary", Some("shared")))
+            .await,
+        vec![edit],
+        "recall serves the admin's version instead of the member"
+    );
+    let got = r
+        .app
+        .get_memory(key.value.as_str(), edit)
+        .await
+        .expect("the admin's version by id");
+    assert_eq!(
+        got.memory.approval.as_ref().map(|a| a.act()),
+        Some("admin_fix")
+    );
+    assert!(
+        matches!(
+            r.app.get_memory(key.value.as_str(), r.approved).await,
+            Err(AppError::NotFound)
+        ),
+        "the member the fix replaced is not served"
+    );
+    let listed: Vec<Uuid> = r
+        .app
+        .list_memories(key.value.as_str(), &list(Some("shared")))
+        .await
+        .expect("a listing")
+        .items
+        .iter()
+        .map(|i| i.memory.memory_id)
+        .collect();
+    assert_eq!(listed, vec![edit], "the listing serves the overlay");
+}
+
+/// An admin's retirement withholds the member from a `latest` key at once:
+/// nothing of the claim is served (ADR-0089 d5; O4).
+#[tokio::test]
+async fn an_admin_retire_fix_serves_nothing_of_the_member_to_a_latest_key() {
+    let r = rig().await;
+    published(&r).await;
+    let key = latest_reader(&r, "shared").await;
+    fixed(&r, oml_app::types::FixAct::Retire, r.approved, None).await;
+    assert!(
+        r.recalled(key.value.as_str(), &recall("glossary", Some("shared")))
+            .await
+            .is_empty(),
+        "a retired member is served to no release-bound key"
+    );
+    assert!(matches!(
+        r.app.get_memory(key.value.as_str(), r.approved).await,
+        Err(AppError::NotFound)
+    ));
+}
+
+/// A release's proposal and publication reach the events tail of a key
+/// that reads the workspace, so a CI key learns of a candidate there, and
+/// the served events name no person (ADR-0085 d4; A5 of 2026-11-30).
+#[tokio::test]
+async fn a_release_proposal_reaches_the_events_tail_naming_no_person() {
+    let r = rig().await;
+    published(&r).await;
+    let key = latest_reader(&r, "shared").await;
+    let page = r
+        .app
+        .tail_events(key.value.as_str(), Some(by_name("shared")), 0, 1000)
+        .await
+        .expect("the tail");
+    let release: Vec<&serde_json::Value> = page
+        .events
+        .iter()
+        .filter(|e| {
+            e.event
+                .envelope
+                .event_type
+                .starts_with("workspace.release_")
+        })
+        .map(|e| &e.payload)
+        .collect();
+    assert_eq!(release.len(), 2, "the proposal and the publication");
+    for payload in release {
+        for field in ["proposer_person", "publisher_person"] {
+            if let Some(value) = payload.get(field) {
+                assert!(value.is_null(), "{field} is withheld on the tail");
+            }
+        }
+        assert!(payload.get("release_id").is_some_and(|v| v.is_string()));
+    }
+}
+
+/// Doctor names a live agent key at `tip` outside every in-progress
+/// workspace, as a key issued before bindings reads, and counts no agent
+/// key at `latest` (ADR-0085 d7, d12; decision 4 of 2026-11-29).
+#[tokio::test]
+async fn doctor_counts_the_agent_keys_at_tip_outside_every_in_progress_workspace() {
+    let r = rig().await;
+    let before = r
+        .app
+        .fix_stats(r.boot.tenant_id)
+        .await
+        .expect("stats")
+        .tip_agent_keys;
+    assert_eq!(before, 0, "the rig's agent keys read at latest");
+    // A key folded at tip, as migration 0081 leaves every earlier key.
+    r.store.keep_keys_at_tip(r.boot.tenant_id);
+    let _old = bound_key(
+        &r,
+        "otto",
+        UsedBy::Agent,
+        vec![grant("shared", Role::Reader)],
+        None,
+    )
+    .await
+    .expect("issued");
+    let after = r
+        .app
+        .fix_stats(r.boot.tenant_id)
+        .await
+        .expect("stats")
+        .tip_agent_keys;
+    assert_eq!(after, 1);
+}
+
+/// A released in-progress workspace is a trusted source, read at its latest
+/// release: a federated recall serves its member and neither its held rows
+/// nor a claim approved after the cut (ADR-0085 d15, O3; #418).
+#[tokio::test]
+async fn a_federated_read_of_a_released_in_progress_workspace_serves_its_latest_release_only() {
+    let r = rig().await;
+    r.app
+        .set_federation_policy(
+            r.admin(),
+            FederationPolicyChange {
+                enabled: Some(true),
+                default_sources: None,
+                max_sources: None,
+            },
+        )
+        .await
+        .expect("federation on");
+    r.workspace("lab", "universe").await;
+    let lab = || vec![grant("lab", Role::Reviewer), grant("lab", Role::Reader)];
+    let ivy = r.key(Role::Reviewer, "ivy", lab()).await;
+    let pia = r.key(Role::Reviewer, "pia", lab()).await;
+    let wes = r
+        .key(
+            Role::Contributor,
+            "wes",
+            vec![grant("lab", Role::Reader), grant("lab", Role::Submitter)],
+        )
+        .await;
+    r.app
+        .set_workspace_mode(
+            ivy.value.as_str(),
+            by_name("lab"),
+            WorkspaceMode::InProgress,
+        )
+        .await
+        .expect("in progress");
+    let write = |idem: &'static str, body: &'static str| {
+        let r = &r;
+        let wes = wes.value.clone();
+        async move {
+            r.app
+                .submit_memory(wes.as_str(), &submit(idem, body, "lab", MemoryKind::Memory))
+                .await
+                .expect("submit")
+                .receipt
+                .memory_id
+        }
+    };
+    let member = write("lab-member", "the lab glossary names the member term").await;
+    r.app
+        .post_verdict(ivy.value.as_str(), member, Verdict::Approve, None)
+        .await
+        .expect("approve");
+    let held = write("lab-held", "the lab glossary draft names a held term").await;
+    let cut = r
+        .app
+        .propose_release(ivy.value.as_str(), by_name("lab"))
+        .await
+        .expect("a candidate")
+        .record
+        .release_id;
+    r.app
+        .publish_release(pia.value.as_str(), by_name("lab"), cut, "1.0.0")
+        .await
+        .expect("published");
+    let later = write("lab-later", "the lab glossary names a later term").await;
+    r.app
+        .post_verdict(ivy.value.as_str(), later, Verdict::Approve, None)
+        .await
+        .expect("approve after the cut");
+    let reader = bound_key(
+        &r,
+        "rose",
+        UsedBy::Person,
+        vec![grant("team", Role::Reader), grant("lab", Role::Reader)],
+        None,
+    )
+    .await
+    .expect("issued");
+    let mut req = recall("lab glossary term", Some("team"));
+    req.sources = Some(Sources::List(vec!["lab".to_owned()]));
+    req.include_unreviewed = Some(true);
+    let hits = r.recalled(reader.value.as_str(), &req).await;
+    assert_eq!(hits, vec![member], "the release's member alone");
+    assert!(!hits.contains(&held) && !hits.contains(&later));
+}

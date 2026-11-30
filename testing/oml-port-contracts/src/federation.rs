@@ -17,6 +17,7 @@ use std::time::Instant;
 use oml_app::App;
 use oml_app::app::{WIDEN_SIGNAL_MAX_AGE_SECS, WIDEN_SIGNAL_REFRESH_SECS, WidenLimits};
 use oml_app::domain::access::Covers;
+use oml_app::domain::binding::Binding;
 use oml_app::domain::in_progress::{KeyProfile, WorkspaceMode};
 use oml_app::domain::name::{Name, Reference};
 use oml_app::domain::{MemoryKind, Role, UsedBy, WorkspaceStatus};
@@ -109,6 +110,62 @@ pub async fn counted<S: WebStore + ConnectionStore>(
     sessions.swap_remove(0)
 }
 
+/// `key_id` linked to a new person of its own, `user`, by the console admin
+/// `ops` and accepted from that person's session: a second person, as a
+/// release's publisher must be (ADR-0085 d4).
+pub async fn linked_to<S: WebStore + ConnectionStore>(
+    app: &App<S, MemSigner, FixedClock, SeqIdGen, MarkerScanner>,
+    admin: &str,
+    tenant: Uuid,
+    ops: &oml_app::types::WebSessionRecord,
+    key_id: Uuid,
+    user: &str,
+) {
+    use oml_app::app::Capacity;
+    use oml_app::domain::web::Email;
+    use oml_app::types::{Bearer, WebEmailRequest};
+    let tag = tenant.simple().to_string();
+    let user = fresh(user);
+    let (entry, _) = app
+        .allow_web_email(
+            admin,
+            &WebEmailRequest {
+                email: Email::parse(&format!("{}-{}@example.com", user.as_str(), &tag[..8]))
+                    .expect("an email"),
+                user: user.clone(),
+                admin: false,
+            },
+        )
+        .await
+        .expect("an entry");
+    app.web_ensure_keys(&entry).await.expect("session keys");
+    let token = app
+        .web_session_open(&entry, 3600, None)
+        .await
+        .expect("a session")
+        .token;
+    let session = app.web_session(&token).await.expect("read").expect("live");
+    let by = app
+        .web_caller(ops, Capacity::Admin)
+        .await
+        .expect("the console admin");
+    app.link_key_to_person(
+        Bearer::Session(&by),
+        key_id.into(),
+        &user,
+        Some("the person holds this key"),
+    )
+    .await
+    .expect("linked");
+    let own = app
+        .web_caller(&session, Capacity::Web)
+        .await
+        .expect("the person's console");
+    app.accept_key_link(Bearer::Session(&own), key_id.into())
+        .await
+        .expect("accepted");
+}
+
 fn grant(node: Uuid, role: Role, deny: Vec<Uuid>) -> GrantRequest {
     GrantRequest {
         node: node.into(),
@@ -130,7 +187,10 @@ fn grant(node: Uuid, role: Role, deny: Vec<Uuid>) -> GrantRequest {
 /// ```
 ///
 /// `reader` reads `crew`'s subtree, `legal`, `product` and `drafts`; the
-/// writer and the reviewer, a person, hold `universe`'s subtree.
+/// writer and the reviewer, a person, hold `universe`'s subtree, and the
+/// publisher, a second person, publishes what the reviewer cuts. Every
+/// fixture key reads at `tip`, and a source federates at its latest
+/// published release (ADR-0085 O3; B1 of 2026-11-30).
 pub struct FedWorld<S: JournalStore> {
     pub app: FedApp<S>,
     pub store: S,
@@ -140,10 +200,14 @@ pub struct FedWorld<S: JournalStore> {
     pub admin: String,
     pub writer: IssuedKey,
     pub reviewer: IssuedKey,
+    /// A second person's reviewer key, which publishes the reviewer's cuts.
+    pub publisher: IssuedKey,
     pub reader: IssuedKey,
     pub nodes: BTreeMap<&'static str, Uuid>,
     parents: BTreeMap<&'static str, &'static str>,
     idem: AtomicU64,
+    /// The releases published so far, which numbers the next label.
+    releases: AtomicU64,
 }
 
 impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
@@ -186,13 +250,16 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
             .expect("bootstrap");
         let admin = boot.admin_key.value.clone();
         let root = boot.root_workspace_id;
-        let issue = |role: Role, used_by: UsedBy, principal: &str, grants: Vec<GrantRequest>| {
+        // Every fixture key is a person's at `tip`, the binding d7 gives a
+        // person's key, so the scope half of each law reads the tip it was
+        // written against (B1 of 2026-11-30).
+        let issue = |role: Role, principal: &str, grants: Vec<GrantRequest>| {
             let req = IssueKeyRequest {
                 profile: None,
                 role,
                 name: fresh("fed-key"),
                 principal: principal.to_owned(),
-                used_by: Some(used_by),
+                used_by: Some(UsedBy::Person),
                 default_workspace: None,
                 crew: None,
                 grants,
@@ -203,7 +270,7 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
-                binding: None,
+                binding: Some(Binding::Tip),
             };
             let app = &app;
             let admin = admin.clone();
@@ -211,7 +278,6 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
         };
         let writer = issue(
             Role::Contributor,
-            UsedBy::Agent,
             "fed-writer",
             vec![
                 grant(root, Role::Submitter, Vec::new()),
@@ -221,7 +287,6 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
         .await;
         let reviewer = issue(
             Role::Reviewer,
-            UsedBy::Person,
             "fed-reviewer",
             vec![
                 grant(root, Role::Reviewer, Vec::new()),
@@ -229,9 +294,28 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
             ],
         )
         .await;
+        let publisher = issue(
+            Role::Reviewer,
+            "fed-publisher",
+            vec![
+                grant(root, Role::Reviewer, Vec::new()),
+                grant(root, Role::Reader, Vec::new()),
+            ],
+        )
+        .await;
         // The reviewer counts as a person, as a ladder ratification needs
-        // (ADR-0097 d12, d17): linked to its person and accepted.
-        let _ = counted(&app, admin.as_str(), boot.tenant_id, reviewer.key_id).await;
+        // (ADR-0097 d12, d17): linked to its person and accepted; the
+        // publisher counts as another (ADR-0085 d4).
+        let ops = counted(&app, admin.as_str(), boot.tenant_id, reviewer.key_id).await;
+        linked_to(
+            &app,
+            admin.as_str(),
+            boot.tenant_id,
+            &ops,
+            publisher.key_id,
+            "fed-publisher",
+        )
+        .await;
         let mut world = FedWorld {
             app,
             store,
@@ -240,10 +324,12 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
             admin,
             writer,
             reviewer: reviewer.clone(),
+            publisher,
             reader: reviewer,
             nodes: BTreeMap::from([("universe", root)]),
             parents: BTreeMap::new(),
             idem: AtomicU64::new(0),
+            releases: AtomicU64::new(0),
         };
         for (node, parent) in [
             ("crew", "universe"),
@@ -310,9 +396,23 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
         }
     }
 
-    /// An agent key with reader on each of `reads`' subtrees, each grant
-    /// denying the nodes of `deny` beneath it: a per-grant deny.
+    /// A key with reader on each of `reads`' subtrees, each grant denying
+    /// the nodes of `deny` beneath it: a per-grant deny. It reads at `tip`,
+    /// as every fixture key does (B1 of 2026-11-30).
     pub async fn key(&self, role: Role, reads: &[&str], deny: &[&str]) -> IssuedKey {
+        self.key_at(role, reads, deny, UsedBy::Person, Some(Binding::Tip))
+            .await
+    }
+
+    /// [`Self::key`] used by `used_by`, at `binding` or its default.
+    pub async fn key_at(
+        &self,
+        role: Role,
+        reads: &[&str],
+        deny: &[&str],
+        used_by: UsedBy,
+        binding: Option<Binding>,
+    ) -> IssuedKey {
         self.app
             .issue_key(
                 self.admin.as_str(),
@@ -321,7 +421,7 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
                     role,
                     name: fresh("fed-key"),
                     principal: format!("fed-{}", NAMES.fetch_add(1, Ordering::Relaxed)),
-                    used_by: Some(UsedBy::Agent),
+                    used_by: Some(used_by),
                     default_workspace: None,
                     crew: None,
                     grants: reads
@@ -342,7 +442,7 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
                     requests_per_minute: None,
                     person: None,
                     create_workspaces: Vec::new(),
-                    binding: None,
+                    binding,
                 },
             )
             .await
@@ -410,6 +510,30 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
             )
             .await
             .expect("ratify committed");
+    }
+
+    /// `node`'s subtree cut by the reviewer and published by the publisher
+    /// under the next label: what O3 federates (ADR-0085 d4, O3; B1 of
+    /// 2026-11-30). The release's id.
+    pub async fn release(&self, node: &str) -> Uuid {
+        let n = self.releases.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = self
+            .app
+            .propose_release(self.reviewer.value.as_str(), self.node(node).into())
+            .await
+            .expect("cut a candidate")
+            .record
+            .release_id;
+        self.app
+            .publish_release(
+                self.publisher.value.as_str(),
+                self.node(node).into(),
+                id,
+                &format!("{n}.0.0"),
+            )
+            .await
+            .expect("publish the candidate");
+        id
     }
 
     /// Sets the tenant's `max_sources`.
@@ -507,6 +631,11 @@ impl<S: WebStore + ConnectionStore + Clone> FedWorld<S> {
         }
         for node in ["home", "crew", "legal", "product"] {
             world.commit(node).await;
+        }
+        // The two sources publish what they hold, so a federated read
+        // serves it (O3).
+        for node in ["legal", "product"] {
+            world.release(node).await;
         }
         world
     }
@@ -2301,6 +2430,156 @@ pub fn quantile_of(v: Vec<f64>, q: f64) -> f64 {
     quantile(v, q)
 }
 
+/// A `latest` key reads the member a release published, not a newer
+/// promoted tip of the same claim: in its own scope, by recall and by the
+/// listing, while a `tip` key reads the newer tip, and a federated read
+/// serves the member to either (ADR-0085 d5, d6, O3; B1 of 2026-11-30).
+pub async fn a_latest_key_reads_the_published_member_not_the_newer_tip<
+    S: WebStore + ConnectionStore + Clone,
+>(
+    store: S,
+) {
+    use oml_app::types::{ListRequest, SupersedeRequest};
+    let w = FedWorld::new(store).await;
+    let member = w
+        .promote("legal", "the invoice retry policy is three attempts")
+        .await;
+    w.commit("legal").await;
+    w.release("legal").await;
+    let newer = w
+        .app
+        .supersede(
+            w.writer.value.as_str(),
+            &SupersedeRequest {
+                idempotency_key: "fed-newer-tip".to_owned(),
+                on_similar: Default::default(),
+                target_id: member,
+                body: "the invoice retry policy is five attempts".to_owned(),
+                kind: None,
+                retirement: false,
+                derives_from: Vec::new(),
+                reason: None,
+                workspace: None,
+                refuse_vocabulary_target: false,
+                severity: None,
+                rule: None,
+                kind_fields: None,
+                valid_from: None,
+                valid_until: None,
+                anchor: None,
+                format: None,
+                title: None,
+                origin: None,
+                expected_version: 1,
+            },
+        )
+        .await
+        .expect("a newer version")
+        .receipt
+        .memory_id;
+    w.app
+        .post_verdict(w.reviewer.value.as_str(), newer, Verdict::Approve, None)
+        .await
+        .expect("approve the newer version");
+    let latest = w
+        .key_at(Role::Reader, &["legal"], &[], UsedBy::Agent, None)
+        .await;
+    let tip = w.key(Role::Reader, &["legal"], &[]).await;
+    let hits = |r: &RecallResult| -> Vec<Uuid> {
+        r.hits.iter().map(|h| h.served.memory.memory_id).collect()
+    };
+    for search in ["bm25", "bm25-postings"] {
+        let read = w
+            .recall(
+                &latest,
+                "invoice retry policy attempts",
+                "legal",
+                None,
+                search,
+                10,
+            )
+            .await
+            .expect("a latest key's recall");
+        assert_eq!(
+            hits(&read),
+            vec![member],
+            "{search}: a latest key read the published member alone"
+        );
+        let read = w
+            .recall(
+                &tip,
+                "invoice retry policy attempts",
+                "legal",
+                None,
+                search,
+                10,
+            )
+            .await
+            .expect("a tip key's recall");
+        assert_eq!(hits(&read), vec![newer], "{search}: a tip key read the tip");
+    }
+    let listed = |key: &IssuedKey| {
+        let w = &w;
+        let key = key.value.clone();
+        async move {
+            w.app
+                .list_memories(
+                    key.as_str(),
+                    &ListRequest {
+                        own: false,
+                        workspace: Some(w.node("legal").into()),
+                        states: Vec::new(),
+                        kinds: Vec::new(),
+                        prefix: None,
+                        counts: false,
+                        claim_key: None,
+                        since: None,
+                        until: None,
+                        limit: 50,
+                        cursor: None,
+                        anchor: AnchorFilter::default(),
+                        author: None,
+                        as_of: None,
+                    },
+                )
+                .await
+                .expect("a listing")
+                .items
+                .iter()
+                .map(|i| i.memory.memory_id)
+                .collect::<Vec<Uuid>>()
+        }
+    };
+    assert_eq!(
+        listed(&latest).await,
+        vec![member],
+        "the latest key's listing"
+    );
+    assert_eq!(listed(&tip).await, vec![newer], "the tip key's listing");
+    // From another scope, legal federates at its release for both keys.
+    let wide_latest = w
+        .key_at(Role::Reader, &["crew", "legal"], &[], UsedBy::Agent, None)
+        .await;
+    for key in [&w.reader, &wide_latest] {
+        let read = w
+            .recall(
+                key,
+                "invoice retry policy attempts",
+                "crew",
+                Some(Sources::List(vec!["legal".to_owned()])),
+                "bm25",
+                10,
+            )
+            .await
+            .expect("a federated recall");
+        assert_eq!(
+            hits(&read),
+            vec![member],
+            "a federated read serves the member"
+        );
+    }
+}
+
 /// Every phase 1 law over fresh stores from `make`, but test 7, which needs
 /// the store's own bulk path.
 pub async fn run_federation_suite<S, F, Fut>(make: F, searches: &[&str])
@@ -2309,21 +2588,53 @@ where
     F: Fn() -> Fut,
     Fut: core::future::Future<Output = S>,
 {
-    an_unreadable_workspace_changes_no_byte_of_any_answer(make().await).await;
-    a_readable_workspace_that_is_no_source_changes_no_byte(make().await).await;
-    a_scope_reader_never_meets_an_unreadable_workspace(make().await).await;
-    a_list_is_answered_whole_or_refused_in_d5s_order(make().await).await;
-    a_revoked_source_is_absent_from_the_next_recall(make().await).await;
+    Box::pin(an_unreadable_workspace_changes_no_byte_of_any_answer(
+        make().await,
+    ))
+    .await;
+    Box::pin(a_readable_workspace_that_is_no_source_changes_no_byte(
+        make().await,
+    ))
+    .await;
+    Box::pin(a_scope_reader_never_meets_an_unreadable_workspace(
+        make().await,
+    ))
+    .await;
+    Box::pin(a_list_is_answered_whole_or_refused_in_d5s_order(
+        make().await,
+    ))
+    .await;
+    Box::pin(a_revoked_source_is_absent_from_the_next_recall(
+        make().await,
+    ))
+    .await;
     for search in searches {
-        a_hits_score_never_depends_on_which_sources_were_selected(make().await, search).await;
+        Box::pin(a_hits_score_never_depends_on_which_sources_were_selected(
+            make().await,
+            search,
+        ))
+        .await;
     }
-    with_federation_off_scope_is_todays_answer_and_wider_is_refused(make().await).await;
-    a_lists_answer_depends_on_the_listed_workspaces_alone(make().await).await;
-    a_wide_answer_marks_each_hits_source(make().await).await;
-    a_held_row_is_never_federated(make().await).await;
-    a_held_row_scores_alike_on_the_scan_and_the_postings(make().await).await;
-    the_policies_are_never_an_agents_act(make().await).await;
-    the_candidate_count_is_the_trusted_sources_a_key_reads(make().await).await;
+    Box::pin(with_federation_off_scope_is_todays_answer_and_wider_is_refused(make().await)).await;
+    Box::pin(a_lists_answer_depends_on_the_listed_workspaces_alone(
+        make().await,
+    ))
+    .await;
+    Box::pin(a_wide_answer_marks_each_hits_source(make().await)).await;
+    Box::pin(a_held_row_is_never_federated(make().await)).await;
+    Box::pin(a_held_row_scores_alike_on_the_scan_and_the_postings(
+        make().await,
+    ))
+    .await;
+    Box::pin(the_policies_are_never_an_agents_act(make().await)).await;
+    Box::pin(the_candidate_count_is_the_trusted_sources_a_key_reads(
+        make().await,
+    ))
+    .await;
+    Box::pin(a_latest_key_reads_the_published_member_not_the_newer_tip(
+        make().await,
+    ))
+    .await;
 }
 
 /// The widen hint's laws on its precomputed signal (ADR-0072 d8, d12, as

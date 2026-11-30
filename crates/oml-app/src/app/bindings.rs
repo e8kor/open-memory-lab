@@ -118,6 +118,30 @@ where
             .any(|w| w.in_progress))
     }
 
+    /// Whether `key`'s scope lies inside or above an in-progress root,
+    /// where d7 admits an agent key at `tip`: its default workspace, else
+    /// every node it holds a grant on.
+    pub(crate) async fn tip_audience(&self, key: &KeyRecord) -> Result<bool, AppError> {
+        let nodes: Vec<Uuid> = match key.default_workspace {
+            Some(node) => vec![node],
+            None => self
+                .journal
+                .key_access(key.tenant_id, key.key_id)
+                .await?
+                .map(|a| a.grants.into_iter().map(|g| g.grant.node).collect())
+                .unwrap_or_default(),
+        };
+        if nodes.is_empty() {
+            return Ok(false);
+        }
+        for node in nodes {
+            if !self.in_progress_audience(key.tenant_id, node).await? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// The published release `label` names on `workspace`, a withdrawn one
     /// marked, or `None` for a label no published or withdrawn release of
     /// the workspace holds (a candidate never has one, D3).
@@ -506,9 +530,15 @@ where
     }
 
     /// The members a read serves from its released workspaces, of `kinds`
-    /// (every kind when empty): each a promoted version still, never a
-    /// retirement, on a released workspace. A member demoted or erased since
-    /// the cut drops out (d1, O4). One members read per release.
+    /// (every kind when empty), with an admin fix overlaid (ADR-0085 d6;
+    /// ADR-0089 d5): a member still its claim's tip is served as cut; for
+    /// any other, a claim tip an unreverted fix serves stands in for it, the
+    /// admin's version for an edit, the previous promoted version a
+    /// demotion made the tip again, and nothing for a retirement; a member
+    /// a reviewed change superseded is served until the next cut (O4); a
+    /// member demoted or erased with no fix tip standing in drops out. One
+    /// members read per release, one read of the member rows, and one tip
+    /// read per member that is no longer its claim's tip.
     pub(crate) async fn release_rows(
         &self,
         caller: &Caller,
@@ -517,6 +547,10 @@ where
     ) -> Result<ReleaseRows, AppError> {
         let tenant_id = caller.key().tenant_id;
         let mut out = ReleaseRows::default();
+        if bound.released.is_empty() {
+            return Ok(out);
+        }
+        let started = std::time::Instant::now();
         let mut read: BTreeSet<Uuid> = BTreeSet::new();
         for (workspace, release) in &bound.released {
             out.workspaces.insert(*workspace);
@@ -534,17 +568,42 @@ where
             if ids.is_empty() {
                 continue;
             }
-            out.rows.extend(
-                self.journal
-                    .memories(tenant_id, &ids)
-                    .await?
-                    .into_iter()
-                    .filter(|m| m.status == MemoryStatus::Promoted && !m.retirement),
-            );
+            for member in self.journal.memories(tenant_id, &ids).await? {
+                if member.status == MemoryStatus::Promoted && member.is_tip {
+                    if !member.retirement {
+                        out.rows.push(member);
+                    }
+                    continue;
+                }
+                let tip = self
+                    .journal
+                    .claim_tip(tenant_id, member.workspace_id, &member.claim_key)
+                    .await?;
+                match tip {
+                    Some(tip)
+                        if tip.memory_id != member.memory_id
+                            && tip
+                                .approval
+                                .as_ref()
+                                .and_then(|a| a.fix)
+                                .is_some_and(|f| !f.reverted) =>
+                    {
+                        if !tip.retirement && (kinds.is_empty() || kinds.contains(&tip.kind)) {
+                            out.rows.push(tip);
+                        }
+                    }
+                    _ if member.status == MemoryStatus::Promoted && !member.retirement => {
+                        out.rows.push(member);
+                    }
+                    _ => {}
+                }
+            }
         }
         out.rows
             .retain(|m| out.workspaces.contains(&m.workspace_id));
         out.ids = out.rows.iter().map(|m| m.memory_id).collect();
+        self.observer
+            .release_read_join(started.elapsed().as_secs_f64());
         Ok(out)
     }
 

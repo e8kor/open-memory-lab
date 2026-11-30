@@ -7172,6 +7172,7 @@ pub async fn a_tips_listing_holds_only_the_promoted_tips_on_its_nodes<S: Journal
             nodes,
             held: Vec::new(),
             current_scanner: None,
+            members: Vec::new(),
         })
     };
 
@@ -7194,6 +7195,56 @@ pub async fn a_tips_listing_holds_only_the_promoted_tips_on_its_nodes<S: Journal
         .await
         .is_empty(),
         "no filter reaches a held row through the tips scope"
+    );
+    // A released workspace's members are read by id beside the tips,
+    // whatever the claim's tip, never a held or rejected one, before the
+    // page's LIMIT and under its cursor (ADR-0085 d6; B2 of 2026-11-30).
+    let members = |nodes: Vec<Uuid>, ids: Vec<Uuid>| {
+        listing(ListingScope::Tips {
+            nodes,
+            held: Vec::new(),
+            current_scanner: None,
+            members: ids,
+        })
+    };
+    assert_eq!(
+        list(members(
+            vec![elsewhere],
+            vec![replaced.memory_id, held.memory_id, rejected.memory_id]
+        ))
+        .await,
+        vec![off_set.memory_id, replaced.memory_id],
+        "a member is listed though no longer its claim's tip, a held or rejected id never"
+    );
+    let first = store
+        .list_memories(
+            rig_tenant(32),
+            &members(vec![elsewhere], vec![replaced.memory_id]),
+            None,
+            1,
+        )
+        .await
+        .expect("a page of one");
+    assert_eq!(page_ids(&first), vec![off_set.memory_id], "the LIMIT holds");
+    let last = first.last().expect("a row");
+    let after = ListingPosition {
+        created_at: last.created_at.clone(),
+        artifact_id: last.memory_id,
+    };
+    assert_eq!(
+        page_ids(
+            &store
+                .list_memories(
+                    rig_tenant(32),
+                    &members(vec![elsewhere], vec![replaced.memory_id]),
+                    Some(&after),
+                    1,
+                )
+                .await
+                .expect("the next page")
+        ),
+        vec![replaced.memory_id],
+        "the cursor pages to the member"
     );
 }
 
@@ -7240,6 +7291,7 @@ pub async fn the_catalog_lists_by_kinds_and_prefix_and_counts_each_kind_under_ev
             nodes: vec![wa],
             held: Vec::new(),
             current_scanner: None,
+            members: Vec::new(),
         })
     };
     let list = |filter: ListingFilter| async move {

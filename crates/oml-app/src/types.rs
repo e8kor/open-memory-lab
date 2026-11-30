@@ -3311,6 +3311,12 @@ pub struct RecallResult {
     /// What the recall event records of the sources (ADR-0072 d9); `None`
     /// on a tenant with federation off.
     pub federation: Option<crate::federation::FederationRecord>,
+    /// The release the read was served from, which `recall_events` records:
+    /// the scope node's when a release serves it, else the one release
+    /// that served the key's own scope; `None` for a `tip` key, a fallback
+    /// read, a read several releases served, and a federated source's
+    /// release (ADR-0085 d12; #415).
+    pub release_id: Option<Uuid>,
 }
 
 /// The guardrail read (proposed ADR-0037 d5): the scope node is the key's
@@ -3511,10 +3517,17 @@ pub enum ListingScope {
     /// d3); empty elsewhere. Of those, only a version the scan neither held
     /// nor last read under another rule set than `current_scanner`, the
     /// server's own (ADR-0065 d15).
+    ///
+    /// `members` are a released workspace's members, read by id beside the
+    /// tips whatever their node, each a promoted version that is no
+    /// retirement, under the same cursor and before the page's `LIMIT`; the
+    /// released workspace itself is on no node of `nodes` (ADR-0085 d6; B2
+    /// of 2026-11-30).
     Tips {
         nodes: Vec<Uuid>,
         held: Vec<Uuid>,
         current_scanner: Option<String>,
+        members: Vec<Uuid>,
     },
 }
 

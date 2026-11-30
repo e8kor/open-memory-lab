@@ -149,6 +149,9 @@ pub struct RecallEvent {
     /// nodes and the reference set's, for the replay (ADR-0072 d9); `None`
     /// with federation off.
     pub federation: Option<crate::federation::FederationRecord>,
+    /// The release the recall was served from,
+    /// [`crate::types::RecallResult::release_id`] (ADR-0085 d12).
+    pub release_id: Option<Uuid>,
 }
 
 /// A key's committed act that may label its recent recall: a get by id, a

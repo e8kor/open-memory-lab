@@ -117,7 +117,6 @@ impl<S: WebStore + ConnectionStore + Clone> AsOfWorld<S> {
             &app,
             &admin,
             Role::Contributor,
-            UsedBy::Agent,
             vec![grant(root, Role::Submitter), grant(root, Role::Reader)],
         )
         .await;
@@ -125,18 +124,10 @@ impl<S: WebStore + ConnectionStore + Clone> AsOfWorld<S> {
             &app,
             &admin,
             Role::Reviewer,
-            UsedBy::Person,
             vec![grant(root, Role::Reviewer), grant(root, Role::Reader)],
         )
         .await;
-        let reader = issue(
-            &app,
-            &admin,
-            Role::Reader,
-            UsedBy::Agent,
-            vec![grant(home, Role::Reader)],
-        )
-        .await;
+        let reader = issue(&app, &admin, Role::Reader, vec![grant(home, Role::Reader)]).await;
         // The reviewer counts as a person, as an instruction verdict needs
         // (ADR-0097 d12).
         let console =
@@ -163,7 +154,6 @@ impl<S: WebStore + ConnectionStore + Clone> AsOfWorld<S> {
             &self.app,
             &self.admin,
             Role::Reader,
-            UsedBy::Agent,
             vec![grant(node, Role::Reader)],
         )
         .await
@@ -451,11 +441,13 @@ impl<S: WebStore + ConnectionStore + Clone> AsOfWorld<S> {
 }
 
 /// A key issued by the tenant admin.
+/// A person's key at `tip`, the binding d7 gives a person's key: every
+/// fixture key reads the tip the laws were written against (ADR-0085 d7; B1
+/// of 2026-11-30).
 async fn issue<S: WebStore + ConnectionStore + Clone>(
     app: &AsOfApp<S>,
     admin: &str,
     role: Role,
-    used_by: UsedBy,
     grants: Vec<GrantRequest>,
 ) -> IssuedKey {
     app.issue_key(
@@ -465,7 +457,7 @@ async fn issue<S: WebStore + ConnectionStore + Clone>(
             role,
             name: fresh("asof-key"),
             principal: format!("asof-{}", NAMES.fetch_add(1, Ordering::Relaxed)),
-            used_by: Some(used_by),
+            used_by: Some(UsedBy::Person),
             default_workspace: None,
             crew: None,
             grants,
@@ -476,7 +468,7 @@ async fn issue<S: WebStore + ConnectionStore + Clone>(
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
-            binding: None,
+            binding: Some(oml_app::domain::binding::Binding::Tip),
         },
     )
     .await
@@ -1192,7 +1184,6 @@ pub async fn a_read_at_an_ancestor_serves_a_descendant_in_progress_subtree_besid
         &w.app,
         &w.admin,
         Role::Contributor,
-        UsedBy::Agent,
         vec![grant(w.home, Role::Submitter), grant(w.home, Role::Reader)],
     )
     .await;

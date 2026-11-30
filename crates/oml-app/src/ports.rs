@@ -2620,6 +2620,15 @@ pub trait WebStore: JournalStore {
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
 
+    /// Every live bearer key of the tenant used by an agent or a service,
+    /// outside a user root, that reads at `tip`, in name order: doctor's
+    /// `binding.tip_agent_key` reads which of them lie outside every
+    /// in-progress audience (ADR-0085 d7, d12; decision 4 of 2026-11-29).
+    fn live_tip_agent_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
+
     /// Every key of the tenant `issuer` issued, revoked ones included, in
     /// name order: doctor reads the server issuer's issuances against the
     /// four session-key shapes (ADR-0097 d18).
@@ -3429,6 +3438,12 @@ pub trait RequestObserver: Send + Sync {
     /// A release-bound read refused `release.none_published`
     /// (`oml_binding_refused_total`; ADR-0085 D2).
     fn binding_refused(&self) {}
+
+    /// A release-bound read's members and admin-fix overlay were read in
+    /// `seconds` (`oml_release_read_join_seconds`; ADR-0085 d12).
+    fn release_read_join(&self, seconds: f64) {
+        let _ = seconds;
+    }
 
     /// A curator key committed an act: `reject`, `retire`, `flag` or
     /// `write` (ADR-0030 d5, d9).

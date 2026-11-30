@@ -3841,6 +3841,14 @@ impl Retriever for MemStore {
                     && (kind == RetrieverKind::KeywordAll
                         || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)));
             }
+            // A released workspace's member is a candidate by id, as the
+            // store's by-id statement reads it before its own `LIMIT`,
+            // whatever the claim's tip (ADR-0085 d6; B2 of 2026-11-30).
+            if instructions.contains(&m.memory_id) {
+                return (kind == RetrieverKind::KeywordAll
+                    || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)))
+                    && scope.anchor.admits_row(m.anchor.as_deref(), m.origin_kind);
+            }
             if !node_kinds.contains(&m.kind) {
                 return false;
             }
@@ -5413,17 +5421,22 @@ impl JournalStore for MemStore {
                 nodes,
                 held,
                 current_scanner,
+                members,
             } => {
-                nodes.contains(&m.workspace_id)
-                    && (match &filter.as_of {
-                        None => m.status == MemoryStatus::Promoted && m.is_tip,
-                        Some(at) => tip_at(&state, m, at),
-                    } || (held.contains(&m.workspace_id)
-                        && filter.as_of.as_ref().is_none_or(|at| recorded_by(m, at))
-                        && m.status == MemoryStatus::Held
-                        && !m.retirement
-                        && m.scan_finding.is_none()
-                        && &m.scanned_under == current_scanner))
+                // A released workspace's members by id (ADR-0085 d6; B2).
+                (members.contains(&m.memory_id)
+                    && m.status == MemoryStatus::Promoted
+                    && !m.retirement)
+                    || nodes.contains(&m.workspace_id)
+                        && (match &filter.as_of {
+                            None => m.status == MemoryStatus::Promoted && m.is_tip,
+                            Some(at) => tip_at(&state, m, at),
+                        } || (held.contains(&m.workspace_id)
+                            && filter.as_of.as_ref().is_none_or(|at| recorded_by(m, at))
+                            && m.status == MemoryStatus::Held
+                            && !m.retirement
+                            && m.scan_finding.is_none()
+                            && &m.scanned_under == current_scanner))
             }
         };
         let position = |m: &MemoryRecord| (m.created_at.as_str().to_owned(), m.memory_id);
@@ -7338,6 +7351,17 @@ impl WebStore for MemStore {
     async fn live_admin_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
         Ok(self.tenant_keys(tenant_id, |k| {
             k.revoked_at.is_none() && k.role == Role::Admin
+        }))
+    }
+
+    async fn live_tip_agent_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        Ok(self.tenant_keys(tenant_id, |k| {
+            k.revoked_at.is_none()
+                && k.credential == crate::types::Credential::Bearer
+                && k.used_by != oml_domain::UsedBy::Person
+                && k.user.is_none()
+                && k.role != Role::Admin
+                && k.binding.binding == oml_domain::binding::Binding::Tip
         }))
     }
 

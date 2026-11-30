@@ -742,8 +742,8 @@ async fn insert_event(
         "INSERT INTO recall_events (tenant_id, recall_id, created_at, key_id, principal, \
              scope_workspace_id, source_workspace_id, pipeline, access, query_digest, \
              query_text, hit_ids, hit_scores, sources, federated_workspace_ids, \
-             reference_workspace_ids) \
-         VALUES ($1, $2, $3::timestamptz, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+             reference_workspace_ids, release_id) \
+         VALUES ($1, $2, $3::timestamptz, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
     )
     .bind(e.tenant_id)
     .bind(e.recall_id)
@@ -761,6 +761,7 @@ async fn insert_event(
     .bind(e.federation.as_ref().map(|f| f.sources.clone()))
     .bind(e.federation.as_ref().map(|f| f.federated_workspace_ids.clone()))
     .bind(e.federation.as_ref().map(|f| f.reference_workspace_ids.clone()))
+    .bind(e.release_id)
     .execute(&mut **tx)
     .await?;
     Ok(())

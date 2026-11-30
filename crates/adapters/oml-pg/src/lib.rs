@@ -3104,7 +3104,16 @@ fn push_listing_predicate(
             nodes,
             held,
             current_scanner,
+            members,
         } => {
+            // A released workspace's members join by id, beside the tips
+            // on the nodes, before the page's LIMIT (ADR-0085 d6; B2).
+            if !members.is_empty() {
+                sql.push(" AND ((m.status = 'promoted' AND NOT m.retirement AND m.id = ANY(")
+                    .push_bind(members.clone())
+                    .push("::uuid[]))");
+                sql.push(" OR (TRUE");
+            }
             // Inside an in-progress scope the held versions of every
             // author on the nodes join the tips (ADR-0030 d3).
             // At an instant, the tips then and the held rows recorded
@@ -3135,6 +3144,9 @@ fn push_listing_predicate(
             sql.push(") AND m.workspace_id = ANY(")
                 .push_bind(nodes.clone())
                 .push("::uuid[])");
+            if !members.is_empty() {
+                sql.push("))");
+            }
         }
     }
     if let Some(subtree) = &filter.subtree {
@@ -14079,6 +14091,16 @@ impl WebStore for PgStore {
     async fn live_admin_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
         self.keys_where(tenant_id, "revoked_at IS NULL AND role = 'admin'", |q| q)
             .await
+    }
+
+    async fn live_tip_agent_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        self.keys_where(
+            tenant_id,
+            "revoked_at IS NULL AND credential = 'bearer' AND used_by <> 'person' \
+             AND user_root_id IS NULL AND role <> 'admin' AND binding->>'kind' = 'tip'",
+            |q| q,
+        )
+        .await
     }
 
     async fn web_keys_issued_by(

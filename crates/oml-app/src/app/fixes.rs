@@ -1834,6 +1834,12 @@ pub struct FixStats {
     /// Reads this process refused `release.none_published` since it
     /// started, summed over workspaces (ADR-0085 D2).
     pub none_published_refusals: u64,
+    /// Live agent and service keys at `tip` outside a user root whose
+    /// scope lies outside every in-progress audience: keys issued before
+    /// bindings, and keys an admin issued at `tip` while the tenant had one
+    /// person (`binding.tip_agent_key`; ADR-0085 d7, d12; decision 4 of
+    /// 2026-11-29).
+    pub tip_agent_keys: u64,
     /// Allowlist entries that wait on their person's acceptance; each
     /// signs in to nothing until then (ADR-0045 d2's note of 2026-11-19).
     pub emails_pending: u64,
@@ -1933,6 +1939,11 @@ where
         let reads = self.binding_reads(tenant_id);
         stats.binding_fallback_keys = reads.fallback_keys.len() as u64;
         stats.none_published_refusals = reads.refused.values().sum();
+        for key in self.journal.live_tip_agent_keys(tenant_id).await? {
+            if !self.tip_audience(&key).await? {
+                stats.tip_agent_keys += 1;
+            }
+        }
         // The admin acts (ADR-0097, its doctor lines): read whole, one
         // indexed read of the tenant's acts.
         stats.sole_admin = self.journal.admin_standing(tenant_id).await?.sole_admin;

@@ -7480,7 +7480,6 @@ where
             )
         };
         let mut listing_bound = bindings::ServedBinding::default();
-        let mut listing_released = bindings::ReleaseRows::default();
         let (scope, subtree) = if req.own {
             // The operator never reads content (roles-and-keys.md#own).
             if key.role == Role::Operator {
@@ -7529,7 +7528,7 @@ where
             listing_bound = self
                 .served_binding(&caller, &scope_reach(&served.nodes), ReadKind::Ordinary)
                 .await?;
-            listing_released = self.release_rows(&caller, &listing_bound, &[]).await?;
+            let listing_released = self.release_rows(&caller, &listing_bound, &[]).await?;
             (
                 ListingScope::Tips {
                     nodes: served
@@ -7544,6 +7543,15 @@ where
                         Vec::new()
                     },
                     current_scanner: self.scanner.version().map(str::to_owned),
+                    // A released workspace's members, read by id on the
+                    // store's side before the page's LIMIT and under its
+                    // cursor (ADR-0085 d6; B2 of 2026-11-30). At an instant
+                    // a released workspace serves nothing.
+                    members: if req.as_of.is_none() {
+                        listing_released.ids.iter().copied().collect()
+                    } else {
+                        Vec::new()
+                    },
                 },
                 None,
             )
@@ -7608,30 +7616,18 @@ where
             }
         };
         let mut items = Vec::with_capacity(rows.len());
-        // A released workspace lists its members, on the first page, after
-        // the tips of the others (ADR-0085 d6; the bottleneck row of #415).
-        let members: Vec<MemoryRecord> = if req.cursor.is_none() && filter.as_of.is_none() {
-            listing_released
-                .rows
-                .iter()
-                .filter(|m| {
-                    filter.claim_key.as_ref().is_none_or(|k| *k == m.claim_key)
-                        && filter
-                            .subtree
-                            .as_ref()
-                            .is_none_or(|s| s.contains(&m.workspace_id))
-                })
-                .cloned()
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let member_ids: BTreeSet<Uuid> = members.iter().map(|m| m.memory_id).collect();
-        for m in rows.into_iter().chain(members) {
+        for m in rows {
             // R3 defense in depth: nothing outside the scope's predicate
             // leaves the application layer, whatever the store returned.
-            let admitted = member_ids.contains(&m.memory_id)
-                || match &filter.scope {
+            let admitted = match &filter.scope {
+                ListingScope::Tips { members, .. }
+                    if members.contains(&m.memory_id)
+                        && m.status == MemoryStatus::Promoted
+                        && !m.retirement =>
+                {
+                    true
+                }
+                _ => match &filter.scope {
                     ListingScope::Own { key_ids, masked } => {
                         key_ids.contains(&m.author_key_id) && !masked.contains(&m.workspace_id)
                     }
@@ -7650,7 +7646,8 @@ where
                                     .is_none_or(|at| m.created_at.as_str() <= at.as_str())
                                 && served_unreviewed(&m, self.scanner.version())))
                     }
-                };
+                },
+            };
             // The kinds and the prefix re-checked, as the scope is (R3).
             let filtered = (filter.kinds.is_empty() || filter.kinds.contains(&m.kind))
                 && filter
@@ -9797,6 +9794,7 @@ where
         if let Some(telemetry) = &self.telemetry {
             telemetry.offer(TelemetryItem::Recall(Box::new(RecallEvent {
                 federation: result.federation.clone(),
+                release_id: result.release_id,
                 tenant_id: caller.key.tenant_id,
                 recall_id: result.recall_id,
                 created_at: self.clock.now(),
@@ -9976,6 +9974,18 @@ where
             )
             .await?;
         hit_nodes.retain(|n| !bound.skipped.contains(n));
+        // The release the recall event records (ADR-0085 d12): the scope
+        // node's, else the one release that served the key's own scope.
+        let scope_release = bound
+            .released
+            .iter()
+            .find(|(w, _)| *w == scope)
+            .map(|(_, r)| r.release_id)
+            .or_else(|| {
+                let ids: BTreeSet<Uuid> =
+                    bound.released.iter().map(|(_, r)| r.release_id).collect();
+                (ids.len() == 1).then(|| ids.into_iter().next()).flatten()
+            });
         // A released workspace is searched through its members alone: its
         // tips leave the hit nodes, its members join the candidates by id,
         // and its steering is the manifest's (ADR-0085 d5, d6).
@@ -10586,6 +10596,7 @@ where
             sources: self.name_skipped(caller, &bound, plan.report).await?,
             widen,
             federation: plan.record,
+            release_id: scope_release,
         }
         .mark_fallback(&bound))
     }
@@ -11280,6 +11291,7 @@ where
                             nodes: inside.clone(),
                             held: inside,
                             current_scanner: current,
+                            members: Vec::new(),
                         }),
                         None,
                         HELD_STEERING_MAX,
@@ -15377,9 +15389,9 @@ fn judged_subject(envelope: &Envelope, subject: Option<&SubjectRow>) -> Option<J
 /// The payload as the tail serves it (http-api.md#events-tail, what a
 /// served event names): to a key outside the actor's own key set every
 /// field naming a key — `proposer_key_id`, `ratifier_key_id` and each
-/// `*_by_key_id` — is null, and a claim subject's `workspace_id` on a node
-/// where the key holds no role is null (roles-and-keys.md#own, naming a
-/// node).
+/// `*_by_key_id` — is null, a release event's `*_person` is null to every
+/// key, and a claim subject's `workspace_id` on a node where the key holds
+/// no role is null (roles-and-keys.md#own, naming a node).
 fn served_payload(envelope: &Envelope, claim: bool, names_actor: bool, names_node: bool) -> Value {
     let mut payload = envelope.payload.clone();
     if let Some(fields) = payload.as_object_mut() {
@@ -15387,9 +15399,13 @@ fn served_payload(envelope: &Envelope, claim: bool, names_actor: bool, names_nod
             let names_key = field == "proposer_key_id"
                 || field == "ratifier_key_id"
                 || field.ends_with("_by_key_id");
+            // A release's events name no person to any reader (A5 of
+            // 2026-11-30; ADR-0085 d12).
+            let names_person =
+                envelope.event_type.starts_with("workspace.release_") && field.ends_with("_person");
             let withheld_node =
                 claim && oml_domain::former_names::read_key(field) == "workspace_id" && !names_node;
-            if (names_key && !names_actor) || withheld_node {
+            if (names_key && !names_actor) || names_person || withheld_node {
                 *value = Value::Null;
             }
         }

@@ -56,6 +56,7 @@ pub const ADMIN_ACTIONS: &[&str] = &[
     "unlink_key",
     "set_limits",
     "deny_on",
+    "narrow_binding",
 ];
 
 /// The most keys one listing call reads, the API's maximum.
@@ -1081,6 +1082,7 @@ async fn one_key(
                 |n| format!("{n} requests a minute; under the account's quota, the lower of the two holds"),
             ),
         ),
+        ("Reads", reads(record.binding.as_ref())),
         (
             "Connections",
             if record.connections.is_empty() {
@@ -1137,6 +1139,7 @@ async fn one_key(
         match fields.given("op") {
             Some("limits") => body.push_str(&limits_form(&csrf, &name)),
             Some("deny") => body.push_str(&deny_form(&csrf, &name, fields)),
+            Some("binding") => body.push_str(&binding_form(&csrf, &name)),
             _ => {
                 // A session key and an admin key take neither: the API
                 // refuses limits on them (`session_key`, `admin_key`) and a
@@ -1145,7 +1148,7 @@ async fn one_key(
                 if record.credential != "session" && record.role != "admin" {
                     let _ = write!(
                         body,
-                        r#"<p><a class="button primary" href="{ADMIN_KEYS_PATH}?key={enc}&amp;op=limits">Set limits</a> <a class="button" href="{ADMIN_KEYS_PATH}?key={enc}&amp;op=deny">Deny on a workspace</a></p>"#,
+                        r#"<p><a class="button primary" href="{ADMIN_KEYS_PATH}?key={enc}&amp;op=limits">Set limits</a> <a class="button" href="{ADMIN_KEYS_PATH}?key={enc}&amp;op=deny">Deny on a workspace</a> <a class="button" href="{ADMIN_KEYS_PATH}?key={enc}&amp;op=binding">Narrow what it reads</a></p>"#,
                         enc = attr(&enc)
                     );
                 }
@@ -1209,6 +1212,7 @@ fn admin_notice(done: Option<&str>) -> Option<&'static str> {
     match done? {
         "limits" => Some("limits set"),
         "denied" => Some("denied on the workspace"),
+        "binding" => Some("binding narrowed"),
         other => notice(Some(other)),
     }
 }
@@ -1231,6 +1235,68 @@ fn limits_form(csrf: &str, key: &str) -> String {
             true,
         )
     )
+}
+
+/// What a key reads through, as the one-key page names it (ADR-0085 d6): a
+/// server before bindings serves none, and its every key reads the tip.
+fn reads(binding: Option<&oml_sdk::KeyBinding>) -> String {
+    let Some(b) = binding else {
+        return "today's approved claims (tip)".to_owned();
+    };
+    let mut said = match b.kind.as_str() {
+        "latest" => "each workspace's latest published release (latest)".to_owned(),
+        "pin" => {
+            let pins: Vec<String> = b
+                .pins
+                .iter()
+                .map(|(w, label)| format!("<code>{}</code> at {}", short(w), text(label)))
+                .collect();
+            format!("pinned: {}; elsewhere the latest release", pins.join(", "))
+        }
+        _ => "today's approved claims (tip)".to_owned(),
+    };
+    if b.one_person {
+        said.push_str("; issued at tip while the account had one person");
+    }
+    said
+}
+
+/// The narrowing form (ADR-0085 d7; ADR-0097 d3): an admin moves a key
+/// toward older content only, to `latest` or to a pin, with a reason the
+/// admin act journals; a widening is the key's issuer's or its own
+/// person's, and the API refuses it here (`admin_widens`).
+fn binding_form(csrf: &str, key: &str) -> String {
+    format!(
+        r#"<h2>Narrow what it reads</h2><p class="desc">The key reads the release named here from its next request. An admin narrows only; the key's issuer or its own person widens it.</p>{}"#,
+        form(
+            ADMIN_KEYS_PATH,
+            "narrow_binding",
+            csrf,
+            &format!(
+                r#"{}<fieldset><legend>Reads</legend><label class="oml-check"><input type="radio" name="kind" value="latest" checked> The latest published release</label><label class="oml-check"><input type="radio" name="kind" value="pin"> A pinned release</label></fieldset><label>Pin, as workspace id=label<input name="pin"></label><label>Reason<input name="reason" required></label>{}"#,
+                hidden("key", key),
+                acts::nonce_field()
+            ),
+            "Narrow",
+            true,
+        )
+    )
+}
+
+/// The binding a narrowing form sends: `latest`, or one pin `ws=label`.
+fn binding_sent(kind: &str, pin: Option<&str>) -> Result<serde_json::Value, &'static str> {
+    match kind {
+        "latest" => Ok(serde_json::json!({"kind": "latest"})),
+        "pin" => {
+            let (workspace, label) = pin
+                .and_then(|p| p.split_once('='))
+                .map(|(w, l)| (w.trim(), l.trim()))
+                .filter(|(w, l)| !w.is_empty() && !l.is_empty())
+                .ok_or("a pin is a workspace id, =, and a published label")?;
+            Ok(serde_json::json!({"kind": "pin", "pins": {workspace: label}}))
+        }
+        _ => Err("reads is latest or pin"),
+    }
 }
 
 /// The denial's form, then with `step=review` its confirmation: one
@@ -1327,6 +1393,7 @@ fn defined(side: Side, action: &str, name: &str) -> bool {
         "unlink_key" => matches!(name, "key" | "user"),
         "set_limits" => matches!(name, "key" | "expires" | "no_expiry" | "rate" | "no_rate"),
         "deny_on" => matches!(name, "key" | "workspace" | "reason"),
+        "narrow_binding" => matches!(name, "key" | "kind" | "pin" | "reason"),
         "accept_email" => matches!(name, "email" | "admin"),
         "decline_email" => name == "email",
         _ => name == "key",
@@ -1482,6 +1549,7 @@ async fn act(
         "issue_key" | "connect_key" | "build_key" => &["name"],
         "link_key" => &["key", "user", "reason"],
         "deny_on" => &["key", "workspace", "reason"],
+        "narrow_binding" => &["key", "kind", "reason"],
         "accept_email" => &["email", "admin"],
         "decline_email" => &["email"],
         _ => &["key"],
@@ -1733,6 +1801,25 @@ async fn act(
                 .await
             {
                 Ok(_) => acts::see_other(&format!("{back}&done=limits"), &[]),
+                Err(e) => outcome::page(&e, &calls, &back),
+            };
+        }
+        "narrow_binding" => {
+            let name = fields.given("key").unwrap_or_default();
+            let binding = match binding_sent(
+                fields.given("kind").unwrap_or_default(),
+                fields.given("pin"),
+            ) {
+                Ok(binding) => binding,
+                Err(message) => return acts::invalid(message, &calls),
+            };
+            let back = format!("{page}?key={}", encode(name));
+            let body = serde_json::json!({
+                "binding": binding,
+                "reason": fields.given("reason").unwrap_or_default(),
+            });
+            return match web.api.set_key_binding(&call, &key, name, &body).await {
+                Ok(_) => acts::see_other(&format!("{back}&done=binding"), &[]),
                 Err(e) => outcome::page(&e, &calls, &back),
             };
         }

@@ -96,6 +96,11 @@ struct Observed {
     /// Consequences).
     recall_sources: Option<&'static str>,
     federated_hits: u64,
+    /// Release-bound reads: fallbacks, refusals and each members' read's
+    /// seconds (ADR-0085 d12).
+    binding_fallbacks: u64,
+    binding_refusals: u64,
+    release_joins: Vec<f64>,
     curation: Option<&'static str>,
     /// An admin fix's act and whether it loosens a guardrail (ADR-0089 d6).
     admin_fix: Option<(&'static str, bool)>,
@@ -334,6 +339,18 @@ impl RequestObserver for ScopeObserver {
 
     fn federated_hits(&self, n: u64) {
         in_scope(|scope| scope.update(|o, _| o.federated_hits += n));
+    }
+
+    fn binding_fallback(&self) {
+        in_scope(|scope| scope.update(|o, _| o.binding_fallbacks += 1));
+    }
+
+    fn binding_refused(&self) {
+        in_scope(|scope| scope.update(|o, _| o.binding_refusals += 1));
+    }
+
+    fn release_read_join(&self, seconds: f64) {
+        in_scope(|scope| scope.update(|o, _| o.release_joins.push(seconds)));
     }
 
     fn curation(&self, act: &'static str) {
@@ -759,6 +776,11 @@ pub(crate) async fn layer(
     if observed.federated_hits > 0 {
         traffic.metrics.federated_hits(observed.federated_hits);
     }
+    traffic.metrics.binding_reads(
+        observed.binding_fallbacks,
+        observed.binding_refusals,
+        &observed.release_joins,
+    );
     if let Some(act) = observed.curation {
         traffic.metrics.curation(act);
     }

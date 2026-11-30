@@ -102,6 +102,8 @@ Writes enter held. Nothing in this family makes anything readable to anyone new:
 
 No key sees the crew family on the events tail.
 
+The four release events reach the events tail as `workspace.status_proposed` does: a key reading the release's workspace inside the tail's scope sees them, so a CI key learns of a candidate there ([ADR-0085](../adr/ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md) d4). Each `*_person` field is null on the tail to every key, and each `*_by_key_id` to a key outside the actor's own key set.
+
 ## Tenants, keys and grants
 
 | Event | Payload fields | Meaning |
