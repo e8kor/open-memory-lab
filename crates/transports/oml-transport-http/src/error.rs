@@ -1353,6 +1353,10 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             format!("the fix is already {state}"),
         )
         .with_details(json!({ "state": state })),
+        // A Keep that lost its notice to a concurrent act (ADR-0084 d13);
+        // the use case answers it as not found, so it reaches here only
+        // from another path.
+        AppError::Store(StoreError::NoticeNotOpen { .. }) => ApiError::not_found(),
         AppError::Store(StoreError::FixSettled { .. }) => ApiError::new(
             StatusCode::CONFLICT,
             "admin.fix_settled",
