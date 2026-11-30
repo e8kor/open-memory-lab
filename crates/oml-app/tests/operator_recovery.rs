@@ -106,6 +106,7 @@ async fn rig() -> (Rig, IssuedKey) {
                 requests_per_minute: None,
                 person: Some(name("bob")),
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -626,6 +627,7 @@ async fn a_completed_recovery_leaves_no_live_admin_key_in_the_tenant() {
                 requests_per_minute: None,
                 person: Some(name("bob")),
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await

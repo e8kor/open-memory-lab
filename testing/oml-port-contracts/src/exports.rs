@@ -90,6 +90,7 @@ async fn rig<S: WebStore + ConnectionStore + Clone>(store: S) -> Rig<S> {
                     requests_per_minute: None,
                     person: None,
                     create_workspaces: Vec::new(),
+                    binding: None,
                 },
             )
             .await

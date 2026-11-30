@@ -80,6 +80,13 @@ class RescanReport:
         fixes_reverted (int | Unset): Fixes a person reverted.
         key_links_pending (int | Unset): Live keys whose link to a person waits on that person's acceptance (ADR-0085
             d16).
+        binding_fallback_keys (int | Unset): Latest or pinned keys this process served the promoted tip, marked
+            binding_fallback, since it started: doctor's binding.fallback (ADR-0085 d12). Since v0.9.0.
+        binding_tip_agent_keys (int | Unset): Live agent and service keys at tip outside a user root whose scope lies
+            outside every in-progress workspace: doctor's binding.tip_agent_key (ADR-0085 d7, d12; decision 4 of
+            2026-11-29). Since v0.9.0.
+        release_none_published_refusals (int | Unset): Reads this process refused release.none_published since it
+            started: doctor's release.none_published (ADR-0085 D2). Since v0.9.0.
         web_emails_pending (int | Unset): Allowlist entries that wait on their person's acceptance.
         admin_acts_pending (int | Unset): Admin acts that wait on a second admin person: doctor's
             admin.act_pending_confirmation (ADR-0097 d5).
@@ -156,6 +163,9 @@ class RescanReport:
     fixes_admin_person_only: int | Unset = UNSET
     fixes_reverted: int | Unset = UNSET
     key_links_pending: int | Unset = UNSET
+    binding_fallback_keys: int | Unset = UNSET
+    binding_tip_agent_keys: int | Unset = UNSET
+    release_none_published_refusals: int | Unset = UNSET
     web_emails_pending: int | Unset = UNSET
     admin_acts_pending: int | Unset = UNSET
     admin_act_oldest_pending_seconds: int | Unset = UNSET
@@ -259,6 +269,12 @@ class RescanReport:
         fixes_reverted = self.fixes_reverted
 
         key_links_pending = self.key_links_pending
+
+        binding_fallback_keys = self.binding_fallback_keys
+
+        binding_tip_agent_keys = self.binding_tip_agent_keys
+
+        release_none_published_refusals = self.release_none_published_refusals
 
         web_emails_pending = self.web_emails_pending
 
@@ -366,6 +382,14 @@ class RescanReport:
             field_dict["fixes_reverted"] = fixes_reverted
         if key_links_pending is not UNSET:
             field_dict["key_links_pending"] = key_links_pending
+        if binding_fallback_keys is not UNSET:
+            field_dict["binding_fallback_keys"] = binding_fallback_keys
+        if binding_tip_agent_keys is not UNSET:
+            field_dict["binding_tip_agent_keys"] = binding_tip_agent_keys
+        if release_none_published_refusals is not UNSET:
+            field_dict["release_none_published_refusals"] = (
+                release_none_published_refusals
+            )
         if web_emails_pending is not UNSET:
             field_dict["web_emails_pending"] = web_emails_pending
         if admin_acts_pending is not UNSET:
@@ -543,6 +567,14 @@ class RescanReport:
 
         key_links_pending = d.pop("key_links_pending", UNSET)
 
+        binding_fallback_keys = d.pop("binding_fallback_keys", UNSET)
+
+        binding_tip_agent_keys = d.pop("binding_tip_agent_keys", UNSET)
+
+        release_none_published_refusals = d.pop(
+            "release_none_published_refusals", UNSET
+        )
+
         web_emails_pending = d.pop("web_emails_pending", UNSET)
 
         admin_acts_pending = d.pop("admin_acts_pending", UNSET)
@@ -630,6 +662,9 @@ class RescanReport:
             fixes_admin_person_only=fixes_admin_person_only,
             fixes_reverted=fixes_reverted,
             key_links_pending=key_links_pending,
+            binding_fallback_keys=binding_fallback_keys,
+            binding_tip_agent_keys=binding_tip_agent_keys,
+            release_none_published_refusals=release_none_published_refusals,
             web_emails_pending=web_emails_pending,
             admin_acts_pending=admin_acts_pending,
             admin_act_oldest_pending_seconds=admin_act_oldest_pending_seconds,

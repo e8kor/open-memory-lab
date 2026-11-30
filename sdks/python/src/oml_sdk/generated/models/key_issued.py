@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from ..models.connection import Connection
     from ..models.denial import Denial
     from ..models.grant import Grant
+    from ..models.key_binding import KeyBinding
     from ..models.key_issued_admin_act import KeyIssuedAdminAct
     from ..models.key_live_connect_code_type_1 import KeyLiveConnectCodeType1
     from ..models.whoami_ref import WhoamiRef
@@ -44,6 +45,11 @@ class KeyIssued:
             issuance order; ADR-0025 d2). The provider-ring target when a request names no workspace (ADR-0039 d4).
         used_by (KeyUsedByType1 | KeyUsedByType2Type1 | KeyUsedByType3Type1 | None): The issuing admin's attestation;
             for an issued key, as key.issued journals it, null when none was sent (ADR-0025 d2).
+        binding (KeyBinding | Unset): What a key reads through (ADR-0085 d6): tip, the promoted tip as before releases;
+            latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published
+            label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a
+            key an admin issued at tip while its tenant had one person, the server's mark and never a caller's (decision 4
+            of 2026-11-29). Since v0.9.0.
         principal (str | Unset):
         crew_id (None | str | Unset): The key's crew record, as key.issued journals it; null when none was named
             (ADR-0026 d8).
@@ -93,6 +99,7 @@ class KeyIssued:
     role: Role
     default_workspace_id: None | str
     used_by: KeyUsedByType1 | KeyUsedByType2Type1 | KeyUsedByType3Type1 | None
+    binding: KeyBinding | Unset = UNSET
     principal: str | Unset = UNSET
     crew_id: None | str | Unset = UNSET
     user: None | Unset | WhoamiRef = UNSET
@@ -140,6 +147,10 @@ class KeyIssued:
             used_by = self.used_by.value
         else:
             used_by = self.used_by
+
+        binding: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.binding, Unset):
+            binding = self.binding.to_dict()
 
         principal = self.principal
 
@@ -268,6 +279,8 @@ class KeyIssued:
                 "used_by": used_by,
             }
         )
+        if binding is not UNSET:
+            field_dict["binding"] = binding
         if principal is not UNSET:
             field_dict["principal"] = principal
         if crew_id is not UNSET:
@@ -319,6 +332,7 @@ class KeyIssued:
         from ..models.connection import Connection
         from ..models.denial import Denial
         from ..models.grant import Grant
+        from ..models.key_binding import KeyBinding
         from ..models.key_issued_admin_act import KeyIssuedAdminAct
         from ..models.key_live_connect_code_type_1 import KeyLiveConnectCodeType1
         from ..models.whoami_ref import WhoamiRef
@@ -373,6 +387,13 @@ class KeyIssued:
             )
 
         used_by = _parse_used_by(d.pop("used_by"))
+
+        _binding = d.pop("binding", UNSET)
+        binding: KeyBinding | Unset
+        if isinstance(_binding, Unset):
+            binding = UNSET
+        else:
+            binding = KeyBinding.from_dict(_binding)
 
         principal = d.pop("principal", UNSET)
 
@@ -597,6 +618,7 @@ class KeyIssued:
             role=role,
             default_workspace_id=default_workspace_id,
             used_by=used_by,
+            binding=binding,
             principal=principal,
             crew_id=crew_id,
             user=user,

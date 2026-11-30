@@ -356,6 +356,11 @@ struct UnnamedWorkspace {
 
 #[derive(Debug, Default, Clone)]
 struct TenantState {
+    /// Every key this tenant issues folds at `tip`, unmarked, as migration
+    /// 0081 left every key issued before it: a fixture for suites that test
+    /// the reads of `tip` keys (ADR-0085 d7, "keys issued before this record
+    /// keep tip").
+    keys_at_tip: bool,
     /// Upload sessions, with whether their objects were recorded removed
     /// (ADR-0004 d3, as amended 2026-11-17).
     uploads: BTreeMap<Uuid, (crate::types::UploadSession, bool)>,
@@ -640,6 +645,15 @@ impl MemStore {
     /// workspace for a timing law, built in one step (ADR-0072 d13 test 7).
     /// A held template's copies wait in the review queue, as a large queue
     /// for a count's bound. Answers the copies' ids.
+    /// From now on every key `tenant_id` issues folds at `tip`, as a key
+    /// issued before migration 0081 reads (ADR-0085 d7): a fixture for the
+    /// suites written for `tip` keys before bindings.
+    pub fn keep_keys_at_tip(&self, tenant_id: Uuid) {
+        if let Some(tenant) = self.tenant_existing(tenant_id) {
+            tenant.lock().expect("tenant lock").keys_at_tip = true;
+        }
+    }
+
     pub fn seed_copies(&self, tenant_id: Uuid, memory_id: Uuid, n: u32) -> Vec<Uuid> {
         let Some(tenant) = self.tenant_existing(tenant_id) else {
             return Vec::new();
@@ -1285,6 +1299,7 @@ fn fold_poc_event(
                     pending_act: None,
                     suspended: None,
                     issuer_person: None,
+                    binding: oml_domain::binding::KeyBinding::default(),
                 },
             );
         }
@@ -2405,7 +2420,10 @@ fn apply_fold(
         MetadataFold::NamesAssigned(naming) => {
             assign_names_fold(state, tenant_id, &naming)?;
         }
-        MetadataFold::KeyIssued(key) => {
+        MetadataFold::KeyIssued(mut key) => {
+            if state.keys_at_tip {
+                key.binding = oml_domain::binding::KeyBinding::default();
+            }
             // api_keys_connector_has_no_hash (ADR-0031 d7).
             if key.credential == Credential::Connection && key.key_hash.is_some() {
                 return Err(StoreError::Backend(format!(
@@ -2561,6 +2579,18 @@ fn apply_fold(
             };
             key.expiry = expiry;
             key.requests_per_minute = requests_per_minute;
+        }
+        MetadataFold::KeyBindingSet { key_id, binding } => {
+            let Some(key) = state
+                .keys
+                .get_mut(&key_id)
+                .filter(|k| k.revoked_at.is_none())
+            else {
+                return Err(StoreError::Backend(format!(
+                    "key {key_id} is not a live key of this tenant"
+                )));
+            };
+            key.binding = binding;
         }
         MetadataFold::KeyDefaultSet {
             key_id,
@@ -3856,6 +3886,14 @@ impl Retriever for MemStore {
                 return instructions.contains(&m.memory_id)
                     && (kind == RetrieverKind::KeywordAll
                         || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)));
+            }
+            // A released workspace's member is a candidate by id, as the
+            // store's by-id statement reads it before its own `LIMIT`,
+            // whatever the claim's tip (ADR-0085 d6; B2 of 2026-11-30).
+            if instructions.contains(&m.memory_id) {
+                return (kind == RetrieverKind::KeywordAll
+                    || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)))
+                    && scope.anchor.admits_row(m.anchor.as_deref(), m.origin_kind);
             }
             if !node_kinds.contains(&m.kind) {
                 return false;
@@ -5429,17 +5467,22 @@ impl JournalStore for MemStore {
                 nodes,
                 held,
                 current_scanner,
+                members,
             } => {
-                nodes.contains(&m.workspace_id)
-                    && (match &filter.as_of {
-                        None => m.status == MemoryStatus::Promoted && m.is_tip,
-                        Some(at) => tip_at(&state, m, at),
-                    } || (held.contains(&m.workspace_id)
-                        && filter.as_of.as_ref().is_none_or(|at| recorded_by(m, at))
-                        && m.status == MemoryStatus::Held
-                        && !m.retirement
-                        && m.scan_finding.is_none()
-                        && &m.scanned_under == current_scanner))
+                // A released workspace's members by id (ADR-0085 d6; B2).
+                (members.contains(&m.memory_id)
+                    && m.status == MemoryStatus::Promoted
+                    && !m.retirement)
+                    || nodes.contains(&m.workspace_id)
+                        && (match &filter.as_of {
+                            None => m.status == MemoryStatus::Promoted && m.is_tip,
+                            Some(at) => tip_at(&state, m, at),
+                        } || (held.contains(&m.workspace_id)
+                            && filter.as_of.as_ref().is_none_or(|at| recorded_by(m, at))
+                            && m.status == MemoryStatus::Held
+                            && !m.retirement
+                            && m.scan_finding.is_none()
+                            && &m.scanned_under == current_scanner))
             }
         };
         let position = |m: &MemoryRecord| (m.created_at.as_str().to_owned(), m.memory_id);
@@ -6698,6 +6741,23 @@ impl JournalStore for MemStore {
         Ok(subtree)
     }
 
+    async fn workspace_holds_promoted(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(false);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state.memories.values().any(|m| {
+            m.workspace_id == workspace_id
+                && m.status == MemoryStatus::Promoted
+                && m.is_tip
+                && !m.retirement
+        }))
+    }
+
     async fn workspace_children(
         &self,
         tenant_id: Uuid,
@@ -7337,6 +7397,17 @@ impl WebStore for MemStore {
     async fn live_admin_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
         Ok(self.tenant_keys(tenant_id, |k| {
             k.revoked_at.is_none() && k.role == Role::Admin
+        }))
+    }
+
+    async fn live_tip_agent_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        Ok(self.tenant_keys(tenant_id, |k| {
+            k.revoked_at.is_none()
+                && k.credential == crate::types::Credential::Bearer
+                && k.used_by != oml_domain::UsedBy::Person
+                && k.user.is_none()
+                && k.role != Role::Admin
+                && k.binding.binding == oml_domain::binding::Binding::Tip
         }))
     }
 

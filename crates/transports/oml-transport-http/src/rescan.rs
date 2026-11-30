@@ -101,6 +101,21 @@ fn report_json(
                 .collect(),
         );
         obj.insert("public_ineligible".to_owned(), json!(public.ineligible));
+        // Doctor's `binding.fallback` and `release.none_published`, since
+        // this process started (ADR-0085 d12, D2).
+        obj.insert(
+            "binding_fallback_keys".to_owned(),
+            json!(fixes.binding_fallback_keys),
+        );
+        obj.insert(
+            "release_none_published_refusals".to_owned(),
+            json!(fixes.none_published_refusals),
+        );
+        // Doctor's `binding.tip_agent_key` (ADR-0085 d7, d12).
+        obj.insert(
+            "binding_tip_agent_keys".to_owned(),
+            json!(fixes.tip_agent_keys),
+        );
         // Doctor's `operator.settlement_due` (ADR-0097 d19) and
         // `key.issuer_unexpected_shape` (d18).
         obj.insert(

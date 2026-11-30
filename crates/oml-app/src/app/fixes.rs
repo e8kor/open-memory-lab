@@ -1489,6 +1489,7 @@ where
             pending_act: None,
             suspended: None,
             issuer_person: None,
+            binding: oml_domain::binding::KeyBinding::default(),
         }
     }
 
@@ -1859,6 +1860,18 @@ pub struct FixStats {
     /// acceptance; each acts for no one, so an admin key among them takes
     /// no fix (ADR-0085 d16, the operator's decision of 2026-11-19).
     pub links_pending: u64,
+    /// Release-bound keys this process served at the tip, marked
+    /// `binding_fallback`, since it started (ADR-0085 d12).
+    pub binding_fallback_keys: u64,
+    /// Reads this process refused `release.none_published` since it
+    /// started, summed over workspaces (ADR-0085 D2).
+    pub none_published_refusals: u64,
+    /// Live agent and service keys at `tip` outside a user root whose
+    /// scope lies outside every in-progress audience: keys issued before
+    /// bindings, and keys an admin issued at `tip` while the tenant had one
+    /// person (`binding.tip_agent_key`; ADR-0085 d7, d12; decision 4 of
+    /// 2026-11-29).
+    pub tip_agent_keys: u64,
     /// Allowlist entries that wait on their person's acceptance; each
     /// signs in to nothing until then (ADR-0045 d2's note of 2026-11-19).
     pub emails_pending: u64,
@@ -1959,6 +1972,14 @@ where
             .filter(|k| !k.expired_at(&now))
             .count() as u64;
         stats.emails_pending = self.journal.web_pending_emails(tenant_id).await?.len() as u64;
+        let reads = self.binding_reads(tenant_id);
+        stats.binding_fallback_keys = reads.fallback_keys.len() as u64;
+        stats.none_published_refusals = reads.refused.values().sum();
+        for key in self.journal.live_tip_agent_keys(tenant_id).await? {
+            if !self.tip_audience(&key).await? {
+                stats.tip_agent_keys += 1;
+            }
+        }
         // The admin acts (ADR-0097, its doctor lines): read whole, one
         // indexed read of the tenant's acts.
         stats.sole_admin = self.journal.admin_standing(tenant_id).await?.sole_admin;

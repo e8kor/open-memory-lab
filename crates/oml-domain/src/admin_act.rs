@@ -193,6 +193,9 @@ pub enum AdminActKind {
     /// A tenant federation policy that searches less: federation off, a
     /// narrower default or fewer sources (d3).
     NarrowFederationPolicy,
+    /// Narrowing a key's binding toward older content: `tip` to `latest`
+    /// or a pin, `latest` to a pin, a pin to an older label (ADR-0085 d7).
+    NarrowBinding,
     // Erase (d4).
     /// Erasing a claim: the demotion at once, the shred after a second
     /// admin person.
@@ -266,6 +269,7 @@ pub const ADMIN_ACT_KINDS: &[AdminActKind] = &[
     AdminActKind::WorkspacePublicClear,
     AdminActKind::DeclineFederation,
     AdminActKind::NarrowFederationPolicy,
+    AdminActKind::NarrowBinding,
     AdminActKind::Erase,
     AdminActKind::IssueKey,
     AdminActKind::AddGrant,
@@ -311,7 +315,8 @@ impl AdminActKind {
             | K::Fix
             | K::WorkspacePublicClear
             | K::DeclineFederation
-            | K::NarrowFederationPolicy => AdminActClass::Narrowing,
+            | K::NarrowFederationPolicy
+            | K::NarrowBinding => AdminActClass::Narrowing,
             K::Erase => AdminActClass::Erase,
             K::IssueKey
             | K::AddGrant
@@ -358,6 +363,7 @@ impl AdminActKind {
             K::WorkspacePublicClear => "workspace_public_clear",
             K::DeclineFederation => "decline_federation",
             K::NarrowFederationPolicy => "narrow_federation_policy",
+            K::NarrowBinding => "narrow_binding",
             K::Erase => "erase",
             K::IssueKey => "issue_key",
             K::AddGrant => "add_grant",

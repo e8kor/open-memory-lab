@@ -2158,6 +2158,44 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
         default: { $ref: '#/components/responses/Error' }
 
+  /v2/keys/{key}/binding:
+    post:
+      tags: [keys]
+      operationId: setKeyBinding
+      summary: Set what a key reads through, tip, latest or a pin per workspace.
+      description: 'Requires: a key that is not the key itself. The key''s issuer, when it is a person''s key, or a key of the person the key belongs to with reviewer on every workspace the change affects, widens or narrows it; a person''s reviewer key with reviewer on a pinned workspace moves that pin to a newer published label (O7); an admin key narrows only, as an admin.act narrow_binding of class narrowing, at once (ADR-0097 d3). Widening is toward newer content: latest or a pin to tip, a pin to latest or to a newer label. Refusals are request.validation with details.field binding and details.reason own_binding (the key itself), admin_widens, not_widener, not_pin_move, unchanged, pin_unpublished (a pin names a label no published release of that workspace holds; a candidate never has one), revoked or session_key; a binding that is not one is unknown_kind or malformed_pin. Journalled as key.binding_set {key_id, from, to, by_kind}. The binding holds from the key''s next request (ADR-0085 d7, d12; since v0.9.0).'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/KeyId' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              binding: { kind: latest }
+              reason: production agents read releases
+            schema: { $ref: '#/components/schemas/KeyBindingRequest' }
+      responses:
+        '200':
+          description: The key's binding as it stands.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              example:
+                key_id: d405428e-4c99-426d-8826-76d28436e423
+                name: payments-agent
+                binding: { kind: latest }
+              schema: { $ref: '#/components/schemas/KeyBindingAnswer' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        default: { $ref: '#/components/responses/Error' }
+
   /v2/keys/{key}/rotate:
     post:
       tags: [keys]
@@ -5600,6 +5638,7 @@ components:
         - review.person_required
         - review.ratifier_is_proposer
         - review.serve_invalid
+        - release.none_published
         - simulation.audience_refused
         - simulation.ended
         - simulation.taint_refused
@@ -5957,6 +5996,7 @@ components:
         - { $ref: '#/components/schemas/MemorySummary' }
         - type: object
           properties:
+            binding_fallback: { type: string, enum: [tip], description: "Served to a latest or pinned key from a workspace with no published release, at the promoted tip; absent otherwise (ADR-0085 D2; decision 3 of 2026-11-29). Since v0.9.0." }
             text: { type: string, description: "The claim's text, decrypted on the serving path only; v0.3.0 named it body (ADR-0039 d7). Absent from a recall item sent with include_text false, and from a listing item unless include_text is true (ADR-0070 d5). A skill hit's text is its description, never its body (ADR-0092 d3)." }
             needs_person: { type: boolean, description: "On a catalog entry, and on a held instruction hit: only a person's verdict promotes the version (ADR-0080 d16; ADR-0092 d3, d6)." }
             name: { type: string, description: "A skill's name, on a skill hit and a skill's catalog entry (ADR-0092 d3, d6)." }
@@ -6232,6 +6272,17 @@ components:
         lists (ADR-0098 d3). Every name and number is of a workspace the key reads (d6).
       required: [mode, considered, searched, cut]
       properties:
+        skipped:
+          type: array
+          description: "Workspaces left out of the read: a federated source, or for a latest or pinned key a public node outside its scope, with no published release, reason none_published (ADR-0085 O3; decision 2 of 2026-11-29). Since v0.9.0."
+          items:
+            type: object
+            additionalProperties: false
+            required: [workspace_id, workspace_path, reason]
+            properties:
+              workspace_id: { type: string }
+              workspace_path: { type: string }
+              reason: { type: string, enum: [none_published] }
         mode: { type: string, enum: [scope, wide, list] }
         considered: { type: integer, minimum: 0, description: 'Under wide, the trusted workspaces the key reads outside the scope that accept federated reads; for a list, the names listed.' }
         searched:
@@ -7084,6 +7135,7 @@ components:
       additionalProperties: false
       required: [role, name]
       properties:
+        binding: { $ref: '#/components/schemas/KeyBinding', description: "Absent: tip for a key used by a person or issued in a user root, latest for every other agent or service key. An agent or service key at tip outside a user root is admitted only inside or above an in-progress workspace, or, marked one_person, while the tenant has one person; otherwise request.validation, details.field binding, details.reason tip_outside_in_progress (ADR-0085 d7; decision 4 of 2026-11-29). Since v0.9.0." }
         role: { $ref: '#/components/schemas/Role' }
         name: { $ref: '#/components/schemas/Name', description: "The key's name: unique in its namespace (409 name.taken), never changed, never released; distinct from principal and label (ADR-0026 d9)." }
         grants: { type: array, items: { $ref: '#/components/schemas/GrantRequest' }, description: "Taken exactly as sent, except that a user key other than a submitter key also gets a reader grant on the universe node alone (ADR-0025 d2; ADR-0044 d3; a submitter recalls nothing, ADR-0093 d2). The CLI's reader grant beside a contributor key's submitter grant is sent here like any other (ADR-0028 d2; ADR-0093 d6). A contributor key without a reader or a submitter grant is request.validation, details.field /grants, details.reason contributor_grants, and nothing is journalled; the server adds no grant (ADR-0093 d2)." }
@@ -7104,6 +7156,36 @@ components:
           type: array
           items: { $ref: '#/components/schemas/NewWorkspaceRequest' }
           description: "Workspaces the issuance creates in the same act, each journalled as workspace.create before key.issued and granted to the key by its role's default grants over the subtree: a contributor reader and submitter, a submitter submitter, a reader reader, a reviewer reviewer. The creations, the key and its grants commit together or not at all. An admin key creates anywhere, a person's web session inside the own root; an operator key creates none (access.verb_ceiling). When the issuance waits on a second admin person nothing is created until the confirmation, which creates the workspaces, writes the grants and names the act in one commit; a name taken by then answers 409 name.taken, applies nothing, and the act waits until it is declined or expires. A pending key whose default would be a workspace the act creates is issued with no default. A creation below a user root counts on that account's workspaces meter. At most 16 per issuance, else request.validation with details.field /create_workspaces and details.reason too_many (ADR-0097 d30). Since v0.8.6."
+
+    KeyBinding:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      description: "What a key reads through (ADR-0085 d6): tip, the promoted tip as before releases; latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a key an admin issued at tip while its tenant had one person, the server's mark and never a caller's (decision 4 of 2026-11-29). Since v0.9.0."
+      properties:
+        kind: { type: string, enum: [tip, latest, pin] }
+        pins:
+          type: object
+          description: "With pin: workspace id to published label."
+          additionalProperties: { type: string }
+        one_person: { type: boolean }
+
+    KeyBindingRequest:
+      type: object
+      additionalProperties: false
+      required: [binding]
+      properties:
+        binding: { $ref: '#/components/schemas/KeyBinding' }
+        reason: { type: string, description: "The admin's reason, journalled in a narrowing's admin.act." }
+
+    KeyBindingAnswer:
+      type: object
+      additionalProperties: false
+      required: [key_id, name, binding]
+      properties:
+        key_id: { type: string }
+        name: { type: [string, 'null'] }
+        binding: { $ref: '#/components/schemas/KeyBinding' }
 
     KeyLimitsRequest:
       type: object
@@ -7305,6 +7387,7 @@ components:
       type: object
       required: [key_id, name, role, default_workspace_id, used_by]
       properties:
+        binding: { $ref: '#/components/schemas/KeyBinding' }
         key_id: { type: string }
         name: { type: string, description: "Unique in the key's namespace, never changed, never released (ADR-0026 d1, d10)." }
         role: { $ref: '#/components/schemas/Role' }
@@ -7433,6 +7516,7 @@ components:
       required: [artifact_id, claim_key, name, description, version, workspace_path, depth, overrides, approved_at, approver, uri, unreviewed]
       additionalProperties: false
       properties:
+        binding_fallback: { type: string, enum: [tip], description: "Served to a latest or pinned key from a workspace with no published release, at the promoted tip; absent otherwise (ADR-0085 D2; decision 3 of 2026-11-29). Since v0.9.0." }
         artifact_id: { type: string, description: "GET /v1/memories/{artifact_id} serves the body." }
         claim_key: { type: string, description: "skill/<name>." }
         name: { type: string, description: "The command: the skill's name, or <name>-unreviewed for a held edit of an approved skill (ADR-0080 d10)." }
@@ -7454,6 +7538,7 @@ components:
       required: [artifact_id, claim_key, version, workspace_id, workspace_path, depth, severity, text, rule, tokens, promoted_at, unreviewed, effect_inside, verdicts, conflict]
       additionalProperties: false
       properties:
+        binding_fallback: { type: string, enum: [tip], description: "Served to a latest or pinned key from a workspace with no published release, at the promoted tip; absent otherwise (ADR-0085 D2; decision 3 of 2026-11-29). Since v0.9.0." }
         artifact_id: { type: string }
         claim_key: { type: string }
         version: { type: integer }
@@ -8116,6 +8201,9 @@ components:
         fixes_admin_person_only: { type: integer, minimum: 0, description: 'Unconfirmed fixes only the fixing admin''s own person could settle.' }
         fixes_reverted: { type: integer, minimum: 0, description: 'Fixes a person reverted.' }
         key_links_pending: { type: integer, minimum: 0, description: 'Live keys whose link to a person waits on that person''s acceptance (ADR-0085 d16).' }
+        binding_fallback_keys: { type: integer, minimum: 0, description: 'Latest or pinned keys this process served the promoted tip, marked binding_fallback, since it started: doctor''s binding.fallback (ADR-0085 d12). Since v0.9.0.' }
+        binding_tip_agent_keys: { type: integer, minimum: 0, description: 'Live agent and service keys at tip outside a user root whose scope lies outside every in-progress workspace: doctor''s binding.tip_agent_key (ADR-0085 d7, d12; decision 4 of 2026-11-29). Since v0.9.0.' }
+        release_none_published_refusals: { type: integer, minimum: 0, description: 'Reads this process refused release.none_published since it started: doctor''s release.none_published (ADR-0085 D2). Since v0.9.0.' }
         web_emails_pending: { type: integer, minimum: 0, description: 'Allowlist entries that wait on their person''s acceptance.' }
         admin_acts_pending: { type: integer, minimum: 0, description: 'Admin acts that wait on a second admin person: doctor''s admin.act_pending_confirmation (ADR-0097 d5).' }
         admin_act_oldest_pending_seconds: { type: integer, minimum: 0, description: 'The oldest pending admin act''s age in seconds, 0 with none.' }

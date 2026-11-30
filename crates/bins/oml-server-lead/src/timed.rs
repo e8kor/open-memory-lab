@@ -1415,6 +1415,17 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn workspace_holds_promoted(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        timed(
+            "workspace_holds_promoted",
+            self.inner.workspace_holds_promoted(tenant_id, workspace_id),
+        )
+    }
+
     fn workspace_children(
         &self,
         tenant_id: Uuid,
@@ -1796,6 +1807,13 @@ impl<J: WebStore> WebStore for Timed<J> {
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send {
         timed("live_admin_keys", self.inner.live_admin_keys(tenant_id))
+    }
+
+    fn live_tip_agent_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send {
+        timed("live_tip_agent_keys", self.inner.live_tip_agent_keys(tenant_id))
     }
 
     fn web_keys_issued_by(

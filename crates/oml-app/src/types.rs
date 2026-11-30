@@ -162,6 +162,10 @@ pub struct KeyRecord {
     /// a key whose issuer counted as no person, and for every key issued
     /// before v0.8.6.
     pub issuer_person: Option<Name>,
+    /// What the key reads through, `tip`, `latest` or a pin, set at
+    /// issuance and changed only by `key.binding_set`; `tip` for every key
+    /// issued before migration 0081 (ADR-0085 d6, d7).
+    pub binding: oml_domain::binding::KeyBinding,
 }
 
 /// Why and since when a key is suspended (ADR-0097 d8, d21).
@@ -2300,6 +2304,10 @@ pub struct ServedMemory {
     /// d23); `None` where the surface does not read them, so an empty list
     /// always means the scan found nothing.
     pub scan_findings: Option<Vec<VersionFinding>>,
+    /// Served to a release-bound key from a workspace with no published
+    /// release, at the promoted tip: answered `binding_fallback: "tip"` on
+    /// the item (ADR-0085 D2; decision 3 of 2026-11-29).
+    pub binding_fallback: bool,
 }
 
 impl ServedMemory {
@@ -2565,6 +2573,10 @@ pub struct IssueKeyRequest {
     /// The workspaces this issuance creates in the same act, each granted
     /// to the key by its role's default grants (ADR-0097 d30).
     pub create_workspaces: Vec<NewWorkspace>,
+    /// The key's binding; `None` takes the default, `tip` for a key used by
+    /// a person or issued in a user root and `latest` for every other agent
+    /// or service key (ADR-0085 d7).
+    pub binding: Option<oml_domain::binding::Binding>,
 }
 
 /// One requested grant: a role over the subtree of `node`, less the
@@ -3299,6 +3311,12 @@ pub struct RecallResult {
     /// What the recall event records of the sources (ADR-0072 d9); `None`
     /// on a tenant with federation off.
     pub federation: Option<crate::federation::FederationRecord>,
+    /// The release the read was served from, which `recall_events` records:
+    /// the scope node's when a release serves it, else the one release
+    /// that served the key's own scope; `None` for a `tip` key, a fallback
+    /// read, a read several releases served, and a federated source's
+    /// release (ADR-0085 d12; #415).
+    pub release_id: Option<Uuid>,
 }
 
 /// The guardrail read (proposed ADR-0037 d5): the scope node is the key's
@@ -3356,6 +3374,10 @@ pub struct ServedGuardrail {
     /// The mark of a version served because of an admin fix, `None` for one
     /// a verdict promoted (ADR-0089 d7).
     pub fix: Option<FixMark>,
+    /// Served to a release-bound key from a workspace with no published
+    /// release, at the promoted tip: `binding_fallback: "tip"` (decision 3
+    /// of 2026-11-29).
+    pub binding_fallback: bool,
 }
 
 /// One of the caller's own held guardrails in the scope node's chain,
@@ -3433,6 +3455,9 @@ pub struct ServedSkill {
     pub unreviewed: bool,
     /// The body's UTF-8 bytes, a resource's `size`.
     pub body_bytes: u64,
+    /// Served to a release-bound key from a workspace with no published
+    /// release, at the promoted tip (ADR-0085 D2).
+    pub binding_fallback: bool,
 }
 
 /// One page of the skills offered at a scope node (ADR-0080 d11).
@@ -3492,10 +3517,17 @@ pub enum ListingScope {
     /// d3); empty elsewhere. Of those, only a version the scan neither held
     /// nor last read under another rule set than `current_scanner`, the
     /// server's own (ADR-0065 d15).
+    ///
+    /// `members` are a released workspace's members, read by id beside the
+    /// tips whatever their node, each a promoted version that is no
+    /// retirement, under the same cursor and before the page's `LIMIT`; the
+    /// released workspace itself is on no node of `nodes` (ADR-0085 d6; B2
+    /// of 2026-11-30).
     Tips {
         nodes: Vec<Uuid>,
         held: Vec<Uuid>,
         current_scanner: Option<String>,
+        members: Vec<Uuid>,
     },
 }
 
@@ -4803,6 +4835,23 @@ pub enum AppError {
     /// d5).
     #[error("{}", .0.message())]
     KeyLimits(KeyLimitsRefusal),
+    /// A binding an issuance or a change names, refused by its rule
+    /// (`request.validation`, `details.field: binding`, `details.reason`;
+    /// ADR-0085 d7).
+    #[error("{message}")]
+    Binding {
+        reason: &'static str,
+        message: String,
+    },
+    /// A release-bound read reaches a `protected` or `frozen` workspace of
+    /// the key's own scope that holds an approved claim and has no
+    /// published release: the whole read is refused (`release.none_published`,
+    /// 409; ADR-0085 D2, O2).
+    #[error("workspace {workspace} has no published release for a key bound {binding}")]
+    NonePublished {
+        workspace: Uuid,
+        binding: &'static str,
+    },
     /// A key that takes no new value, or a grace too long (ADR-0096 d13).
     #[error("{}", .0.message())]
     KeyRotation(KeyRotationRefusal),

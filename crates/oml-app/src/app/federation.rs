@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use oml_domain::federation::{
-    CANDIDATES_DOCTOR, MAX_SOURCES_CEILING, SourceCounts, estimate, is_trusted_source,
+    CANDIDATES_DOCTOR, MAX_SOURCES_CEILING, SourceCounts, estimate, is_trusted_source_or_released,
     matches_at_least, order_by_estimate,
 };
 use oml_domain::in_progress::may_set_mode;
@@ -488,6 +488,7 @@ where
                 promoted: hit_nodes.to_vec(),
                 public: public.clone(),
                 report: Some(SourcesReport {
+                    skipped: Vec::new(),
                     mode: "scope",
                     considered: searched.len(),
                     searched,
@@ -584,6 +585,7 @@ where
                     held_within: Some(listed.iter().copied().collect()),
                     reference: Some(listed.clone()),
                     report: Some(SourcesReport {
+                        skipped: Vec::new(),
                         mode: "list",
                         considered: listed.len(),
                         searched,
@@ -679,6 +681,7 @@ where
                     held_within: None,
                     reference: Some(r.clone()),
                     report: Some(SourcesReport {
+                        skipped: Vec::new(),
                         mode: "wide",
                         considered: candidates.len(),
                         searched,
@@ -791,7 +794,13 @@ where
                 {
                     continue;
                 }
-                if is_trusted_source(node.status, ip.is_some()) {
+                let released = ip.is_some()
+                    && self
+                        .journal
+                        .latest_published(tenant_id, id)
+                        .await?
+                        .is_some();
+                if is_trusted_source_or_released(node.status, ip.is_some(), released) {
                     found.insert(id, node.name.as_str().to_owned());
                     paths.insert(id, path.clone());
                 }
@@ -913,7 +922,13 @@ where
             }
             let status = ancestry[0].status;
             let inside = self.in_progress_root(tenant_id, id).await?.is_some();
-            if !is_trusted_source(status, inside) {
+            let released = inside
+                && self
+                    .journal
+                    .latest_published(tenant_id, id)
+                    .await?
+                    .is_some();
+            if !is_trusted_source_or_released(status, inside, released) {
                 return Err(AppError::SourceRefused {
                     index,
                     reason: SourceRefusal::Untrusted,

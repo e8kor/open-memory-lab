@@ -78,6 +78,7 @@ fn key_req(role: Role, principal: &str, grants: Vec<GrantRequest>) -> IssueKeyRe
         requests_per_minute: None,
         person: None,
         create_workspaces: Vec::new(),
+        binding: None,
     }
 }
 
@@ -324,6 +325,9 @@ async fn rig_over(store: MemStore) -> Rig {
         })
         .await
         .expect("bootstrap");
+    // The suite reads as `tip` keys do; bindings over public nodes are
+    // tests/bindings.rs's (ADR-0085 d7; decision 2 of 2026-11-29).
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = boot.admin_key.value.clone();
     for (node, parent) in [
         ("team", "universe"),

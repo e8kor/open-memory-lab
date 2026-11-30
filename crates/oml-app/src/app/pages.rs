@@ -593,6 +593,7 @@ where
             requests_per_minute: shape.requests_per_minute,
             person: None,
             create_workspaces: shape.create_workspaces.clone(),
+            binding: None,
         };
         self.issue_key_by(&web.key, &req, Issuance::PersonsOwn(head))
             .await
@@ -918,6 +919,7 @@ where
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         };
         let issued = self
             .issue_key_by(&admin.key, &req, Issuance::AdminSession(user, reason))

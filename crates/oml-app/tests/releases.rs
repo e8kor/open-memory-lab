@@ -72,6 +72,7 @@ fn key_req(
         requests_per_minute: None,
         person: None,
         create_workspaces: Vec::new(),
+        binding: None,
     }
 }
 

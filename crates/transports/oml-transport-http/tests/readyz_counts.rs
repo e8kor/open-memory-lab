@@ -110,6 +110,7 @@ async fn unauthenticated_readyz_carries_no_per_pipeline_or_per_tenant_count() {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
