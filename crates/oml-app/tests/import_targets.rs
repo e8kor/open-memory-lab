@@ -1167,3 +1167,70 @@ async fn a_reimport_of_a_noticed_or_kept_version_writes_no_second_notice() {
     let stats = r.app.import_stats(r.boot.tenant_id).await.expect("stats");
     assert_eq!(stats.erasure_notices, 0);
 }
+
+/// A Keep is a person's own act: an agent's key that counts as the person
+/// is refused and the notice stays open (ADR-0084 d13; decision 8 of
+/// 2026-11-29; review finding console-2).
+#[tokio::test]
+async fn an_agent_key_counted_as_the_person_cannot_keep_an_erasure_notice() {
+    let r = rig().await;
+    r.imported_held("team").await;
+    r.import_bytes("team", erased_bundle())
+        .await
+        .expect("re-import");
+    // An agent key alice's console session issues counts as alice.
+    let entry = counted::entry_of(&r.app, r.admin(), "alice", false).await;
+    let web = counted::session_of(&r.app, &entry, oml_app::app::Capacity::Web).await;
+    let bot = r
+        .app
+        .issue_own_key(
+            &web,
+            "bot",
+            Role::Contributor,
+            false,
+            &oml_app::app::OwnKeyShape {
+                grants: Vec::new(),
+                default_workspace: None,
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                create_workspaces: Vec::new(),
+            },
+        )
+        .await
+        .expect("alice's agent key");
+    let notice = erasure_notices(&r, &r.alice).await.remove(0);
+    let refused = r
+        .app
+        .keep_erasure_notice(bot.value.as_str(), notice.notice_id, "an agent keeps it")
+        .await;
+    assert!(
+        matches!(refused, Err(AppError::VerbCeiling { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(erasure_notices(&r, &r.alice).await.len(), 1, "still open");
+}
+
+/// A store failure during a Keep is the store's error, never a not found
+/// (review finding imports-5).
+#[tokio::test]
+async fn a_store_failure_during_a_keep_is_answered_as_the_stores() {
+    let r = rig().await;
+    r.imported_held("team").await;
+    r.import_bytes("team", erased_bundle())
+        .await
+        .expect("re-import");
+    let notice = erasure_notices(&r, &r.alice).await.remove(0);
+    r.store.refuse_next_commit_of(
+        "import.erasure_notice_kept",
+        oml_app::ports::StoreError::Backend("the connection closed".to_owned()),
+    );
+    let refused = r
+        .app
+        .keep_erasure_notice(r.alice.value.as_str(), notice.notice_id, "kept on purpose")
+        .await;
+    assert!(
+        matches!(refused, Err(AppError::Store(_))),
+        "{refused:?}"
+    );
+}
