@@ -31,7 +31,9 @@ use crate::keys::instant;
 use crate::pages::{Fields, refused};
 use crate::session::{PageCalls, Session, call_as};
 use crate::todo::is_id;
-use crate::workspace::{Kind, Place, WORKSPACE_PATH, brief_members, crumbs, kinds_nav, place};
+use crate::workspace::{
+    Kind, Place, WORKSPACE_PATH, brief_members, crumbs, kinds_nav, place, place_as,
+};
 use crate::{Capacity, Web, acts, outcome};
 
 /// The acts of the Releases view, beside the brief's on `POST /web/workspace`.
@@ -166,7 +168,12 @@ pub(crate) async fn page(
         Some(id) if is_id(id) => Some(id),
         Some(_) => return acts::invalid("as is a linked key's id", calls),
     };
-    let place = match place(web, session, calls, fields.get("workspace"), next).await {
+    // As a linked key, the place is that key's read (d16; F2).
+    let placed = match acting {
+        Some(id) => place_as(web, session, calls, fields.get("workspace"), next, id).await,
+        None => place(web, session, calls, fields.get("workspace"), next).await,
+    };
+    let place = match placed {
         Ok(place) => place,
         Err(refusal) => return *refusal,
     };

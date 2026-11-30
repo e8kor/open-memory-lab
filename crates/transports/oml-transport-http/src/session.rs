@@ -69,23 +69,31 @@ fn acts_as_linked_key(method: &Method, path: &str) -> bool {
                 .strip_prefix("/v1/memories/")
                 .is_some_and(|id| !id.is_empty() && !id.contains('/'))
                 || release_read(path)
+                || workspace_read(path)
         }
         Method::POST => path == "/v2/review/verdicts/bulk" || release_act(path),
         _ => false,
     }
 }
 
-/// The Releases view's reads (ADR-0085 d12; #417): a workspace's releases,
-/// one release, and its consumers.
+/// The Releases view's reads (ADR-0085 d12; #417): a workspace's releases
+/// and its consumers. No console view reads one release, so that read is
+/// not honoured (d16: a route joins with the console act that uses it;
+/// review finding console-3).
 fn release_read(path: &str) -> bool {
     let Some(rest) = workspace_rest(path) else {
         return false;
     };
-    match rest.as_slice() {
-        ["releases"] | ["consumers"] => true,
-        ["releases", release] => !release.is_empty(),
-        _ => false,
-    }
+    matches!(rest.as_slice(), ["releases"] | ["consumers"])
+}
+
+/// The Releases view's place: `GET /v2/workspaces/{workspace}`, the
+/// workspace the view draws, read as the linked key that acts there
+/// (ADR-0085 d16; the fix-round reading F2 of 2026-12-01; review finding
+/// console-1).
+fn workspace_read(path: &str) -> bool {
+    path.strip_prefix("/v2/workspaces/")
+        .is_some_and(|w| !w.is_empty() && !w.contains('/'))
 }
 
 /// The Releases view's acts as a linked key (ADR-0085 d4, d9, d11; #417):
@@ -407,8 +415,8 @@ mod tests {
         for (method, path) in [
             (Method::GET, "/v2/review/releases"),
             (Method::GET, "/v2/review/withdrawals"),
+            (Method::GET, "/v2/workspaces/team"),
             (Method::GET, "/v2/workspaces/team/releases"),
-            (Method::GET, "/v2/workspaces/team/releases/1.0.0"),
             (Method::GET, "/v2/workspaces/team/consumers"),
             (Method::POST, "/v2/workspaces/team/releases"),
             (Method::POST, "/v2/workspaces/team/releases/r1/ratify"),
@@ -419,7 +427,10 @@ mod tests {
             assert!(acts_as_linked_key(&method, path), "{method} {path}");
         }
         for (method, path) in [
-            (Method::GET, "/v2/workspaces/team"),
+            (Method::GET, "/v2/workspaces/team/releases/1.0.0"),
+            (Method::GET, "/v2/workspaces/"),
+            (Method::GET, "/v2/workspaces/team/tree"),
+            (Method::POST, "/v2/workspaces/team"),
             (Method::POST, "/v2/workspaces/team/mode"),
             (
                 Method::POST,

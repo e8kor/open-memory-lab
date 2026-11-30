@@ -994,4 +994,12 @@ is taken to fix a finding; the operator may reverse any of them.
   kind the release did not have (`vocabulary`), since a term, mapping or vocabulary release is never
   retired (ADR-0025 d12). *Rejected:* writing each in its own commit and stopping at the first
   refusal, which leaves earlier writes held and unnamed.
+- **F2 — The Releases view's place is read as the linked key; one release's read leaves the list
+  (d16, C2; findings console-1, console-3).** d16 says a route joins `OML-Acting-Key`'s list with
+  the console act that uses it, and C2's list is checked against the console. The Releases view
+  draws a workspace it reads, so `GET /v2/workspaces/{workspace}` joins the list, and with `as` the
+  view reads its place as the linked key: a shared workspace only that key reads opens and its acts
+  run. `GET /v2/workspaces/{workspace}/releases/{release}` leaves the list, since no console view
+  reads one release; it joins again with the view that does. *Rejected:* drawing the view from the
+  releases read alone, which loses the place's status that captions the tabs.
 

@@ -274,6 +274,61 @@ pub(crate) async fn place(
     })
 }
 
+/// [`place`] read as the linked key `acting` through the person's review
+/// session, for a view that acts as that key: a shared workspace only the
+/// linked key reads is its place (ADR-0085 d16; the fix-round reading F2
+/// of 2026-12-01).
+pub(crate) async fn place_as(
+    web: &Web,
+    session: &Session,
+    calls: &PageCalls,
+    sent: Option<&str>,
+    next: &str,
+    acting: &str,
+) -> Result<Place, acts::Refusal> {
+    let Some(user) = session.whoami.user.as_ref().map(|u| u.name.clone()) else {
+        return Err(Box::new(refused(
+            StatusCode::NOT_FOUND,
+            "access.not_found",
+            "no such page here",
+            calls,
+        )));
+    };
+    let Some(sent) = sent.filter(|s| !s.trim().is_empty()) else {
+        return Err(Box::new(refused(
+            StatusCode::BAD_REQUEST,
+            "request.validation",
+            "workspace is required to act as a linked key",
+            calls,
+        )));
+    };
+    if Chosen::of(Some(sent)).refused() {
+        return Err(Box::new(refused(
+            StatusCode::BAD_REQUEST,
+            "request.validation",
+            "workspace is a workspace's name or id, never a path",
+            calls,
+        )));
+    }
+    let credential = session.credential(Capacity::Review);
+    let ids = calls.next_ids();
+    let view = web
+        .api
+        .workspace(&crate::session::call_as(&credential, &ids, Some(acting)), sent)
+        .await
+        .map_err(|e| Box::new(outcome::page(&e, calls, next)))?;
+    let root = format!("universe.{user}");
+    let in_root = view.path == root || view.path.starts_with(&format!("{root}."));
+    let reference = picker::reference(&view.path, |l| l == user);
+    Ok(Place {
+        in_root,
+        reference,
+        capacity: Capacity::Review,
+        view,
+        user,
+    })
+}
+
 fn kind_field(fields: &Fields, calls: &PageCalls) -> Result<Kind, Box<Response>> {
     match fields.given("kind") {
         None => Ok(Kind::Skill),
