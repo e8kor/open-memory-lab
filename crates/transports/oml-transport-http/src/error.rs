@@ -531,13 +531,20 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
         AppError::NotFound => ApiError::not_found(),
         AppError::Upload(refusal) => upload_error(&refusal),
         AppError::Bundle(refusal) => bundle_error(&refusal),
-        AppError::ImportTargetNotInProgress { workspace_id } => ApiError::new(
+        AppError::ImportTargetFrozen { workspace_id } => ApiError::new(
             StatusCode::CONFLICT,
-            "import.target_not_in_progress",
-            "An import lands in a development workspace in progress, or a new name it creates in progress, and every version it writes is held (ADR-0084 d6).",
-            "the import target is not a development workspace in progress",
+            "import.target_frozen",
+            "An import lands held in an open or protected workspace, or a new name it creates; a frozen workspace is read-only for good (ADR-0084 D4).",
+            "the import target is a frozen workspace",
         )
         .with_details(json!({ "workspace_id": workspace_id.to_string() })),
+        AppError::ImportedNeedsPerson => ApiError::new(
+            StatusCode::FORBIDDEN,
+            "review.person_required",
+            "In a protected workspace, or one with a published release, only a person's reviewer key of a person other than the importer approves an imported version (ADR-0084 D4).",
+            "an imported version here needs a person's verdict from someone other than the importer",
+        )
+        .with_details(json!({ "reason": "imported_needs_person" })),
         AppError::CreateIsOwnRootOnly { role } => ApiError::new(
             StatusCode::FORBIDDEN,
             "access.verb_ceiling",

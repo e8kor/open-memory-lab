@@ -18,7 +18,7 @@ The reviewer pairs that count on the target are those of [producers and reviewer
 
 ## Place in the lifecycle
 
-Export from a shared workspace starts from a **published release**, the last step on the source ([workspace lifecycle](../architecture/lifecycle.md)). A personal root has no release, so its export carries its history instead (below). Import ends in a **development workspace in progress** on the target, the first step there. A move between servers therefore runs the whole review on the target again: import, review, cut, publish.
+Export from a shared workspace starts from a **published release**, the last step on the source ([workspace lifecycle](../architecture/lifecycle.md)). A personal root has no release, so its export carries its history instead (below). Import ends in an **open or protected workspace** on the target, never a frozen one; in a protected or released one, a person other than the importer reviews each version. A move between servers therefore runs the whole review on the target again: import, review, cut, publish.
 
 | Path | When | What it costs |
 |---|---|---|

@@ -868,8 +868,8 @@ enum WorkspacesCommand {
         #[command(subcommand)]
         command: WorkspaceStatusCommand,
     },
-    /// Import an encrypted bundle into an in-progress workspace, or a new
-    /// name created in progress. The bundle is decrypted here, twice, and
+    /// Import an encrypted bundle into an open or protected workspace, or a
+    /// new name created standard; a frozen one is refused. The bundle is decrypted here, twice, and
     /// verified before upload; nothing decrypted is written to disk. Every
     /// version lands held by this key. A contributor key used by a person only.
     Import {

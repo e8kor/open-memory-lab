@@ -9790,6 +9790,29 @@ impl JournalStore for PgStore {
         Ok(provenance.flatten())
     }
 
+    async fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Value)>, StoreError> {
+        if memory_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows: Vec<(Uuid, Value)> = sqlx::query_as(
+            "SELECT id, import_provenance FROM memories \
+             WHERE tenant_id = $1 AND id = ANY($2) AND import_provenance IS NOT NULL",
+        )
+        .bind(tenant_id)
+        .bind(memory_ids)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(rows)
+    }
+
     async fn import_failed(
         &self,
         tenant_id: Uuid,

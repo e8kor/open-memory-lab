@@ -569,8 +569,8 @@ async fn a_person_plans_then_imports_a_bundle_over_http_and_each_refusal_carries
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(code(&body), "bundle.digest_mismatch");
 
-    // A standard workspace another key created is not an import target
-    // (d6; ADR-0030 d1 as amended 2026-11-18).
+    // A standard workspace another key created is an import target (D4,
+    // amending d6): the import is accepted and lands held.
     let (status, body) = json_call(
         r,
         "POST",
@@ -589,7 +589,13 @@ async fn a_person_plans_then_imports_a_bundle_over_http_and_each_refusal_carries
         json!({ "upload_id": up, "target": "plain", "expect_key": fingerprint }),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(code(&body), "import.target_not_in_progress");
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let done = ended(
+        r,
+        &ada,
+        body["import"]["import_id"].as_str().expect("an id"),
+    )
+    .await;
+    assert_eq!(done["state"], "done", "{done}");
     finish(rig).await;
 }

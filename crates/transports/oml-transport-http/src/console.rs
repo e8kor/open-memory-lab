@@ -864,6 +864,7 @@ where
                 "review": counts.review,
                 "briefs": counts.briefs,
                 "notices": counts.notices,
+                "imports": counts.imports,
                 "truncated": counts.truncated,
             }),
         ))

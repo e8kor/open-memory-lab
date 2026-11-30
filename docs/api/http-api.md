@@ -880,6 +880,7 @@ Requires: reviewer(review), valid unexpired unconsumed serve bound to this key (
 | `serve_id` | string | no | The serve review next answered. |
 | `verdict` | `approve` \| `reject` | yes |  |
 | `reason` | string | no | Required to reject. |
+| `attests_not_source_author` | boolean | no | The reviewer attests not to be the source author of the imported version it approves: required true on an approval of a version an import wrote, else request.validation with details.field attests_not_source_author, nothing journalled; journalled with the verdict and the key's used_by (decision 9 of 2026-11-29). |
 
 **Responses.** `200` Verdict recorded; resulting state stated.; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `409` A 409-class conflict (idempotency.*, submission.tip_conflict, workspace.frozen, review.serve_invalid, …).; `415` 415 request.unsupported_media — the request body's media type is not the application/json the operation declares; not retryable as sent.; `429` 429 limit.rate or limit.quota — retryable; Retry-After says when.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 
@@ -965,6 +966,7 @@ Requires: a reviewer key used_by person. artifact_ids names 1 to 200 distinct id
 | `verdict` | `approve` \| `reject` | yes |  |
 | `artifact_ids` | array of string | yes | The ids the reviewer was listed, never a filter. |
 | `reason` | string | no | Required to reject; journalled on each item. |
+| `attests_not_source_author` | boolean | no | As on POST /v2/review/verdicts, for each approved item an import wrote; an item approved without it is skipped request.validation. |
 
 **Responses.** `200` Each item's outcome, in the order named, and the counts.; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `415` 415 request.unsupported_media — the request body's media type is not the application/json the operation declares; not retryable as sent.; `429` 429 limit.rate or limit.quota — retryable; Retry-After says when.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 
@@ -2454,7 +2456,7 @@ The imports a key ran, or as a person's web session every key of the person's, n
 
 Plan or run an import of a completed upload into an in-progress workspace; every version lands held.
 
-Requires: a contributor key used by a person; any other key, a submitter key included, is access.verb_ceiling with details.reason import_person_only. upload_id is a completed upload session of purpose import that this key opened, holding the decrypted bundle; another key's is access.not_found, one in another state upload.session_invalid, one past its expiry 410 upload.expired. target is a development workspace in progress the key writes, or a bare name this key may create, which the import creates in progress; any other target is 409 import.target_not_in_progress, and a taken name name.taken.
+Requires: a contributor key used by a person; any other key, a submitter key included, is access.verb_ceiling with details.reason import_person_only. upload_id is a completed upload session of purpose import that this key opened, holding the decrypted bundle; another key's is access.not_found, one in another state upload.session_invalid, one past its expiry 410 upload.expired. target is a development workspace, in progress or standard, or a protected one, that the key writes, or a bare name this key may create, which the import creates standard; a frozen target is 409 import.target_frozen with details.workspace_id, and a taken name name.taken (D4, d9).
 
 **Request body** (`application/json`)
 

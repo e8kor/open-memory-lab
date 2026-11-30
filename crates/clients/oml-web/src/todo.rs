@@ -339,8 +339,13 @@ fn review_row(ctx: &Ctx<'_>, item: &HeldItem, roots: &Roots) -> String {
     } else {
         ""
     };
+    let imported = if m.import_provenance.is_some() {
+        r#"<span class="tag oml-chip is-quiet">imported</span>"#
+    } else {
+        ""
+    };
     format!(
-        r#"<li><div class="td-main"><div class="td-what">{}{kind}<span class="lnk mono">{}</span></div><div class="td-facts"><span><span class="k">in</span> <span class="t">{}</span></span><span>{author}</span>{same}{person}<span><span class="k">waiting since</span> {}</span></div></div><div class="td-act"><a class="button" href="{TODO_JUDGE_PATH}?memory={}{}">Judge</a></div></li>"#,
+        r#"<li><div class="td-main"><div class="td-what">{}{kind}{imported}<span class="lnk mono">{}</span></div><div class="td-facts"><span><span class="k">in</span> <span class="t">{}</span></span><span>{author}</span>{same}{person}<span><span class="k">waiting since</span> {}</span></div></div><div class="td-act"><a class="button" href="{TODO_JUDGE_PATH}?memory={}{}">Judge</a></div></li>"#,
         card.decision(),
         short(name),
         short(&card.reference(roots)),
@@ -590,8 +595,37 @@ async fn todo_body(
         );
     }
     body.push_str("</section>");
+    body.push_str(&imported_group(ctx, &page, &roots, counted.is_some()));
     after_review(&mut body);
     Ok(body)
+}
+
+/// The group "Imported versions to review" (ADR-0083 d11; ADR-0084 d4):
+/// the rows of this To review page an import wrote, each judged with its
+/// source's verdict as evidence and the reviewer's attestation; the count
+/// is the counts read's `imports` where the page reads it, else this page's
+/// rows. Empty where no row of the page was imported.
+fn imported_group(ctx: &Ctx<'_>, page: &HeldPage, roots: &Roots, counted: bool) -> String {
+    let imported: Vec<&HeldItem> = page
+        .items
+        .iter()
+        .filter(|i| i.memory().import_provenance.is_some())
+        .collect();
+    if imported.is_empty() {
+        return String::new();
+    }
+    let n = match (counted, ctx.session.todo) {
+        (true, Some(t)) if t.imports > 0 => t.imports.to_string(),
+        _ => imported.len().to_string(),
+    };
+    let mut out = format!(
+        r#"<section class="oml-todo-g" aria-labelledby="todo-imports"><h2 id="todo-imports">Imported versions to review · {n}</h2><p class="desc">Held versions an import wrote, each with its source's verdict as evidence. Approving one attests that the reviewer is not its source author.</p><ul class="oml-todo">"#
+    );
+    for item in imported {
+        out.push_str(&review_row(ctx, item, roots));
+    }
+    out.push_str("</ul></section>");
+    out
 }
 
 /// The person's notices not dismissed, `GET /v2/web/notices` as the web
@@ -1057,7 +1091,10 @@ fn defined(action: &str, name: &str) -> bool {
         "next" => matches!(name, "workspace" | "as" | "after"),
         "ratify" => matches!(name, "edge_id" | "title" | "confirm"),
         "dismiss" => name == "notice",
-        "judge" => matches!(name, "artifact_id" | "verdict" | "reason" | "as"),
+        "judge" => matches!(
+            name,
+            "artifact_id" | "verdict" | "reason" | "as" | "attests_not_source_author"
+        ),
         _ => false,
     }
 }
@@ -1354,6 +1391,16 @@ async fn judge_body(ctx: &Ctx<'_>, memory: Option<&str>) -> Result<(String, bool
     if same_user == Some(true) {
         body.push_str(r#"<p class="desc">Written by one of this account's keys inside its own root: approving it is marked <code>same_user</code>.</p>"#);
     }
+    // An imported version: its source's verdict and author pseudonym as
+    // evidence, and the attestation an approval carries (ADR-0083 d11;
+    // ADR-0084 d4).
+    let attest = match &item.import_provenance {
+        Some(p) => {
+            body.push_str(&imported_evidence(p));
+            r#"<label class="oml-check"><input type="checkbox" name="attests_not_source_author" value="yes"> The reviewer is not this version's source author (required to approve)</label>"#
+        }
+        None => "",
+    };
     let fields = format!(
         "{}{}",
         hidden("artifact_id", &item.artifact_id),
@@ -1369,13 +1416,14 @@ async fn judge_body(ctx: &Ctx<'_>, memory: Option<&str>) -> Result<(String, bool
             "judge",
             &ctx.session.csrf(),
             &format!(
-                "{fields}{}{}{}",
+                "{fields}{}{}{}{}",
                 select(
                     "verdict",
                     "Verdict",
                     &[("approve", "approve"), ("reject", "reject")]
                 ),
                 input("reason", "Reason (required to reject)", "", false),
+                attest,
                 hidden("nonce", &judge_nonce(ctx.session, &item.artifact_id)),
             ),
             "Record verdict",
@@ -1410,6 +1458,36 @@ async fn judge_body(ctx: &Ctx<'_>, memory: Option<&str>) -> Result<(String, bool
             .map_or_else(String::new, |id| format!("?as={}", attr(&encode(id))))
     );
     Ok((body, drawing.is_some()))
+}
+
+/// The evidence line of an imported version: where it came from, its
+/// source's verdict and its source author's pseudonym, shortened (ADR-0083
+/// d11; ADR-0055 d2). The source's text is never shown here: the card shows
+/// the version as written on this server.
+fn imported_evidence(p: &oml_sdk::ImportProvenance) -> String {
+    let verdict = match (p.state.as_deref(), p.promoted_at.as_deref()) {
+        (Some("promoted"), Some(at)) => format!("approved at the source on {}", text(at)),
+        (Some(state), _) => format!("{} at the source", text(state)),
+        (None, _) => "no verdict recorded at the source".to_owned(),
+    };
+    let author = p
+        .author
+        .as_ref()
+        .and_then(|a| a.pseudonym.as_deref())
+        .map_or_else(
+            || "an unnamed author".to_owned(),
+            |ps| format!("author <code>{}</code>", text(&short(ps))),
+        );
+    let from = p
+        .workspace
+        .as_deref()
+        .map_or_else(String::new, |w| format!(" from <code>{}</code>", text(w)));
+    let conflict = if p.conflict {
+        " It conflicts with a change made on this server since the last import."
+    } else {
+        ""
+    };
+    format!(r#"<p class="desc">Imported{from}: {verdict}, {author}.{conflict}</p>"#)
 }
 
 /// `GET /web/todo/judge?memory=`: one held item to judge (ADR-0083 d2).
@@ -1540,6 +1618,7 @@ pub async fn judge_act(
             verdict,
             &[id],
             reason,
+            fields.given("attests_not_source_author") == Some("yes"),
         )
         .await
     {

@@ -4611,6 +4611,23 @@ impl JournalStore for MemStore {
         }))
     }
 
+    async fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Value)>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|state| {
+                let state = state.lock().expect("tenant lock");
+                memory_ids
+                    .iter()
+                    .filter_map(|id| state.import_provenance.get(id).map(|v| (*id, v.clone())))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     async fn import_failed(
         &self,
         tenant_id: Uuid,

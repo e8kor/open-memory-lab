@@ -308,6 +308,17 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> impl Future<Output = Result<Vec<(Uuid, serde_json::Value)>, StoreError>> + Send {
+        timed(
+            "import_provenances",
+            self.inner.import_provenances(tenant_id, memory_ids),
+        )
+    }
+
     fn import_failed(
         &self,
         tenant_id: Uuid,

@@ -3,9 +3,9 @@
 //! of every import the person's keys ran (`?list=1`) and one import
 //! (`?id=`), read as `<user>-web`.
 //!
-//! The hand-off states the built rule: an import goes into a development
-//! workspace in progress that the importing key writes, or a new name it
-//! creates in progress; any other target is `import.target_not_in_progress`.
+//! The hand-off states the built rule: an import goes into an open or
+//! protected workspace that the importing key writes, or a new name it
+//! creates `standard`; a frozen target is `import.target_frozen` (ADR-0084 D4).
 //! The first import from a source needs `--expect-key`, the source key's
 //! fingerprint of 64 hex digits, and pins it. Each page makes `whoami`
 //! and one read: the tree, the listing or the import.
@@ -129,7 +129,7 @@ pub(crate) fn hand_off(user: &str, fields: &Fields) -> String {
     let into = fields.given("into").unwrap_or("");
     let expect = fields.given("expect_key").unwrap_or("");
     let mut out = format!(
-        r#"<header class="oml-section-head"><div class="top"><h1>Import</h1></div><p class="desc">An import runs from the command line under one of this account's keys; its progress is on <a href="{IMPORT_PATH}?list=1">Imports</a>.</p></header><p class="desc">An import goes into a development workspace in progress that the key writes, or a new name it creates in progress; any other target is refused <code>import.target_not_in_progress</code>. The first import from a source needs the source key's fingerprint, 64 hex digits, and pins it.</p><form class="oml-form" method="get" action="{IMPORT_PATH}"><label>Into<span class="oml-prefix"><span class="p">{}.</span><input class="oml-input" name="into" value="{}" required></span></label><label>Source key fingerprint (first import)<input class="oml-input" name="expect_key" value="{}"></label><button type="submit">Show the command</button></form>"#,
+        r#"<header class="oml-section-head"><div class="top"><h1>Import</h1></div><p class="desc">An import runs from the command line under one of this account's keys; its progress is on <a href="{IMPORT_PATH}?list=1">Imports</a>.</p></header><p class="desc">An import goes into an open or protected workspace that the key writes, or a new name it creates; a frozen workspace is refused <code>import.target_frozen</code>. The first import from a source needs the source key's fingerprint, 64 hex digits, and pins it.</p><form class="oml-form" method="get" action="{IMPORT_PATH}"><label>Into<span class="oml-prefix"><span class="p">{}.</span><input class="oml-input" name="into" value="{}" required></span></label><label>Source key fingerprint (first import)<input class="oml-input" name="expect_key" value="{}"></label><button type="submit">Show the command</button></form>"#,
         short(user),
         attr(into.strip_prefix(&format!("{user}.")).unwrap_or(into)),
         attr(expect),

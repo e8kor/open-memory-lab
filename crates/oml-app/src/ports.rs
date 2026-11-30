@@ -1411,6 +1411,15 @@ pub trait JournalStore: Retriever + Send + Sync {
         memory_id: Uuid,
     ) -> impl Future<Output = Result<Option<Value>, StoreError>> + Send;
 
+    /// The `import_provenance` of each of `memory_ids` an import wrote,
+    /// read in one statement; a version no import wrote is absent (ADR-0084
+    /// d4; ADR-0083 d11, the held listing's evidence).
+    fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> impl Future<Output = Result<Vec<(Uuid, Value)>, StoreError>> + Send;
+
     /// Ends a `running` import `failed` with its counts and refusals so
     /// far; nothing is journalled for a failure (ADR-0084 d11).
     fn import_failed(

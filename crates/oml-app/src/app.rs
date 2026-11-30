@@ -47,7 +47,8 @@ pub use fixes::{
     SERVER_KEY_PRINCIPAL, server_issuer_id,
 };
 pub use imports::{
-    ImportAnswer, ImportFinished, ImportJob, ImportPlan, ImportRequest, ImportStart,
+    ComparedVersion, ImportAnswer, ImportFinished, ImportJob, ImportPlan, ImportRequest,
+    ImportStart, equivalent_versions,
 };
 pub use investigations::{INVESTIGATION_OPEN_LONG_SECONDS, INVESTIGATION_REASON_MAX_BYTES};
 pub use metering::{AccountLimits, UsageDriftReport};
@@ -1504,7 +1505,7 @@ fn supersede_request_digest(req: &SupersedeRequest) -> Result<String, AppError> 
 /// serve and the same verdict by default are two requests (http-api.md
 /// idempotency; ADR-0039 d10).
 fn verdict_request_digest(req: &VerdictRequest) -> Result<String, AppError> {
-    let doc = json!({
+    let mut doc = json!({
         "method": "POST",
         "route": "/v2/review/verdicts",
         "path_params": {},
@@ -1514,6 +1515,10 @@ fn verdict_request_digest(req: &VerdictRequest) -> Result<String, AppError> {
             "reason": req.reason,
         },
     });
+    // Named only when sent, so a verdict without it digests as before.
+    if req.attests_not_source_author {
+        doc["body"]["attests_not_source_author"] = json!(true);
+    }
     Ok(sha256_digest_string(&canonical_bytes(&doc)?))
 }
 
@@ -3007,6 +3012,7 @@ where
             load_warning,
             scan_findings: None,
             binding_fallback: false,
+            import_provenance: None,
         })
     }
 
@@ -6745,6 +6751,45 @@ where
     /// `same_user` mark nor R2 by person (ADR-0085 d16, amended 2026-11-18;
     /// #448). The reviewer is read as it stands, as [`Self::same_person`]
     /// reads it.
+    /// ADR-0084 D4: in a `protected` workspace, or one a published or
+    /// withdrawn release covers, an approval of `memory`, a version an
+    /// import wrote,
+    /// counts only from a person's reviewer key that counts as a person
+    /// other than the importer's (`same_user` names the importer's, since
+    /// the importer is the version's author). Anything else is
+    /// [`AppError::ImportedNeedsPerson`] and the version stays held. Read
+    /// after the chain head, as every state the verdict decides from.
+    async fn refuse_imported_without_person(
+        &self,
+        key: &KeyRecord,
+        memory: &MemoryRecord,
+        same_user: bool,
+    ) -> Result<(), AppError> {
+        let protected = self
+            .journal
+            .workspace(key.tenant_id, memory.workspace_id)
+            .await?
+            .is_some_and(|w| w.status == WorkspaceStatus::Protected);
+        if !protected
+            && !self
+                .journal
+                .has_release(key.tenant_id, memory.workspace_id)
+                .await?
+        {
+            return Ok(());
+        }
+        let person_reviewer = oml_domain::is_person_reviewer(
+            key.role,
+            key.used_by,
+            key.crew_id.is_some(),
+            key.profile.is_some(),
+        );
+        if !person_reviewer || same_user || self.counted_person_of(key).await?.is_none() {
+            return Err(AppError::ImportedNeedsPerson);
+        }
+        Ok(())
+    }
+
     async fn same_person_as_author(
         &self,
         memory: &MemoryRecord,
@@ -8515,8 +8560,33 @@ where
         let caller = self.authenticate_bearer(bearer.into()).await?;
         require_admissible(&caller.key, Role::Reviewer, "verdict")?;
         refuse_service(&caller.key, "verdict")?;
-        self.verdict_on(&caller, memory_id, verdict, reason, None)
+        self.verdict_on(&caller, memory_id, verdict, reason, false, None)
             .await
+    }
+
+    /// [`Self::post_verdict`] carrying the reviewer's
+    /// `attests_not_source_author`, which an approval of an imported version
+    /// requires (ADR-0084 d4).
+    pub async fn post_verdict_attested(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        memory_id: Uuid,
+        verdict: Verdict,
+        reason: Option<&str>,
+        attests_not_source_author: bool,
+    ) -> Result<VerdictOutcome, AppError> {
+        let caller = self.authenticate_bearer(bearer.into()).await?;
+        require_admissible(&caller.key, Role::Reviewer, "verdict")?;
+        refuse_service(&caller.key, "verdict")?;
+        self.verdict_on(
+            &caller,
+            memory_id,
+            verdict,
+            reason,
+            attests_not_source_author,
+            None,
+        )
+        .await
     }
 
     /// Record a verdict as `POST /v2/review/verdicts` received it, under
@@ -8580,6 +8650,7 @@ where
             memory_id,
             req.verdict,
             req.reason.as_deref(),
+            req.attests_not_source_author,
             Some(recording),
         )
         .await
@@ -8699,6 +8770,7 @@ where
         }
         let mut served: Vec<&mut ServedMemory> = items.iter_mut().map(|i| &mut i.served).collect();
         self.with_findings(tenant_id, &mut served).await?;
+        self.with_import_provenance(tenant_id, &mut served).await?;
         // The lane's count per author key, beside its page (ADR-0074 d19).
         let lane_authors = if lane == ReviewLane::Person {
             Some(
@@ -8936,8 +9008,10 @@ where
         let reviewer_person = self.person_of(key).await?;
         let mut after: Option<ListingPosition> = None;
         let mut review = 0u64;
+        let mut imports = 0u64;
         let mut scanned = 0usize;
-        loop {
+        let mut truncated = briefs_truncated;
+        'pages: loop {
             let rows = self
                 .journal
                 .review_held(
@@ -8949,18 +9023,17 @@ where
                     HELD_PAGE_MAX,
                 )
                 .await?;
+            let mut admitted = Vec::new();
+            let mut stop = false;
             for row in &rows {
                 // The scan is bounded as the count is: rows the person may
                 // not judge are read and never counted, so past
                 // `TODO_SCAN_ROWS_MAX` read the count stops and says so
                 // (ADR-0083 d11; the review of PR #494, L4).
                 if scanned == TODO_SCAN_ROWS_MAX {
-                    return Ok(TodoCounts {
-                        review,
-                        briefs,
-                        notices: 0,
-                        truncated: true,
-                    });
+                    truncated = true;
+                    stop = true;
+                    break;
                 }
                 scanned += 1;
                 if self
@@ -8976,15 +9049,25 @@ where
                     .is_some()
                 {
                     review += 1;
+                    admitted.push(row.memory.memory_id);
                     if review > TODO_COUNT_CAP {
-                        return Ok(TodoCounts {
-                            review: TODO_COUNT_CAP,
-                            briefs,
-                            notices: 0,
-                            truncated: true,
-                        });
+                        review = TODO_COUNT_CAP;
+                        truncated = true;
+                        stop = true;
+                        break;
                     }
                 }
+            }
+            // The Imported versions to review group: the admitted rows an
+            // import wrote, read in one statement a page (ADR-0083 d11;
+            // ADR-0084 d4).
+            imports += self
+                .journal
+                .import_provenances(tenant_id, &admitted)
+                .await?
+                .len() as u64;
+            if stop {
+                break 'pages;
             }
             match rows.last() {
                 Some(last) if rows.len() == HELD_PAGE_MAX => {
@@ -8999,8 +9082,9 @@ where
         Ok(TodoCounts {
             review,
             briefs,
-            notices: 0,
-            truncated: briefs_truncated,
+            imports: imports.min(TODO_COUNT_CAP),
+            truncated,
+            ..TodoCounts::default()
         })
     }
 
@@ -9225,7 +9309,32 @@ where
         let mut served: Vec<&mut ServedMemory> =
             named.iter_mut().filter_map(|(_, s)| s.as_mut()).collect();
         self.with_findings(key.tenant_id, &mut served).await?;
+        self.with_import_provenance(key.tenant_id, &mut served)
+            .await?;
         Ok(named)
+    }
+
+    /// Sets each served held version's `import_provenance`, read in one
+    /// statement (ADR-0083 d11; ADR-0084 d4).
+    async fn with_import_provenance(
+        &self,
+        tenant_id: Uuid,
+        served: &mut [&mut ServedMemory],
+    ) -> Result<(), AppError> {
+        let ids: Vec<Uuid> = served.iter().map(|s| s.memory.memory_id).collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut by_id: BTreeMap<Uuid, serde_json::Value> = self
+            .journal
+            .import_provenances(tenant_id, &ids)
+            .await?
+            .into_iter()
+            .collect();
+        for s in served.iter_mut() {
+            s.import_provenance = by_id.remove(&s.memory.memory_id).map(Box::new);
+        }
+        Ok(())
     }
 
     /// A bulk verdict (ADR-0055 d3, d4): each named id judged in turn by
@@ -9289,7 +9398,7 @@ where
         memory_id: Uuid,
     ) -> Result<VerdictOutcome, AppError> {
         let key = &caller.key;
-        let doc = json!({
+        let mut doc = json!({
             "method": "POST",
             "route": "/v2/review/verdicts/bulk",
             "item": {
@@ -9298,6 +9407,9 @@ where
                 "reason": req.reason,
             },
         });
+        if req.attests_not_source_author {
+            doc["item"]["attests_not_source_author"] = json!(true);
+        }
         let recording = || -> Result<VerdictRecording, AppError> {
             Ok(VerdictRecording {
                 scope: IdempotencyScope {
@@ -9324,6 +9436,7 @@ where
                     memory_id,
                     req.verdict,
                     req.reason.as_deref(),
+                    req.attests_not_source_author,
                     Some(recording()?),
                 )
                 .await
@@ -9345,6 +9458,7 @@ where
         memory_id: Uuid,
         verdict: Verdict,
         reason: Option<&str>,
+        attests: bool,
         recording: Option<VerdictRecording>,
     ) -> Result<VerdictOutcome, AppError> {
         let curator = caller.key.profile == Some(KeyProfile::Curator);
@@ -9357,7 +9471,7 @@ where
             });
         }
         let outcome = self
-            .verdict_judged(caller, memory_id, verdict, reason, recording)
+            .verdict_judged(caller, memory_id, verdict, reason, attests, recording)
             .await?;
         if curator {
             self.observer.curation(CuratorAct::Reject.as_str());
@@ -9371,6 +9485,7 @@ where
         memory_id: Uuid,
         verdict: Verdict,
         reason: Option<&str>,
+        attests: bool,
         recording: Option<VerdictRecording>,
     ) -> Result<VerdictOutcome, AppError> {
         let key = &caller.key;
@@ -9429,6 +9544,29 @@ where
         // for that person counts no verdict, approve or reject (ADR-0001 d5;
         // ADR-0082 d7). Inside the root the verdict stands, marked
         // `same_user`.
+        // D4: an imported version in a protected or released workspace is
+        // approved only by a person other than the importer, judged by where
+        // the version is at this verdict (ADR-0084 D4). Before R2 by person,
+        // so the importer's own person reads D4's reason.
+        // An approval of an imported version carries the reviewer's
+        // `attests_not_source_author`, required (ADR-0084 d4; ADR-0083 d11;
+        // decision 9 of 2026-11-29), and is recorded with its `used_by`.
+        let imported = verdict == Verdict::Approve
+            && self
+                .journal
+                .import_provenance(key.tenant_id, memory.memory_id)
+                .await?
+                .is_some();
+        if imported {
+            if !attests {
+                return Err(AppError::BulkShape {
+                    field: "attests_not_source_author",
+                    reason: "an approval of an imported version attests that the reviewer is not its source author: send attests_not_source_author: true (ADR-0084 d4)".to_owned(),
+                });
+            }
+            self.refuse_imported_without_person(key, &memory, same_user)
+                .await?;
+        }
         if same_user && !self.in_own_root(key, memory.workspace_id).await? {
             return Err(AppError::SamePerson);
         }
@@ -9500,19 +9638,26 @@ where
             });
         }
 
+        let mut payload = json!({
+            "artifact_id": memory_id.to_string(),
+            "verdict": match verdict { Verdict::Approve => "approve", Verdict::Reject => "reject" },
+            "reason": reason,
+            "served_body_digest": memory.body_digest,
+            "format": memory.format.media_type,
+        });
+        if imported && let Some(obj) = payload.as_object_mut() {
+            obj.insert(
+                "attestation".to_owned(),
+                json!({ "attests_not_source_author": true, "used_by": key.used_by.as_str() }),
+            );
+        }
         let verdict_event = self.seal(
             prev.as_ref(),
             key.tenant_id,
             verdict_type,
             &key.principal,
             Some(key.key_id),
-            json!({
-                "artifact_id": memory_id.to_string(),
-                "verdict": match verdict { Verdict::Approve => "approve", Verdict::Reject => "reject" },
-                "reason": reason,
-                "served_body_digest": memory.body_digest,
-                "format": memory.format.media_type,
-            }),
+            payload,
         )?;
         let verdict_event_id = verdict_event.envelope.event_id;
 

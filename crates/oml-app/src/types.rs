@@ -2308,6 +2308,11 @@ pub struct ServedMemory {
     /// release, at the promoted tip: answered `binding_fallback: "tip"` on
     /// the item (ADR-0085 D2; decision 3 of 2026-11-29).
     pub binding_fallback: bool,
+    /// A held version an import wrote: its `import_provenance`, the source
+    /// verdict and author pseudonym a reviewer reads as evidence, on the
+    /// held listing and the named read only (ADR-0084 d4; ADR-0083 d11;
+    /// ADR-0055 d2); `None` elsewhere and on a version no import wrote.
+    pub import_provenance: Option<Box<serde_json::Value>>,
 }
 
 impl ServedMemory {
@@ -2847,6 +2852,9 @@ pub struct BulkVerdictRequest {
     pub artifact_ids: Vec<Uuid>,
     pub reason: Option<String>,
     pub idempotency_key: String,
+    /// The reviewer attests not to be the source author of each imported
+    /// version it approves; required of such an approval (ADR-0084 d4).
+    pub attests_not_source_author: bool,
 }
 
 /// One item of a bulk verdict, judged as one single verdict is: its
@@ -2961,6 +2969,9 @@ pub struct TodoCounts {
     /// The Notices group: the person's notices not dismissed (ADR-0097
     /// d20).
     pub notices: u64,
+    /// The Imported versions to review group: the To review rows an import
+    /// wrote (ADR-0083 d11; ADR-0084 d4).
+    pub imports: u64,
     /// Whether a count passed [`TODO_COUNT_CAP`].
     pub truncated: bool,
 }
@@ -3033,6 +3044,9 @@ pub struct VerdictRequest {
     pub verdict: Verdict,
     pub reason: Option<String>,
     pub idempotency_key: String,
+    /// The reviewer attests not to be the source author of the imported
+    /// version it approves; required of such an approval (ADR-0084 d4).
+    pub attests_not_source_author: bool,
 }
 
 /// The kinds recall may serve as hits: every kind but steering, which is
@@ -5337,11 +5351,19 @@ pub enum AppError {
     /// Nothing is journalled.
     #[error("{0}")]
     Bundle(oml_bundle::BundleError),
-    /// The import target is not a development workspace in progress, nor a
-    /// new name the import creates in progress (`import.target_not_in_progress`;
-    /// ADR-0084 d6).
-    #[error("the import target is not an in-progress development workspace (ADR-0084 d6)")]
-    ImportTargetNotInProgress { workspace_id: Uuid },
+    /// The import target is a `frozen` workspace, read-only for good
+    /// (`import.target_frozen`; ADR-0084 D4, ADR-0009 d5).
+    #[error("the import target is a frozen workspace (ADR-0084 D4)")]
+    ImportTargetFrozen { workspace_id: Uuid },
+    /// An approval of an imported version in a `protected` workspace, or
+    /// one with a published or withdrawn release, from a key that is not a
+    /// person's reviewer key counting as a person other than the importer's
+    /// (`review.person_required`, `imported_needs_person`; ADR-0084 D4).
+    /// The version stays held.
+    #[error(
+        "an imported version here is approved only by a person other than the importer (ADR-0084 D4)"
+    )]
+    ImportedNeedsPerson,
     /// `oml_write`'s `create_workspace` from a key that is not a contributor
     /// key naming a user: refused before any lookup (`access.verb_ceiling`,
     /// `create_is_own_root_only`; ADR-0095 d3).

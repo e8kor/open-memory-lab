@@ -517,6 +517,42 @@ pub struct Replaced {
     pub version: i64,
 }
 
+/// Where an imported version came from (openapi.yaml `ImportProvenance`):
+/// the source's verdict and its author's pseudonym, never its text.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ImportProvenance {
+    #[serde(default)]
+    pub source_server_id: Option<String>,
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub artifact_id: Option<String>,
+    #[serde(default)]
+    pub version: Option<u64>,
+    /// The source's state of the version, `promoted` where its source
+    /// approved it.
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub promoted_at: Option<String>,
+    #[serde(default)]
+    pub author: Option<ImportedAuthor>,
+    /// The version is d8's `conflict`.
+    #[serde(default)]
+    pub conflict: bool,
+}
+
+/// An imported version's source author, by pseudonym only.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ImportedAuthor {
+    #[serde(default)]
+    pub used_by: Option<String>,
+    #[serde(default)]
+    pub same_user: Option<bool>,
+    #[serde(default)]
+    pub pseudonym: Option<String>,
+}
+
 /// A memory as the listings and recall serve it (openapi.yaml `Memory`),
 /// the fields the Memories list reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -566,6 +602,11 @@ pub struct Memory {
     /// predates the findings list (ADR-0074 d17, d23).
     #[serde(default)]
     pub scan_findings: Option<Vec<ScanFinding>>,
+    /// A held imported version's evidence, on the held listing and the
+    /// named read; `None` elsewhere, on a version no import wrote and from
+    /// an API before v0.9.0 (ADR-0084 d4; ADR-0083 d11).
+    #[serde(default)]
+    pub import_provenance: Option<ImportProvenance>,
     /// When the approving verdict was given; `None` on a version that is
     /// not promoted, on an anonymous `universe` row and from an API before
     /// v0.7.2 (ADR-0077 d1, d4).
@@ -1608,6 +1649,10 @@ pub struct TodoCounts {
     /// d20); 0 from an API before v0.8.6.
     #[serde(default)]
     pub notices: u64,
+    /// The Imported versions to review group, the To review rows an import
+    /// wrote (ADR-0083 d11; ADR-0084 d4); 0 from an API before v0.9.0.
+    #[serde(default)]
+    pub imports: u64,
     /// Whether a count passed 1,000.
     pub truncated: bool,
 }
@@ -2822,7 +2867,9 @@ impl<T: Transport> Client<T> {
     }
 
     /// `POST /v2/review/verdicts/bulk`: one `verdict` on each of
-    /// `artifact_ids`, with `reason`, required to reject.
+    /// `artifact_ids`, with `reason`, required to reject, and
+    /// `attests_not_source_author`, which an approval of an imported version
+    /// requires (sent only when true).
     ///
     /// # Errors
     /// The API's refusal, or no usable answer.
@@ -2833,10 +2880,14 @@ impl<T: Transport> Client<T> {
         verdict: &str,
         artifact_ids: &[&str],
         reason: Option<&str>,
+        attests_not_source_author: bool,
     ) -> Result<BulkVerdictResult, Error> {
         let mut body = serde_json::json!({ "verdict": verdict, "artifact_ids": artifact_ids });
         if let Some(reason) = reason {
             body["reason"] = Value::from(reason);
+        }
+        if attests_not_source_author {
+            body["attests_not_source_author"] = Value::from(true);
         }
         self.post(
             call,
@@ -4353,7 +4404,7 @@ mod tests {
             decodes(&client.review_named(&CALL, &["a", "b"]).await),
             decodes(
                 &client
-                    .post_bulk_verdict(&CALL, "idem-6", "approve", &["a"], None)
+                    .post_bulk_verdict(&CALL, "idem-6", "approve", &["a"], None, false)
                     .await,
             ),
             decodes(&client.review_queue(&CALL).await),

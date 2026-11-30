@@ -11747,7 +11747,7 @@ async fn the_import_pages_hand_off_to_the_command_line_and_list_the_persons_impo
     let cookie = signed_in(&rig, "sub-1", EMAIL).await;
     let (status, _, page) = send(&rig.router, get("/web/workspaces/import", Some(&cookie))).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert!(page.contains("import.target_not_in_progress"), "{page}");
+    assert!(page.contains("import.target_frozen"), "{page}");
     let (_, _, page) = send(
         &rig.router,
         get("/web/workspaces/import?into=docs", Some(&cookie)),
