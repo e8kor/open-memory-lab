@@ -7005,11 +7005,13 @@ impl JournalStore for MemStore {
             return Ok(Vec::new());
         };
         let state = tenant.lock().expect("tenant lock");
-        Ok(state
+        let mut gates = state
             .release_gates
             .get(&release_id)
             .cloned()
-            .unwrap_or_default())
+            .unwrap_or_default();
+        gates.sort_by_key(|g| g.gate);
+        Ok(gates)
     }
 
     async fn test_run(

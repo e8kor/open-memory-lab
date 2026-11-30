@@ -2405,8 +2405,8 @@ pub trait JournalStore: Retriever + Send + Sync {
         workspace_id: Uuid,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
-    /// The gate records of `release_id`, in the order they were recorded
-    /// (ADR-0086 d6; migration 0083).
+    /// The gate records of `release_id`, in gate order: scan, review,
+    /// tests, impact, publish (ADR-0086 d6; migrations 0083, 0084).
     fn release_gates(
         &self,
         tenant_id: Uuid,

@@ -661,7 +661,7 @@ impl super::PgStore {
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT gate, manifest_digest, outcome, server_version, detail, override_record \
                FROM release_gates \
-              WHERE tenant_id = $1 AND release_id = $2 ORDER BY recorded_seq, gate",
+              WHERE tenant_id = $1 AND release_id = $2 ORDER BY gate",
         )
         .bind(tenant_id)
         .bind(release_id)
@@ -669,7 +669,8 @@ impl super::PgStore {
         .await
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
-        rows.into_iter()
+        let mut out: Vec<GateRecord> = rows
+            .into_iter()
             .map(
                 |(gate, manifest_digest, outcome, server_version, detail, overrides)| {
                     Ok(GateRecord {
@@ -692,6 +693,8 @@ impl super::PgStore {
                     })
                 },
             )
-            .collect()
+            .collect::<Result<_, StoreError>>()?;
+        out.sort_by_key(|g| g.gate);
+        Ok(out)
     }
 }
