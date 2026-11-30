@@ -76,3 +76,29 @@ release show payments 1.2.0` shows one with its manifest, by id or label. An age
 published and withdrawn releases only. `degraded` names the members that dropped out since the
 cut, by a demotion, an erasure or an admin's retire fix; `oml doctor` counts such releases as
 `release.degraded`.
+
+## When an admin rolls a release back
+
+Publishing stays with persons, and an admin key neither cuts nor publishes. When a published
+release serves something that must stop now, an admin takes a fix instead
+([ADR-0089](../adr/ADR-0089-an-admin-fixes-a-production-workspace-at-once-by-a-marked-break-glass-act-that-a-person-confirms-or-reverts-afterwards.md)):
+
+```sh
+oml admin fix release-withdraw <release-id> --reason "ticket 77: 1.2.0 blocks every deploy"
+oml admin fix release-repoint <release-id> --reason "ticket 78: serve 1.1.0 until a fix is cut"
+```
+
+- `release-withdraw` withdraws a published release at once, as a person's withdrawal does.
+- `release-repoint` names an earlier published release, and the workspace's `latest` serves it at
+  once. `oml workspaces release show` marks it `latest by admin fix`, and `oml doctor` counts it as
+  `release.repointed`, until a person's next publish there ends the re-point and settles the fix
+  `superseded`.
+
+Either fix waits in `oml review fixes` for a person other than the admin's own to confirm or
+revert it. Confirming a withdrawal that loosened a guardrail also acknowledges it. A revert ends a
+re-point, or publishes a withdrawn release again, and is refused `admin.fix_superseded` once the
+workspace's `latest` has moved on.
+
+`oml admin releases --reason <why>` lists every release of the tenant, candidates included, and
+`oml admin releases <release-id> --reason <why>` shows one. Each read is journalled with its
+reason and needs no investigation, since a release holds manifests and digests, never claim text.

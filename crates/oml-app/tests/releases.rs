@@ -535,3 +535,335 @@ async fn a_cut_sent_while_a_member_is_promoted_lists_the_promotion() {
         .expect("a candidate");
     assert!(view.members.iter().any(|m| m.memory_id == held));
 }
+
+// ---- #414 d13: the admin release read and the release rollback fixes
+// (ADR-0085 d13; ADR-0089 d2, d6, d8; A2 and A3 of 2026-11-30).
+
+/// The tenant's admin, `ops`, acting through an admin console session, as
+/// every fix needs an admin key counting as a person (ADR-0089 d1).
+async fn ops(r: &Rig) -> oml_app::app::Caller {
+    let entry = counted::entry_of(&r.app, r.admin(), "ops", true).await;
+    counted::session_of(&r.app, &entry, oml_app::app::Capacity::Admin).await
+}
+
+fn release_fix(act: oml_app::types::FixAct, target: Uuid) -> oml_app::app::FixRequest {
+    oml_app::app::FixRequest {
+        act,
+        target,
+        reason: "ticket 77: the release serves a bad rule".to_owned(),
+        body: None,
+        title: None,
+    }
+}
+
+/// Two published releases of `team`, the second adding a guardrail.
+async fn two_releases(r: &Rig) -> (Uuid, Uuid) {
+    r.approved("a", "team", MemoryKind::Memory).await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    r.approved("g", "team", MemoryKind::Guardrail).await;
+    let second = r.cut(&r.alice).await;
+    r.publish(&r.bob, second, "1.1.0").await.expect("1.1.0");
+    (first, second)
+}
+
+async fn latest_of(r: &Rig, workspace_id: Uuid) -> Option<Uuid> {
+    use oml_app::ports::JournalStore as _;
+    r.store
+        .latest_published(r.boot.tenant_id, workspace_id)
+        .await
+        .expect("read")
+        .map(|l| l.release_id)
+}
+
+#[tokio::test]
+async fn an_admin_release_withdraw_serves_at_once_and_a_person_confirming_it_acknowledges_the_alert()
+ {
+    use oml_app::types::{Bearer, FixAct, FixState};
+    let r = rig().await;
+    let (first, second) = two_releases(&r).await;
+    let ops = ops(&r).await;
+    let outcome = r
+        .app
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseWithdraw, second),
+        )
+        .await
+        .expect("the withdraw fix");
+    let fix = outcome.fix().expect("a fix").clone();
+    assert_eq!(fix.act, FixAct::ReleaseWithdraw);
+    assert_eq!(fix.target_id, second);
+    assert!(fix.loosens_guardrail, "1.0.0 lacks the guardrail");
+    assert!(fix.claim_key.is_empty(), "a release fix names no claim");
+    let view = r
+        .app
+        .read_release(r.alice.value.as_str(), by_name("team"), "1.1.0")
+        .await
+        .expect("the release");
+    assert_eq!(view.record.state, ReleaseState::Withdrawn, "served at once");
+    assert!(view.record.awaits_acknowledgement());
+    assert_eq!(latest_of(&r, view.record.workspace_id).await, Some(first));
+    let confirmed = r
+        .app
+        .confirm_fix(r.carol.value.as_str(), fix.fix_id)
+        .await
+        .expect("another person confirms");
+    assert_eq!(confirmed.state, FixState::Confirmed);
+    let view = r
+        .app
+        .read_release(r.alice.value.as_str(), by_name("team"), "1.1.0")
+        .await
+        .expect("the release");
+    assert!(
+        !view.record.awaits_acknowledgement(),
+        "the confirmation acknowledged the loosening withdrawal"
+    );
+}
+
+#[tokio::test]
+async fn an_admin_repoint_serves_the_earlier_release_marked_admin_fix_until_a_person_publishes() {
+    use oml_app::domain::release::LatestBy;
+    use oml_app::types::{Bearer, FixAct, FixState};
+    let r = rig().await;
+    let (first, second) = two_releases(&r).await;
+    let ops = ops(&r).await;
+    let fix = r
+        .app
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseRepoint, first),
+        )
+        .await
+        .expect("the re-point fix")
+        .fix()
+        .expect("a fix")
+        .clone();
+    assert!(fix.loosens_guardrail, "1.0.0 lacks 1.1.0's guardrail");
+    let view = r
+        .app
+        .read_release(r.alice.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("1.0.0");
+    assert_eq!(view.latest_by, Some(LatestBy::AdminFix));
+    assert_eq!(latest_of(&r, view.record.workspace_id).await, Some(first));
+    let still = r
+        .app
+        .read_release(r.alice.value.as_str(), by_name("team"), "1.1.0")
+        .await
+        .expect("1.1.0");
+    assert_eq!(
+        still.record.state,
+        ReleaseState::Published,
+        "nothing withdrawn"
+    );
+    assert_eq!(still.latest_by, None);
+    let _ = second;
+    r.approved("b", "team", MemoryKind::Memory).await;
+    let third = r.cut(&r.alice).await;
+    r.publish(&r.bob, third, "1.2.0").await.expect("1.2.0");
+    assert_eq!(
+        latest_of(&r, view.record.workspace_id).await,
+        Some(third),
+        "a person's next publish ends the re-point"
+    );
+    let settled = r
+        .app
+        .admin_fixes(r.admin(), false)
+        .await
+        .expect("fixes")
+        .into_iter()
+        .find(|f| f.fix_id == fix.fix_id)
+        .expect("the fix");
+    assert_eq!(
+        settled.state,
+        FixState::Superseded,
+        "the publish settles it"
+    );
+    assert_eq!(settled.superseded_by, Some(third));
+}
+
+#[tokio::test]
+async fn reverting_a_repoint_ends_it_and_reverting_a_withdraw_publishes_the_release_again() {
+    use oml_app::types::{Bearer, FixAct, FixState};
+    let r = rig().await;
+    let (first, second) = two_releases(&r).await;
+    let ops = ops(&r).await;
+    let repoint = r
+        .app
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseRepoint, first),
+        )
+        .await
+        .expect("re-point")
+        .fix()
+        .expect("a fix")
+        .clone();
+    let reverted = r
+        .app
+        .revert_fix(r.carol.value.as_str(), repoint.fix_id)
+        .await
+        .expect("reverted");
+    assert_eq!(reverted.state, FixState::Reverted);
+    let workspace_id = repoint.workspace_id;
+    assert_eq!(latest_of(&r, workspace_id).await, Some(second));
+    let withdraw = r
+        .app
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseWithdraw, second),
+        )
+        .await
+        .expect("withdraw")
+        .fix()
+        .expect("a fix")
+        .clone();
+    assert_eq!(latest_of(&r, workspace_id).await, Some(first));
+    r.app
+        .revert_fix(r.carol.value.as_str(), withdraw.fix_id)
+        .await
+        .expect("reverted");
+    let view = r
+        .app
+        .read_release(r.alice.value.as_str(), by_name("team"), "1.1.0")
+        .await
+        .expect("1.1.0");
+    assert_eq!(
+        view.record.state,
+        ReleaseState::Published,
+        "published again"
+    );
+    assert!(!view.record.awaits_acknowledgement());
+    assert_eq!(latest_of(&r, workspace_id).await, Some(second));
+}
+
+#[tokio::test]
+async fn reverting_a_withdraw_after_a_later_publish_is_fix_superseded() {
+    use oml_app::types::{Bearer, FixAct};
+    let r = rig().await;
+    let (_, second) = two_releases(&r).await;
+    let ops = ops(&r).await;
+    let withdraw = r
+        .app
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseWithdraw, second),
+        )
+        .await
+        .expect("withdraw")
+        .fix()
+        .expect("a fix")
+        .clone();
+    r.approved("c", "team", MemoryKind::Memory).await;
+    let third = r.cut(&r.alice).await;
+    r.publish(&r.bob, third, "2.0.0").await.expect("2.0.0");
+    let err = r
+        .app
+        .revert_fix(r.carol.value.as_str(), withdraw.fix_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::FixSuperseded), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_repoint_to_a_release_that_is_not_earlier_is_refused_not_earlier() {
+    use oml_app::types::{Bearer, FixAct};
+    let r = rig().await;
+    let (_, second) = two_releases(&r).await;
+    let ops = ops(&r).await;
+    let err = r
+        .app
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseRepoint, second),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refusal(&err), Some(ReleaseRefusal::NotEarlier), "{err:?}");
+}
+
+/// A release fix reads the chain head before the release it decides
+/// from, so a person's withdrawal committed between the two is seen and
+/// the fix is refused `state` (ADR-0097 d2; #539).
+#[tokio::test]
+async fn an_admin_withdraw_sent_while_a_person_withdraws_is_refused_state() {
+    use oml_app::types::{Bearer, FixAct};
+    let r = rig().await;
+    let (_, second) = two_releases(&r).await;
+    let ops = ops(&r).await;
+    let racing = App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    );
+    let alice = r.alice.value.clone();
+    r.store.before_next_head_read(async move {
+        racing
+            .withdraw_release(alice.as_str(), by_name("team"), second, Some("racing"))
+            .await
+            .expect("a person's withdrawal between the fix's reads");
+    });
+    let err = r
+        .app
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseWithdraw, second),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refusal(&err), Some(ReleaseRefusal::State), "{err:?}");
+}
+
+#[tokio::test]
+async fn an_admin_release_read_needs_a_reason_and_is_journalled_without_an_investigation() {
+    use oml_app::ports::JournalStore as _;
+    use oml_app::types::Bearer;
+    let r = rig().await;
+    let (first, _) = two_releases(&r).await;
+    let ops = ops(&r).await;
+    let err = r
+        .app
+        .admin_read_release(Bearer::Session(&ops), first, None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::AdminField {
+                field: "reason",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    let view = r
+        .app
+        .admin_read_release(Bearer::Session(&ops), first, Some("ticket 77"))
+        .await
+        .expect("the admin read");
+    assert_eq!(view.record.release_id, first);
+    let listed = r
+        .app
+        .admin_releases(Bearer::Session(&ops), None, None, Some("ticket 77"))
+        .await
+        .expect("the admin list");
+    assert_eq!(listed.len(), 2);
+    let events = r
+        .store
+        .events_range(r.boot.tenant_id, 1, 100_000)
+        .await
+        .expect("read");
+    let head = events.last().expect("a head");
+    assert_eq!(head.envelope.event_type, "memory.admin_read");
+    assert_eq!(head.envelope.payload["reason"], "ticket 77");
+    assert!(head.envelope.payload["investigation_id"].is_null());
+    let err = r
+        .app
+        .admin_read_release(r.alice.value.as_str(), first, Some("ticket 77"))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::VerbCeiling { .. }), "{err:?}");
+}

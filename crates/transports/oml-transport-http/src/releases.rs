@@ -87,6 +87,10 @@ fn view_json(v: &ReleaseView) -> Value {
         );
         obj.insert("degraded".to_owned(), json!(v.degraded));
         obj.insert("gates".to_owned(), v.gates.clone());
+        obj.insert(
+            "latest_by".to_owned(),
+            json!(v.latest_by.map(oml_app::domain::release::LatestBy::as_str)),
+        );
     }
     out
 }
@@ -279,6 +283,90 @@ where
             .await
             .map_err(|e| map_app_error(e, ErrorContext::Write))?;
             Ok(json_response(StatusCode::OK, &release_json(&record)))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `GET /v2/admin/releases?reason=[&workspace=][&state=]`, operation
+    /// `adminListReleases`: every release of the tenant, journalled as one
+    /// `memory.admin_read` with the reason (ADR-0085 d13; A2 of
+    /// 2026-11-30).
+    pub(crate) async fn admin_releases_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Query(params): Query<HashMap<String, String>>,
+        headers: HeaderMap,
+    ) -> Response {
+        let inner = async {
+            let acting = acting(&headers, None)?;
+            if let Some(other) = params
+                .keys()
+                .find(|k| !["reason", "workspace", "state"].contains(&k.as_str()))
+            {
+                return Err(
+                    ApiError::validation(format!("unknown query parameter {other}"))
+                        .with_details(json!({ "field": other })),
+                );
+            }
+            let state = match params.get("state") {
+                None => None,
+                Some(s) => Some(ReleaseState::parse(s).ok_or_else(|| {
+                    ApiError::validation("state is proposed, published, withdrawn or refused")
+                        .with_details(json!({ "field": "state" }))
+                })?),
+            };
+            let node = match params.get("workspace") {
+                Some(w) => Some(reference("workspace", w)?),
+                None => None,
+            };
+            let list = st
+                .app
+                .admin_releases(
+                    acting.bearer(),
+                    node,
+                    state,
+                    params.get("reason").map(String::as_str),
+                )
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(
+                StatusCode::OK,
+                &json!({ "items": list.iter().map(release_json).collect::<Vec<_>>() }),
+            ))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `GET /v2/admin/releases/{release}?reason=`, operation
+    /// `adminGetRelease`: one release of the tenant by its id, with its
+    /// manifest, overlays and gate records, journalled as
+    /// `memory.admin_read` (ADR-0085 d13; A2 of 2026-11-30).
+    pub(crate) async fn admin_release_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path(release): Path<String>,
+        Query(params): Query<HashMap<String, String>>,
+        headers: HeaderMap,
+    ) -> Response {
+        let inner = async {
+            let acting = acting(&headers, None)?;
+            if let Some(other) = params.keys().find(|k| k.as_str() != "reason") {
+                return Err(
+                    ApiError::validation(format!("unknown query parameter {other}"))
+                        .with_details(json!({ "field": other })),
+                );
+            }
+            let id = release_id(&release)?;
+            let view = st
+                .app
+                .admin_read_release(
+                    acting.bearer(),
+                    id,
+                    params.get("reason").map(String::as_str),
+                )
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(StatusCode::OK, &view_json(&view)))
         };
         finish(&rid, inner.await)
     }

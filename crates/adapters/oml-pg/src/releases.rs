@@ -187,6 +187,12 @@ pub(super) async fn fold_proposed(
     Ok(())
 }
 
+/// What a publish binds: the label, and the admin re-point it ends (d13).
+pub(super) struct Published<'a> {
+    pub label: &'a str,
+    pub ends_repoint: Option<Uuid>,
+}
+
 /// `workspace.release_ratified` (d4, D3, d13).
 pub(super) async fn fold_ratified(
     tx: &mut Transaction<'_, Postgres>,
@@ -194,9 +200,13 @@ pub(super) async fn fold_ratified(
     seq: i64,
     at: &EventTime,
     release_id: Uuid,
-    label: &str,
+    published: Published<'_>,
     by: Actor<'_>,
 ) -> Result<(), StoreError> {
+    let Published {
+        label,
+        ends_repoint,
+    } = published;
     let (workspace_id, _, _) = locked_in(tx, tenant_id, release_id, ReleaseState::Proposed).await?;
     sqlx::query(
         "UPDATE releases SET state = 'published', label = $3, publisher_key_id = $4, \
@@ -213,12 +223,87 @@ pub(super) async fn fold_ratified(
     .execute(&mut **tx)
     .await
     .map_err(backend)?;
-    sqlx::query("DELETE FROM release_pointers WHERE tenant_id = $1 AND workspace_id = $2")
+    // The publish ends the workspace's re-point, and names the fix that set
+    // it, or none: a pointer the app did not read before sealing aborts the
+    // commit (ADR-0085 d13; lane A's reading of 2026-11-30).
+    let ended: Option<Option<Uuid>> = sqlx::query_scalar(
+        "DELETE FROM release_pointers WHERE tenant_id = $1 AND workspace_id = $2 \
+         RETURNING fix_id",
+    )
+    .bind(tenant_id)
+    .bind(workspace_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(backend)?;
+    if ended.flatten() != ends_repoint {
+        return Err(StoreError::Backend(format!(
+            "the publish names re-point fix {ends_repoint:?}, the store holds another"
+        )));
+    }
+    if let Some(fix_id) = ends_repoint {
+        sqlx::query(
+            "UPDATE admin_fixes SET state = 'superseded', superseded_by = $3, \
+                    settled_at = $4::timestamptz, settled_seq = $5 \
+              WHERE tenant_id = $1 AND id = $2 AND state = 'unconfirmed'",
+        )
         .bind(tenant_id)
-        .bind(workspace_id)
+        .bind(fix_id)
+        .bind(release_id)
+        .bind(at.as_str())
+        .bind(seq)
         .execute(&mut **tx)
         .await
         .map_err(backend)?;
+    }
+    Ok(())
+}
+
+/// The revert of a `release_repoint` fix: its re-point ends, and only its
+/// own (ADR-0089 d8).
+pub(super) async fn fold_pointer_cleared(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    workspace_id: Uuid,
+    fix_id: Uuid,
+) -> Result<(), StoreError> {
+    let cleared = sqlx::query(
+        "DELETE FROM release_pointers \
+          WHERE tenant_id = $1 AND workspace_id = $2 AND fix_id = $3",
+    )
+    .bind(tenant_id)
+    .bind(workspace_id)
+    .bind(fix_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
+    if cleared.rows_affected() != 1 {
+        return Err(StoreError::Backend(format!(
+            "workspace {workspace_id} holds no re-point of fix {fix_id}"
+        )));
+    }
+    Ok(())
+}
+
+/// The revert of a `release_withdraw` fix: the release is published again,
+/// its withdrawal cleared from the row; the journal keeps it (ADR-0089 d8).
+pub(super) async fn fold_reinstated(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    release_id: Uuid,
+) -> Result<(), StoreError> {
+    locked_in(tx, tenant_id, release_id, ReleaseState::Withdrawn).await?;
+    sqlx::query(
+        "UPDATE releases SET state = 'published', withdrawn_by_key_id = NULL, \
+                withdrawn_by_person = NULL, withdrawn_at = NULL, withdraw_reason = NULL, \
+                loosens_guardrail = false, acknowledged_by_key_id = NULL, \
+                acknowledged_by_person = NULL, acknowledged_at = NULL \
+          WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(release_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
     Ok(())
 }
 
@@ -306,17 +391,17 @@ pub(super) async fn fold_pointer_set(
         )));
     }
     sqlx::query(
-        "INSERT INTO release_pointers (tenant_id, workspace_id, release_id, latest_by, act_id, \
+        "INSERT INTO release_pointers (tenant_id, workspace_id, release_id, latest_by, fix_id, \
                 set_at) VALUES ($1, $2, $3, $4, $5, $6::timestamptz) \
          ON CONFLICT (tenant_id, workspace_id) DO UPDATE \
             SET release_id = EXCLUDED.release_id, latest_by = EXCLUDED.latest_by, \
-                act_id = EXCLUDED.act_id, set_at = EXCLUDED.set_at",
+                fix_id = EXCLUDED.fix_id, set_at = EXCLUDED.set_at",
     )
     .bind(tenant_id)
     .bind(pointer.workspace_id)
     .bind(pointer.release_id)
     .bind(pointer.latest_by.as_str())
-    .bind(pointer.act_id)
+    .bind(pointer.fix_id)
     .bind(pointer.at.as_str())
     .execute(&mut **tx)
     .await
@@ -434,7 +519,7 @@ impl super::PgStore {
         .await
         .map_err(backend)?;
         let pointers: Vec<(Uuid, Uuid, Option<Uuid>, String)> = sqlx::query_as(&format!(
-            "{ANCESTRY} SELECT workspace_id, release_id, act_id, \
+            "{ANCESTRY} SELECT workspace_id, release_id, fix_id, \
                     to_char(set_at AT TIME ZONE 'UTC', {TS}) \
                FROM release_pointers \
               WHERE tenant_id = $1 AND workspace_id IN (SELECT id FROM up)"
@@ -451,12 +536,12 @@ impl super::PgStore {
             .collect::<Result<_, _>>()?;
         let pointers: Vec<LatestPointer> = pointers
             .into_iter()
-            .map(|(workspace_id, release_id, act_id, at)| {
+            .map(|(workspace_id, release_id, fix_id, at)| {
                 Ok(LatestPointer {
                     workspace_id,
                     release_id,
                     latest_by: LatestBy::AdminFix,
-                    act_id,
+                    fix_id,
                     at: EventTime::parse(&at).map_err(backend)?,
                 })
             })
@@ -493,7 +578,7 @@ impl super::PgStore {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
         let row: Option<(Uuid, Option<Uuid>, String)> = sqlx::query_as(&format!(
-            "SELECT release_id, act_id, to_char(set_at AT TIME ZONE 'UTC', {TS}) \
+            "SELECT release_id, fix_id, to_char(set_at AT TIME ZONE 'UTC', {TS}) \
                FROM release_pointers WHERE tenant_id = $1 AND workspace_id = $2"
         ))
         .bind(tenant_id)
@@ -502,12 +587,12 @@ impl super::PgStore {
         .await
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
-        row.map(|(release_id, act_id, at)| {
+        row.map(|(release_id, fix_id, at)| {
             Ok(LatestPointer {
                 workspace_id,
                 release_id,
                 latest_by: LatestBy::AdminFix,
-                act_id,
+                fix_id,
                 at: EventTime::parse(&at).map_err(backend)?,
             })
         })

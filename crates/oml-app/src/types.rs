@@ -4384,14 +4384,21 @@ pub struct DeletionRequest {
     pub requested_at: EventTime,
 }
 
-/// A fix act an admin takes (ADR-0089 d2). Release and import rollbacks
-/// wait for releases (ADR-0085, #429) and are not built.
+/// A fix act an admin takes (ADR-0089 d2). The release rollbacks are A3 of
+/// 2026-11-30; the import rollback is not built here (#472).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FixAct {
     Demote,
     Edit,
     Retire,
     Erase,
+    /// Withdraw a published release at once (ADR-0089 d2; A3 of
+    /// 2026-11-30): the target is the release.
+    ReleaseWithdraw,
+    /// Re-point the target release's workspace's `latest` to it, an earlier
+    /// published release, until a person's next publish there (ADR-0085
+    /// d13; A3 of 2026-11-30).
+    ReleaseRepoint,
 }
 
 impl FixAct {
@@ -4402,6 +4409,8 @@ impl FixAct {
             Self::Edit => "edit",
             Self::Retire => "retire",
             Self::Erase => "erase",
+            Self::ReleaseWithdraw => "release_withdraw",
+            Self::ReleaseRepoint => "release_repoint",
         }
     }
 
@@ -4412,8 +4421,17 @@ impl FixAct {
             "edit" => Some(Self::Edit),
             "retire" => Some(Self::Retire),
             "erase" => Some(Self::Erase),
+            "release_withdraw" => Some(Self::ReleaseWithdraw),
+            "release_repoint" => Some(Self::ReleaseRepoint),
             _ => None,
         }
+    }
+
+    /// Whether the act rolls a release back, naming a release and no claim
+    /// (A3 of 2026-11-30).
+    #[must_use]
+    pub const fn on_release(self) -> bool {
+        matches!(self, Self::ReleaseWithdraw | Self::ReleaseRepoint)
     }
 }
 

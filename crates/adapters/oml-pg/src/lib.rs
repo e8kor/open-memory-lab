@@ -6211,6 +6211,7 @@ async fn apply_fold(
             label,
             publisher_key_id,
             publisher_person,
+            ends_repoint,
         } => {
             releases::fold_ratified(
                 tx,
@@ -6218,7 +6219,10 @@ async fn apply_fold(
                 seq,
                 at,
                 release_id,
-                &label,
+                releases::Published {
+                    label: &label,
+                    ends_repoint,
+                },
                 releases::Actor {
                     key_id: publisher_key_id,
                     person: publisher_person.as_ref(),
@@ -6264,6 +6268,15 @@ async fn apply_fold(
         }
         MetadataFold::ReleasePointerSet(pointer) => {
             releases::fold_pointer_set(tx, tenant_id, &pointer).await?;
+        }
+        MetadataFold::ReleasePointerCleared {
+            workspace_id,
+            fix_id,
+        } => {
+            releases::fold_pointer_cleared(tx, tenant_id, workspace_id, fix_id).await?;
+        }
+        MetadataFold::ReleaseReinstated { release_id } => {
+            releases::fold_reinstated(tx, tenant_id, release_id).await?;
         }
         MetadataFold::TransitionRatified {
             transition_id,
@@ -7050,6 +7063,8 @@ async fn meter_plan(
         | MetadataFold::ReleaseWithdrawn { .. }
         | MetadataFold::ReleaseAcknowledged { .. }
         | MetadataFold::ReleasePointerSet(_)
+        | MetadataFold::ReleasePointerCleared { .. }
+        | MetadataFold::ReleaseReinstated { .. }
         | MetadataFold::ClaimEdgeProposed(_)
         | MetadataFold::ClaimEdgeRatified { .. }
         | MetadataFold::BriefEdgeProposed(_)

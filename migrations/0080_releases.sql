@@ -18,8 +18,13 @@
 -- Every row is derived from the journal: the four events above and the
 -- admin act of a rollback rebuild them (ADR-0090 d18).
 --
+-- admin_fixes.act widens to the two release rollbacks (ADR-0089 d2 and A3
+-- of 2026-11-30): `release_withdraw` and `release_repoint`, whose target_id
+-- is a release and whose claim_key is empty.
+--
 -- What it costs a live database: three new, empty tables with their keys
--- and policies; no existing row is read or rewritten.
+-- and policies, and one CHECK replaced on admin_fixes, which validates its
+-- rows under the lock_timeout; no existing row is rewritten.
 
 SET LOCAL lock_timeout = '5s';
 
@@ -95,7 +100,7 @@ CREATE TABLE release_pointers (
     workspace_id uuid NOT NULL,
     release_id uuid NOT NULL,
     latest_by text NOT NULL CHECK (latest_by IN ('admin_fix')),
-    act_id uuid,
+    fix_id uuid,
     set_at timestamptz NOT NULL,
     PRIMARY KEY (tenant_id, workspace_id),
     FOREIGN KEY (tenant_id, release_id) REFERENCES releases (tenant_id, id)
@@ -108,6 +113,13 @@ ALTER TABLE release_pointers FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON release_pointers
     USING (tenant_id = NULLIF(current_setting('oml.tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('oml.tenant_id', true), '')::uuid);
+
+ALTER TABLE admin_fixes DROP CONSTRAINT admin_fixes_act_check;
+ALTER TABLE admin_fixes ADD CONSTRAINT admin_fixes_act_check
+    CHECK (act IN ('demote', 'edit', 'retire', 'erase', 'release_withdraw', 'release_repoint'));
+-- A release rollback names its release and no claim (A3 of 2026-11-30).
+ALTER TABLE admin_fixes ADD CONSTRAINT admin_fixes_release_target
+    CHECK ((act IN ('release_withdraw', 'release_repoint')) = (claim_key = ''));
 
 DO $$
 BEGIN

@@ -203,6 +203,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/admin/investigations/{investigation_id}/close"),
     ("POST", "/v2/admin/fixes"),
     ("GET", "/v2/admin/fixes"),
+    ("GET", "/v2/admin/releases"),
+    ("GET", "/v2/admin/releases/{release}"),
     ("GET", "/v2/admin/acts"),
     ("POST", "/v2/admin/acts/{act}/confirm"),
     ("POST", "/v2/admin/acts/{act}/decline"),
@@ -519,6 +521,8 @@ where
             }
             ("POST", "/v2/admin/fixes") => post(Self::fix_route),
             ("GET", "/v2/admin/fixes") => get(Self::admin_fixes_route),
+            ("GET", "/v2/admin/releases") => get(Self::admin_releases_route),
+            ("GET", "/v2/admin/releases/{release}") => get(Self::admin_release_route),
             ("GET", "/v2/admin/acts") => get(Self::admin_acts_route),
             ("POST", "/v2/admin/acts/{act}/confirm") => post(Self::admin_act_confirm_route),
             ("POST", "/v2/admin/acts/{act}/decline") => post(Self::admin_act_decline_route),

@@ -125,6 +125,17 @@ impl Tree {
         release_id: Uuid,
         label: &str,
     ) -> Result<(), oml_app::ports::StoreError> {
+        self.publish_ending(store, release_id, label, None).await
+    }
+
+    /// A publish naming the re-point fix it ends (d13).
+    async fn publish_ending<S: JournalStore>(
+        &mut self,
+        store: &S,
+        release_id: Uuid,
+        label: &str,
+        ends_repoint: Option<Uuid>,
+    ) -> Result<(), oml_app::ports::StoreError> {
         self.rig
             .commit(
                 store,
@@ -135,6 +146,7 @@ impl Tree {
                     label: label.to_owned(),
                     publisher_key_id: Uuid::from_u128(0xB0),
                     publisher_person: None,
+                    ends_repoint,
                 },
                 None,
             )
@@ -290,7 +302,7 @@ pub async fn latest_resolves_over_ancestors_skips_withdrawn_and_follows_a_re_poi
         workspace_id: t.team,
         release_id: candidate,
         latest_by: LatestBy::AdminFix,
-        act_id: Some(Uuid::from_u128(0xAC)),
+        fix_id: Some(Uuid::from_u128(0xAC)),
         at: EventTime::parse("2026-11-29T01:00:00.000000Z").expect("time"),
     };
     t.rig
@@ -319,7 +331,13 @@ pub async fn latest_resolves_over_ancestors_skips_withdrawn_and_follows_a_re_poi
     let third = t
         .propose(&store, t.team, 3, vec![member(t.team, "a", 3)])
         .await;
-    t.publish(&store, third, "1.2.0").await.expect("published");
+    assert!(
+        t.publish(&store, third, "1.2.0").await.is_err(),
+        "a publish that does not name the re-point it ends commits nothing"
+    );
+    t.publish_ending(&store, third, "1.2.0", pointer.fix_id)
+        .await
+        .expect("published");
     assert_eq!(
         latest(&store, t.tenant_id, t.child).await,
         Some(third),
@@ -378,6 +396,179 @@ pub async fn latest_resolves_over_ancestors_skips_withdrawn_and_follows_a_re_poi
     let _ = t.root;
 }
 
+/// A release fix's row, unconfirmed, naming release `target` and no claim
+/// (ADR-0089 A3 of 2026-11-30).
+fn release_fix(
+    t: &Tree,
+    fix_id: Uuid,
+    act: oml_app::types::FixAct,
+    target: Uuid,
+) -> oml_app::types::FixRecord {
+    let at = EventTime::parse("2026-11-30T01:00:00.000000Z").expect("time");
+    oml_app::types::FixRecord {
+        fix_id,
+        act,
+        target_id: target,
+        workspace_id: t.team,
+        claim_key: String::new(),
+        replaced_id: None,
+        served_id: None,
+        reason: "a bad release".to_owned(),
+        loosens_guardrail: false,
+        admin_key_id: Uuid::from_u128(0xAD),
+        admin_person: oml_app::domain::name::Name::parse("ops").expect("a name"),
+        lifecycle_event_id: Uuid::from_u128(0xE0),
+        state: oml_app::types::FixState::Unconfirmed,
+        fixed_at: at,
+        settled_by_key_id: None,
+        settled_same_user: None,
+        settled_at: None,
+        restored_id: None,
+        superseded_by: None,
+    }
+}
+
+/// A release fix's folds (ADR-0089 d8; lane A's readings of 2026-11-30):
+/// a re-point is cleared only by the fix that set it; a publish that ends a
+/// re-point settles its unconfirmed fix `superseded`, naming the release; a
+/// withdrawn release is reinstated `published` once, its withdrawal
+/// cleared from the row.
+pub async fn a_re_point_clears_by_its_own_fix_and_a_publish_supersedes_it<S: JournalStore>(
+    store: S,
+) {
+    use oml_app::types::{FixAct, FixState};
+    let mut t = tree(&store, 0x3D).await;
+    let first = t
+        .propose(&store, t.team, 1, vec![member(t.team, "a", 1)])
+        .await;
+    t.publish(&store, first, "1.0.0").await.expect("1.0.0");
+    let second = t
+        .propose(&store, t.team, 2, vec![member(t.team, "a", 2)])
+        .await;
+    t.publish(&store, second, "1.1.0").await.expect("1.1.0");
+    let point = |fix_id: Uuid| LatestPointer {
+        workspace_id: t.team,
+        release_id: first,
+        latest_by: LatestBy::AdminFix,
+        fix_id: Some(fix_id),
+        at: EventTime::parse("2026-11-30T01:00:00.000000Z").expect("time"),
+    };
+    let (f1, f2) = (Uuid::from_u128(0xF1), Uuid::from_u128(0xF2));
+    for (fix_id, label) in [(f1, "one"), (f2, "two")] {
+        t.rig
+            .commit(
+                &store,
+                oml_app::domain::event_types::ADMIN_FIX,
+                json!({ "fix": label }),
+                MetadataFold::AdminFixRecorded(Box::new(release_fix(
+                    &t,
+                    fix_id,
+                    FixAct::ReleaseRepoint,
+                    first,
+                ))),
+                None,
+            )
+            .await
+            .expect("a release fix's row");
+    }
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::WORKSPACE_RELEASE_REPOINTED,
+            json!({}),
+            MetadataFold::ReleasePointerSet(point(f1)),
+            None,
+        )
+        .await
+        .expect("re-pointed");
+    assert!(
+        t.rig
+            .commit(
+                &store,
+                oml_app::domain::event_types::WORKSPACE_RELEASE_REPOINTED,
+                json!({}),
+                MetadataFold::ReleasePointerCleared {
+                    workspace_id: t.team,
+                    fix_id: f2,
+                },
+                None,
+            )
+            .await
+            .is_err(),
+        "another fix's revert clears nothing"
+    );
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::WORKSPACE_RELEASE_REPOINTED,
+            json!({}),
+            MetadataFold::ReleasePointerCleared {
+                workspace_id: t.team,
+                fix_id: f1,
+            },
+            None,
+        )
+        .await
+        .expect("cleared by its own fix");
+    assert_eq!(latest(&store, t.tenant_id, t.team).await, Some(second));
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::WORKSPACE_RELEASE_REPOINTED,
+            json!({}),
+            MetadataFold::ReleasePointerSet(point(f2)),
+            None,
+        )
+        .await
+        .expect("re-pointed again");
+    let third = t
+        .propose(&store, t.team, 3, vec![member(t.team, "a", 3)])
+        .await;
+    t.publish_ending(&store, third, "1.2.0", Some(f2))
+        .await
+        .expect("published");
+    let settled = store
+        .fix(t.tenant_id, f2)
+        .await
+        .expect("read")
+        .expect("held");
+    assert_eq!(settled.state, FixState::Superseded);
+    assert_eq!(settled.superseded_by, Some(third));
+    t.withdraw(&store, third, true).await.expect("withdrawn");
+    let reinstate = MetadataFold::ReleaseReinstated { release_id: third };
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::WORKSPACE_RELEASE_REINSTATED,
+            json!({}),
+            reinstate.clone(),
+            None,
+        )
+        .await
+        .expect("reinstated");
+    let row = store
+        .release(t.tenant_id, third)
+        .await
+        .expect("read")
+        .expect("held");
+    assert_eq!(row.state, ReleaseState::Published);
+    assert!(row.withdrawn_at.is_none() && !row.awaits_acknowledgement());
+    assert_eq!(latest(&store, t.tenant_id, t.team).await, Some(third));
+    assert!(
+        t.rig
+            .commit(
+                &store,
+                oml_app::domain::event_types::WORKSPACE_RELEASE_REINSTATED,
+                json!({}),
+                reinstate,
+                None,
+            )
+            .await
+            .is_err(),
+        "a published release is reinstated never"
+    );
+}
+
 async fn latest<S: JournalStore>(store: &S, tenant_id: Uuid, w: Uuid) -> Option<Uuid> {
     store
         .latest_published(tenant_id, w)
@@ -397,4 +588,5 @@ where
         .await;
     Box::pin(latest_resolves_over_ancestors_skips_withdrawn_and_follows_a_re_point(make().await))
         .await;
+    Box::pin(a_re_point_clears_by_its_own_fix_and_a_publish_supersedes_it(make().await)).await;
 }

@@ -983,13 +983,16 @@ enum AdminCommand {
     },
     /// Take a marked break-glass fix that serves at once and waits for a
     /// person to confirm or revert it: demote an approved version, edit or
-    /// retire the served tip, or erase the claim. Journals admin.fix with
-    /// the lifecycle event it causes; an admin key used by a person only.
+    /// retire the served tip, erase the claim, withdraw a published release
+    /// (release-withdraw), or re-point its workspace's latest to an earlier
+    /// published release until a person's next publish there
+    /// (release-repoint). Journals admin.fix with the lifecycle event it
+    /// causes; an admin key used by a person only.
     Fix {
-        /// demote, edit, retire or erase.
-        #[arg(value_parser = ["demote", "edit", "retire", "erase"])]
+        /// demote, edit, retire, erase, release-withdraw or release-repoint.
+        #[arg(value_parser = ["demote", "edit", "retire", "erase", "release-withdraw", "release-repoint"])]
         act: String,
-        /// The version's artifact id.
+        /// The version's artifact id, or for a release act the release's id.
         target: String,
         /// Why; stored in clear and scanned.
         #[arg(long)]
@@ -1041,6 +1044,23 @@ enum AdminCommand {
         /// Reverse the act.
         #[arg(long)]
         reverse: bool,
+    },
+    /// List every release of the tenant, candidates included, or with a
+    /// release id show one with its manifest, overlays and gate records.
+    /// Journals one memory.admin_read with the reason; needs no
+    /// investigation, since a release holds no claim text.
+    Releases {
+        /// A release's id, to show that one.
+        release: Option<String>,
+        /// Why the releases are read; stored in clear and scanned.
+        #[arg(long)]
+        reason: String,
+        /// Only this workspace's releases (id, name, or qualified name).
+        #[arg(long, conflicts_with = "release")]
+        workspace: Option<String>,
+        /// proposed, published, withdrawn or refused.
+        #[arg(long, conflicts_with = "release")]
+        state: Option<String>,
     },
     /// List the tenant's admin fixes no person has confirmed or reverted,
     /// or with --all every fix.
@@ -3517,6 +3537,9 @@ fn release_printed(r: &Value) -> String {
     if r.get("awaits_acknowledgement").and_then(Value::as_bool) == Some(true) {
         line.push_str("; loosened a guardrail, awaits acknowledgement by another person");
     }
+    if r.get("latest_by").and_then(Value::as_str) == Some("admin_fix") {
+        line.push_str("; latest by admin fix until a person's next publish");
+    }
     line
 }
 
@@ -5531,12 +5554,16 @@ fn print_fixes(cli: &Cli, answer: &Value) -> Result<ExitCode, CliError> {
                 )
             })
             .unwrap_or_default();
+        let serves = match f["release_id"].as_str() {
+            Some(release) => format!("release {release}"),
+            None => format!("serves {}", field(f, "served_artifact_id")),
+        };
         format!(
-            "{}  {}  {}  serves {}  loosens_guardrail {}  age {}s{}  {}",
+            "{}  {}  {}  {}  loosens_guardrail {}  age {}s{}  {}",
             field(f, "fix_id"),
             field(f, "act"),
             field(f, "state"),
-            field(f, "served_artifact_id"),
+            serves,
             f["loosens_guardrail"],
             f["age_seconds"],
             acts,
@@ -5659,7 +5686,8 @@ fn run_admin(
             body,
             title,
         } => {
-            let mut sent = json!({ "act": act, "target": target, "reason": reason });
+            let mut sent =
+                json!({ "act": act.replace('-', "_"), "target": target, "reason": reason });
             if let Some(body) = body {
                 sent["body"] = json!(if body == "-" {
                     let mut text = String::new();
@@ -5739,6 +5767,41 @@ fn run_admin(
                 print_json(&settled);
             } else {
                 println!("{}", admin_act_line(&settled));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        AdminCommand::Releases {
+            release,
+            reason,
+            workspace,
+            state,
+        } => {
+            let path = match release {
+                Some(release) => format!(
+                    "/v2/admin/releases/{}?{}",
+                    segment(release)?,
+                    query_string(&[("reason", reason.clone())])
+                ),
+                None => {
+                    let mut params = vec![("reason", reason.clone())];
+                    if let Some(w) = workspace {
+                        params.push(("workspace", w.clone()));
+                    }
+                    if let Some(st) = state {
+                        params.push(("state", st.clone()));
+                    }
+                    format!("/v2/admin/releases?{}", query_string(&params))
+                }
+            };
+            let response = client.get(&path)?.1;
+            if cli.json {
+                print_json(&response);
+            } else if let Some(items) = response.get("items").and_then(Value::as_array) {
+                for r in items {
+                    println!("{}", release_printed(r));
+                }
+            } else {
+                println!("{}", release_printed(&response));
             }
             return Ok(ExitCode::SUCCESS);
         }
@@ -8538,7 +8601,7 @@ fn flagged_creates_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 32] = [
+    const LINES: [(&str, &str, &str); 33] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -8658,6 +8721,11 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "release_withdrawals_unacknowledged",
             "release.withdrawal_unacknowledged",
             "withdrawal(s) that loosened a guardrail and that no other person has acknowledged; another person acknowledges each with oml workspaces release acknowledge <workspace> <release>",
+        ),
+        (
+            "releases_repointed",
+            "release.repointed",
+            "workspace(s) whose latest an admin's release-repoint fix serves until a person's next publish there; a person confirms or reverts the fix with oml review fixes",
         ),
         (
             "operator_settlements_due",
@@ -10100,6 +10168,7 @@ mod tests {
                 "admin.dispute_open: not read; an admin key reads it".to_owned(),
                 "release.degraded: not read; an admin key reads it".to_owned(),
                 "release.withdrawal_unacknowledged: not read; an admin key reads it".to_owned(),
+                "release.repointed: not read; an admin key reads it".to_owned(),
                 "operator.settlement_due: not read; an admin key reads it".to_owned(),
                 "key.issuer_unexpected_shape: not read; an admin key reads it".to_owned(),
                 "notice.mail_unconfigured: not read; an admin key reads it".to_owned(),

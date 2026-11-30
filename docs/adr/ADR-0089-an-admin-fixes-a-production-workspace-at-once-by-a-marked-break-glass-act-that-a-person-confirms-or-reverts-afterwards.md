@@ -803,3 +803,7 @@ are built in v0.9.0 (#414, #472).
   - **A person's next publish settles an open re-point.** The publish that ends a re-point
     (ADR-0085 d13) settles that re-point's unconfirmed fix `superseded`, naming the published
     release, in the publish's own commit, so no fix stays queued for an effect that has ended.
+  - **Two effect events.** ADR-0085 d12 lists no event for a re-point. The re-point and its end
+    are journalled `workspace.release_repointed` (`release_id` null when a revert ends it), and a
+    withdrawal's revert `workspace.release_reinstated`, each naming the fix, as ADR-0097 d2 has
+    every effect's own event name its act.

@@ -34,6 +34,9 @@ pub struct ReleaseView {
     /// `degraded`.
     pub degraded: Vec<Uuid>,
     pub gates: Value,
+    /// `admin_fix` while an admin's re-point serves this release as its
+    /// workspace's `latest` (ADR-0085 d13; ADR-0089 d7), else absent.
+    pub latest_by: Option<oml_domain::release::LatestBy>,
 }
 
 /// The gate records of decision 1 of 2026-11-29 (ADR-0086 d6): gates 1, 2
@@ -329,6 +332,7 @@ where
             members,
             degraded: Vec::new(),
             gates: gate_records(false),
+            latest_by: None,
         })
     }
 
@@ -362,6 +366,13 @@ where
         let person = self.release_person(&caller, workspace_id, VERB).await?;
         let prev = self.head_event(tenant_id).await?;
         let mut record = self.release_of(tenant_id, workspace_id, release_id).await?;
+        // The admin re-point this publish ends, read after the head, so the
+        // fix it settles `superseded` is the one the store ends (d13).
+        let ends_repoint = self
+            .journal
+            .release_pointer(tenant_id, workspace_id)
+            .await?
+            .and_then(|p| p.fix_id);
         if record.state != ReleaseState::Proposed {
             return Err(refused(workspace_id, ReleaseRefusal::State, Vec::new()));
         }
@@ -398,6 +409,7 @@ where
                 "ratified_by_key_id": caller.key.key_id.to_string(),
                 "publisher_person": person.as_str(),
                 "gates": gates,
+                "ends_repoint": ends_repoint.map(|id| id.to_string()),
             }),
         )?;
         record.state = ReleaseState::Published;
@@ -413,6 +425,7 @@ where
                 label,
                 publisher_key_id: caller.key.key_id,
                 publisher_person: Some(person),
+                ends_repoint,
             },
             None,
         )
@@ -423,6 +436,7 @@ where
             members,
             degraded: Vec::new(),
             gates,
+            latest_by: None,
         })
     }
 
@@ -709,11 +723,18 @@ where
             }
         }
         let published = record.state != ReleaseState::Proposed;
+        let latest_by = self
+            .journal
+            .release_pointer(tenant_id, record.workspace_id)
+            .await?
+            .filter(|p| p.release_id == record.release_id)
+            .map(|p| p.latest_by);
         Ok(ReleaseView {
             record,
             members,
             degraded,
             gates: gate_records(published),
+            latest_by,
         })
     }
 

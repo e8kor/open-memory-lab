@@ -254,6 +254,15 @@ pub mod event_types {
     /// withdrawal (d9): `{release_id, workspace_id}`.
     pub const WORKSPACE_RELEASE_WITHDRAWAL_ACKNOWLEDGED: &str =
         "workspace.release_withdrawal_acknowledged";
+    /// An admin's `release_repoint` fix re-pointed a workspace's `latest`,
+    /// or its revert ended the re-point, `release_id` then null (ADR-0085
+    /// d13; ADR-0089 A3 of 2026-11-30): `{workspace_id, release_id, fix_id,
+    /// act_id, loosens_guardrail}`.
+    pub const WORKSPACE_RELEASE_REPOINTED: &str = "workspace.release_repointed";
+    /// The revert of an admin's `release_withdraw` fix published the
+    /// release again (ADR-0089 d8; lane A's reading of 2026-11-30):
+    /// `{release_id, workspace_id, fix_id}`.
+    pub const WORKSPACE_RELEASE_REINSTATED: &str = "workspace.release_reinstated";
     /// An admin key read the tenant's recall events: how many, how many
     /// carried query text, and the page's bounds (ADR-0054 d2, as amended).
     pub const TELEMETRY_EVENTS_READ: &str = "telemetry.events_read";

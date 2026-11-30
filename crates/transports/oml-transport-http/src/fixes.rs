@@ -53,6 +53,14 @@ fn fix_json(f: &FixRecord, now_us: i64, admin_view: bool) -> Value {
         "restored_artifact_id": f.restored_id,
         "superseded_by": f.superseded_by,
     });
+    // A release rollback names its release and no claim (A3 of 2026-11-30).
+    if f.act.on_release()
+        && let Some(obj) = v.as_object_mut()
+    {
+        obj.remove("target_artifact_id");
+        obj.insert("release_id".to_owned(), json!(f.target_id));
+        obj.insert("claim_key".to_owned(), Value::Null);
+    }
     if admin_view && let Some(obj) = v.as_object_mut() {
         obj.insert("admin_key_id".to_owned(), json!(f.admin_key_id));
         obj.insert("admin_person".to_owned(), json!(f.admin_person.as_str()));

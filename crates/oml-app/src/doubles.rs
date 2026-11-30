@@ -3174,6 +3174,7 @@ fn apply_fold(
             label,
             publisher_key_id,
             publisher_person,
+            ends_repoint,
         } => {
             use oml_domain::release::ReleaseState;
             let (row, _) = release_row(state, release_id, ReleaseState::Proposed)?;
@@ -3192,7 +3193,22 @@ fn apply_fold(
             row.publisher_person = publisher_person;
             row.published_at = Some(at.clone());
             row.published_seq = Some(seq);
-            state.release_pointers.remove(&workspace_id);
+            let ended = state.release_pointers.remove(&workspace_id);
+            if ended.and_then(|p| p.fix_id) != ends_repoint {
+                return Err(StoreError::Backend(format!(
+                    "the publish names re-point fix {ends_repoint:?}, the store holds another"
+                )));
+            }
+            if let Some(fix_id) = ends_repoint
+                && let Some(f) = state
+                    .fixes
+                    .get_mut(&fix_id)
+                    .filter(|f| f.state == crate::types::FixState::Unconfirmed)
+            {
+                f.state = crate::types::FixState::Superseded;
+                f.superseded_by = Some(release_id);
+                f.settled_at = Some(at.clone());
+            }
         }
         MetadataFold::ReleaseWithdrawn {
             release_id,
@@ -3246,6 +3262,36 @@ fn apply_fold(
                 )));
             }
             state.release_pointers.insert(pointer.workspace_id, pointer);
+        }
+        MetadataFold::ReleasePointerCleared {
+            workspace_id,
+            fix_id,
+        } => {
+            if state
+                .release_pointers
+                .get(&workspace_id)
+                .and_then(|p| p.fix_id)
+                != Some(fix_id)
+            {
+                return Err(StoreError::Backend(format!(
+                    "workspace {workspace_id} holds no re-point of fix {fix_id}"
+                )));
+            }
+            state.release_pointers.remove(&workspace_id);
+        }
+        MetadataFold::ReleaseReinstated { release_id } => {
+            use oml_domain::release::ReleaseState;
+            release_row(state, release_id, ReleaseState::Withdrawn)?;
+            let (row, _) = state.releases.get_mut(&release_id).expect("checked");
+            row.state = ReleaseState::Published;
+            row.withdrawn_by_key_id = None;
+            row.withdrawn_by_person = None;
+            row.withdrawn_at = None;
+            row.withdraw_reason = None;
+            row.loosens_guardrail = false;
+            row.acknowledged_by_key_id = None;
+            row.acknowledged_by_person = None;
+            row.acknowledged_at = None;
         }
         MetadataFold::TransitionRatified {
             transition_id,

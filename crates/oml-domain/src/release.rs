@@ -80,6 +80,9 @@ pub enum ReleaseRefusal {
     /// release no longer proposed, a withdrawal of one not published, an
     /// acknowledgement of one with nothing to acknowledge).
     State,
+    /// An admin's re-point names a release that is not earlier than its
+    /// workspace's `latest` (ADR-0085 d13; A3 of 2026-11-30).
+    NotEarlier,
 }
 
 impl ReleaseRefusal {
@@ -96,6 +99,7 @@ impl ReleaseRefusal {
             ReleaseRefusal::LabelTaken => "label_taken",
             ReleaseRefusal::Scan => "scan",
             ReleaseRefusal::State => "state",
+            ReleaseRefusal::NotEarlier => "not_earlier",
         }
     }
 }
@@ -382,7 +386,7 @@ pub struct LatestPointer {
     pub workspace_id: Uuid,
     pub release_id: Uuid,
     pub latest_by: LatestBy,
-    pub act_id: Option<Uuid>,
+    pub fix_id: Option<Uuid>,
     pub at: EventTime,
 }
 

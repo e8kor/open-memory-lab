@@ -295,7 +295,7 @@ Kind: table.
 
 Checks:
 
-- `admin_fixes_act_check`: `CHECK (act = ANY (ARRAY['demote'::text, 'edit'::text, 'retire'::text, 'erase'::text]))`
+- `admin_fixes_act_check`: `CHECK (act = ANY (ARRAY['demote'::text, 'edit'::text, 'retire'::text, 'erase'::text, 'release_withdraw'::text, 'release_repoint'::text]))`
 - `admin_fixes_admin_person_check`: `CHECK (admin_person <> ''::text)`
 - `admin_fixes_check`: `CHECK ((state = 'unconfirmed'::text) = (settled_at IS NULL))`
 - `admin_fixes_check1`: `CHECK ((settled_at IS NULL) = (settled_seq IS NULL))`
@@ -303,6 +303,7 @@ Checks:
 - `admin_fixes_check3`: `CHECK ((state = 'superseded'::text) = (superseded_by IS NOT NULL))`
 - `admin_fixes_check4`: `CHECK (act <> 'erase'::text OR state <> 'reverted'::text)`
 - `admin_fixes_reason_check`: `CHECK (reason <> ''::text)`
+- `admin_fixes_release_target`: `CHECK ((act = ANY (ARRAY['release_withdraw'::text, 'release_repoint'::text])) = (claim_key = ''::text))`
 - `admin_fixes_state_check`: `CHECK (state = ANY (ARRAY['unconfirmed'::text, 'confirmed'::text, 'reverted'::text, 'superseded'::text]))`
 
 Keys:
@@ -1610,7 +1611,7 @@ Kind: table.
 | `workspace_id` | `uuid` | not null |  |  |
 | `release_id` | `uuid` | not null |  |  |
 | `latest_by` | `text` | not null |  |  |
-| `act_id` | `uuid` | null |  |  |
+| `fix_id` | `uuid` | null |  |  |
 | `set_at` | `timestamp with time zone` | not null |  |  |
 
 Checks:
