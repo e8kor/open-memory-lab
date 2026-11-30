@@ -5582,6 +5582,7 @@ components:
         - review.person_required
         - review.ratifier_is_proposer
         - review.serve_invalid
+        - release.none_published
         - simulation.audience_refused
         - simulation.ended
         - simulation.taint_refused
