@@ -222,14 +222,19 @@ where
             ));
         }
         let nodes: Vec<Uuid> = roots.keys().copied().collect();
-        let tips: Vec<MemoryRecord> = self
+        let served: Vec<MemoryRecord> = self
             .journal
             .export_versions(tenant_id, &nodes, &[])
             .await?
             .into_iter()
-            .filter(|m| m.status == MemoryStatus::Promoted && m.is_tip && !m.retirement)
+            .filter(|m| m.status == MemoryStatus::Promoted && m.is_tip)
             .collect();
-        let unconfirmed: Vec<Uuid> = tips
+        // An unconfirmed fix's effect is never cut into a release: a served
+        // tip, a retirement's included, that an unconfirmed fix serves,
+        // and a claim an unconfirmed fix took out of service, a demotion
+        // with no earlier version leaving it no tip (ADR-0085 d1; the
+        // operator's decision of 2026-11-14; review finding write-2).
+        let mut unconfirmed: Vec<Uuid> = served
             .iter()
             .filter(|m| {
                 m.approval
@@ -238,6 +243,15 @@ where
             })
             .map(|m| m.memory_id)
             .collect();
+        for fix in self.journal.fixes(tenant_id, true).await? {
+            if !fix.act.claimless()
+                && nodes.contains(&fix.workspace_id)
+                && !unconfirmed.contains(&fix.target_id)
+            {
+                unconfirmed.push(fix.target_id);
+            }
+        }
+        let tips: Vec<MemoryRecord> = served.into_iter().filter(|m| !m.retirement).collect();
         if !unconfirmed.is_empty() {
             return Err(refused(
                 workspace_id,
@@ -435,14 +449,19 @@ where
             });
         }
         let parsed = Label::parse(label).map_err(|r| refused(workspace_id, r, Vec::new()))?;
-        let latest = self
+        let bound = self
             .journal
             .releases(tenant_id, Some(workspace_id), None)
             .await?
             .iter()
             .filter_map(|r| r.label.as_deref().and_then(|l| Label::parse(l).ok()))
             .max();
-        check_label(parsed, latest, !record.breaking.is_empty())
+        let published = self
+            .journal
+            .latest_published(tenant_id, workspace_id)
+            .await?
+            .and_then(|r| r.label.as_deref().and_then(|l| Label::parse(l).ok()));
+        check_label(parsed, bound, published, !record.breaking.is_empty())
             .map_err(|r| refused(workspace_id, r, Vec::new()))?;
         let label = parsed.to_string();
         // Gate 5: every gate the node's list applies is cleared for the
@@ -732,6 +751,39 @@ where
                 candidates || matches!(r.state, ReleaseState::Published | ReleaseState::Withdrawn)
             })
             .collect())
+    }
+
+    /// The id of the published or withdrawn release `label` names on the
+    /// node, under the caller's read of it: the release an act on a
+    /// published release addresses by its label (openapi `ReleaseRef`; D3;
+    /// review finding write-6).
+    ///
+    /// # Errors
+    /// A label the node does not hold (absent), the caller's key and
+    /// access, and the store's.
+    pub async fn release_by_label(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        workspace: Reference,
+        label: &str,
+    ) -> Result<Uuid, AppError> {
+        let caller = self.authenticate_bearer(bearer.into()).await?;
+        let tenant_id = caller.key.tenant_id;
+        let workspace_id = self
+            .resolve(&caller.key, NamedKind::Workspace, &workspace)
+            .await?;
+        self.require_access(&caller, workspace_id, Role::Reader, "read_release")
+            .await?;
+        self.journal
+            .releases(tenant_id, Some(workspace_id), None)
+            .await?
+            .into_iter()
+            .find(|r| {
+                r.label.as_deref() == Some(label)
+                    && matches!(r.state, ReleaseState::Published | ReleaseState::Withdrawn)
+            })
+            .map(|r| r.release_id)
+            .ok_or(AppError::NotFound)
     }
 
     /// `GET /v2/workspaces/{w}/releases/{id or label}` (ADR-0085 d12, D3):
