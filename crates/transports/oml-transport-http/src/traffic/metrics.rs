@@ -124,6 +124,11 @@ struct FixLabels {
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct WithdrawalLabels {
+    loosens_guardrail: String,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct VerdictLabels {
     verdict: String,
 }
@@ -213,6 +218,12 @@ pub struct Metrics {
     unreviewed_hits: Counter,
     recall_sources: Family<ModeLabels, Counter>,
     federated_hits: Counter,
+    /// Release-bound reads served the tip, and refused
+    /// `release.none_published`; the release members' read (ADR-0085 d12,
+    /// D2).
+    binding_fallbacks: Counter,
+    binding_refusals: Counter,
+    release_read_join: Histogram,
     handler_panics: Counter,
     idempotency_unsettled: Counter,
     recall_counts_lost: Counter,
@@ -243,6 +254,7 @@ pub struct Metrics {
     exports: Counter,
     admin_reads: Counter,
     admin_fixes: Family<FixLabels, Counter>,
+    release_withdrawals: Family<WithdrawalLabels, Counter>,
     admin_fixes_unconfirmed: Gauge,
     admin_fix_oldest_unconfirmed: Gauge,
     scan_findings: Family<ScanLabels, Counter>,
@@ -387,6 +399,9 @@ impl Default for Metrics {
         let unreviewed_hits = Counter::default();
         let recall_sources = Family::<ModeLabels, Counter>::default();
         let federated_hits = Counter::default();
+        let binding_fallbacks = Counter::default();
+        let binding_refusals = Counter::default();
+        let release_read_join = histogram();
         let handler_panics = Counter::default();
         let idempotency_unsettled = Counter::default();
         let recall_counts_lost = Counter::default();
@@ -416,6 +431,7 @@ impl Default for Metrics {
         let exports = Counter::default();
         let admin_reads = Counter::default();
         let admin_fixes = Family::<FixLabels, Counter>::default();
+        let release_withdrawals = Family::<WithdrawalLabels, Counter>::default();
         let admin_fixes_unconfirmed = Gauge::default();
         let admin_fix_oldest_unconfirmed = Gauge::default();
         registry.register(
@@ -493,6 +509,21 @@ impl Default for Metrics {
             "oml_recall_federated_hits",
             "recall hits served from a federated source, outside the recall's scope",
             federated_hits.clone(),
+        );
+        registry.register(
+            "oml_binding_fallback",
+            "release-bound reads served the promoted tip, marked binding_fallback: tip (ADR-0085 d12, D2)",
+            binding_fallbacks.clone(),
+        );
+        registry.register(
+            "oml_binding_refused",
+            "release-bound reads refused release.none_published (ADR-0085 D2)",
+            binding_refusals.clone(),
+        );
+        registry.register(
+            "oml_release_read_join_seconds",
+            "the read of a release-bound request's members and their admin-fix overlay (ADR-0085 d12; B2 of 2026-11-30)",
+            release_read_join.clone(),
         );
         // The mode is a closed set: in_progress or standard (ADR-0030 d5).
         registry.register(
@@ -641,6 +672,11 @@ impl Default for Metrics {
         // The act is a closed set: demote, edit, retire or erase (ADR-0089
         // d2, d6, d15).
         registry.register(
+            "oml_release_withdrawals",
+            "release withdrawals, by whether each loosens a guardrail (ADR-0085 d9, d12)",
+            release_withdrawals.clone(),
+        );
+        registry.register(
             "oml_admin_fixes",
             "admin fixes committed, by act and whether each loosens a guardrail (ADR-0089 d6, d15)",
             admin_fixes.clone(),
@@ -682,6 +718,9 @@ impl Default for Metrics {
             unreviewed_hits,
             recall_sources,
             federated_hits,
+            binding_fallbacks,
+            binding_refusals,
+            release_read_join,
             handler_panics,
             idempotency_unsettled,
             recall_counts_lost,
@@ -712,6 +751,7 @@ impl Default for Metrics {
             exports,
             admin_reads,
             admin_fixes,
+            release_withdrawals,
             admin_fixes_unconfirmed,
             admin_fix_oldest_unconfirmed,
             scan_findings,
@@ -886,6 +926,20 @@ impl Metrics {
         self.federated_hits.inc_by(n);
     }
 
+    /// Release-bound reads (ADR-0085 d12, D2): fallbacks, refusals and the
+    /// members' read.
+    pub(crate) fn binding_reads(&self, fallbacks: u64, refusals: u64, joins: &[f64]) {
+        if fallbacks > 0 {
+            self.binding_fallbacks.inc_by(fallbacks);
+        }
+        if refusals > 0 {
+            self.binding_refusals.inc_by(refusals);
+        }
+        for seconds in joins {
+            self.release_read_join.observe(*seconds);
+        }
+    }
+
     /// One workspace mode set by a person's key (ADR-0030 d5).
     pub(crate) fn mode_set(&self, mode: &'static str) {
         self.mode_changes
@@ -896,6 +950,14 @@ impl Metrics {
     }
 
     /// One admin fix committed (ADR-0089 d6, d15).
+    pub(crate) fn release_withdrawn(&self, loosens_guardrail: bool) {
+        self.release_withdrawals
+            .get_or_create(&WithdrawalLabels {
+                loosens_guardrail: loosens_guardrail.to_string(),
+            })
+            .inc();
+    }
+
     pub(crate) fn admin_fix(&self, act: &'static str, loosens_guardrail: bool) {
         self.admin_fixes
             .get_or_create(&FixLabels {

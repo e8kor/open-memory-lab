@@ -391,7 +391,10 @@ impl World {
             &admin,
             "ray-reader",
             "reader",
-            json!({ "used_by": "agent", "default_workspace": crew,
+            // A person's key, at `tip`, so it reads the in-progress
+            // workspace's held rows as the suite was written for (ADR-0085
+            // d6, d7).
+            json!({ "used_by": "person", "default_workspace": crew,
                     "grants": grants(&root, &["reader"]) }),
         )
         .await;

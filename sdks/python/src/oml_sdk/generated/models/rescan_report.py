@@ -80,6 +80,13 @@ class RescanReport:
         fixes_reverted (int | Unset): Fixes a person reverted.
         key_links_pending (int | Unset): Live keys whose link to a person waits on that person's acceptance (ADR-0085
             d16).
+        binding_fallback_keys (int | Unset): Latest or pinned keys this process served the promoted tip, marked
+            binding_fallback, since it started: doctor's binding.fallback (ADR-0085 d12). Since v0.9.0.
+        binding_tip_agent_keys (int | Unset): Live agent and service keys at tip outside a user root whose scope lies
+            outside every in-progress workspace: doctor's binding.tip_agent_key (ADR-0085 d7, d12; decision 4 of
+            2026-11-29). Since v0.9.0.
+        release_none_published_refusals (int | Unset): Reads this process refused release.none_published since it
+            started: doctor's release.none_published (ADR-0085 D2). Since v0.9.0.
         web_emails_pending (int | Unset): Allowlist entries that wait on their person's acceptance.
         admin_acts_pending (int | Unset): Admin acts that wait on a second admin person: doctor's
             admin.act_pending_confirmation (ADR-0097 d5).
@@ -113,6 +120,10 @@ class RescanReport:
             settles: doctor's admin.dispute_open, critical (ADR-0097 d8). Since v0.8.6.
         operator_settlements_due (int | Unset): Freezes open at least 24 hours, a placeholder, which the operator may
             settle from the host with oml operator settle: doctor's operator.settlement_due (ADR-0097 d19). Since v0.8.6.
+        releases_degraded (int | Unset): Published releases a member dropped out of since the cut, by a demotion, an
+            erasure or an admin retire fix: doctor's release.degraded (ADR-0085 d1, d12, O4). Since v0.9.0.
+        release_withdrawals_unacknowledged (int | Unset): Withdrawals that loosened a guardrail and no other person has
+            acknowledged: doctor's release.withdrawal_unacknowledged (ADR-0085 d9, d12). Since v0.9.0.
         key_issuer_unexpected_shape (int | Unset): Keys the tenant's server issuer issued that are not one of the four
             session-key shapes (<user>-web, <user>-review, <user>-curate, <user>-admin): doctor's
             key.issuer_unexpected_shape, critical (ADR-0097 d18). Since v0.8.6.
@@ -152,6 +163,9 @@ class RescanReport:
     fixes_admin_person_only: int | Unset = UNSET
     fixes_reverted: int | Unset = UNSET
     key_links_pending: int | Unset = UNSET
+    binding_fallback_keys: int | Unset = UNSET
+    binding_tip_agent_keys: int | Unset = UNSET
+    release_none_published_refusals: int | Unset = UNSET
     web_emails_pending: int | Unset = UNSET
     admin_acts_pending: int | Unset = UNSET
     admin_act_oldest_pending_seconds: int | Unset = UNSET
@@ -169,6 +183,8 @@ class RescanReport:
     admin_unlinked_days_left: int | Unset = UNSET
     admin_disputes_open: int | Unset = UNSET
     operator_settlements_due: int | Unset = UNSET
+    releases_degraded: int | Unset = UNSET
+    release_withdrawals_unacknowledged: int | Unset = UNSET
     key_issuer_unexpected_shape: int | Unset = UNSET
     mail_unconfigured: int | Unset = UNSET
     mail_delivery_failures: int | Unset = UNSET
@@ -254,6 +270,12 @@ class RescanReport:
 
         key_links_pending = self.key_links_pending
 
+        binding_fallback_keys = self.binding_fallback_keys
+
+        binding_tip_agent_keys = self.binding_tip_agent_keys
+
+        release_none_published_refusals = self.release_none_published_refusals
+
         web_emails_pending = self.web_emails_pending
 
         admin_acts_pending = self.admin_acts_pending
@@ -287,6 +309,10 @@ class RescanReport:
         admin_disputes_open = self.admin_disputes_open
 
         operator_settlements_due = self.operator_settlements_due
+
+        releases_degraded = self.releases_degraded
+
+        release_withdrawals_unacknowledged = self.release_withdrawals_unacknowledged
 
         key_issuer_unexpected_shape = self.key_issuer_unexpected_shape
 
@@ -356,6 +382,14 @@ class RescanReport:
             field_dict["fixes_reverted"] = fixes_reverted
         if key_links_pending is not UNSET:
             field_dict["key_links_pending"] = key_links_pending
+        if binding_fallback_keys is not UNSET:
+            field_dict["binding_fallback_keys"] = binding_fallback_keys
+        if binding_tip_agent_keys is not UNSET:
+            field_dict["binding_tip_agent_keys"] = binding_tip_agent_keys
+        if release_none_published_refusals is not UNSET:
+            field_dict["release_none_published_refusals"] = (
+                release_none_published_refusals
+            )
         if web_emails_pending is not UNSET:
             field_dict["web_emails_pending"] = web_emails_pending
         if admin_acts_pending is not UNSET:
@@ -394,6 +428,12 @@ class RescanReport:
             field_dict["admin_disputes_open"] = admin_disputes_open
         if operator_settlements_due is not UNSET:
             field_dict["operator_settlements_due"] = operator_settlements_due
+        if releases_degraded is not UNSET:
+            field_dict["releases_degraded"] = releases_degraded
+        if release_withdrawals_unacknowledged is not UNSET:
+            field_dict["release_withdrawals_unacknowledged"] = (
+                release_withdrawals_unacknowledged
+            )
         if key_issuer_unexpected_shape is not UNSET:
             field_dict["key_issuer_unexpected_shape"] = key_issuer_unexpected_shape
         if mail_unconfigured is not UNSET:
@@ -527,6 +567,14 @@ class RescanReport:
 
         key_links_pending = d.pop("key_links_pending", UNSET)
 
+        binding_fallback_keys = d.pop("binding_fallback_keys", UNSET)
+
+        binding_tip_agent_keys = d.pop("binding_tip_agent_keys", UNSET)
+
+        release_none_published_refusals = d.pop(
+            "release_none_published_refusals", UNSET
+        )
+
         web_emails_pending = d.pop("web_emails_pending", UNSET)
 
         admin_acts_pending = d.pop("admin_acts_pending", UNSET)
@@ -564,6 +612,12 @@ class RescanReport:
         admin_disputes_open = d.pop("admin_disputes_open", UNSET)
 
         operator_settlements_due = d.pop("operator_settlements_due", UNSET)
+
+        releases_degraded = d.pop("releases_degraded", UNSET)
+
+        release_withdrawals_unacknowledged = d.pop(
+            "release_withdrawals_unacknowledged", UNSET
+        )
 
         key_issuer_unexpected_shape = d.pop("key_issuer_unexpected_shape", UNSET)
 
@@ -608,6 +662,9 @@ class RescanReport:
             fixes_admin_person_only=fixes_admin_person_only,
             fixes_reverted=fixes_reverted,
             key_links_pending=key_links_pending,
+            binding_fallback_keys=binding_fallback_keys,
+            binding_tip_agent_keys=binding_tip_agent_keys,
+            release_none_published_refusals=release_none_published_refusals,
             web_emails_pending=web_emails_pending,
             admin_acts_pending=admin_acts_pending,
             admin_act_oldest_pending_seconds=admin_act_oldest_pending_seconds,
@@ -625,6 +682,8 @@ class RescanReport:
             admin_unlinked_days_left=admin_unlinked_days_left,
             admin_disputes_open=admin_disputes_open,
             operator_settlements_due=operator_settlements_due,
+            releases_degraded=releases_degraded,
+            release_withdrawals_unacknowledged=release_withdrawals_unacknowledged,
             key_issuer_unexpected_shape=key_issuer_unexpected_shape,
             mail_unconfigured=mail_unconfigured,
             mail_delivery_failures=mail_delivery_failures,

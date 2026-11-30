@@ -71,6 +71,7 @@ async fn reader_with_a_hit(timings: bool) -> (TestApp, String) {
                     requests_per_minute: None,
                     person: None,
                     create_workspaces: Vec::new(),
+                    binding: None,
                 },
             )
             .await

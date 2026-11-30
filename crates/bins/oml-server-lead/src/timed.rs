@@ -579,6 +579,75 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn release(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> impl Future<Output = Result<Option<oml_app::domain::release::ReleaseRecord>, StoreError>> + Send
+    {
+        timed("release", self.inner.release(tenant_id, release_id))
+    }
+
+    fn releases(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+        state: Option<oml_app::domain::release::ReleaseState>,
+    ) -> impl Future<Output = Result<Vec<oml_app::domain::release::ReleaseRecord>, StoreError>> + Send
+    {
+        timed(
+            "releases",
+            self.inner.releases(tenant_id, workspace_id, state),
+        )
+    }
+
+    fn release_members(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<oml_app::domain::release::ReleaseMember>, StoreError>> + Send
+    {
+        timed(
+            "release_members",
+            self.inner.release_members(tenant_id, release_id),
+        )
+    }
+
+    fn latest_published(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<Option<oml_app::domain::release::ReleaseRecord>, StoreError>> + Send
+    {
+        timed(
+            "latest_published",
+            self.inner.latest_published(tenant_id, workspace_id),
+        )
+    }
+
+    fn has_release(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        timed(
+            "has_release",
+            self.inner.has_release(tenant_id, workspace_id),
+        )
+    }
+
+    fn release_pointer(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<Option<oml_app::domain::release::LatestPointer>, StoreError>> + Send
+    {
+        timed(
+            "release_pointer",
+            self.inner.release_pointer(tenant_id, workspace_id),
+        )
+    }
+
     fn pending_transitions(
         &self,
         tenant_id: Uuid,
@@ -1346,6 +1415,17 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn workspace_holds_promoted(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        timed(
+            "workspace_holds_promoted",
+            self.inner.workspace_holds_promoted(tenant_id, workspace_id),
+        )
+    }
+
     fn workspace_children(
         &self,
         tenant_id: Uuid,
@@ -1727,6 +1807,16 @@ impl<J: WebStore> WebStore for Timed<J> {
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send {
         timed("live_admin_keys", self.inner.live_admin_keys(tenant_id))
+    }
+
+    fn live_tip_agent_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send {
+        timed(
+            "live_tip_agent_keys",
+            self.inner.live_tip_agent_keys(tenant_id),
+        )
     }
 
     fn web_keys_issued_by(

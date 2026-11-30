@@ -262,6 +262,7 @@ async fn crew_for(app: &TestApp, name: &str, canary: &str, n: usize, person: boo
         requests_per_minute: None,
         person: None,
         create_workspaces: Vec::new(),
+        binding: None,
     };
     let writer = app
         .issue_key(

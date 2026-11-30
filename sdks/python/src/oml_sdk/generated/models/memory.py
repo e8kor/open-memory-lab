@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.memory_binding_fallback import MemoryBindingFallback
 from ..models.memory_summary_kind import MemorySummaryKind
 from ..models.memory_summary_provenance import MemorySummaryProvenance
 from ..models.memory_summary_severity import MemorySummarySeverity
@@ -118,6 +119,8 @@ class Memory:
         replaces_valid_until (str | Unset): On a held successor alone: the instant approving it ends the version it
             replaces at, the successor's declared valid_from, so a reviewer sees it before the verdict; absent when
             approving ends nothing (ADR-0059 d4).
+        binding_fallback (MemoryBindingFallback | Unset): Served to a latest or pinned key from a workspace with no
+            published release, at the promoted tip; absent otherwise (ADR-0085 D2; decision 3 of 2026-11-29). Since v0.9.0.
         text (str | Unset): The claim's text, decrypted on the serving path only; v0.3.0 named it body (ADR-0039 d7).
             Absent from a recall item sent with include_text false, and from a listing item unless include_text is true
             (ADR-0070 d5). A skill hit's text is its description, never its body (ADR-0092 d3).
@@ -181,6 +184,7 @@ class Memory:
     title: None | str | Unset = UNSET
     search_text: str | Unset = UNSET
     replaces_valid_until: str | Unset = UNSET
+    binding_fallback: MemoryBindingFallback | Unset = UNSET
     text: str | Unset = UNSET
     needs_person: bool | Unset = UNSET
     name: str | Unset = UNSET
@@ -380,6 +384,10 @@ class Memory:
 
         replaces_valid_until = self.replaces_valid_until
 
+        binding_fallback: str | Unset = UNSET
+        if not isinstance(self.binding_fallback, Unset):
+            binding_fallback = self.binding_fallback.value
+
         text = self.text
 
         needs_person = self.needs_person
@@ -478,6 +486,8 @@ class Memory:
             field_dict["search_text"] = search_text
         if replaces_valid_until is not UNSET:
             field_dict["replaces_valid_until"] = replaces_valid_until
+        if binding_fallback is not UNSET:
+            field_dict["binding_fallback"] = binding_fallback
         if text is not UNSET:
             field_dict["text"] = text
         if needs_person is not UNSET:
@@ -822,6 +832,13 @@ class Memory:
 
         replaces_valid_until = d.pop("replaces_valid_until", UNSET)
 
+        _binding_fallback = d.pop("binding_fallback", UNSET)
+        binding_fallback: MemoryBindingFallback | Unset
+        if isinstance(_binding_fallback, Unset):
+            binding_fallback = UNSET
+        else:
+            binding_fallback = MemoryBindingFallback(_binding_fallback)
+
         text = d.pop("text", UNSET)
 
         needs_person = d.pop("needs_person", UNSET)
@@ -893,6 +910,7 @@ class Memory:
             title=title,
             search_text=search_text,
             replaces_valid_until=replaces_valid_until,
+            binding_fallback=binding_fallback,
             text=text,
             needs_person=needs_person,
             name=name,

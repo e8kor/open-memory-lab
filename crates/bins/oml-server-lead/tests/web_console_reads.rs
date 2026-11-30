@@ -825,6 +825,7 @@ async fn held_in_workspaces(rig: &Rig, n: usize) {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -1189,6 +1190,7 @@ async fn the_catalog_pages_read_costs_the_gate_the_listing_and_on_the_first_page
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -1223,6 +1225,7 @@ async fn the_catalog_pages_read_costs_the_gate_the_listing_and_on_the_first_page
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await

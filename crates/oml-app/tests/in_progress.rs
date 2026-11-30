@@ -96,6 +96,7 @@ async fn key(
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await
@@ -126,6 +127,8 @@ async fn world() -> World {
         MarkerScanner::default(),
     );
     let boot = bootstrap(&app, "acme").await;
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = boot.admin_key.value.clone();
     let crew = workspace(&app, &admin, "crew", boot.root_workspace_id).await;
     let proj = workspace(&app, &admin, "proj", crew).await;
@@ -1995,6 +1998,7 @@ async fn a_tip_key_at_an_in_progress_ancestor_is_offered_the_held_skill_below_it
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await

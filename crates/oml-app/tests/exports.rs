@@ -131,6 +131,7 @@ async fn issue(
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await
@@ -698,6 +699,7 @@ async fn a_crew_key_is_refused_export_as_person_only() {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await

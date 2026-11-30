@@ -137,6 +137,7 @@ async fn key(app: &TestApp, boot: &BootstrapResult, name: &str, connector: bool)
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await

@@ -51,6 +51,14 @@ follows from that.
       and the CLI adds a reader grant beside the submitter grant; say so before you run it.
     - whether the key only reads (`--role reader`): a reader key holds one reader grant on the
       workspace, recalls there and writes nothing, so its plugin hooks and MCP entry only read.
+    - what the key **reads through** (`--binding`): `latest`, an agent key's default outside a
+      person's own workspace, reads each workspace's newest published release, and a workspace
+      that is `protected` or `frozen` with approved claims and no release refuses its reads with
+      `release.none_published`; `tip` reads today's approved claims, as every key did before
+      releases, and the server admits it for an agent key only inside or above an in-progress
+      workspace, or while the tenant has one person; `pin` with one `--pin <workspace id>=<label>`
+      per workspace reads that published release there. Pass it only if the operator asked, and
+      say which applies before you run step 4.
     - **why** the key is issued, one sentence, for example `the nightly digest agent for
       metals-crew`. It goes in `--reason`, is scanned and journalled with the issuance, and a
       second admin person reads it before confirming. Outside a tenant that has only ever had one
@@ -69,7 +77,8 @@ follows from that.
     ```
 
 4. Run the issuance, adding `--user <user>`, `--used-by person`, `--crew <crew>`,
-   `--role submitter` or `--role reader` only if the operator asked (with `--user`, `--workspace` may be left out):
+   `--role submitter`, `--role reader` or `--binding <tip|latest|pin>` (with its `--pin` lines)
+   only if the operator asked (with `--user`, `--workspace` may be left out):
 
     ```sh
     oml keys issue-agent agent-7-laptop --principal crew/agent-7 --workspace metals-crew --reason "the nightly digest agent for metals-crew" --out "$HOME/.config/oml/keys/crew-agent-7"
@@ -84,7 +93,9 @@ follows from that.
     `oml setup claude-code` line, and stderr
     names the key id, its grants and its default workspace. Exit `1` is the server refusing the issuance, with the reason and the rule
     it names, and nothing was issued; `name.taken` means a key of the tenant, live or revoked,
-    already has that name, so ask for another. Exit `2` is a local failure: a refusal such as an
+    already has that name, so ask for another; `request.validation` naming `binding` with
+    `tip_outside_in_progress` means the server admits no agent key at `tip` there, so offer
+    `latest` or a pin. Exit `2` is a local failure: a refusal such as an
     existing file or no server configured, where nothing was issued, or one of the two cases at
     the end of this page. Report what the CLI printed and stop; never retry without `--out`.
 

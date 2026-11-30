@@ -2468,6 +2468,7 @@ mod tests {
             uri: "oml://workspace/app/skill/deploy".to_owned(),
             unreviewed,
             body_bytes: 8,
+            binding_fallback: false,
         }
     }
 
@@ -2575,6 +2576,7 @@ mod tests {
                 effect_inside: None,
                 conflict: Vec::new(),
                 fix: mark,
+                binding_fallback: false,
             }],
             own_held: Vec::new(),
             served_ids: Vec::new(),

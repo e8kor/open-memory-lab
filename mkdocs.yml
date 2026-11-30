@@ -106,6 +106,7 @@ nav:
       - Use:
           - Write and read memories: use/remember-and-recall.md
           - Review held memories: guides/reviewing.md
+          - Cut and publish a release: guides/releases.md
           - Organize memory in workspaces: use/workspaces.md
           - Capture chat memory: use/chat-memory.md
           - Sync docs and code: use/sync.md

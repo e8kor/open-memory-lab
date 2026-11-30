@@ -116,6 +116,7 @@ fn user_req(role: Role, user: &str, principal: &str, grants: Vec<GrantRequest>) 
         requests_per_minute: None,
         person: None,
         create_workspaces: Vec::new(),
+        binding: None,
     }
 }
 

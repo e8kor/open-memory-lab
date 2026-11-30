@@ -65,6 +65,10 @@ pub mod event_types {
     /// An admin key set another key's expiry and request rate: both values
     /// as they stand after the change (ADR-0079 d5).
     pub const KEY_LIMITS_SET: &str = "key.limits_set";
+    /// A key's binding changed: `{key_id, from, to, by_kind}`, widened by
+    /// its issuer or its own person, narrowed by an admin, never by the key
+    /// itself (ADR-0085 d7).
+    pub const KEY_BINDING_SET: &str = "key.binding_set";
     /// An admin key converted itself into a `maintenance` key in place,
     /// keeping its id and hash: `{key_id, from: admin, to: maintenance}`
     /// (ADR-0097 d18).
@@ -239,6 +243,21 @@ pub mod event_types {
     /// The admin act that sets or clears a workspace's `public` flag took
     /// effect (ADR-0098 d9): `{workspace_id, value, act_id, from}`.
     pub const WORKSPACE_PUBLIC_SET: &str = "workspace.public_set";
+    /// One person's reviewer key cut a release candidate (ADR-0085 d1, D3):
+    /// `{release_id, workspace_id, manifest_digest, members, breaking,
+    /// proposed_by_key_id, proposer_person}`, no label.
+    pub const WORKSPACE_RELEASE_PROPOSED: &str = "workspace.release_proposed";
+    /// Another person published the candidate and bound its label (d4, D3):
+    /// `{release_id, workspace_id, label, manifest_digest, ratified_by_key_id,
+    /// publisher_person, gates}`.
+    pub const WORKSPACE_RELEASE_RATIFIED: &str = "workspace.release_ratified";
+    /// A person withdrew a published release (d9): `{release_id,
+    /// workspace_id, reason, loosens_guardrail}`.
+    pub const WORKSPACE_RELEASE_WITHDRAWN: &str = "workspace.release_withdrawn";
+    /// A person other than the withdrawer acknowledged a loosening
+    /// withdrawal (d9): `{release_id, workspace_id}`.
+    pub const WORKSPACE_RELEASE_WITHDRAWAL_ACKNOWLEDGED: &str =
+        "workspace.release_withdrawal_acknowledged";
     /// An admin key read the tenant's recall events: how many, how many
     /// carried query text, and the page's bounds (ADR-0054 d2, as amended).
     pub const TELEMETRY_EVENTS_READ: &str = "telemetry.events_read";

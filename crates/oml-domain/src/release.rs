@@ -1,0 +1,508 @@
+//! Workspace releases (ADR-0085 d1-d4, d9, d10, d13; the amendments of
+//! 2026-11-18, D3, and of 2026-11-19, O4): a candidate is a manifest of
+//! promoted tips fixed at the cut and named by an id; one person proposes
+//! it and another publishes it, binding a semantic-version label; a
+//! withdrawal returns `latest` readers to the previous release. This module
+//! holds the pure parts: the states, the manifest and its digest, the label
+//! rules, the breaking items of d10 and the loosening test of d9.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::envelope::{EventTime, sha256_digest_string};
+use crate::jcs::canonical_bytes;
+use crate::model::MemoryKind;
+use crate::name::Name;
+
+/// A release's state (ADR-0085 d2). `proposed` is a candidate, addressed by
+/// its id; `published` holds a label; `withdrawn` keeps its label and stays
+/// listed; `refused` keeps its id and never holds a label (D3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ReleaseState {
+    Proposed,
+    Published,
+    Withdrawn,
+    Refused,
+}
+
+impl ReleaseState {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReleaseState::Proposed => "proposed",
+            ReleaseState::Published => "published",
+            ReleaseState::Withdrawn => "withdrawn",
+            ReleaseState::Refused => "refused",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "proposed" => ReleaseState::Proposed,
+            "published" => ReleaseState::Published,
+            "withdrawn" => ReleaseState::Withdrawn,
+            "refused" => ReleaseState::Refused,
+            _ => return None,
+        })
+    }
+}
+
+/// Why a cut or a publish is refused, `workspace.release_refused` with
+/// `details.reason` (ADR-0085 d1, d3, d4, d10; D3; the `same_user_only`
+/// amendment of 2026-11-18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseRefusal {
+    /// A node of the subtree has an in-progress root other than the
+    /// release node's (d3).
+    CrossesInProgress,
+    /// The node is a user root or lies under one (d4, d17).
+    UserRoot,
+    /// A member would be a version an unconfirmed admin fix serves (d1).
+    UnconfirmedFix,
+    /// A member's only approving verdict is marked `same_user`.
+    SameUserOnly,
+    /// A label that does not raise the major number over the latest
+    /// published release, for a candidate with a breaking item (D3).
+    LabelNotMajor,
+    /// A label that is not `MAJOR.MINOR.PATCH`.
+    LabelInvalid,
+    /// A label the workspace already published, or one not above the latest
+    /// published release's (ADR-0026 d1, d10).
+    LabelTaken,
+    /// A member draws a veto or a hold on its re-scan under the current
+    /// rules: gate 1 of ADR-0086 d6, which has no override.
+    Scan,
+    /// The release is not in the state the act needs (a publish of a
+    /// release no longer proposed, a withdrawal of one not published, an
+    /// acknowledgement of one with nothing to acknowledge).
+    State,
+}
+
+impl ReleaseRefusal {
+    /// `details.reason`.
+    #[must_use]
+    pub fn reason(self) -> &'static str {
+        match self {
+            ReleaseRefusal::CrossesInProgress => "crosses_in_progress",
+            ReleaseRefusal::UserRoot => "user_root",
+            ReleaseRefusal::UnconfirmedFix => "unconfirmed_fix",
+            ReleaseRefusal::SameUserOnly => "same_user_only",
+            ReleaseRefusal::LabelNotMajor => "label_not_major",
+            ReleaseRefusal::LabelInvalid => "label_invalid",
+            ReleaseRefusal::LabelTaken => "label_taken",
+            ReleaseRefusal::Scan => "scan",
+            ReleaseRefusal::State => "state",
+        }
+    }
+}
+
+/// A semantic-version label, `MAJOR.MINOR.PATCH` with no leading zeros
+/// (ADR-0085 d2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Label {
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+}
+
+impl Label {
+    /// # Errors
+    /// [`ReleaseRefusal::LabelInvalid`] for any other shape.
+    pub fn parse(s: &str) -> Result<Self, ReleaseRefusal> {
+        let part = |p: &str| -> Result<u64, ReleaseRefusal> {
+            if p.is_empty()
+                || !p.bytes().all(|b| b.is_ascii_digit())
+                || (p.len() > 1 && p.starts_with('0'))
+            {
+                return Err(ReleaseRefusal::LabelInvalid);
+            }
+            p.parse().map_err(|_| ReleaseRefusal::LabelInvalid)
+        };
+        let mut parts = s.split('.');
+        let (Some(a), Some(b), Some(c), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return Err(ReleaseRefusal::LabelInvalid);
+        };
+        Ok(Label {
+            major: part(a)?,
+            minor: part(b)?,
+            patch: part(c)?,
+        })
+    }
+}
+
+impl fmt::Display for Label {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+/// The label check at publish (D3; ADR-0026 d1, d10): a label above the
+/// latest published one, raising its major number when the candidate holds
+/// a breaking item. `latest` is the newest published label of the
+/// workspace, withdrawn ones included, since a label is never reused.
+///
+/// # Errors
+/// [`ReleaseRefusal::LabelTaken`] for a label not above `latest`, and
+/// [`ReleaseRefusal::LabelNotMajor`] for a breaking candidate whose label
+/// keeps `latest`'s major number.
+pub fn check_label(
+    label: Label,
+    latest: Option<Label>,
+    breaking: bool,
+) -> Result<(), ReleaseRefusal> {
+    let Some(latest) = latest else {
+        return Ok(());
+    };
+    if label <= latest {
+        return Err(ReleaseRefusal::LabelTaken);
+    }
+    if breaking && label.major <= latest.major {
+        return Err(ReleaseRefusal::LabelNotMajor);
+    }
+    Ok(())
+}
+
+/// One manifest entry (ADR-0085 d1): the promoted tip of one claim key in
+/// the release's subtree at the cut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseMember {
+    /// The version's id, `artifact_id` on the wire.
+    pub memory_id: Uuid,
+    pub workspace_id: Uuid,
+    pub claim_key: String,
+    pub version: u32,
+    pub kind: MemoryKind,
+    /// The version's plaintext digest, `sha256:<hex>`.
+    pub digest: String,
+    /// A guardrail's severity (`never`, `must`, `should`), for d9's and
+    /// d10's comparisons; `None` on every other kind.
+    pub severity: Option<String>,
+}
+
+impl ReleaseMember {
+    fn manifest_value(&self) -> Value {
+        json!({
+            "artifact_id": self.memory_id.to_string(),
+            "workspace_id": self.workspace_id.to_string(),
+            "claim_key": self.claim_key,
+            "version": self.version,
+            "kind": self.kind.as_str(),
+            "digest": self.digest,
+            "severity": self.severity,
+        })
+    }
+
+    /// The member's claim, as d10 compares two manifests.
+    #[must_use]
+    pub fn claim(&self) -> (Uuid, &str) {
+        (self.workspace_id, self.claim_key.as_str())
+    }
+}
+
+/// Members in the manifest's order: by workspace, claim key and version.
+pub fn sort_members(members: &mut [ReleaseMember]) {
+    members.sort_by(|a, b| {
+        (a.workspace_id, a.claim_key.as_str(), a.version).cmp(&(
+            b.workspace_id,
+            b.claim_key.as_str(),
+            b.version,
+        ))
+    });
+}
+
+/// The manifest's digest, `sha256:<hex>` of the JCS bytes of its members in
+/// [`sort_members`] order, as `workspace.release_proposed` signs it (d1).
+#[must_use]
+pub fn manifest_digest(members: &[ReleaseMember]) -> String {
+    let mut sorted = members.to_vec();
+    sort_members(&mut sorted);
+    let value = Value::Array(sorted.iter().map(ReleaseMember::manifest_value).collect());
+    let bytes = canonical_bytes(&value).unwrap_or_default();
+    sha256_digest_string(&bytes)
+}
+
+/// A breaking item of d10, against the baseline release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BreakingItem {
+    pub workspace_id: Uuid,
+    pub claim_key: String,
+    pub kind: MemoryKind,
+    /// `dropped` (the key is gone: a skill retired, dropped or renamed, a
+    /// guardrail retired or dropped, a document key removed) or
+    /// `lower_severity` (a guardrail held at a lower severity).
+    pub change: &'static str,
+}
+
+impl BreakingItem {
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        json!({
+            "workspace_id": self.workspace_id.to_string(),
+            "claim_key": self.claim_key,
+            "kind": self.kind.as_str(),
+            "change": self.change,
+        })
+    }
+}
+
+/// How strict a guardrail severity is: `never` above `must` above `should`.
+fn strictness(severity: Option<&str>) -> u8 {
+    match severity {
+        Some("never") => 3,
+        Some("must") => 2,
+        Some("should") => 1,
+        _ => 0,
+    }
+}
+
+/// The items `next` breaks against `baseline` (ADR-0085 d10): every skill,
+/// guardrail and document claim of the baseline that `next` lacks, and
+/// every guardrail `next` holds at a lower severity.
+#[must_use]
+pub fn breaking_items(baseline: &[ReleaseMember], next: &[ReleaseMember]) -> Vec<BreakingItem> {
+    let held: BTreeMap<(Uuid, &str), &ReleaseMember> =
+        next.iter().map(|m| (m.claim(), m)).collect();
+    let mut items = Vec::new();
+    for old in baseline {
+        if !matches!(
+            old.kind,
+            MemoryKind::Skill | MemoryKind::Guardrail | MemoryKind::Document
+        ) {
+            continue;
+        }
+        let change = match held.get(&old.claim()) {
+            None => "dropped",
+            Some(new)
+                if old.kind == MemoryKind::Guardrail
+                    && strictness(new.severity.as_deref())
+                        < strictness(old.severity.as_deref()) =>
+            {
+                "lower_severity"
+            }
+            Some(_) => continue,
+        };
+        items.push(BreakingItem {
+            workspace_id: old.workspace_id,
+            claim_key: old.claim_key.clone(),
+            kind: old.kind,
+            change,
+        });
+    }
+    items
+}
+
+/// Whether serving `previous` in place of `withdrawn` loosens what binds a
+/// `latest` reader (ADR-0085 d9): `previous` lacks a guardrail or a skill
+/// `withdrawn` holds, or holds a guardrail at a lower severity. A
+/// withdrawal with no previous release serves nothing, which lacks every
+/// guardrail and skill the withdrawn release held.
+#[must_use]
+pub fn loosens_guardrail(withdrawn: &[ReleaseMember], previous: &[ReleaseMember]) -> bool {
+    breaking_items(withdrawn, previous)
+        .iter()
+        .any(|i| matches!(i.kind, MemoryKind::Guardrail | MemoryKind::Skill))
+}
+
+/// Who set a workspace's `latest` (ADR-0085 d13): a person's publish, or an
+/// admin's release rollback, which a person's next publish ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LatestBy {
+    Publish,
+    AdminFix,
+}
+
+impl LatestBy {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LatestBy::Publish => "publish",
+            LatestBy::AdminFix => "admin_fix",
+        }
+    }
+}
+
+/// One release of a workspace, as the store holds it (ADR-0085 d1-d4, d9;
+/// D3). The manifest's members are read on their own
+/// (`release_members`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseRecord {
+    /// The candidate id the server assigns at the cut (D3).
+    pub release_id: Uuid,
+    pub tenant_id: Uuid,
+    /// The release node; the release covers its subtree (d3).
+    pub workspace_id: Uuid,
+    pub state: ReleaseState,
+    /// Bound at publish; `None` for a candidate and a refused one (D3).
+    pub label: Option<String>,
+    pub manifest_digest: String,
+    pub member_count: u32,
+    /// The breaking items the proposer confirmed at the cut, against the
+    /// latest published release then (d10), as JSON objects.
+    pub breaking: Vec<Value>,
+    pub proposer_key_id: Uuid,
+    pub proposer_person: Option<Name>,
+    pub proposed_at: EventTime,
+    pub proposed_seq: u64,
+    pub publisher_key_id: Option<Uuid>,
+    pub publisher_person: Option<Name>,
+    pub published_at: Option<EventTime>,
+    pub published_seq: Option<u64>,
+    pub withdrawn_by_key_id: Option<Uuid>,
+    pub withdrawn_by_person: Option<Name>,
+    pub withdrawn_at: Option<EventTime>,
+    pub withdraw_reason: Option<String>,
+    /// Whether the withdrawal loosened what binds a `latest` reader (d9).
+    pub loosens_guardrail: bool,
+    pub acknowledged_by_key_id: Option<Uuid>,
+    pub acknowledged_by_person: Option<Name>,
+    pub acknowledged_at: Option<EventTime>,
+}
+
+impl ReleaseRecord {
+    /// A loosening withdrawal no other person has acknowledged yet: d9's
+    /// doctor alert.
+    #[must_use]
+    pub fn awaits_acknowledgement(&self) -> bool {
+        self.state == ReleaseState::Withdrawn
+            && self.loosens_guardrail
+            && self.acknowledged_at.is_none()
+    }
+}
+
+/// An admin's re-point of a workspace's `latest` to an earlier published
+/// release (ADR-0085 d13), until a person's next publish there ends it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestPointer {
+    pub workspace_id: Uuid,
+    pub release_id: Uuid,
+    pub latest_by: LatestBy,
+    pub act_id: Option<Uuid>,
+    pub at: EventTime,
+}
+
+/// The release `latest` resolves to for a workspace (ADR-0085 d6, d13):
+/// over the releases of the node and its ancestors, each node's live
+/// re-point if it has one and otherwise its newest published release, and
+/// of those the newest published. `releases` carries every release of the
+/// chain; `pointers` every live re-point on it.
+#[must_use]
+pub fn resolve_latest<'a>(
+    releases: &'a [ReleaseRecord],
+    pointers: &[LatestPointer],
+) -> Option<&'a ReleaseRecord> {
+    let mut per_node: BTreeMap<Uuid, &'a ReleaseRecord> = BTreeMap::new();
+    for r in releases
+        .iter()
+        .filter(|r| r.state == ReleaseState::Published)
+    {
+        let seq = r.published_seq.unwrap_or(0);
+        per_node
+            .entry(r.workspace_id)
+            .and_modify(|held| {
+                if held.published_seq.unwrap_or(0) < seq {
+                    *held = r;
+                }
+            })
+            .or_insert(r);
+    }
+    for p in pointers {
+        if let Some(r) = releases
+            .iter()
+            .find(|r| r.release_id == p.release_id && r.state == ReleaseState::Published)
+        {
+            per_node.insert(p.workspace_id, r);
+        }
+    }
+    per_node
+        .into_values()
+        .max_by_key(|r| (r.published_seq.unwrap_or(0), r.release_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member(key: &str, kind: MemoryKind, severity: Option<&str>) -> ReleaseMember {
+        ReleaseMember {
+            memory_id: Uuid::nil(),
+            workspace_id: Uuid::nil(),
+            claim_key: key.to_owned(),
+            version: 1,
+            kind,
+            digest: "sha256:00".to_owned(),
+            severity: severity.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_label_is_major_minor_patch_with_no_leading_zero() {
+        assert_eq!(
+            Label::parse("1.2.3"),
+            Ok(Label {
+                major: 1,
+                minor: 2,
+                patch: 3
+            })
+        );
+        for bad in ["1.2", "1.2.3.4", "01.2.3", "v1.2.3", "1.2.x", "", "1..3"] {
+            assert_eq!(
+                Label::parse(bad),
+                Err(ReleaseRefusal::LabelInvalid),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_breaking_candidate_needs_a_major_label_and_any_label_rises() {
+        let l = |s| Label::parse(s).expect("label");
+        assert_eq!(check_label(l("1.0.0"), None, true), Ok(()));
+        assert_eq!(check_label(l("1.1.0"), Some(l("1.0.0")), false), Ok(()));
+        assert_eq!(
+            check_label(l("1.1.0"), Some(l("1.0.0")), true),
+            Err(ReleaseRefusal::LabelNotMajor)
+        );
+        assert_eq!(check_label(l("2.0.0"), Some(l("1.0.0")), true), Ok(()));
+        assert_eq!(
+            check_label(l("1.0.0"), Some(l("1.0.0")), false),
+            Err(ReleaseRefusal::LabelTaken)
+        );
+    }
+
+    #[test]
+    fn a_dropped_skill_or_a_weaker_guardrail_breaks_and_a_dropped_memory_does_not() {
+        let base = vec![
+            member("skill/a", MemoryKind::Skill, None),
+            member("guard/b", MemoryKind::Guardrail, Some("never")),
+            member("note/c", MemoryKind::Memory, None),
+        ];
+        let next = vec![member("guard/b", MemoryKind::Guardrail, Some("should"))];
+        let items = breaking_items(&base, &next);
+        let changes: Vec<_> = items
+            .iter()
+            .map(|i| (i.claim_key.as_str(), i.change))
+            .collect();
+        assert_eq!(
+            changes,
+            vec![("skill/a", "dropped"), ("guard/b", "lower_severity")]
+        );
+        assert!(loosens_guardrail(&base, &next));
+        assert!(!loosens_guardrail(&next, &base));
+    }
+
+    #[test]
+    fn the_manifest_digest_ignores_member_order() {
+        let a = member("a", MemoryKind::Memory, None);
+        let b = member("b", MemoryKind::Memory, None);
+        assert_eq!(
+            manifest_digest(&[a.clone(), b.clone()]),
+            manifest_digest(&[b, a])
+        );
+    }
+}

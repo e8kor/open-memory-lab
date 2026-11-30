@@ -96,9 +96,17 @@ struct Observed {
     /// Consequences).
     recall_sources: Option<&'static str>,
     federated_hits: u64,
+    /// Release-bound reads: fallbacks, refusals and each members' read's
+    /// seconds (ADR-0085 d12).
+    binding_fallbacks: u64,
+    binding_refusals: u64,
+    release_joins: Vec<f64>,
     curation: Option<&'static str>,
     /// An admin fix's act and whether it loosens a guardrail (ADR-0089 d6).
     admin_fix: Option<(&'static str, bool)>,
+    /// A release withdrawal and whether it loosened a guardrail (ADR-0085
+    /// d9).
+    release_withdrawn: Option<bool>,
     /// A write's similar check: the best relation named, `on_similar`, and
     /// its seconds (ADR-0050 d1; ADR-0054 d1).
     similar: Option<(&'static str, &'static str, f64)>,
@@ -333,12 +341,28 @@ impl RequestObserver for ScopeObserver {
         in_scope(|scope| scope.update(|o, _| o.federated_hits += n));
     }
 
+    fn binding_fallback(&self) {
+        in_scope(|scope| scope.update(|o, _| o.binding_fallbacks += 1));
+    }
+
+    fn binding_refused(&self) {
+        in_scope(|scope| scope.update(|o, _| o.binding_refusals += 1));
+    }
+
+    fn release_read_join(&self, seconds: f64) {
+        in_scope(|scope| scope.update(|o, _| o.release_joins.push(seconds)));
+    }
+
     fn curation(&self, act: &'static str) {
         in_scope(|scope| scope.update(|o, _| o.curation = Some(act)));
     }
 
     fn admin_fix(&self, act: &'static str, loosens_guardrail: bool) {
         in_scope(|scope| scope.update(|o, _| o.admin_fix = Some((act, loosens_guardrail))));
+    }
+
+    fn release_withdrawn(&self, loosens_guardrail: bool) {
+        in_scope(|scope| scope.update(|o, _| o.release_withdrawn = Some(loosens_guardrail)));
     }
 
     fn similar_checked(&self, relation: &'static str, on_similar: &'static str, seconds: f64) {
@@ -752,11 +776,19 @@ pub(crate) async fn layer(
     if observed.federated_hits > 0 {
         traffic.metrics.federated_hits(observed.federated_hits);
     }
+    traffic.metrics.binding_reads(
+        observed.binding_fallbacks,
+        observed.binding_refusals,
+        &observed.release_joins,
+    );
     if let Some(act) = observed.curation {
         traffic.metrics.curation(act);
     }
     if let Some((act, loosens)) = observed.admin_fix {
         traffic.metrics.admin_fix(act, loosens);
+    }
+    if let Some(loosens) = observed.release_withdrawn {
+        traffic.metrics.release_withdrawn(loosens);
     }
     response
 }

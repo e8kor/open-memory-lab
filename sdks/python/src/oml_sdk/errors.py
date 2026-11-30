@@ -136,6 +136,10 @@ class OperatorError(ApiError):
     """`operator`: a host verb the server refuses (ADR-0097 d19)."""
 
 
+class ReleaseError(ApiError):
+    """`release`: a release-bound read no published release serves (ADR-0085 D2)."""
+
+
 class LimitError(ApiError):
     """`limit`: rate and quota."""
 
@@ -178,6 +182,7 @@ FAMILIES: dict[str, type[ApiError]] = {
     "lifecycle": LifecycleError,
     "admin": AdminError,
     "operator": OperatorError,
+    "release": ReleaseError,
     "limit": LimitError,
     "bundle": BundleError,
     "import": WorkspaceImportError,

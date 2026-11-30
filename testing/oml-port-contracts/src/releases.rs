@@ -1,0 +1,400 @@
+//! The release ports (migration 0080; ADR-0085 d1, d2, d6, d9, d13; D3),
+//! stated over raw folds and run identically over every store: a candidate
+//! holds no label and its manifest is read back in order; a publish binds a
+//! label once per workspace; `latest` resolves over the node's ancestors,
+//! skips a withdrawn release and follows an admin's re-point until a
+//! person's next publish; `has_release` counts published and withdrawn
+//! releases alone; a fold over the wrong state writes nothing.
+
+use serde_json::json;
+use uuid::Uuid;
+
+use oml_app::domain::release::{
+    LatestBy, LatestPointer, ReleaseMember, ReleaseRecord, ReleaseState, manifest_digest,
+};
+use oml_app::domain::{EventTime, MemoryKind};
+use oml_app::ports::{JournalStore, MetadataFold};
+
+use crate::{ChainRig, workspace_record};
+
+struct Tree {
+    rig: ChainRig,
+    tenant_id: Uuid,
+    root: Uuid,
+    team: Uuid,
+    child: Uuid,
+    other: Uuid,
+}
+
+async fn tree<S: JournalStore>(store: &S, seed: u64) -> Tree {
+    let mut rig = ChainRig::new(seed);
+    rig.seed_chain(store, 0).await;
+    let t = rig.tenant_id;
+    let id = |n: u128| Uuid::from_u128((u128::from(seed) << 32) | n);
+    let (root, team, child, other) = (id(1), id(2), id(3), id(4));
+    rig.create_workspace(store, workspace_record(t, root, None, "universe"))
+        .await;
+    rig.create_workspace(store, workspace_record(t, team, Some(root), "team"))
+        .await;
+    rig.create_workspace(store, workspace_record(t, child, Some(team), "child"))
+        .await;
+    rig.create_workspace(store, workspace_record(t, other, Some(root), "other"))
+        .await;
+    Tree {
+        rig,
+        tenant_id: t,
+        root,
+        team,
+        child,
+        other,
+    }
+}
+
+fn member(workspace_id: Uuid, key: &str, n: u128) -> ReleaseMember {
+    ReleaseMember {
+        memory_id: Uuid::from_u128(0x5EED_0000 + n),
+        workspace_id,
+        claim_key: key.to_owned(),
+        version: 1,
+        kind: MemoryKind::Memory,
+        digest: format!("sha256:{n:064x}"),
+        severity: None,
+    }
+}
+
+fn candidate(
+    tenant_id: Uuid,
+    workspace_id: Uuid,
+    id: u128,
+    members: &[ReleaseMember],
+) -> ReleaseRecord {
+    ReleaseRecord {
+        release_id: Uuid::from_u128(0xBE1E_0000 + id),
+        tenant_id,
+        workspace_id,
+        state: ReleaseState::Proposed,
+        label: None,
+        manifest_digest: manifest_digest(members),
+        member_count: u32::try_from(members.len()).expect("few members"),
+        breaking: Vec::new(),
+        proposer_key_id: Uuid::from_u128(0xA1),
+        proposer_person: None,
+        proposed_at: EventTime::parse("2026-11-29T00:00:00.000000Z").expect("time"),
+        proposed_seq: 0,
+        publisher_key_id: None,
+        publisher_person: None,
+        published_at: None,
+        published_seq: None,
+        withdrawn_by_key_id: None,
+        withdrawn_by_person: None,
+        withdrawn_at: None,
+        withdraw_reason: None,
+        loosens_guardrail: false,
+        acknowledged_by_key_id: None,
+        acknowledged_by_person: None,
+        acknowledged_at: None,
+    }
+}
+
+impl Tree {
+    async fn propose<S: JournalStore>(
+        &mut self,
+        store: &S,
+        workspace_id: Uuid,
+        id: u128,
+        members: Vec<ReleaseMember>,
+    ) -> Uuid {
+        let record = candidate(self.tenant_id, workspace_id, id, &members);
+        let release_id = record.release_id;
+        self.rig
+            .commit(
+                store,
+                oml_app::domain::event_types::WORKSPACE_RELEASE_PROPOSED,
+                json!({ "release_id": release_id.to_string() }),
+                MetadataFold::ReleaseProposed(Box::new((record, members))),
+                None,
+            )
+            .await
+            .expect("a proposal");
+        release_id
+    }
+
+    async fn publish<S: JournalStore>(
+        &mut self,
+        store: &S,
+        release_id: Uuid,
+        label: &str,
+    ) -> Result<(), oml_app::ports::StoreError> {
+        self.rig
+            .commit(
+                store,
+                oml_app::domain::event_types::WORKSPACE_RELEASE_RATIFIED,
+                json!({ "release_id": release_id.to_string(), "label": label }),
+                MetadataFold::ReleaseRatified {
+                    release_id,
+                    label: label.to_owned(),
+                    publisher_key_id: Uuid::from_u128(0xB0),
+                    publisher_person: None,
+                },
+                None,
+            )
+            .await
+            .map(|_| ())
+    }
+
+    async fn withdraw<S: JournalStore>(
+        &mut self,
+        store: &S,
+        release_id: Uuid,
+        loosens_guardrail: bool,
+    ) -> Result<(), oml_app::ports::StoreError> {
+        self.rig
+            .commit(
+                store,
+                oml_app::domain::event_types::WORKSPACE_RELEASE_WITHDRAWN,
+                json!({ "release_id": release_id.to_string() }),
+                MetadataFold::ReleaseWithdrawn {
+                    release_id,
+                    by_key_id: Uuid::from_u128(0xB0),
+                    by_person: None,
+                    reason: Some("a bad cut".to_owned()),
+                    loosens_guardrail,
+                },
+                None,
+            )
+            .await
+            .map(|_| ())
+    }
+}
+
+/// A candidate holds no label and reads back with its manifest in order; a
+/// publish binds the label once per workspace and a second publish of the
+/// label is refused, writing nothing (D3; ADR-0026 d10).
+pub async fn a_candidate_holds_no_label_and_a_label_is_bound_once_per_workspace<S: JournalStore>(
+    store: S,
+) {
+    let mut t = tree(&store, 8001).await;
+    let members = vec![member(t.team, "b", 2), member(t.child, "a", 1)];
+    let first = t.propose(&store, t.team, 1, members.clone()).await;
+    let read = store
+        .release(t.tenant_id, first)
+        .await
+        .expect("read")
+        .expect("held");
+    assert_eq!(read.state, ReleaseState::Proposed);
+    assert_eq!(read.label, None);
+    assert!(read.proposed_seq > 0, "the commit's seq");
+    let mut ordered = members.clone();
+    oml_app::domain::release::sort_members(&mut ordered);
+    assert_eq!(
+        store
+            .release_members(t.tenant_id, first)
+            .await
+            .expect("members"),
+        ordered
+    );
+    assert_eq!(read.manifest_digest, manifest_digest(&members));
+    t.publish(&store, first, "1.0.0").await.expect("published");
+    let read = store
+        .release(t.tenant_id, first)
+        .await
+        .expect("read")
+        .expect("held");
+    assert_eq!(read.state, ReleaseState::Published);
+    assert_eq!(read.label.as_deref(), Some("1.0.0"));
+    assert!(read.published_seq > Some(read.proposed_seq));
+    let second = t.propose(&store, t.team, 2, members.clone()).await;
+    assert!(
+        t.publish(&store, second, "1.0.0").await.is_err(),
+        "a label is never bound twice on one workspace"
+    );
+    let still = store
+        .release(t.tenant_id, second)
+        .await
+        .expect("read")
+        .expect("held");
+    assert_eq!(
+        still.state,
+        ReleaseState::Proposed,
+        "the refusal wrote nothing"
+    );
+    assert!(
+        t.publish(&store, first, "1.1.0").await.is_err(),
+        "a published release is published once"
+    );
+    let elsewhere = t
+        .propose(&store, t.other, 3, vec![member(t.other, "c", 3)])
+        .await;
+    t.publish(&store, elsewhere, "1.0.0")
+        .await
+        .expect("another workspace binds its own 1.0.0");
+    let listed: Vec<Uuid> = store
+        .releases(t.tenant_id, Some(t.team), None)
+        .await
+        .expect("list")
+        .iter()
+        .map(|r| r.release_id)
+        .collect();
+    assert_eq!(listed, vec![first, second]);
+    let proposed: Vec<Uuid> = store
+        .releases(t.tenant_id, None, Some(ReleaseState::Proposed))
+        .await
+        .expect("list")
+        .iter()
+        .map(|r| r.release_id)
+        .collect();
+    assert_eq!(proposed, vec![second]);
+}
+
+/// `latest` resolves over the node and its ancestors to the newest
+/// published release, skips a withdrawn one, follows an admin's re-point
+/// until a person's next publish there, and `has_release` counts only
+/// published and withdrawn releases (ADR-0085 d6, d9, d13; ADR-0084 D4).
+pub async fn latest_resolves_over_ancestors_skips_withdrawn_and_follows_a_re_point<
+    S: JournalStore,
+>(
+    store: S,
+) {
+    let mut t = tree(&store, 8002).await;
+    let candidate = t
+        .propose(&store, t.team, 1, vec![member(t.team, "a", 1)])
+        .await;
+    assert_eq!(
+        latest(&store, t.tenant_id, t.child).await,
+        None,
+        "a candidate is not latest"
+    );
+    assert!(!store.has_release(t.tenant_id, t.child).await.expect("read"));
+    t.publish(&store, candidate, "1.0.0")
+        .await
+        .expect("published");
+    assert_eq!(
+        latest(&store, t.tenant_id, t.child).await,
+        Some(candidate),
+        "a child reads its ancestor's"
+    );
+    assert_eq!(latest(&store, t.tenant_id, t.team).await, Some(candidate));
+    assert_eq!(
+        latest(&store, t.tenant_id, t.other).await,
+        None,
+        "a sibling is not covered"
+    );
+    assert!(store.has_release(t.tenant_id, t.child).await.expect("read"));
+    assert!(!store.has_release(t.tenant_id, t.other).await.expect("read"));
+    let second = t
+        .propose(&store, t.team, 2, vec![member(t.team, "a", 2)])
+        .await;
+    t.publish(&store, second, "1.1.0").await.expect("published");
+    assert_eq!(latest(&store, t.tenant_id, t.child).await, Some(second));
+    let pointer = LatestPointer {
+        workspace_id: t.team,
+        release_id: candidate,
+        latest_by: LatestBy::AdminFix,
+        act_id: Some(Uuid::from_u128(0xAC)),
+        at: EventTime::parse("2026-11-29T01:00:00.000000Z").expect("time"),
+    };
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::ADMIN_ACT,
+            json!({}),
+            MetadataFold::ReleasePointerSet(pointer.clone()),
+            None,
+        )
+        .await
+        .expect("a re-point");
+    assert_eq!(
+        latest(&store, t.tenant_id, t.child).await,
+        Some(candidate),
+        "the re-point serves"
+    );
+    assert_eq!(
+        store
+            .release_pointer(t.tenant_id, t.team)
+            .await
+            .expect("read")
+            .map(|p| p.release_id),
+        Some(candidate)
+    );
+    let third = t
+        .propose(&store, t.team, 3, vec![member(t.team, "a", 3)])
+        .await;
+    t.publish(&store, third, "1.2.0").await.expect("published");
+    assert_eq!(
+        latest(&store, t.tenant_id, t.child).await,
+        Some(third),
+        "a publish ends the re-point"
+    );
+    assert_eq!(
+        store
+            .release_pointer(t.tenant_id, t.team)
+            .await
+            .expect("read"),
+        None
+    );
+    t.withdraw(&store, third, true).await.expect("withdrawn");
+    assert_eq!(
+        latest(&store, t.tenant_id, t.child).await,
+        Some(second),
+        "back to the previous"
+    );
+    let withdrawn = store
+        .release(t.tenant_id, third)
+        .await
+        .expect("read")
+        .expect("held");
+    assert_eq!(withdrawn.state, ReleaseState::Withdrawn);
+    assert_eq!(
+        withdrawn.label.as_deref(),
+        Some("1.2.0"),
+        "it keeps its label"
+    );
+    assert!(withdrawn.awaits_acknowledgement());
+    assert!(
+        t.withdraw(&store, third, false).await.is_err(),
+        "a withdrawn release is withdrawn once"
+    );
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::WORKSPACE_RELEASE_WITHDRAWAL_ACKNOWLEDGED,
+            json!({}),
+            MetadataFold::ReleaseAcknowledged {
+                release_id: third,
+                by_key_id: Uuid::from_u128(0xC0),
+                by_person: None,
+            },
+            None,
+        )
+        .await
+        .expect("acknowledged");
+    let acknowledged = store
+        .release(t.tenant_id, third)
+        .await
+        .expect("read")
+        .expect("held");
+    assert!(!acknowledged.awaits_acknowledgement());
+    assert!(acknowledged.acknowledged_at.is_some());
+    let _ = t.root;
+}
+
+async fn latest<S: JournalStore>(store: &S, tenant_id: Uuid, w: Uuid) -> Option<Uuid> {
+    store
+        .latest_published(tenant_id, w)
+        .await
+        .expect("read")
+        .map(|r| r.release_id)
+}
+
+/// Every release port law, each over a fresh store from `make`.
+pub async fn run_release_suite<S, F, Fut>(make: F)
+where
+    S: JournalStore,
+    F: Fn() -> Fut,
+    Fut: core::future::Future<Output = S>,
+{
+    Box::pin(a_candidate_holds_no_label_and_a_label_is_bound_once_per_workspace(make().await))
+        .await;
+    Box::pin(latest_resolves_over_ancestors_skips_withdrawn_and_follows_a_re_point(make().await))
+        .await;
+}

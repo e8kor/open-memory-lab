@@ -445,6 +445,24 @@ enum KeysCommand {
         #[arg(long, value_name = "DURATION")]
         ttl: Option<String>,
     },
+    /// Set what a key reads through: tip, latest or a pin per workspace; its
+    /// issuer or its own person widens, an admin only narrows, and a key never
+    /// changes its own. Journals key.binding_set.
+    Bind {
+        /// Key id or name.
+        #[arg(value_name = "KEY")]
+        key_ref: String,
+        /// tip, latest or pin.
+        #[arg(value_name = "BINDING", value_parser = ["tip", "latest", "pin"])]
+        binding: String,
+        /// With pin: a workspace id and a published label, WORKSPACE_ID=LABEL;
+        /// repeat for more workspaces.
+        #[arg(long = "pin", value_name = "WORKSPACE_ID=LABEL")]
+        pins: Vec<String>,
+        /// The admin's reason, journalled with a narrowing.
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Set or clear a key's expiry and its requests per minute; needs an admin
     /// key other than the key itself, and journals key.limits_set. An admin key
     /// takes neither limit.
@@ -555,6 +573,14 @@ struct KeysIssueArgs {
     /// created while the issuance waits on a second admin person.
     #[arg(long = "create-workspace", value_name = "PARENT/NAME", value_parser = parse_new_workspace)]
     create_workspaces: Vec<(String, String)>,
+    /// What the key reads through: tip, latest or pin; absent takes the
+    /// default, tip for a person's key or one in a user root, latest for an
+    /// agent or service key elsewhere.
+    #[arg(long, value_name = "BINDING", value_parser = ["tip", "latest", "pin"])]
+    binding: Option<String>,
+    /// With --binding pin: WORKSPACE_ID=LABEL, repeatable.
+    #[arg(long = "pin", value_name = "WORKSPACE_ID=LABEL", requires = "binding")]
+    pins: Vec<String>,
     /// Crew record (id or name), fixed for the key's life.
     #[arg(long)]
     crew: Option<String>,
@@ -664,6 +690,14 @@ struct IssueAgentArgs {
     /// created while the issuance waits on a second admin person.
     #[arg(long = "create-workspace", value_name = "PARENT/NAME", value_parser = parse_new_workspace)]
     create_workspaces: Vec<(String, String)>,
+    /// What the key reads through: tip, latest or pin; absent takes the
+    /// default, tip for a person's key or one in a user root, latest for an
+    /// agent or service key elsewhere.
+    #[arg(long, value_name = "BINDING", value_parser = ["tip", "latest", "pin"])]
+    binding: Option<String>,
+    /// With --binding pin: WORKSPACE_ID=LABEL, repeatable.
+    #[arg(long = "pin", value_name = "WORKSPACE_ID=LABEL", requires = "binding")]
+    pins: Vec<String>,
     /// Let the key create child workspaces under --workspace through its
     /// write grant there, as `--grant <workspace>:<role>:create` does on
     /// `oml keys issue`; widening, so it waits on a second admin person.
@@ -779,6 +813,13 @@ enum WorkspacesCommand {
     Public {
         #[command(subcommand)]
         command: WorkspacePublicCommand,
+    },
+    /// Cut, publish, withdraw and read a workspace's releases. One person's
+    /// reviewer key cuts a candidate, another person's publishes it with a
+    /// label; a person's key only.
+    Release {
+        #[command(subcommand)]
+        command: WorkspaceReleaseCommand,
     },
     /// Set a workspace's crew record (admin key).
     Crew {
@@ -1079,6 +1120,60 @@ enum WorkspacePublicCommand {
         /// Why the workspace stops being public.
         #[arg(long)]
         reason: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum WorkspaceReleaseCommand {
+    /// Cut a release candidate of the workspace's subtree, named by an id;
+    /// journals workspace.release_proposed.
+    Propose {
+        /// Workspace id or name.
+        workspace: String,
+    },
+    /// Publish a candidate another person cut, binding its label; journals
+    /// workspace.release_ratified.
+    Publish {
+        /// Workspace id or name.
+        workspace: String,
+        /// The candidate's id.
+        release: String,
+        /// The semantic-version label, MAJOR.MINOR.PATCH.
+        #[arg(long)]
+        label: String,
+    },
+    /// Withdraw a published release; latest readers return to the previous
+    /// one. Journals workspace.release_withdrawn.
+    Withdraw {
+        /// Workspace id or name.
+        workspace: String,
+        /// The release's id or label.
+        release: String,
+        /// Why.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Acknowledge another person's withdrawal that loosened a guardrail.
+    Acknowledge {
+        /// Workspace id or name.
+        workspace: String,
+        /// The release's id or label.
+        release: String,
+    },
+    /// List the workspace's releases.
+    List {
+        /// Workspace id or name.
+        workspace: String,
+        /// Only releases in this state.
+        #[arg(long, value_parser = ["proposed", "published", "withdrawn", "refused"])]
+        state: Option<String>,
+    },
+    /// Show one release by its id or label, with its manifest.
+    Show {
+        /// Workspace id or name.
+        workspace: String,
+        /// The release's id or label.
+        release: String,
     },
 }
 
@@ -2031,6 +2126,9 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
             if !args.create_workspaces.is_empty() {
                 body["create_workspaces"] = json!(new_workspaces_json(&args.create_workspaces));
             }
+            if let Some(kind) = &args.binding {
+                body["binding"] = binding_body(kind, &args.pins).map_err(CliError::Local)?;
+            }
             if let Some(wa) = &args.default_workspace {
                 body["default_workspace"] = json!(wa);
             }
@@ -2500,6 +2598,39 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
 
         Command::Keys {
             command:
+                KeysCommand::Bind {
+                    key_ref,
+                    binding,
+                    pins,
+                    reason,
+                },
+        } => {
+            let mut body =
+                json!({ "binding": binding_body(binding, pins).map_err(CliError::Local)? });
+            if let Some(reason) = reason {
+                body["reason"] = json!(reason);
+            }
+            let client = resolve(cli, &stored)?;
+            let (_, response) = client.post(
+                &format!("/v2/keys/{}/binding", segment(key_ref)?),
+                &body,
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&response);
+            } else {
+                println!(
+                    "binding journalled — key {} ({}) reads {}",
+                    field(&response, "name"),
+                    field(&response, "key_id"),
+                    response["binding"]["kind"].as_str().unwrap_or("?"),
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Keys {
+            command:
                 KeysCommand::Limit {
                     key_ref,
                     expires,
@@ -2792,6 +2923,63 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 print_json(&response);
             } else {
                 println!("{}", public_printed(workspace, status, &response));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Workspaces {
+            command: WorkspacesCommand::Release { command },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let base = |w: &str| -> Result<String, CliError> {
+                Ok(format!("/v2/workspaces/{}/releases", segment(w)?))
+            };
+            let (_, response) = match command {
+                WorkspaceReleaseCommand::Propose { workspace } => {
+                    client.post(&base(workspace)?, &json!({}), &write_opts())?
+                }
+                WorkspaceReleaseCommand::Publish {
+                    workspace,
+                    release,
+                    label,
+                } => client.post(
+                    &format!("{}/{}/ratify", base(workspace)?, segment(release)?),
+                    &json!({ "label": label }),
+                    &write_opts(),
+                )?,
+                WorkspaceReleaseCommand::Withdraw {
+                    workspace,
+                    release,
+                    reason,
+                } => client.post(
+                    &format!("{}/{}/withdraw", base(workspace)?, segment(release)?),
+                    &json!({ "reason": reason }),
+                    &write_opts(),
+                )?,
+                WorkspaceReleaseCommand::Acknowledge { workspace, release } => client.post(
+                    &format!("{}/{}/acknowledge", base(workspace)?, segment(release)?),
+                    &json!({}),
+                    &write_opts(),
+                )?,
+                WorkspaceReleaseCommand::List { workspace, state } => {
+                    let mut path = base(workspace)?;
+                    if let Some(state) = state {
+                        path.push_str(&format!("?state={state}"));
+                    }
+                    client.get(&path)?
+                }
+                WorkspaceReleaseCommand::Show { workspace, release } => {
+                    client.get(&format!("{}/{}", base(workspace)?, segment(release)?))?
+                }
+            };
+            if cli.json {
+                print_json(&response);
+            } else if let Some(items) = response.get("items").and_then(Value::as_array) {
+                for r in items {
+                    println!("{}", release_printed(r));
+                }
+            } else {
+                println!("{}", release_printed(&response));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -3383,6 +3571,23 @@ fn operator_token(dir: &std::path::Path, tenant: uuid::Uuid) -> Result<String, C
         )));
     }
     Ok(token.to_owned())
+}
+
+/// One release on one line: its id, state, label and member count, and a
+/// loosening withdrawal that waits on acknowledgement (ADR-0085 d9, d12).
+fn release_printed(r: &Value) -> String {
+    let label = r.get("label").and_then(Value::as_str).unwrap_or("-");
+    let mut line = format!(
+        "release {} {} {} ({} members)",
+        field(r, "release_id"),
+        field(r, "state"),
+        label,
+        r.get("member_count").and_then(Value::as_u64).unwrap_or(0),
+    );
+    if r.get("awaits_acknowledgement").and_then(Value::as_bool) == Some(true) {
+        line.push_str("; loosened a guardrail, awaits acknowledgement by another person");
+    }
+    line
 }
 
 fn write_opts() -> CallOpts {
@@ -4841,6 +5046,9 @@ fn run_issue_agent(
     });
     if !args.create_workspaces.is_empty() {
         body["create_workspaces"] = json!(new_workspaces_json(&args.create_workspaces));
+    }
+    if let Some(kind) = &args.binding {
+        body["binding"] = binding_body(kind, &args.pins).map_err(CliError::Local)?;
     }
     if let Some(crew) = &args.crew {
         body["crew"] = json!(crew);
@@ -8403,7 +8611,7 @@ fn flagged_creates_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 30] = [
+    const LINES: [(&str, &str, &str); 35] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -8448,6 +8656,21 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "fixes_reverted",
             "admin.fix_reverted",
             "admin fix(es) a person reverted; read each with oml admin fixes --all",
+        ),
+        (
+            "binding_fallback_keys",
+            "binding.fallback",
+            "latest or pinned key(s) were served the promoted tip, marked binding_fallback, because a workspace they read has no published release; a person publishes one there, or an admin narrows the key with oml keys bind",
+        ),
+        (
+            "release_none_published_refusals",
+            "release.none_published",
+            "read(s) of latest or pinned keys were refused release.none_published by a protected or frozen workspace with approved content and no published release; two persons cut and publish a release there",
+        ),
+        (
+            "binding_tip_agent_keys",
+            "binding.tip_agent_key",
+            "agent or service key(s) read at tip outside every in-progress workspace, issued before bindings or while the tenant had one person; an admin narrows each with oml keys bind <key> latest",
         ),
         (
             "key_links_pending",
@@ -8513,6 +8736,16 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "admin_disputes_open",
             "admin.dispute_open",
             "act(s) against an admin open below three admin persons: both parties take no widening act until the operator settles it from the host",
+        ),
+        (
+            "releases_degraded",
+            "release.degraded",
+            "published release(s) a member dropped out of since the cut; read each with oml workspaces release show <workspace> <label> and cut the next",
+        ),
+        (
+            "release_withdrawals_unacknowledged",
+            "release.withdrawal_unacknowledged",
+            "withdrawal(s) that loosened a guardrail and that no other person has acknowledged; another person acknowledges each with oml workspaces release acknowledge <workspace> <release>",
         ),
         (
             "operator_settlements_due",
@@ -9295,8 +9528,48 @@ fn verdict(ok: bool) -> &'static str {
     if ok { "ok" } else { "fail" }
 }
 
+/// The `binding` member `oml keys bind` and `--binding` send (ADR-0085 d7):
+/// `pin` takes one `WORKSPACE_ID=LABEL` per workspace, and the others take
+/// none.
+fn binding_body(kind: &str, pins: &[String]) -> Result<Value, String> {
+    match kind {
+        "tip" | "latest" if pins.is_empty() => Ok(json!({ "kind": kind })),
+        "tip" | "latest" => Err(format!("--pin goes with pin, not {kind}")),
+        "pin" => {
+            if pins.is_empty() {
+                return Err("pin needs at least one --pin WORKSPACE_ID=LABEL".to_owned());
+            }
+            let mut map = serde_json::Map::new();
+            for pin in pins {
+                let (ws, label) = pin
+                    .split_once('=')
+                    .filter(|(w, l)| !w.is_empty() && !l.is_empty())
+                    .ok_or_else(|| format!("--pin {pin:?} is not WORKSPACE_ID=LABEL"))?;
+                map.insert(ws.to_owned(), json!(label));
+            }
+            Ok(json!({ "kind": "pin", "pins": map }))
+        }
+        other => Err(format!("{other:?} is not tip, latest or pin")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keys_bind_sends_a_pin_per_workspace_and_refuses_a_pin_without_one() {
+        assert_eq!(
+            super::binding_body("latest", &[]).expect("latest"),
+            serde_json::json!({"kind": "latest"})
+        );
+        assert_eq!(
+            super::binding_body("pin", &["w1=1.2.0".to_owned()]).expect("a pin"),
+            serde_json::json!({"kind": "pin", "pins": {"w1": "1.2.0"}})
+        );
+        assert!(super::binding_body("pin", &[]).is_err());
+        assert!(super::binding_body("tip", &["w1=1.0.0".to_owned()]).is_err());
+        assert!(super::binding_body("pin", &["w1".to_owned()]).is_err());
+    }
+
     #[test]
     fn doctor_names_document_versions_with_no_passages() {
         let settings = serde_json::json!({"postings": {
@@ -9940,6 +10213,9 @@ mod tests {
                 "admin.fix_without_person_reviewer: not read; an admin key reads it".to_owned(),
                 "admin.fix_admin_person_only: not read; an admin key reads it".to_owned(),
                 "admin.fix_reverted: not read; an admin key reads it".to_owned(),
+                "binding.fallback: not read; an admin key reads it".to_owned(),
+                "release.none_published: not read; an admin key reads it".to_owned(),
+                "binding.tip_agent_key: not read; an admin key reads it".to_owned(),
                 "key.link_pending: not read; an admin key reads it".to_owned(),
                 "web.email_pending: not read; an admin key reads it".to_owned(),
                 "admin.act_pending_confirmation: not read; an admin key reads it".to_owned(),
@@ -9953,6 +10229,8 @@ mod tests {
                 "admin.key_suspended: not read; an admin key reads it".to_owned(),
                 "admin.key_unlinked_suspended: not read; an admin key reads it".to_owned(),
                 "admin.dispute_open: not read; an admin key reads it".to_owned(),
+                "release.degraded: not read; an admin key reads it".to_owned(),
+                "release.withdrawal_unacknowledged: not read; an admin key reads it".to_owned(),
                 "operator.settlement_due: not read; an admin key reads it".to_owned(),
                 "key.issuer_unexpected_shape: not read; an admin key reads it".to_owned(),
                 "notice.mail_unconfigured: not read; an admin key reads it".to_owned(),

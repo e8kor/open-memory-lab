@@ -3078,12 +3078,14 @@ async fn poc_rows(conn: &mut PgConnection, tenant: Uuid, renamed: bool) -> Vec<S
             // link_pending_user_id, null for every key they find (ADR-0085
             // d16); 0070 pending_act_id and 0073 the suspension, null for
             // every key they find (ADR-0097 d8, d21, d23); 0075
-            // issuer_person, null for every key it finds (#508 N1).
+            // issuer_person, null for every key it finds (#508 N1); 0081
+            // binding, tip for every key it finds (ADR-0085 d7).
             (true, "api_keys") => {
                 "to_jsonb(t) - 'name' - 'crew_id' - 'credential' - 'user_root_id' \
                  - 'session_for' - 'guardrail_scope' - 'profile' - 'expires_at' \
                  - 'requests_per_minute' - 'linked_user_id' - 'link_pending_user_id' - 'pending_act_id' \
-                 - 'suspended_cause' - 'suspended_act_id' - 'suspended_at' - 'issuer_person'"
+                 - 'suspended_cause' - 'suspended_act_id' - 'suspended_at' - 'issuer_person' \
+                 - 'binding'"
             }
             // 0014 adds covers, subtree for every grant it finds (ADR-0044
             // d12); 0071 adds may_create, false for every grant it finds
@@ -6478,10 +6480,7 @@ async fn a_v0_5_1_database_whose_root_is_stored_development_upgrades_through_001
             .await
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
-    assert_eq!(
-        applied, 79,
-        "every migration through 0079_sole_admin_replayed_again_with_sign_ups_and_unseen_changes"
-    );
+    assert_eq!(applied, 81, "every migration through 0081_key_bindings");
     drop(conn);
     drop_dbs(&created).await;
 }
@@ -6862,6 +6861,7 @@ async fn reviewer_pg(
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await
@@ -6901,6 +6901,7 @@ async fn linkable_reviewer_pg(
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await
@@ -8029,10 +8030,7 @@ async fn a_v0_5_4_database_with_memories_migrates_through_0020_storing_every_row
             .await
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
-    assert_eq!(
-        applied, 79,
-        "every migration through 0079_sole_admin_replayed_again_with_sign_ups_and_unseen_changes"
-    );
+    assert_eq!(applied, 81, "every migration through 0081_key_bindings");
     drop(conn);
 
     let fresh = fresh_search_store(&created).await;
@@ -9036,10 +9034,7 @@ async fn a_v0_5_5_database_migrated_through_0021_ranks_as_one_written_after_it()
             .await
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
-    assert_eq!(
-        applied, 79,
-        "every migration through 0079_sole_admin_replayed_again_with_sign_ups_and_unseen_changes"
-    );
+    assert_eq!(applied, 81, "every migration through 0081_key_bindings");
     drop(conn);
 
     let fresh = fresh_search_store(&created).await;
@@ -10409,6 +10404,18 @@ async fn imports_pass_the_suite() {
     }
     let created = Mutex::new(Vec::new());
     oml_port_contracts::imports::run_import_suite(|| fresh_store(&created)).await;
+    drop_dbs(&created).await;
+}
+
+/// The release ports on PostgreSQL as the serving role, exactly as the
+/// double passes them (migration 0080; ADR-0085 d1, d6, d9, d13; D3).
+#[tokio::test]
+async fn release_ports_pass_the_suite() {
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    oml_port_contracts::releases::run_release_suite(|| fresh_store(&created)).await;
     drop_dbs(&created).await;
 }
 
@@ -12238,6 +12245,7 @@ async fn writer_pg(app: &PgApp, admin: &str, node: Uuid) -> String {
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await
@@ -12500,6 +12508,7 @@ async fn migration_0052_releases_a_lane_claim_a_crew_key_took_before_the_lane() 
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -13324,6 +13333,7 @@ async fn person_reviewer_pg(app: &PgApp, admin: &str, key_name: &str, node: Uuid
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await
@@ -13788,10 +13798,7 @@ async fn migrations_0059_and_0060_apply_over_0058_with_a_document_row_and_count_
             .fetch_one(&mut conn)
             .await
             .expect("versions");
-    assert_eq!(
-        applied, 79,
-        "every migration through 0079_sole_admin_replayed_again_with_sign_ups_and_unseen_changes"
-    );
+    assert_eq!(applied, 81, "every migration through 0081_key_bindings");
     let (partitions, attached, valid, carries, validated): (i64, i64, bool, bool, bool) =
         sqlx::query_as(
             "SELECT (SELECT count(*) FROM pg_inherits WHERE inhparent = 'search_postings'::regclass), \

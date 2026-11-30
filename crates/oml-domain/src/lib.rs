@@ -42,6 +42,7 @@ pub mod admin_act;
 /// The former-name map of ADR-0091 d4, shared with the CLI as a leaf crate.
 pub use oml_former_names as former_names;
 pub mod anchor;
+pub mod binding;
 pub mod brief;
 pub mod budget;
 pub mod chain;
@@ -61,6 +62,7 @@ pub mod name;
 pub mod notice;
 pub mod oauth;
 pub mod origin;
+pub mod release;
 pub mod signup;
 pub mod similar;
 pub mod skills;

@@ -325,6 +325,13 @@ pub enum MetadataFold {
         expiry: Option<EventTime>,
         requests_per_minute: Option<u32>,
     },
+    /// `key.binding_set`: the live key's binding becomes `binding` from this
+    /// commit on. The store refuses a key it does not hold and a revoked
+    /// key (event-catalog.md `key.binding_set`; ADR-0085 d7).
+    KeyBindingSet {
+        key_id: Uuid,
+        binding: oml_domain::binding::KeyBinding,
+    },
     /// `key.converted`: the live admin bearer key becomes a `maintenance`
     /// key from this commit on, keeping its id and hash. The store refuses
     /// any other key (ADR-0097 d18).
@@ -744,6 +751,52 @@ pub enum MetadataFold {
         to: WorkspaceStatus,
         ratifier_key_id: Uuid,
     },
+    /// `workspace.release_proposed`: the candidate's row, `proposed` with no
+    /// label, its `proposed_seq` and `proposed_at` this commit's, and its
+    /// manifest's members. The store refuses a node its tenant does not
+    /// hold, a release id it holds already, a record that is not
+    /// `proposed` or that carries a label, and members whose count is not
+    /// the record's `member_count` (ADR-0085 d1, D3; migration 0080).
+    ReleaseProposed(
+        Box<(
+            oml_domain::release::ReleaseRecord,
+            Vec<oml_domain::release::ReleaseMember>,
+        )>,
+    ),
+    /// `workspace.release_ratified`: the `proposed` row becomes `published`
+    /// with `label`, its publisher, `published_seq` and `published_at` this
+    /// commit's; an admin's re-point of the release's workspace ends (d13).
+    /// The store refuses a row that is not `proposed` and a label the
+    /// workspace already holds, writing nothing (D3; ADR-0026 d10).
+    ReleaseRatified {
+        release_id: Uuid,
+        label: String,
+        publisher_key_id: Uuid,
+        publisher_person: Option<oml_domain::name::Name>,
+    },
+    /// `workspace.release_withdrawn`: the `published` row becomes
+    /// `withdrawn`, keeping its label, with who withdrew it, why, and
+    /// whether it loosened a guardrail (d9). A row that is not `published`
+    /// is refused.
+    ReleaseWithdrawn {
+        release_id: Uuid,
+        by_key_id: Uuid,
+        by_person: Option<oml_domain::name::Name>,
+        reason: Option<String>,
+        loosens_guardrail: bool,
+    },
+    /// `workspace.release_withdrawal_acknowledged`: a loosening withdrawal
+    /// is acknowledged by `by_person` (d9). A row that is not a withdrawn,
+    /// loosening, unacknowledged one is refused.
+    ReleaseAcknowledged {
+        release_id: Uuid,
+        by_key_id: Uuid,
+        by_person: Option<oml_domain::name::Name>,
+    },
+    /// An admin's release rollback re-points `pointer.workspace_id`'s
+    /// `latest` to `pointer.release_id`, a published release of that
+    /// workspace (d13). The store refuses any other release.
+    ReleasePointerSet(oml_domain::release::LatestPointer),
     /// `claim_edge.proposed`: the edge row, pending with no ratifier. The
     /// store refuses an endpoint or a proposer key its tenant does not hold,
     /// an edge id it holds already, an edge that is not pending, and a
@@ -2215,6 +2268,15 @@ pub trait JournalStore: Retriever + Send + Sync {
         workspace_id: Uuid,
     ) -> impl Future<Output = Result<Vec<WorkspaceRecord>, StoreError>> + Send;
 
+    /// Whether the workspace's own promoted tips, of any kind, hold at least
+    /// one claim: what ADR-0085 O2 reads before D2 refuses a release-bound
+    /// read there. One indexed existence check.
+    fn workspace_holds_promoted(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
     /// The node's immediate children, ordered by name in byte order: the
     /// order the workspace read serves them in (ADR-0025 d14). Names are
     /// unique in the tenant, so no two children tie (ADR-0026 d1).
@@ -2231,6 +2293,56 @@ pub trait JournalStore: Retriever + Send + Sync {
         tenant_id: Uuid,
         transition_id: Uuid,
     ) -> impl Future<Output = Result<Option<TransitionRecord>, StoreError>> + Send;
+
+    /// The release `release_id`, in any state; `None` for one this tenant
+    /// does not hold (ADR-0085 d1, D3).
+    fn release(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> impl Future<Output = Result<Option<oml_domain::release::ReleaseRecord>, StoreError>> + Send;
+
+    /// The releases of `workspace_id`, or of the whole tenant for `None`,
+    /// in `state` when given, oldest proposal first (ADR-0085 d12, d13).
+    fn releases(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+        state: Option<oml_domain::release::ReleaseState>,
+    ) -> impl Future<Output = Result<Vec<oml_domain::release::ReleaseRecord>, StoreError>> + Send;
+
+    /// The manifest of `release_id`, in [`oml_domain::release::sort_members`]
+    /// order; empty for a release this tenant does not hold (d1).
+    fn release_members(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<oml_domain::release::ReleaseMember>, StoreError>> + Send;
+
+    /// The release a `latest` binding reads for `workspace_id` (ADR-0085 d6,
+    /// d13): over the node and its ancestors, each node's live admin
+    /// re-point or else its newest published release, and the newest of
+    /// those; `None` when none is published.
+    fn latest_published(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<Option<oml_domain::release::ReleaseRecord>, StoreError>> + Send;
+
+    /// Whether a published or withdrawn release covers `workspace_id`, one
+    /// on the node or an ancestor (ADR-0084 D4, as decided 2026-11-29).
+    fn has_release(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// The live admin re-point of `workspace_id`'s `latest`, if any (d13).
+    fn release_pointer(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<Option<oml_domain::release::LatestPointer>, StoreError>> + Send;
 
     /// Every `pending` proposal on the node, in the order they were
     /// proposed (`proposed_seq`); empty for a node this tenant does not
@@ -2504,6 +2616,15 @@ pub trait WebStore: JournalStore {
     /// reads (ADR-0097 d19, d27; D27 of 2026-11-28). Reserved keys hold no
     /// admin role and are not among them.
     fn live_admin_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
+
+    /// Every live bearer key of the tenant used by an agent or a service,
+    /// outside a user root, that reads at `tip`, in name order: doctor's
+    /// `binding.tip_agent_key` reads which of them lie outside every
+    /// in-progress audience (ADR-0085 d7, d12; decision 4 of 2026-11-29).
+    fn live_tip_agent_keys(
         &self,
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
@@ -3309,6 +3430,21 @@ pub trait RequestObserver: Send + Sync {
         let _ = n;
     }
 
+    /// A release-bound read served the promoted tip, marked
+    /// `binding_fallback: tip` (`oml_binding_fallback_total`; ADR-0085
+    /// d12).
+    fn binding_fallback(&self) {}
+
+    /// A release-bound read refused `release.none_published`
+    /// (`oml_binding_refused_total`; ADR-0085 D2).
+    fn binding_refused(&self) {}
+
+    /// A release-bound read's members and admin-fix overlay were read in
+    /// `seconds` (`oml_release_read_join_seconds`; ADR-0085 d12).
+    fn release_read_join(&self, seconds: f64) {
+        let _ = seconds;
+    }
+
     /// A curator key committed an act: `reject`, `retire`, `flag` or
     /// `write` (ADR-0030 d5, d9).
     fn curation(&self, act: &'static str) {
@@ -3319,6 +3455,12 @@ pub trait RequestObserver: Send + Sync {
     /// (ADR-0089 d6, d15).
     fn admin_fix(&self, act: &'static str, loosens_guardrail: bool) {
         let _ = (act, loosens_guardrail);
+    }
+
+    /// A person withdrew a published release, and whether it loosened a
+    /// guardrail (ADR-0085 d9, d12: `oml_release_withdrawals_total`).
+    fn release_withdrawn(&self, loosens_guardrail: bool) {
+        let _ = loosens_guardrail;
     }
 }
 

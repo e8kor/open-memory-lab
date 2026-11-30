@@ -305,6 +305,19 @@ pub struct SourcesReport {
     pub considered: usize,
     pub searched: Vec<SearchedSource>,
     pub cut: CutReport,
+    /// Workspaces left out of the read, each with why: `none_published`
+    /// for a federated source or a public node with no published release
+    /// read by a release-bound key (ADR-0085 O3; ADR-0098, decision 2 of
+    /// 2026-11-29).
+    pub skipped: Vec<SkippedSource>,
+}
+
+/// One workspace `search.sources.skipped` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedSource {
+    pub workspace_id: Uuid,
+    pub workspace_path: String,
+    pub reason: &'static str,
 }
 
 /// What a federated recall adds to its event (d9): the `sources` given, as

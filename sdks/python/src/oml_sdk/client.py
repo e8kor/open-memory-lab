@@ -24,7 +24,7 @@ import httpx
 
 from .errors import ApiError, ConfigError, TransportError, error_from_response, refused_locally
 from .generated.api.events import tail_events
-from .generated.api.keys import whoami
+from .generated.api.keys import set_key_binding, whoami
 from .generated.api.memories import (
     get_memory,
     get_skills,
@@ -35,9 +35,28 @@ from .generated.api.memories import (
     withdraw_memory,
 )
 from .generated.api.review import post_verdict, review_next
-from .generated.api.workspaces import get_workspace
+from .generated.api.workspaces import (
+    acknowledge_release_withdrawal,
+    get_release,
+    get_workspace,
+    list_releases,
+    propose_release,
+    ratify_release,
+    withdraw_release,
+)
 from .generated.client import Client
 from .generated.models import (
+    KeyBinding,
+    KeyBindingAnswer,
+    KeyBindingKind,
+    KeyBindingPins,
+    KeyBindingRequest,
+    ListReleasesResponse200,
+    ListReleasesState,
+    RatifyReleaseBody,
+    Release,
+    ReleaseView,
+    WithdrawReleaseBody,
     Anchor,
     ClaimKind,
     DocumentFields,
@@ -683,6 +702,103 @@ class OmlClient:
                 limit=_opt(limit),
             )
         ).parsed
+
+    # -- releases and bindings (/v2; ADR-0085) --------------------------------
+
+    def releases(self, workspace: str, *, state: str | None = None) -> ListReleasesResponse200:
+        """The workspace's releases, newest first, `state` one of `proposed`,
+        `published` or `withdrawn` to narrow them; a candidate has no label
+        until it is published (ADR-0085 D3)."""
+        return self._send(
+            lambda: list_releases.sync_detailed(
+                workspace,
+                client=self._api,
+                state=ListReleasesState(state) if state is not None else UNSET,
+            )
+        ).parsed
+
+    def release(self, workspace: str, release: str) -> ReleaseView:
+        """One release of the workspace, by its id or its published label,
+        with its manifest, its degraded members and its gate records."""
+        return self._send(
+            lambda: get_release.sync_detailed(workspace, release, client=self._api)
+        ).parsed
+
+    def propose_release(
+        self, workspace: str, *, idempotency_key: str | None = None
+    ) -> Written[ReleaseView]:
+        """Cut a candidate of the workspace's subtree from its promoted tips,
+        named by the id the server assigns and holding no label; a person's
+        reviewer key only (ADR-0085 d1, d4)."""
+        return self._write(
+            idempotency_key,
+            lambda key: propose_release.sync_detailed(
+                workspace, client=self._api, idempotency_key=key
+            ),
+        )
+
+    def publish_release(self, workspace: str, release: str, label: str) -> ReleaseView:
+        """Publish the candidate `release` under `label`, `MAJOR.MINOR.PATCH`
+        above the workspace's latest; a person other than the proposer's
+        (ADR-0085 d4, D3)."""
+        return self._send(
+            lambda: ratify_release.sync_detailed(
+                workspace, release, client=self._api, body=RatifyReleaseBody(label=label)
+            )
+        ).parsed
+
+    def withdraw_release(
+        self, workspace: str, release: str, *, reason: str | None = None
+    ) -> Release:
+        """Withdraw a published release: it keeps its label, and `latest` keys
+        read the previous one from their next request (ADR-0085 d9)."""
+        return self._send(
+            lambda: withdraw_release.sync_detailed(
+                workspace,
+                release,
+                client=self._api,
+                body=WithdrawReleaseBody(reason=_opt(reason)),
+            )
+        ).parsed
+
+    def acknowledge_withdrawal(self, workspace: str, release: str) -> Release:
+        """Acknowledge a withdrawal that loosened a guardrail, as a person
+        other than the withdrawer (ADR-0085 d9)."""
+        return self._send(
+            lambda: acknowledge_release_withdrawal.sync_detailed(
+                workspace, release, client=self._api
+            )
+        ).parsed
+
+    def set_binding(
+        self,
+        key: str,
+        binding: str,
+        *,
+        pins: Mapping[str, str] | None = None,
+        reason: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> Written[KeyBindingAnswer]:
+        """Set what `key` reads through: `tip`, `latest`, or `pin` with
+        `pins`, a published label per workspace id. The key's issuer or its own
+        person widens it, an admin narrows it with a `reason`, and a key never
+        changes its own (ADR-0085 d7)."""
+        if (binding == "pin") != bool(pins):
+            raise _invalid("pins", "pins are sent with binding pin, and only then")
+        sent_pins: KeyBindingPins | Any = UNSET
+        if pins:
+            sent_pins = KeyBindingPins()
+            sent_pins.additional_properties = dict(pins)
+        request = KeyBindingRequest(
+            binding=KeyBinding(kind=KeyBindingKind(binding), pins=sent_pins),
+            reason=_opt(reason),
+        )
+        return self._write(
+            idempotency_key,
+            lambda idem: set_key_binding.sync_detailed(
+                key, client=self._api, body=request, idempotency_key=idem
+            ),
+        )
 
     # -- the review ceremony (/v2), for a reviewer key ------------------------
 

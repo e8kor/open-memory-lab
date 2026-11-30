@@ -8,7 +8,7 @@ answers: what a workspace release is, when its manifest is fixed and what it may
 # ADR-0085 — A workspace publishes immutable releases that one person cuts and another ratifies, and each key binds to the tip, the latest release or a pinned one
 
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its three questions decided at their
-recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record)
+recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's build (B1 to B5: the contract suites under O3, the store-side member filter, the nearest pin, the person count, public reach and federated statistics; the decisions of 2026-11-30 at the end of this record)
 
 **Release:** not scheduled; the first record of the workspace lifecycle
 ([review](https://github.com/e8kor/open-memory-lab/blob/main/design/workspace-lifecycle.md)), before
@@ -826,3 +826,63 @@ moves were made by the triage of 2026-11-27. Both were put to the operator again
   the integration branch, under an issue of their own. *Rejected:* reopening #427, which closed
   with its other half delivered; leaving the helpers to a later release, which ships routes the
   SDKs do not wrap; pulling any of the eleven roadmap issues back into v0.9.0.
+
+## The operator's decisions of 2026-11-30 (the read path's build)
+
+The read path's build (lane B of v0.9.0) put five questions to the operator, who answered them on
+2026-11-30. Each is recorded here, marked **decided by the operator, 2026-11-30**, before the code
+that takes it. Where a sentence above contradicts one, it stays as written and the decision below
+governs.
+
+- **B1 — The federation and `as_of` port-contract suites publish a release on each source and
+  issue their fixture keys at `tip` (applies O3; decided by the operator, 2026-11-30).**
+  - O3 reads every federated source at its latest published release, `tip` keys included, so a
+    suite that seeds a source and federates from it without a release reads nothing from it. The
+    suites meet O3 as written: each source is cut and published with #414's verbs (one person
+    proposes, another publishes), and the fixture keys are issued at `tip`, so the scope read
+    under test is the tip it was written against.
+  - Both suites run on PostgreSQL and on the in-memory store, as every port-contract suite does.
+  - A suite adds `a_latest_key_reads_the_published_member_not_the_newer_tip`: a `latest` key reads
+    the member a release published, not a newer promoted tip of the same claim.
+  - *Rejected:* exempting the suites' sources from O3, which tests a rule the server does not
+    follow; issuing the fixture keys at `latest`, which would change what the scope half of each
+    suite asserts.
+
+- **B2 — A released workspace's members are filtered on the store side, before `LIMIT` (applies
+  ADR-0030 d2 and the Consequences' join; decided by the operator, 2026-11-30).**
+  - A read that serves a released workspace sends the store its members' ids with its node list,
+    and the store statement admits a row on such a node only when its id is a member, before its
+    own `LIMIT`, its cursor and any statistic it scores with. The listing pages members as it pages
+    tips, under the same cursor.
+  - The cost is unmeasured and gets a row in the bottleneck register (the limits page's "Not
+    measured yet").
+  - *Rejected:* appending the members to the listing's first page after the other workspaces'
+    tips, which breaks the page size and the cursor and serves no member past the first page.
+
+- **B3 — A pin applies from the entry on the nearest pinned ancestor (reads d5 and d6; decided by
+  the operator, 2026-11-30).** A workspace with no pin entry of its own reads through the entry of
+  its nearest ancestor that has one, which `Binding::pin_for` computes over the workspace's
+  ancestry; a workspace with none on its path reads as `latest`. *Rejected:* an exact-node match
+  only, which leaves every child of a pinned workspace unpinned.
+
+- **B4 — "A tenant with one person" counts the tenant's user roots (reads decision 4; decided by
+  the operator, 2026-11-30).** A person holds exactly one user root (ADR-0044 d2), so the count of
+  user roots below `universe` is the count of persons decision 4 reads. *Rejected:* counting
+  person keys, which counts a person with two keys twice and a person whose keys are revoked not
+  at all.
+
+- **B5 — A public node reached through a grant outside the recall's scope counts as public reach,
+  and federated rows still count in BM25's statistics at the tip (reads decision 2 and O3;
+  decided by the operator, 2026-11-30).**
+  - A public node (ADR-0098) that a recall reaches outside the node list its scope serves is
+    resolved as public reach under decision 2 even when one of the key's grants also covers it:
+    with no published release it is skipped and named `none_published`, and it never refuses the
+    whole read.
+  - A federated source's rows count in the reference statistics BM25 scores with (ADR-0072 d4,
+    d5) at the source's promoted tip, though its hits are served from its latest release under
+    O3. The statistics are taken once, before any selection, over the reference set; resolving
+    them per release would read each release's members before scoring. The cost and the skew
+    get a row in the bottleneck register.
+  - *Rejected:* resolving such a node by the grant, as the key's own scope, which lets one public
+    workspace with no release refuse every recall of a key that also holds a grant on it;
+    statistics per release, which adds a members read per source to every federated recall.

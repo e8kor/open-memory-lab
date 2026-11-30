@@ -239,6 +239,7 @@ async fn run_flow(db: &str) -> Option<Flow> {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await

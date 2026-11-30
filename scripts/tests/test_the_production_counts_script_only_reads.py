@@ -112,7 +112,8 @@ def statements(sql: str) -> str:
 
 COUNTS = ("unlinked_admin_keys", "service_admin_keys", "cross_root_grants",
           "admin_minted_user_keys", "admin_minted_connect_codes",
-          "open_investigations", "admin_persons_ever", "sole_admin_after_upgrade")
+          "open_investigations", "admin_persons_ever", "sole_admin_after_upgrade",
+          "federation_sources_without_release")
 
 
 class TheProductionCountsScriptOnlyReads(unittest.TestCase):

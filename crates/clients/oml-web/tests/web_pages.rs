@@ -1371,6 +1371,7 @@ async fn tenant_reviewer_in(rig: &Rig, name: &str, user: &str) -> oml_app::types
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -6003,6 +6004,7 @@ async fn alice_key(
                 requests_per_minute,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -6993,6 +6995,7 @@ async fn other_tenant_writes(rig: &Rig, body: &str) {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -8470,6 +8473,7 @@ async fn held_in_a_nested_shared_workspace(rig: &Rig) -> (String, String, uuid::
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -8851,6 +8855,7 @@ async fn team_key(
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -12401,6 +12406,7 @@ async fn the_admin_console_rotates_a_tenant_key_and_offers_no_rotate_on_a_person
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -12597,6 +12603,7 @@ async fn two_admins_and_a_pending_key() -> (Rig, String) {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
             Some("an agent for the nightly digest"),
         )

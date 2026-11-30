@@ -136,6 +136,7 @@ async fn world() -> World {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -337,6 +338,7 @@ async fn world_at_one_request_a_minute() -> World {
         requests_per_minute: None,
         person: None,
         create_workspaces: Vec::new(),
+        binding: None,
     };
     // The first key naming ann creates her root (ADR-0044 d3).
     let first = app

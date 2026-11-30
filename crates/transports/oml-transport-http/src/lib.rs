@@ -30,6 +30,7 @@ mod metering;
 pub mod oauth;
 pub mod operator;
 mod public;
+mod releases;
 mod rescan;
 mod search;
 pub mod session;
@@ -131,6 +132,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/v2/keys/{key}"),
     ("POST", "/v2/keys/{key}/denials"),
     ("POST", "/v2/keys/{key}/limits"),
+    ("POST", "/v2/keys/{key}/binding"),
     ("POST", "/v2/keys/{key}/rotate"),
     ("POST", "/v2/keys/{key}/revoke"),
     ("POST", "/v2/keys/self/link"),
@@ -154,6 +156,21 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/workspaces/{workspace}/federation"),
     ("POST", "/v2/workspaces/{workspace}/public"),
     ("POST", "/v2/workspaces/{workspace}/exports"),
+    ("POST", "/v2/workspaces/{workspace}/releases"),
+    ("GET", "/v2/workspaces/{workspace}/releases"),
+    ("GET", "/v2/workspaces/{workspace}/releases/{release}"),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/releases/{release}/ratify",
+    ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/releases/{release}/withdraw",
+    ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/releases/{release}/acknowledge",
+    ),
     ("POST", "/v2/workspaces/{workspace}/transitions"),
     (
         "POST",
@@ -428,6 +445,7 @@ where
             ("GET", "/v2/keys/{key}") => get(Self::get_key),
             ("POST", "/v2/keys/{key}/denials") => post(Self::deny_key),
             ("POST", "/v2/keys/{key}/limits") => post(Self::set_key_limits),
+            ("POST", "/v2/keys/{key}/binding") => post(Self::set_key_binding),
             ("POST", "/v2/keys/{key}/rotate") => post(Self::rotate_key),
             ("POST", "/v2/keys/{key}/revoke") => post(Self::revoke_key_route),
             ("POST", "/v2/keys/self/link") => post(Self::link_self_route),
@@ -455,6 +473,20 @@ where
             }
             ("POST", "/v2/workspaces/{workspace}/public") => post(Self::set_workspace_public),
             ("POST", "/v2/workspaces/{workspace}/exports") => post(Self::export_workspace_route),
+            ("POST", "/v2/workspaces/{workspace}/releases") => post(Self::propose_release_route),
+            ("GET", "/v2/workspaces/{workspace}/releases") => get(Self::list_releases_route),
+            ("GET", "/v2/workspaces/{workspace}/releases/{release}") => {
+                get(Self::get_release_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/releases/{release}/ratify") => {
+                post(Self::ratify_release_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/releases/{release}/withdraw") => {
+                post(Self::withdraw_release_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/releases/{release}/acknowledge") => {
+                post(Self::acknowledge_release_route)
+            }
             ("POST", "/v2/workspaces/{workspace}/transitions") => post(Self::propose_transition),
             ("POST", "/v2/workspaces/{workspace}/transitions/{transition_id}/ratify") => {
                 post(Self::ratify_transition)
@@ -2216,6 +2248,7 @@ where
                 .map(|p| creation_name("/person", p))
                 .transpose()?,
             create_workspaces: new_workspaces(&req.create_workspaces)?,
+            binding: req.binding.as_ref().map(parse_binding).transpose()?,
         };
         // A resubmission under the same key and body replays the answer
         // without the value or the connect code, which are shown once, and
@@ -2371,6 +2404,55 @@ where
                 })
             })
             .await
+    }
+
+    async fn set_key_binding(
+        State(st): State<Self>,
+        rid: Rid,
+        Path(key_id): Path<String>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        finish(
+            &rid,
+            Self::set_key_binding_inner(&st, &key_id, &headers, &body).await,
+        )
+    }
+
+    /// `POST /v2/keys/{key}/binding` (ADR-0085 d7, d12): the key's binding
+    /// becomes the one sent, widened by its issuer or its own person,
+    /// narrowed by an admin, never by the key itself; one journalled
+    /// `key.binding_set`, and the key's binding answered.
+    async fn set_key_binding_inner(
+        st: &Self,
+        key_id: &str,
+        headers: &HeaderMap,
+        body: &Bytes,
+    ) -> Result<Response, ApiError> {
+        st.require_writes_open()?;
+        let acting = acting(headers, None)?;
+        let _idem = idempotency_key(headers)?;
+        let key = reference("key", key_id)?;
+        let req: KeyBindingBody = parse_json(headers, body)?;
+        let binding = parse_binding(&req.binding)?;
+        let set = retry_chain(|| {
+            st.app.set_key_binding(
+                acting.bearer(),
+                key.clone(),
+                binding.clone(),
+                req.reason.as_deref(),
+            )
+        })
+        .await
+        .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+        Ok(json_response(
+            StatusCode::OK,
+            &json!({
+                "key_id": set.key_id,
+                "name": set.name.as_ref().map(Name::as_str),
+                "binding": set.binding.to_json(),
+            }),
+        ))
     }
 
     async fn set_key_limits(
@@ -4141,6 +4223,13 @@ fn sources_json(report: &oml_app::federation::SourcesReport) -> Value {
             "count": report.cut.count,
             "matches_at_least": report.cut.matches_at_least,
         },
+        // Each workspace left out of the read and why (ADR-0085 O3;
+        // decision 2 of 2026-11-29).
+        "skipped": report.skipped.iter().map(|s| json!({
+            "workspace_id": s.workspace_id,
+            "workspace_path": s.workspace_path,
+            "reason": s.reason,
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -4502,6 +4591,30 @@ struct KeyIssueBody {
     /// default grants on each (ADR-0097 d30).
     #[serde(default)]
     create_workspaces: Vec<NewWorkspaceBody>,
+    /// The key's binding, `{"kind":"tip"}`, `{"kind":"latest"}` or
+    /// `{"kind":"pin","pins":{...}}`; absent takes d7's default (ADR-0085).
+    #[serde(default)]
+    binding: Option<Value>,
+}
+
+/// openapi.yaml `KeyBindingRequest`, closed (ADR-0085 d7).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeyBindingBody {
+    binding: Value,
+    /// The admin's reason, journalled in a narrowing's `admin.act`.
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// A binding as a request sends it; `one_person` is the server's mark and
+/// never a caller's (decision 4 of 2026-11-29).
+fn parse_binding(sent: &Value) -> Result<oml_app::domain::binding::Binding, ApiError> {
+    let parsed = oml_app::domain::binding::KeyBinding::from_json(sent).map_err(|e| {
+        ApiError::validation(e.to_string())
+            .with_details(json!({ "field": "binding", "reason": e.reason() }))
+    })?;
+    Ok(parsed.binding)
 }
 
 /// The most workspaces one issuance creates (ADR-0097 d30): the session
@@ -5231,6 +5344,7 @@ fn key_json(detail: &KeyDetail, connections: &[ConnectionRecord], expired: bool)
         "expiry": key.expiry.as_ref().map(|at| at.as_str()),
         "expired": expired,
         "requests_per_minute": key.requests_per_minute,
+        "binding": key.binding.to_json(),
         "revoked_at": key.revoked_at.as_ref().map(|at| at.as_str()),
         "rotated_from": Value::Null,
         "grants": detail.access.grants.iter().map(grant_json).collect::<Vec<_>>(),
@@ -6364,6 +6478,12 @@ pub fn memory_json(served: &ServedMemory, include_text: bool) -> Value {
     if let (Some(warning), Some(obj)) = (served.load_warning, value.as_object_mut()) {
         obj.insert("load_warning".to_owned(), json!(warning));
     }
+    // A release-bound key's fallback item, marked on the item (ADR-0085 D2).
+    if served.binding_fallback
+        && let Some(obj) = value.as_object_mut()
+    {
+        obj.insert("binding_fallback".to_owned(), json!("tip"));
+    }
     // Every finding stored on the version, on the surfaces a reviewer
     // judges from; absent elsewhere (ADR-0074 d17, d23).
     if let (Some(list), Some(obj)) = (&served.scan_findings, value.as_object_mut()) {
@@ -6393,7 +6513,7 @@ pub(crate) fn guardrail_set_json(set: &GuardrailSet) -> Value {
         "guardrail_scope": set.guardrail_scope.as_str(),
         "set_digest": set.set_digest,
         "over_cap": set.over_cap,
-        "guardrails": set.guardrails.iter().map(|g| json!({
+        "guardrails": set.guardrails.iter().map(|g| marked_fallback(json!({
             "artifact_id": g.artifact_id,
             "claim_key": g.claim_key,
             "version": g.version,
@@ -6417,7 +6537,7 @@ pub(crate) fn guardrail_set_json(set: &GuardrailSet) -> Value {
                 "confirmed": f.confirmed,
                 "reverted": f.reverted,
             })),
-        })).collect::<Vec<_>>(),
+        }), g.binding_fallback)).collect::<Vec<_>>(),
         "own_held": set.own_held.iter().map(|h| json!({
             "claim_key": h.claim_key,
             "version": h.version,
@@ -6442,26 +6562,38 @@ pub(crate) fn skill_set_json(set: &SkillSet) -> Value {
 
 /// openapi.yaml `ServedSkill` (ADR-0080 d11; ADR-0077 d1, d5).
 pub(crate) fn served_skill_json(s: &oml_app::types::ServedSkill) -> Value {
-    json!({
-        "artifact_id": s.artifact_id,
-        "claim_key": s.claim_key,
-        "name": s.name,
-        "description": s.description,
-        "version": s.version,
-        "workspace_path": s.workspace_path,
-        "depth": s.depth,
-        "overrides": s.overrides,
-        "approved_at": s.approved_at.as_ref().map(EventTime::as_str),
-        "approver": s.approver.as_ref().map(|a| json!({
-            "used_by": a.used_by.as_str(),
-            "same_user": a.same_user,
-            "act": a.act(),
-            "confirmed": a.confirmed(),
-            "reverted": a.reverted(),
-        })),
-        "uri": s.uri,
-        "unreviewed": s.unreviewed,
-    })
+    marked_fallback(
+        json!({
+            "artifact_id": s.artifact_id,
+            "claim_key": s.claim_key,
+            "name": s.name,
+            "description": s.description,
+            "version": s.version,
+            "workspace_path": s.workspace_path,
+            "depth": s.depth,
+            "overrides": s.overrides,
+            "approved_at": s.approved_at.as_ref().map(EventTime::as_str),
+            "approver": s.approver.as_ref().map(|a| json!({
+                "used_by": a.used_by.as_str(),
+                "same_user": a.same_user,
+                "act": a.act(),
+                "confirmed": a.confirmed(),
+                "reverted": a.reverted(),
+            })),
+            "uri": s.uri,
+            "unreviewed": s.unreviewed,
+        }),
+        s.binding_fallback,
+    )
+}
+
+/// `binding_fallback: "tip"` on an item a release-bound key is served from a
+/// workspace with no published release; absent otherwise (ADR-0085 D2).
+fn marked_fallback(mut item: Value, fallback: bool) -> Value {
+    if fallback && let Some(obj) = item.as_object_mut() {
+        obj.insert("binding_fallback".to_owned(), json!("tip"));
+    }
+    item
 }
 
 /// openapi.yaml `RecallBudget`: how the `max_tokens` cut was applied

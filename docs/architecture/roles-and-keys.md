@@ -110,6 +110,22 @@ A reader, contributor, submitter or reviewer key can carry two limits, each set 
 
 An admin key carries neither limit: issuing one with an expiry or a rate is refused, and so is `oml keys limit` naming one, each as `request.validation` with `details.reason: admin_key`. The admin key role is the one that changes limits, so no key that can change a limit carries one: a limited key cannot lift its own through a second admin key, and no admin key ends another by a date. The cost is that no admin key is temporary ([ADR-0079](../adr/ADR-0079-a-key-ends-on-a-date-and-is-held-to-a-request-rate-both-set-at-issuance-and-changed-only-by-an-admin-key-that-is-not-the-key-itself.md)).
 
+### Bindings
+
+Every key reads through a binding, set at issuance and changed only by `key.binding_set` ([ADR-0085](../adr/ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md) d6, d7; since v0.9.0):
+
+| Binding | What the key reads in each workspace |
+|---|---|
+| `tip` | The promoted tip, as before releases, with held items where an in-progress workspace serves them. |
+| `latest` | The members of the newest published, not withdrawn release whose subtree holds the workspace. |
+| pin | The release with the pinned label on the nearest pinned workspace; a workspace with no pin reads as `latest`. |
+
+A key used by a person and a key in a user root default to `tip`, and every other agent or service key defaults to `latest`. Keys issued before migration 0081 keep `tip`. An agent key gets `tip` outside a user root only inside or above an in-progress workspace, or while the tenant has one person. In that second case the key is marked `one_person`. The key's issuer or its own person widens a binding toward newer content. A person's reviewer key also moves a pin to a newer published label. An admin only narrows a binding, as an admin act at once. A key never changes its own binding. `oml keys bind <key> tip|latest|pin --pin <workspace id>=<label>` sends the change, and `oml keys issue --binding` sets it at issuance.
+
+A `latest` or pinned key that reaches a protected or frozen workspace with approved content and no published release is refused `release.none_published`, and the whole read is refused. In an open workspace it is served the promoted tip, and each item is marked `binding_fallback: "tip"`. `universe` and a workspace with no approved claim are read as by a `tip` key. A public node outside the key's scope with no release is skipped and named in `search.sources.skipped`. The guardrail set is served marked rather than refused. A release-bound key is never served another key's held item.
+
+A released workspace serves a release-bound key its members, read by id on the store's side before each statement's `LIMIT` and under the listing's cursor. An admin fix overlays every release that lists its claim ([ADR-0089](../adr/ADR-0089-an-admin-fixes-a-production-workspace-at-once-by-a-marked-break-glass-act-that-a-person-confirms-or-reverts-afterwards.md) d5): an edit serves the admin's version, a demotion the version it made the tip again, and a retirement nothing, each marked `approver.act: admin_fix`, until a revert removes it. A change a person reviewed after the cut waits for the next release. Doctor's `binding.tip_agent_key` names the agent and service keys still at `tip` outside every in-progress workspace, and the console's one-key page shows what a key reads and lets an admin narrow it.
+
 ### Names, principals and labels
 
 A key has a `name` (unique in its namespace; admin verbs address it wherever an id works), a `principal` (who acts; in every journal envelope; the independence check compares it; two keys of one person share it) and a free-text `label`. None changes after issuance. A key can name a [crew](workspaces.md) at issuance, fixed for its life and read by the independence check.

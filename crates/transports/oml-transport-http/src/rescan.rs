@@ -101,6 +101,21 @@ fn report_json(
                 .collect(),
         );
         obj.insert("public_ineligible".to_owned(), json!(public.ineligible));
+        // Doctor's `binding.fallback` and `release.none_published`, since
+        // this process started (ADR-0085 d12, D2).
+        obj.insert(
+            "binding_fallback_keys".to_owned(),
+            json!(fixes.binding_fallback_keys),
+        );
+        obj.insert(
+            "release_none_published_refusals".to_owned(),
+            json!(fixes.none_published_refusals),
+        );
+        // Doctor's `binding.tip_agent_key` (ADR-0085 d7, d12).
+        obj.insert(
+            "binding_tip_agent_keys".to_owned(),
+            json!(fixes.tip_agent_keys),
+        );
         // Doctor's `operator.settlement_due` (ADR-0097 d19) and
         // `key.issuer_unexpected_shape` (d18).
         obj.insert(
@@ -110,6 +125,16 @@ fn report_json(
         obj.insert(
             "key_issuer_unexpected_shape".to_owned(),
             json!(fixes.issuer_unexpected_shape),
+        );
+        // Doctor's `release.degraded` and `release.withdrawal_unacknowledged`
+        // (ADR-0085 d9, d12).
+        obj.insert(
+            "releases_degraded".to_owned(),
+            json!(fixes.releases_degraded),
+        );
+        obj.insert(
+            "release_withdrawals_unacknowledged".to_owned(),
+            json!(fixes.release_withdrawals_unacknowledged),
         );
         // Doctor's `admin.recovery_pending`, `admin.recovery_overdue`,
         // `auth.log_coverage` and `auth.log_write_failed` (ADR-0097 d19;
