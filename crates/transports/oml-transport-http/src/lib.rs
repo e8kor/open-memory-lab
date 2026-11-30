@@ -30,6 +30,7 @@ mod metering;
 pub mod oauth;
 pub mod operator;
 mod public;
+mod releases;
 mod rescan;
 mod search;
 pub mod session;
@@ -155,6 +156,21 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/workspaces/{workspace}/federation"),
     ("POST", "/v2/workspaces/{workspace}/public"),
     ("POST", "/v2/workspaces/{workspace}/exports"),
+    ("POST", "/v2/workspaces/{workspace}/releases"),
+    ("GET", "/v2/workspaces/{workspace}/releases"),
+    ("GET", "/v2/workspaces/{workspace}/releases/{release}"),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/releases/{release}/ratify",
+    ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/releases/{release}/withdraw",
+    ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/releases/{release}/acknowledge",
+    ),
     ("POST", "/v2/workspaces/{workspace}/transitions"),
     (
         "POST",
@@ -457,6 +473,20 @@ where
             }
             ("POST", "/v2/workspaces/{workspace}/public") => post(Self::set_workspace_public),
             ("POST", "/v2/workspaces/{workspace}/exports") => post(Self::export_workspace_route),
+            ("POST", "/v2/workspaces/{workspace}/releases") => post(Self::propose_release_route),
+            ("GET", "/v2/workspaces/{workspace}/releases") => get(Self::list_releases_route),
+            ("GET", "/v2/workspaces/{workspace}/releases/{release}") => {
+                get(Self::get_release_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/releases/{release}/ratify") => {
+                post(Self::ratify_release_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/releases/{release}/withdraw") => {
+                post(Self::withdraw_release_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/releases/{release}/acknowledge") => {
+                post(Self::acknowledge_release_route)
+            }
             ("POST", "/v2/workspaces/{workspace}/transitions") => post(Self::propose_transition),
             ("POST", "/v2/workspaces/{workspace}/transitions/{transition_id}/ratify") => {
                 post(Self::ratify_transition)

@@ -3441,6 +3441,12 @@ pub trait RequestObserver: Send + Sync {
     fn admin_fix(&self, act: &'static str, loosens_guardrail: bool) {
         let _ = (act, loosens_guardrail);
     }
+
+    /// A person withdrew a published release, and whether it loosened a
+    /// guardrail (ADR-0085 d9, d12: `oml_release_withdrawals_total`).
+    fn release_withdrawn(&self, loosens_guardrail: bool) {
+        let _ = loosens_guardrail;
+    }
 }
 
 /// The telemetry writer's counts and gauges, which the metrics listener

@@ -124,6 +124,11 @@ struct FixLabels {
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct WithdrawalLabels {
+    loosens_guardrail: String,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct VerdictLabels {
     verdict: String,
 }
@@ -243,6 +248,7 @@ pub struct Metrics {
     exports: Counter,
     admin_reads: Counter,
     admin_fixes: Family<FixLabels, Counter>,
+    release_withdrawals: Family<WithdrawalLabels, Counter>,
     admin_fixes_unconfirmed: Gauge,
     admin_fix_oldest_unconfirmed: Gauge,
     scan_findings: Family<ScanLabels, Counter>,
@@ -416,6 +422,7 @@ impl Default for Metrics {
         let exports = Counter::default();
         let admin_reads = Counter::default();
         let admin_fixes = Family::<FixLabels, Counter>::default();
+        let release_withdrawals = Family::<WithdrawalLabels, Counter>::default();
         let admin_fixes_unconfirmed = Gauge::default();
         let admin_fix_oldest_unconfirmed = Gauge::default();
         registry.register(
@@ -641,6 +648,11 @@ impl Default for Metrics {
         // The act is a closed set: demote, edit, retire or erase (ADR-0089
         // d2, d6, d15).
         registry.register(
+            "oml_release_withdrawals",
+            "release withdrawals, by whether each loosens a guardrail (ADR-0085 d9, d12)",
+            release_withdrawals.clone(),
+        );
+        registry.register(
             "oml_admin_fixes",
             "admin fixes committed, by act and whether each loosens a guardrail (ADR-0089 d6, d15)",
             admin_fixes.clone(),
@@ -712,6 +724,7 @@ impl Default for Metrics {
             exports,
             admin_reads,
             admin_fixes,
+            release_withdrawals,
             admin_fixes_unconfirmed,
             admin_fix_oldest_unconfirmed,
             scan_findings,
@@ -896,6 +909,14 @@ impl Metrics {
     }
 
     /// One admin fix committed (ADR-0089 d6, d15).
+    pub(crate) fn release_withdrawn(&self, loosens_guardrail: bool) {
+        self.release_withdrawals
+            .get_or_create(&WithdrawalLabels {
+                loosens_guardrail: loosens_guardrail.to_string(),
+            })
+            .inc();
+    }
+
     pub(crate) fn admin_fix(&self, act: &'static str, loosens_guardrail: bool) {
         self.admin_fixes
             .get_or_create(&FixLabels {

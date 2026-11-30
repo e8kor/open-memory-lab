@@ -73,8 +73,9 @@ pub enum ReleaseRefusal {
     /// A label the workspace already published, or one not above the latest
     /// published release's (ADR-0026 d1, d10).
     LabelTaken,
-    /// The subtree holds no promoted member.
-    Empty,
+    /// A member draws a veto or a hold on its re-scan under the current
+    /// rules: gate 1 of ADR-0086 d6, which has no override.
+    Scan,
     /// The release is not in the state the act needs (a publish of a
     /// release no longer proposed, a withdrawal of one not published, an
     /// acknowledgement of one with nothing to acknowledge).
@@ -93,7 +94,7 @@ impl ReleaseRefusal {
             ReleaseRefusal::LabelNotMajor => "label_not_major",
             ReleaseRefusal::LabelInvalid => "label_invalid",
             ReleaseRefusal::LabelTaken => "label_taken",
-            ReleaseRefusal::Empty => "empty",
+            ReleaseRefusal::Scan => "scan",
             ReleaseRefusal::State => "state",
         }
     }

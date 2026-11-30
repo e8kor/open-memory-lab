@@ -121,6 +121,16 @@ fn report_json(
             "key_issuer_unexpected_shape".to_owned(),
             json!(fixes.issuer_unexpected_shape),
         );
+        // Doctor's `release.degraded` and `release.withdrawal_unacknowledged`
+        // (ADR-0085 d9, d12).
+        obj.insert(
+            "releases_degraded".to_owned(),
+            json!(fixes.releases_degraded),
+        );
+        obj.insert(
+            "release_withdrawals_unacknowledged".to_owned(),
+            json!(fixes.release_withdrawals_unacknowledged),
+        );
         // Doctor's `admin.recovery_pending`, `admin.recovery_overdue`,
         // `auth.log_coverage` and `auth.log_write_failed` (ADR-0097 d19;
         // answers 22, 24).

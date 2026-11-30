@@ -6255,8 +6255,10 @@ async fn apply_fold(
                 at,
                 release_id,
                 &label,
-                publisher_key_id,
-                publisher_person.as_ref(),
+                releases::Actor {
+                    key_id: publisher_key_id,
+                    person: publisher_person.as_ref(),
+                },
             )
             .await?;
         }
@@ -6272,8 +6274,10 @@ async fn apply_fold(
                 tenant_id,
                 at,
                 release_id,
-                by_key_id,
-                by_person.as_ref(),
+                releases::Actor {
+                    key_id: by_key_id,
+                    person: by_person.as_ref(),
+                },
                 reason.as_deref(),
                 loosens_guardrail,
             )

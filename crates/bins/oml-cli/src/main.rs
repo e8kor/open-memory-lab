@@ -814,6 +814,13 @@ enum WorkspacesCommand {
         #[command(subcommand)]
         command: WorkspacePublicCommand,
     },
+    /// Cut, publish, withdraw and read a workspace's releases. One person's
+    /// reviewer key cuts a candidate, another person's publishes it with a
+    /// label; a person's key only.
+    Release {
+        #[command(subcommand)]
+        command: WorkspaceReleaseCommand,
+    },
     /// Set a workspace's crew record (admin key).
     Crew {
         #[command(subcommand)]
@@ -1113,6 +1120,60 @@ enum WorkspacePublicCommand {
         /// Why the workspace stops being public.
         #[arg(long)]
         reason: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum WorkspaceReleaseCommand {
+    /// Cut a release candidate of the workspace's subtree, named by an id;
+    /// journals workspace.release_proposed.
+    Propose {
+        /// Workspace id or name.
+        workspace: String,
+    },
+    /// Publish a candidate another person cut, binding its label; journals
+    /// workspace.release_ratified.
+    Publish {
+        /// Workspace id or name.
+        workspace: String,
+        /// The candidate's id.
+        release: String,
+        /// The semantic-version label, MAJOR.MINOR.PATCH.
+        #[arg(long)]
+        label: String,
+    },
+    /// Withdraw a published release; latest readers return to the previous
+    /// one. Journals workspace.release_withdrawn.
+    Withdraw {
+        /// Workspace id or name.
+        workspace: String,
+        /// The release's id or label.
+        release: String,
+        /// Why.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Acknowledge another person's withdrawal that loosened a guardrail.
+    Acknowledge {
+        /// Workspace id or name.
+        workspace: String,
+        /// The release's id or label.
+        release: String,
+    },
+    /// List the workspace's releases.
+    List {
+        /// Workspace id or name.
+        workspace: String,
+        /// Only releases in this state.
+        #[arg(long, value_parser = ["proposed", "published", "withdrawn", "refused"])]
+        state: Option<String>,
+    },
+    /// Show one release by its id or label, with its manifest.
+    Show {
+        /// Workspace id or name.
+        workspace: String,
+        /// The release's id or label.
+        release: String,
     },
 }
 
@@ -2867,6 +2928,63 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
         }
 
         Command::Workspaces {
+            command: WorkspacesCommand::Release { command },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let base = |w: &str| -> Result<String, CliError> {
+                Ok(format!("/v2/workspaces/{}/releases", segment(w)?))
+            };
+            let (_, response) = match command {
+                WorkspaceReleaseCommand::Propose { workspace } => {
+                    client.post(&base(workspace)?, &json!({}), &write_opts())?
+                }
+                WorkspaceReleaseCommand::Publish {
+                    workspace,
+                    release,
+                    label,
+                } => client.post(
+                    &format!("{}/{}/ratify", base(workspace)?, segment(release)?),
+                    &json!({ "label": label }),
+                    &write_opts(),
+                )?,
+                WorkspaceReleaseCommand::Withdraw {
+                    workspace,
+                    release,
+                    reason,
+                } => client.post(
+                    &format!("{}/{}/withdraw", base(workspace)?, segment(release)?),
+                    &json!({ "reason": reason }),
+                    &write_opts(),
+                )?,
+                WorkspaceReleaseCommand::Acknowledge { workspace, release } => client.post(
+                    &format!("{}/{}/acknowledge", base(workspace)?, segment(release)?),
+                    &json!({}),
+                    &write_opts(),
+                )?,
+                WorkspaceReleaseCommand::List { workspace, state } => {
+                    let mut path = base(workspace)?;
+                    if let Some(state) = state {
+                        path.push_str(&format!("?state={state}"));
+                    }
+                    client.get(&path)?
+                }
+                WorkspaceReleaseCommand::Show { workspace, release } => {
+                    client.get(&format!("{}/{}", base(workspace)?, segment(release)?))?
+                }
+            };
+            if cli.json {
+                print_json(&response);
+            } else if let Some(items) = response.get("items").and_then(Value::as_array) {
+                for r in items {
+                    println!("{}", release_printed(r));
+                }
+            } else {
+                println!("{}", release_printed(&response));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Workspaces {
             command: WorkspacesCommand::Mode { workspace, mode },
         } => {
             let client = resolve(cli, &stored)?;
@@ -3453,6 +3571,23 @@ fn operator_token(dir: &std::path::Path, tenant: uuid::Uuid) -> Result<String, C
         )));
     }
     Ok(token.to_owned())
+}
+
+/// One release on one line: its id, state, label and member count, and a
+/// loosening withdrawal that waits on acknowledgement (ADR-0085 d9, d12).
+fn release_printed(r: &Value) -> String {
+    let label = r.get("label").and_then(Value::as_str).unwrap_or("-");
+    let mut line = format!(
+        "release {} {} {} ({} members)",
+        field(r, "release_id"),
+        field(r, "state"),
+        label,
+        r.get("member_count").and_then(Value::as_u64).unwrap_or(0),
+    );
+    if r.get("awaits_acknowledgement").and_then(Value::as_bool) == Some(true) {
+        line.push_str("; loosened a guardrail, awaits acknowledgement by another person");
+    }
+    line
 }
 
 fn write_opts() -> CallOpts {
@@ -8598,6 +8733,16 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "act(s) against an admin open below three admin persons: both parties take no widening act until the operator settles it from the host",
         ),
         (
+            "releases_degraded",
+            "release.degraded",
+            "published release(s) a member dropped out of since the cut; read each with oml workspaces release show <workspace> <label> and cut the next",
+        ),
+        (
+            "release_withdrawals_unacknowledged",
+            "release.withdrawal_unacknowledged",
+            "withdrawal(s) that loosened a guardrail and that no other person has acknowledged; another person acknowledges each with oml workspaces release acknowledge <workspace> <release>",
+        ),
+        (
             "operator_settlements_due",
             "operator.settlement_due",
             "freeze(s) open at least 24 hours: the operator settles each from the host with oml operator settle <tenant> <act> --confirm|--reverse",
@@ -10076,6 +10221,8 @@ mod tests {
                 "admin.key_suspended: not read; an admin key reads it".to_owned(),
                 "admin.key_unlinked_suspended: not read; an admin key reads it".to_owned(),
                 "admin.dispute_open: not read; an admin key reads it".to_owned(),
+                "release.degraded: not read; an admin key reads it".to_owned(),
+                "release.withdrawal_unacknowledged: not read; an admin key reads it".to_owned(),
                 "operator.settlement_due: not read; an admin key reads it".to_owned(),
                 "key.issuer_unexpected_shape: not read; an admin key reads it".to_owned(),
                 "notice.mail_unconfigured: not read; an admin key reads it".to_owned(),
