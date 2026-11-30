@@ -10,7 +10,7 @@ answers: what a workspace export carries and what it never carries; the bundle's
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its four questions decided at their
 recommendations and every other default as drafted · proposed the same day · the "unless its source server is
 pinned" of its file name is ADR-0088, which is deferred · the format built as the crate `oml-bundle`, with its readings and the
-operator's R1 decision of 2026-11-17 and the integration readings I1–I9 recorded at the end of this record; of d15, `history`-mode export (the route and `oml workspaces export`) is built (#425), and the import (`POST /v2/imports`, `GET /v2/imports/{id}`, `oml workspaces import`, the `imports` doctor line) is built (#426); the same-server copy of d14 is built (#471, with decision 10, C1 and lane E's readings at the end of this record); the rest is not built · amendment of d6 of 2026-11-18 (imports into any open or protected workspace, the operator's answer D4 to the lifecycle review; #429), accepted 2026-11-19 by the operator · amended by [ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md) (d15, 2026-11-24, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (erasure notices in the notices store, the same-server copy into any open workspace, release-mode export tracked as an issue, equivalence by format diff; I10 to I20 confirmed; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator (C1, C3, C5: the same-server copy's import row, equivalence by title and anchor, an erasure notice that is not dismissed; at the end of this record)
+operator's R1 decision of 2026-11-17 and the integration readings I1–I9 recorded at the end of this record; of d15, `history`-mode export (the route and `oml workspaces export`) is built (#425), and the import (`POST /v2/imports`, `GET /v2/imports/{id}`, `oml workspaces import`, the `imports` doctor line) is built (#426); the same-server copy of d14 is built (#471, with decision 10, C1 and lane E's readings at the end of this record); the rest is not built · amendment of d6 of 2026-11-18 (imports into any open or protected workspace, the operator's answer D4 to the lifecycle review; #429), accepted 2026-11-19 by the operator · amended by [ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md) (d15, 2026-11-24, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (erasure notices in the notices store, the same-server copy into any open workspace, release-mode export tracked as an issue, equivalence by format diff; I10 to I20 confirmed; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator (C1, C3, C5: the same-server copy's import row, equivalence by title and anchor, an erasure notice that is not dismissed; at the end of this record) · amended 2026-12-01 by the operator (E1: lane E's readings for the same-server copy accepted, the copy consulting no export policy; at the end of this record)
 
 **Release:** imports built in v0.8.3 (#426); release mode waits for ADR-0085, whose release
 manifest `release` mode exports. A trusted source server, the "unless" of the title, is the deferred ADR-0088.
@@ -788,10 +788,11 @@ takes it; C2 and C4 are ADR-0085's.
   refused `request.validation`, `details.field: notice`. *Rejected:* dismissal, which would clear
   the notice with no journalled reason, the act decision 8 gives Keep.
 
-## Readings lane E takes to build #471, the same-server copy (2026-11-30) [lane reading, for the operator]
+## Readings lane E takes to build #471, the same-server copy (2026-11-30; decided by the operator, 2026-12-01)
 
 The v0.9.0 lane E builds d14 with decision 10 and C1. Each reading below is where the text above is
-silent; the operator may reverse any of them.
+silent. The operator accepted all of them on 2026-12-01 (E1), the export-policy reading by name: a
+copy does not consult the tenant export policy.
 
 - **The copy is the import route with `from` in place of `upload_id`.** `POST /v2/imports {from,
   target, dry_run?}` takes exactly one of `upload_id` and `from`; both or neither is
