@@ -1653,6 +1653,18 @@ pub struct TodoCounts {
     /// wrote (ADR-0083 d11; ADR-0084 d4); 0 from an API before v0.9.0.
     #[serde(default)]
     pub imports: u64,
+    /// The Releases to ratify group (ADR-0085 d4; ADR-0083 d11); 0 from an
+    /// API before v0.9.0.
+    #[serde(default)]
+    pub ratify: u64,
+    /// The Withdrawal alerts group (ADR-0085 d9); 0 from an API before
+    /// v0.9.0.
+    #[serde(default)]
+    pub withdrawals: u64,
+    /// Approved, not in a release (ADR-0083 d11; decision 14 of
+    /// 2026-11-29); 0 from an API before v0.9.0.
+    #[serde(default)]
+    pub unreleased: u64,
     /// Whether a count passed 1,000.
     pub truncated: bool,
 }
@@ -2954,6 +2966,27 @@ impl<T: Transport> Client<T> {
         .await
     }
 
+    /// `POST /v2/web/notices/{notice}/keep`: the person keeps the imported
+    /// version an erasure notice names, with `reason` (ADR-0084 d13).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn keep_erasure_notice(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        notice: &str,
+        reason: &str,
+    ) -> Result<Notice, Error> {
+        self.post(
+            call,
+            format!("/v2/web/notices/{}/keep", encode(notice)),
+            idempotency_key,
+            &serde_json::json!({ "reason": reason }),
+        )
+        .await
+    }
+
     /// `GET /v2/admin/todo/counts`: the administration To do page's
     /// counts. An admin key's (ADR-0083 d11).
     ///
@@ -3219,6 +3252,41 @@ impl<T: Transport> Client<T> {
             format!("/v2/workspaces/{}/consumers", encode(workspace)),
         )
         .await
+    }
+
+    /// `GET /v2/review/releases[?workspace=]`: the candidates this
+    /// reviewer key may publish and the unreleased workspaces (A4 of
+    /// 2026-11-30).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn review_releases(
+        &self,
+        call: &Call<'_>,
+        workspace: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut path = "/v2/review/releases".to_owned();
+        if let Some(w) = workspace {
+            path.push_str(&format!("?workspace={}", encode(w)));
+        }
+        self.get(Some(call), path).await
+    }
+
+    /// `GET /v2/review/withdrawals[?workspace=]`: the loosening withdrawals
+    /// this reviewer key may acknowledge (A4 of 2026-11-30).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn review_withdrawals(
+        &self,
+        call: &Call<'_>,
+        workspace: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut path = "/v2/review/withdrawals".to_owned();
+        if let Some(w) = workspace {
+            path.push_str(&format!("?workspace={}", encode(w)));
+        }
+        self.get(Some(call), path).await
     }
 
     /// `POST /v2/workspaces/{workspace}/restore {to}`: the caller's own held

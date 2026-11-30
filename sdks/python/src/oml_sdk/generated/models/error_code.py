@@ -47,7 +47,7 @@ class ErrorCode(StrEnum):
     IMPORT_OVER_QUOTA = "import.over_quota"
     IMPORT_SINCE_MISMATCH = "import.since_mismatch"
     IMPORT_SOURCE_KEY_CHANGED = "import.source_key_changed"
-    IMPORT_TARGET_NOT_IN_PROGRESS = "import.target_not_in_progress"
+    IMPORT_TARGET_FROZEN = "import.target_frozen"
     LIFECYCLE_ERASED = "lifecycle.erased"
     LIMIT_QUOTA = "limit.quota"
     LIMIT_RATE = "limit.rate"

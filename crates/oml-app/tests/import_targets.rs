@@ -127,6 +127,24 @@ fn line(artifact_id: &str, claim_key: &str, text: &str) -> VersionLine {
 }
 
 fn bundle() -> Vec<u8> {
+    bundle_of(
+        vec![
+            VersionEntry::Version(Box::new(line(
+                "art-1",
+                "deploy-day",
+                "Deploys go out on Tuesdays.",
+            ))),
+            VersionEntry::Version(Box::new(line(
+                "art-2",
+                "rollback",
+                "A rollback is one command.",
+            ))),
+        ],
+        "2026-11-17T09:00:00.000000Z",
+    )
+}
+
+fn bundle_of(versions: Vec<VersionEntry>, exported_at: &str) -> Vec<u8> {
     let contents = BundleContents {
         manifest: Manifest {
             format: oml_bundle::FORMAT.to_owned(),
@@ -140,20 +158,14 @@ fn bundle() -> Vec<u8> {
             release: None,
             since: None,
             dropped: Vec::new(),
-            exported_at: "2026-11-17T09:00:00.000000Z".to_owned(),
+            exported_at: exported_at.to_owned(),
             exporter_pseudonym: "a".repeat(64),
             event_keys: Vec::new(),
             files: Vec::new(),
             signature: None,
         },
         workspaces: Vec::new(),
-        versions: vec![
-            line("art-1", "deploy-day", "Deploys go out on Tuesdays."),
-            line("art-2", "rollback", "A rollback is one command."),
-        ]
-        .into_iter()
-        .map(|v| VersionEntry::Version(Box::new(v)))
-        .collect(),
+        versions,
         verdicts: Vec::new(),
         events: Vec::new(),
         edges: Vec::new(),
@@ -293,7 +305,10 @@ impl Rig {
     }
 
     async fn import(&self, target: &str) -> Result<ImportAnswer, AppError> {
-        let bytes = bundle();
+        self.import_bytes(target, bundle()).await
+    }
+
+    async fn import_bytes(&self, target: &str, bytes: Vec<u8>) -> Result<ImportAnswer, AppError> {
         let key = self.importer.value.as_str();
         let digest: String = Sha256::digest(&bytes)
             .iter()
@@ -531,4 +546,118 @@ async fn the_held_listing_serves_each_imported_versions_source_verdict_and_autho
         assert_eq!(provenance["state"], "promoted");
         assert_eq!(provenance["author"]["pseudonym"], "a".repeat(64));
     }
+}
+
+/// The bundle after its source erased art-1's version 1: a marker in its
+/// place, exported later.
+fn erased_bundle() -> Vec<u8> {
+    bundle_of(
+        vec![
+            VersionEntry::Erased(oml_bundle::ErasureMarker {
+                artifact_id: "art-1".to_owned(),
+                version: 1,
+                erased: true,
+            }),
+            VersionEntry::Version(Box::new(line(
+                "art-2",
+                "rollback",
+                "A rollback is one command.",
+            ))),
+        ],
+        "2026-11-18T09:00:00.000000Z",
+    )
+}
+
+/// The open notices `who` holds, of kind `import_erasure`.
+async fn erasure_notices(r: &Rig, who: &IssuedKey) -> Vec<oml_app::types::NoticeRecord> {
+    r.app
+        .notices(who.value.as_str(), false)
+        .await
+        .expect("notices")
+        .into_iter()
+        .filter(|n| n.kind == oml_app::domain::notice::NoticeKind::ImportErasure)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_reimport_carrying_an_erasure_marker_writes_a_notice_to_each_reviewer_person() {
+    let r = rig().await;
+    let ids = r.imported_held("team").await;
+    let again = match r.import_bytes("team", erased_bundle()).await {
+        Ok(ImportAnswer::Imported(record)) => record,
+        other => panic!("expected an import, got {other:?}"),
+    };
+    assert_eq!(again.counts.get("erasure_markers"), Some(&1));
+    // Every person holding reviewer on team: alice, bob and dan.
+    for who in [&r.alice, &r.bob, &r.dan] {
+        let notices = erasure_notices(&r, who).await;
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        let art = notices[0].detail["artifact_id"].as_str().expect("an id");
+        assert!(ids.iter().any(|id| id.to_string() == art));
+        // The target's version alone: no source text or digest.
+        assert_eq!(
+            notices[0].detail.as_object().map(|o| o.len()),
+            Some(2),
+            "{:?}",
+            notices[0].detail
+        );
+    }
+    let stats = r.app.import_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(stats.erasure_notices, 1);
+}
+
+#[tokio::test]
+async fn a_keep_with_a_reason_clears_the_erasure_notice_for_every_reviewer() {
+    let r = rig().await;
+    r.imported_held("team").await;
+    r.import_bytes("team", erased_bundle())
+        .await
+        .expect("re-import");
+    let notice = erasure_notices(&r, &r.alice).await.remove(0);
+    // A dismissal does not clear it (decision 8 of 2026-11-29).
+    let refused = r
+        .app
+        .dismiss_notice(r.alice.value.as_str(), notice.notice_id)
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(AppError::BulkShape {
+                field: "notice",
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    // Keep needs a reason.
+    assert!(
+        r.app
+            .keep_erasure_notice(r.alice.value.as_str(), notice.notice_id, " ")
+            .await
+            .is_err()
+    );
+    r.app
+        .keep_erasure_notice(
+            r.alice.value.as_str(),
+            notice.notice_id,
+            "the team wrote this rule again on its own",
+        )
+        .await
+        .expect("kept");
+    for who in [&r.alice, &r.bob, &r.dan] {
+        assert!(erasure_notices(&r, who).await.is_empty());
+    }
+    let events = r
+        .store
+        .events_range(r.boot.tenant_id, 1, 10_000)
+        .await
+        .expect("events");
+    assert!(
+        events
+            .iter()
+            .any(|e| e.envelope.event_type == "import.erasure_notice_kept"),
+        "journalled"
+    );
+    let stats = r.app.import_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(stats.erasure_notices, 0);
 }

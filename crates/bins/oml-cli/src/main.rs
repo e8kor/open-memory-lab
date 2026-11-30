@@ -8380,6 +8380,11 @@ fn imports_doctor(scrape: Option<&Scrape>) -> Vec<String> {
             "warn imports_unprovenanced: {n} version(s) carry an import's idempotency key and no import_provenance; this build records both in one commit, so report it as a defect with the versions' ids (ADR-0084 I14)"
         ));
     }
+    if let n @ 1.. = scrape.sum("oml_imports_erasure_notices", &[]) {
+        lines.push(format!(
+            "warn imports_erasure_notices: {n} imported version(s) whose source erased them are still served here; each reviewer person of the target reads the notice in To do and erases the version (oml admin fix erase) or keeps it with a reason (ADR-0084 d13)"
+        ));
+    }
     if let n @ 1.. = scrape.sum("oml_imports_allow_older", &[]) {
         lines.push(format!(
             "allow_older: {n} import(s) admitted a bundle older than the target's ledger (workspace.imported names each with allow_older: true)"

@@ -26,6 +26,7 @@ mod pages;
 mod public;
 mod release_fixes;
 mod release_notes;
+mod release_todo;
 mod releases;
 pub use release_fixes::RELEASE_READ_REASON_MAX_BYTES;
 pub use release_notes::{BindingCounts, ConsumerKey, Consumers, NotedItem, ReleaseNotes, Restored};
@@ -58,6 +59,7 @@ pub use pages::{
     WorkspaceOffer, WorkspaceOffers,
 };
 pub use public::{PublicNodeStats, PublicStats};
+pub use release_todo::{RELEASE_TODO_MAX, ReleaseTodo, UnreleasedRow};
 pub use rescan::{RESCAN_MAX_EVENTS, RescanHit, RescanReport};
 pub use search::SearchSettings;
 pub use signup::{
@@ -9079,10 +9081,27 @@ where
                 _ => break,
             }
         }
+        // The release groups, under the same reviewer key and workspace
+        // (ADR-0083 d11; A4 of 2026-11-30).
+        let releases = self.release_todo_of(&reviewer, workspace).await?;
+        let unreleased: u64 = releases
+            .unreleased
+            .iter()
+            .map(|r| r.approved_not_released)
+            .sum();
+        let ratify = releases.ratify.len() as u64;
+        let withdrawals = releases.withdrawals.len() as u64;
+        truncated |= releases.truncated
+            || ratify > TODO_COUNT_CAP
+            || withdrawals > TODO_COUNT_CAP
+            || unreleased > TODO_COUNT_CAP;
         Ok(TodoCounts {
             review,
             briefs,
             imports: imports.min(TODO_COUNT_CAP),
+            ratify: ratify.min(TODO_COUNT_CAP),
+            withdrawals: withdrawals.min(TODO_COUNT_CAP),
+            unreleased: unreleased.min(TODO_COUNT_CAP),
             truncated,
             ..TodoCounts::default()
         })

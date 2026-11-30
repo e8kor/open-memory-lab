@@ -308,6 +308,17 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn promoted_tip_ids(
+        &self,
+        tenant_id: Uuid,
+        nodes: &[Uuid],
+    ) -> impl Future<Output = Result<Vec<Uuid>, StoreError>> + Send {
+        timed(
+            "promoted_tip_ids",
+            self.inner.promoted_tip_ids(tenant_id, nodes),
+        )
+    }
+
     fn import_provenances(
         &self,
         tenant_id: Uuid,

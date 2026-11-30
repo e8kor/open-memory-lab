@@ -188,6 +188,8 @@ from .import_plan_keys_item import ImportPlanKeysItem
 from .import_plan_keys_item_outcome import ImportPlanKeysItemOutcome
 from .import_plan_keys_item_source_type_0 import ImportPlanKeysItemSourceType0
 from .import_plan_source import ImportPlanSource
+from .import_provenance import ImportProvenance
+from .import_provenance_author_type_0 import ImportProvenanceAuthorType0
 from .import_refusals_item import ImportRefusalsItem
 from .import_refusals_item_source import ImportRefusalsItemSource
 from .import_request import ImportRequest
@@ -198,6 +200,7 @@ from .investigation import Investigation
 from .investigation_state import InvestigationState
 from .journal_event import JournalEvent
 from .journal_event_payload import JournalEventPayload
+from .keep_erasure_notice_body import KeepErasureNoticeBody
 from .key import Key
 from .key_binding import KeyBinding
 from .key_binding_answer import KeyBindingAnswer
@@ -386,6 +389,11 @@ from .restore_release_response_200_items_item_action import (
 )
 from .review_held_needs import ReviewHeldNeeds
 from .review_list_fixes_response_200 import ReviewListFixesResponse200
+from .review_list_releases_response_200 import ReviewListReleasesResponse200
+from .review_list_releases_response_200_unreleased_item import (
+    ReviewListReleasesResponse200UnreleasedItem,
+)
+from .review_list_withdrawals_response_200 import ReviewListWithdrawalsResponse200
 from .review_next_body import ReviewNextBody
 from .review_next_body_needs import ReviewNextBodyNeeds
 from .review_policy import ReviewPolicy
@@ -737,6 +745,8 @@ __all__ = (
     "ImportPlanKeysItemOutcome",
     "ImportPlanKeysItemSourceType0",
     "ImportPlanSource",
+    "ImportProvenance",
+    "ImportProvenanceAuthorType0",
     "ImportRefusalsItem",
     "ImportRefusalsItemSource",
     "ImportRequest",
@@ -747,6 +757,7 @@ __all__ = (
     "InvestigationState",
     "JournalEvent",
     "JournalEventPayload",
+    "KeepErasureNoticeBody",
     "Key",
     "KeyBinding",
     "KeyBindingAnswer",
@@ -925,6 +936,9 @@ __all__ = (
     "RestoreReleaseResponse200ItemsItemAction",
     "ReviewHeldNeeds",
     "ReviewListFixesResponse200",
+    "ReviewListReleasesResponse200",
+    "ReviewListReleasesResponse200UnreleasedItem",
+    "ReviewListWithdrawalsResponse200",
     "ReviewNextBody",
     "ReviewNextBodyNeeds",
     "ReviewPolicy",

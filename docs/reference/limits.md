@@ -64,6 +64,7 @@ From the maintainers' own runs on one 8-vCPU host with PostgreSQL:
 
 ## Not measured yet
 
+- The release groups of To do (`GET /v2/review/releases`, `GET /v2/review/withdrawals` and the `ratify`, `withdrawals` and `unreleased` counts; ADR-0083 d11, #417, #491): one read of the tenant's releases, then for each reviewed workspace with a published release, or protected or frozen with none, its subtree, its promoted tip ids and the members of its latest release and its candidates. The counts read makes it on every console page that draws the To do badge, so it grows with the tenant's releases and the reviewed release workspaces. Unmeasured.
 - A person's key issuance at 16 grants (ADR-0096 d1): the issuer ceiling, a node lookup and a deny-containment check per grant in one transaction, bounded by the cap and not timed.
 - The imports listing (`GET /v2/imports`, ADR-0096 d6): one range per key of the person on the index `imports_importer_created` (migration 0068), growing with the person's keys, not the tenant's imports.
 - The brief proposals read (`GET /v2/review/briefs` and the `briefs` count, ADR-0096 d7): one read of the pending brief edges on the reviewer key's nodes, then per listed edge its claim, its proposer, its workspace and the person check; the count's one read does not grow with the workspaces (measured: 10 store calls at 6 and at 48).

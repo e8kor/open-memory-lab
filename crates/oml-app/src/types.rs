@@ -2972,6 +2972,16 @@ pub struct TodoCounts {
     /// The Imported versions to review group: the To review rows an import
     /// wrote (ADR-0083 d11; ADR-0084 d4).
     pub imports: u64,
+    /// The Releases to ratify group: candidates another person cut that the
+    /// person's reviewer key may publish (ADR-0083 d11; ADR-0085 d4).
+    pub ratify: u64,
+    /// The Withdrawal alerts group: loosening withdrawals another person
+    /// made, waiting for acknowledgement (ADR-0085 d9).
+    pub withdrawals: u64,
+    /// Approved, not in a release: the promoted tips no published release or
+    /// candidate carries, summed over the listed workspaces (ADR-0083 d11;
+    /// decision 14 of 2026-11-29).
+    pub unreleased: u64,
     /// Whether a count passed [`TODO_COUNT_CAP`].
     pub truncated: bool,
 }
@@ -6130,6 +6140,9 @@ pub struct ImportStats {
     /// `import_provenance` (ADR-0084 I14), which no import of this build
     /// writes.
     pub unprovenanced: u64,
+    /// Open import erasure notices, each counted once whatever its number
+    /// of recipients (ADR-0084 d13; decision 8 of 2026-11-29).
+    pub erasure_notices: u64,
 }
 
 /// What [`crate::ports::JournalStore::import_begin`] did (ADR-0084 I4,

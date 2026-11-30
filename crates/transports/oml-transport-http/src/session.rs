@@ -62,14 +62,59 @@ pub const ACTING_KEY_NOT_LINKED: &str = "acting_key_not_linked";
 fn acts_as_linked_key(method: &Method, path: &str) -> bool {
     match *method {
         Method::GET => {
-            matches!(path, "/v2/whoami" | "/v2/review/held")
-                || path
-                    .strip_prefix("/v1/memories/")
-                    .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+            matches!(
+                path,
+                "/v2/whoami" | "/v2/review/held" | "/v2/review/releases" | "/v2/review/withdrawals"
+            ) || path
+                .strip_prefix("/v1/memories/")
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+                || release_read(path)
         }
-        Method::POST => path == "/v2/review/verdicts/bulk",
+        Method::POST => path == "/v2/review/verdicts/bulk" || release_act(path),
         _ => false,
     }
+}
+
+/// The Releases view's reads (ADR-0085 d12; #417): a workspace's releases,
+/// one release, and its consumers.
+fn release_read(path: &str) -> bool {
+    let Some(rest) = workspace_rest(path) else {
+        return false;
+    };
+    match rest.as_slice() {
+        ["releases"] | ["consumers"] => true,
+        ["releases", release] => !release.is_empty(),
+        _ => false,
+    }
+}
+
+/// The Releases view's acts as a linked key (ADR-0085 d4, d9, d11; #417):
+/// propose, publish, withdraw, acknowledge and restore. A person's act, so
+/// R2 by person still reads the linked key's accepted link alone.
+fn release_act(path: &str) -> bool {
+    let Some(rest) = workspace_rest(path) else {
+        return false;
+    };
+    match rest.as_slice() {
+        ["releases"] | ["restore"] => true,
+        ["releases", release, act] => {
+            !release.is_empty() && matches!(*act, "ratify" | "withdraw" | "acknowledge")
+        }
+        _ => false,
+    }
+}
+
+/// The segments after `/v2/workspaces/{workspace}/`, with a non-empty
+/// workspace; `None` for any other path.
+fn workspace_rest(path: &str) -> Option<Vec<&str>> {
+    let rest = path.strip_prefix("/v2/workspaces/")?;
+    let mut parts = rest.split('/');
+    let workspace = parts.next()?;
+    if workspace.is_empty() {
+        return None;
+    }
+    let rest: Vec<&str> = parts.collect();
+    (!rest.is_empty()).then_some(rest)
 }
 
 /// The refusal of an `OML-Acting-Key` the gate does not honour; the

@@ -1028,8 +1028,8 @@ async fn imported_steering_guardrail_and_skill_versions_land_held<S: JournalStor
         .await,
     );
     assert_eq!(done.counts.get("new"), Some(&3), "{:?}", done.refusals);
-    // ADR-0080 d10, d16: inside the in-progress target the held guardrail
-    // is served unreviewed and asking.
+    // D4: the new target is `standard`, so the held guardrail binds no key
+    // until a person approves it (ADR-0080 d16; ADR-0084 D4).
     let served = rig
         .app
         .guardrails(
@@ -1041,15 +1041,12 @@ async fn imported_steering_guardrail_and_skill_versions_land_held<S: JournalStor
         )
         .await
         .expect("the guardrails read");
-    let row = served
-        .guardrails
-        .iter()
-        .find(|g| g.claim_key == "no-force-push")
-        .expect("the imported guardrail is served inside");
-    assert!(row.unreviewed);
-    assert_eq!(
-        row.effect_inside,
-        Some(oml_app::domain::guardrail::Effect::Ask)
+    assert!(
+        !served
+            .guardrails
+            .iter()
+            .any(|g| g.claim_key == "no-force-push"),
+        "a held guardrail in a standard workspace is served to no key"
     );
     let view = rig
         .store

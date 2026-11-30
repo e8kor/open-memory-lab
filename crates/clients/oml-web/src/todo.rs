@@ -37,9 +37,10 @@ use axum::response::Response;
 use http::{StatusCode, Uri};
 use oml_page::web::{
     ADMIN_MEMORIES_PATH, ADMIN_TODO_PATH, Bar, TODO_JUDGE_PATH, TODO_PATH, USER_MEMORIES_PATH,
-    attr, form, hidden, input, select, shell, short, text,
+    USER_MEMORY_PATH, attr, form, hidden, input, select, shell, short, text,
 };
 use oml_sdk::{HeldItem, HeldPage, LinkedKey, Memory, encode};
+use serde_json::Value;
 
 use crate::acts::Refusal;
 use crate::card::{Card, View};
@@ -58,7 +59,7 @@ pub const TODO_PAGE: u32 = 200;
 const OWN_KEYS_PAGE: u32 = 200;
 
 /// To do's one act, Next (ADR-0083 d11, d14).
-pub const TODO_ACTIONS: &[&str] = &["next", "ratify", "dismiss"];
+pub const TODO_ACTIONS: &[&str] = &["next", "ratify", "dismiss", "keep"];
 
 /// One admin fix's page below To do, where a person confirms or reverts
 /// it (ADR-0089 d8, d15; ADR-0096 P14).
@@ -109,6 +110,10 @@ fn notice(fields: &Fields) -> Option<String> {
         "empty" => Some("Nothing waits for this account.".to_owned()),
         "ratified" => Some("Ratified: the memory joins the brief.".to_owned()),
         "dismissed" => Some("Dismissed: the notice leaves To do and stays in the journal.".to_owned()),
+        "kept" => Some(
+            "Kept: the imported version stays, and the notice leaves To do for every reviewer."
+                .to_owned(),
+        ),
         "fix_confirmed" => Some(
             "Confirmed: the version the fix serves reads confirmed from now on.".to_owned(),
         ),
@@ -434,12 +439,13 @@ async fn todo_body(
     browse: Option<&Browse>,
 ) -> Result<String, Refusal> {
     let cursor = fields.given("cursor");
-    let (read, counted, briefs, fixes, notices) = tokio::join!(
+    let (read, counted, briefs, fixes, notices, releases) = tokio::join!(
         listing(ctx, &chosen, TODO_PAGE, cursor),
         group_count(ctx, &chosen),
         brief_proposals(ctx, &chosen),
         review_fixes(ctx, &chosen),
-        person_notices(ctx)
+        person_notices(ctx),
+        release_lists(ctx, &chosen)
     );
     let read = read.map_err(|e| Box::new(outcome::page(&e, ctx.calls, TODO_PATH)))?;
     let roots = ctx
@@ -533,11 +539,24 @@ async fn todo_body(
     let notices_section = notices.as_deref().map(|n| notice_group(ctx, n));
     // Admin fixes to confirm, after To review (TodoScreen, v0.8.5).
     let fixes_section = fixes.as_deref().map(fix_group);
+    // The release groups, under the key the page judges as (ADR-0083 d11;
+    // A4 of 2026-11-30; #417, #491).
+    let (ratify_section, withdrawals_section, unreleased_section) = match &releases {
+        Some((ratify, withdrawals)) => (
+            Some(ratify_group(ctx, ratify)),
+            Some(withdrawal_group(ctx, withdrawals)),
+            Some(unreleased_group(ctx, ratify)),
+        ),
+        None => (None, None, None),
+    };
     let after_review = |body: &mut String| {
         let mut nothing = Vec::new();
         for (section, title) in [
             (&notices_section, "Notices"),
             (&fixes_section, "Admin fixes to confirm"),
+            (&ratify_section, "Releases to ratify"),
+            (&unreleased_section, "Approved, not in a release"),
+            (&withdrawals_section, "Withdrawal alerts"),
             (&briefs_section, "Brief proposals to ratify"),
         ] {
             match section {
@@ -556,7 +575,10 @@ async fn todo_body(
     };
     let others_wait = matches!(fixes_section, Some(Some(_)))
         || matches!(briefs_section, Some(Some(_)))
-        || matches!(notices_section, Some(Some(_)));
+        || matches!(notices_section, Some(Some(_)))
+        || matches!(ratify_section, Some(Some(_)))
+        || matches!(withdrawals_section, Some(Some(_)))
+        || matches!(unreleased_section, Some(Some(_)));
     if page.items.is_empty() && cursor.is_none() {
         match others_wait {
             true => {
@@ -628,6 +650,137 @@ fn imported_group(ctx: &Ctx<'_>, page: &HeldPage, roots: &Roots, counted: bool) 
     out
 }
 
+/// `GET /v2/review/releases` and `GET /v2/review/withdrawals` under the
+/// page's workspace, as the key the page judges as; `None` where the
+/// picker refused the workspace or either read did not answer, which the
+/// groups then leave out.
+async fn release_lists(ctx: &Ctx<'_>, chosen: &Chosen) -> Option<(Value, Value)> {
+    if chosen.refused() {
+        return None;
+    }
+    let credential = ctx.session.credential(Capacity::Review);
+    let (ids_a, ids_b) = (ctx.calls.next_ids(), ctx.calls.next_ids());
+    let (ratify, withdrawals) = tokio::join!(
+        ctx.web.api.review_releases(
+            &call_as(&credential, &ids_a, ctx.acting_id()),
+            chosen.value()
+        ),
+        ctx.web.api.review_withdrawals(
+            &call_as(&credential, &ids_b, ctx.acting_id()),
+            chosen.value()
+        ),
+    );
+    Some((ratify.ok()?, withdrawals.ok()?))
+}
+
+/// A release row's workspace: its path where the list served one.
+fn release_place(r: &Value) -> String {
+    r["workspace_path"]
+        .as_str()
+        .or_else(|| r["workspace_id"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// "Releases to ratify · N" (ADR-0083 d11; ADR-0085 d4): candidates another
+/// person cut, each opening its workspace's Candidate tab to publish it.
+/// The list never holds the person's own proposal.
+fn ratify_group(ctx: &Ctx<'_>, read: &Value) -> Option<String> {
+    let items = read["items"].as_array().filter(|i| !i.is_empty())?;
+    let mut out = format!(
+        r#"<section class="oml-todo-g" aria-labelledby="todo-ratify"><h2 id="todo-ratify">Releases to ratify · {}</h2><p class="desc">Candidates another person cut where {} may publish, oldest first. Publishing binds a label, and keys bound to <code>latest</code> read the release from then on.</p><ul class="oml-todo">"#,
+        items.len(),
+        code(&ctx.reviewer())
+    );
+    for r in items {
+        let place = release_place(r);
+        let _ = write!(
+            out,
+            r#"<li><div class="td-main"><div class="td-what"><span class="oml-decision">Candidate</span><span class="lnk mono">{}</span></div><div class="td-facts"><span><span class="k">in</span> <span class="t">{}</span></span><span>{} members</span><span><span class="k">cut</span> {}</span></div></div><div class="td-act"><a class="button" href="{}">Ratify</a></div></li>"#,
+            text(
+                r["release_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .get(..8)
+                    .unwrap_or_default()
+            ),
+            text(&short(&place)),
+            r["member_count"].as_u64().unwrap_or(0),
+            instant(r["proposed_at"].as_str().unwrap_or_default()),
+            attr(&crate::releases::view_link(
+                r["workspace_id"].as_str().unwrap_or_default(),
+                "candidate",
+                ctx.acting_id()
+            )),
+        );
+    }
+    out.push_str("</ul></section>");
+    Some(out)
+}
+
+/// "Withdrawal alerts · N" (ADR-0085 d9): withdrawals another person made
+/// that loosened a guardrail, each opening its Published tab to
+/// acknowledge it.
+fn withdrawal_group(ctx: &Ctx<'_>, read: &Value) -> Option<String> {
+    let items = read["items"].as_array().filter(|i| !i.is_empty())?;
+    let mut out = format!(
+        r#"<section class="oml-todo-g" aria-labelledby="todo-withdrawals"><h2 id="todo-withdrawals">Withdrawal alerts · {}</h2><p class="desc">Withdrawals that stopped a guardrail, oldest first; each stays until a person other than the one who withdrew it acknowledges it.</p><ul class="oml-todo">"#,
+        items.len()
+    );
+    for r in items {
+        let place = release_place(r);
+        let _ = write!(
+            out,
+            r#"<li><div class="td-main"><div class="td-what"><span class="oml-decision">Withdrawn</span><span class="lnk mono">{}</span></div><div class="td-facts"><span><span class="k">in</span> <span class="t">{}</span></span><span><span class="k">withdrawn</span> {}</span></div></div><div class="td-act"><a class="button" href="{}">Acknowledge</a></div></li>"#,
+            text(r["label"].as_str().unwrap_or_default()),
+            text(&short(&place)),
+            instant(r["withdrawn_at"].as_str().unwrap_or_default()),
+            attr(&crate::releases::view_link(
+                r["workspace_id"].as_str().unwrap_or_default(),
+                "published",
+                ctx.acting_id()
+            )),
+        );
+    }
+    out.push_str("</ul></section>");
+    Some(out)
+}
+
+/// "Approved, not in a release · N" (ADR-0083 d11, amended 2026-11-18;
+/// decision 14 of 2026-11-29; #491): each workspace whose approved content
+/// no published release carries, its act Cut opening its Drafts tab.
+fn unreleased_group(ctx: &Ctx<'_>, read: &Value) -> Option<String> {
+    let rows = read["unreleased"].as_array().filter(|i| !i.is_empty())?;
+    let total: u64 = rows
+        .iter()
+        .map(|r| r["approved_not_released"].as_u64().unwrap_or(0))
+        .sum();
+    let mut out = format!(
+        r#"<section class="oml-todo-g" aria-labelledby="todo-unreleased"><h2 id="todo-unreleased">Approved, not in a release · {total}</h2><p class="desc">Approved items no published release carries. In a protected workspace with no published release, keys bound to <code>latest</code> are refused until one is published.</p><ul class="oml-todo">"#
+    );
+    for r in rows {
+        let place = release_place(r);
+        let _ = write!(
+            out,
+            r#"<li><div class="td-main"><div class="td-what"><span class="lnk mono">{}</span></div><div class="td-facts"><span>approved, not in a release · {}</span>{}</div></div><div class="td-act"><a class="button" href="{}">Cut</a></div></li>"#,
+            text(&short(&place)),
+            r["approved_not_released"].as_u64().unwrap_or(0),
+            if r["published"].as_bool() == Some(false) {
+                r#"<span class="oml-tag">no release published</span>"#
+            } else {
+                ""
+            },
+            attr(&crate::releases::view_link(
+                r["workspace_id"].as_str().unwrap_or_default(),
+                "drafts",
+                ctx.acting_id()
+            )),
+        );
+    }
+    out.push_str("</ul></section>");
+    Some(out)
+}
+
 /// The person's notices not dismissed, `GET /v2/web/notices` as the web
 /// session key (ADR-0097 d20): `None` where the page judges as a linked
 /// key, or the read fails, which the group then leaves out.
@@ -655,6 +808,7 @@ fn notice_words(kind: &str) -> &'static str {
         "root_reach" => "An admin reached into this account's own root",
         "recovery" => "The operator recovers the tenant",
         "settlement" => "The operator settles a dispute",
+        "import_erasure" => "An imported version's source was erased",
         _ => "An admin act",
     }
 }
@@ -667,11 +821,15 @@ fn notice_group(ctx: &Ctx<'_>, notices: &[oml_sdk::Notice]) -> Option<String> {
         return None;
     }
     let mut out = format!(
-        r#"<section class="oml-todo-g" aria-labelledby="todo-notices"><h2 id="todo-notices">Notices · {}</h2><p class="desc">Admin acts this account is told about, oldest first: an act against an admin, an act that narrows a person's or a workspace's access, a reach into this account's own root. Dismissing one removes it from To do; the journal keeps it.</p><ul class="oml-todo">"#,
+        r#"<section class="oml-todo-g" aria-labelledby="todo-notices"><h2 id="todo-notices">Notices · {}</h2><p class="desc">What this account is told about, oldest first: an act against an admin, an act that narrows a person's or a workspace's access, a reach into this account's own root, an imported version whose source was erased. Dismissing one removes it from To do; the journal keeps it. An erased source's notice leaves only when the version is erased or kept with a reason.</p><ul class="oml-todo">"#,
         notices.len()
     );
     for n in notices {
         let field = |name: &str| n.detail.get(name).and_then(serde_json::Value::as_str);
+        if n.kind == "import_erasure" {
+            out.push_str(&erasure_notice_row(ctx, n));
+            continue;
+        }
         let _ = write!(
             out,
             r#"<li><span class="oml-decision">{}</span> · {} · by {} · {}{}</li>"#,
@@ -694,6 +852,68 @@ fn notice_group(ctx: &Ctx<'_>, notices: &[oml_sdk::Notice]) -> Option<String> {
     }
     out.push_str("</ul></section>");
     Some(out)
+}
+
+/// An import's erasure notice (ADR-0084 d13; decision 8 of 2026-11-29):
+/// the imported version whose source erased it, which opens its page, and
+/// Keep with a reason; erasing the version clears the notice too, and no
+/// Dismiss is offered.
+fn erasure_notice_row(ctx: &Ctx<'_>, n: &oml_sdk::Notice) -> String {
+    let artifact = n
+        .detail
+        .get("artifact_id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let version = n
+        .detail
+        .get("version")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or_default();
+    format!(
+        r#"<li><span class="oml-decision">{}</span> · <a class="mono" href="{USER_MEMORY_PATH}?id={}">version {version}</a> · {} · erase it with an admin fix, or keep it{}</li>"#,
+        text(notice_words(&n.kind)),
+        attr(&encode(artifact)),
+        instant(&n.at),
+        form(
+            TODO_PATH,
+            "keep",
+            &ctx.session.csrf(),
+            &format!(
+                "{}{}{}",
+                hidden("notice", &n.notice_id),
+                input("reason", "Why it stays (required)", "", true),
+                acts::nonce_field()
+            ),
+            "Keep",
+            false
+        ),
+    )
+}
+
+/// **Keep** (ADR-0084 d13): `POST /v2/web/notices/{notice}/keep` as the
+/// web session key, with the reason, and back to To do.
+async fn keep(web: &Web, session: &Session, calls: &PageCalls, fields: &Fields) -> Response {
+    let Some(notice) = fields.given("notice").filter(|id| is_id(id)) else {
+        return acts::invalid("notice is a notice's id", calls);
+    };
+    let Some(reason) = fields.given("reason") else {
+        return acts::invalid("reason is required to keep", calls);
+    };
+    let key = match acts::key(session, fields, calls) {
+        Ok(key) => key,
+        Err(refusal) => return *refusal,
+    };
+    let _in_flight = acts::hold(&key).await;
+    let credential = session.credential(Capacity::Web);
+    let ids = calls.next_ids();
+    match web
+        .api
+        .keep_erasure_notice(&call(&credential, &ids), &key, notice, reason)
+        .await
+    {
+        Ok(_) => acts::see_other(&format!("{TODO_PATH}?done=kept"), &[]),
+        Err(e) => outcome::page(&e, calls, TODO_PATH),
+    }
 }
 
 /// **Dismiss** (ADR-0097 d20): `POST /v2/web/notices/{notice}/dismiss` as
@@ -1091,6 +1311,7 @@ fn defined(action: &str, name: &str) -> bool {
         "next" => matches!(name, "workspace" | "as" | "after"),
         "ratify" => matches!(name, "edge_id" | "title" | "confirm"),
         "dismiss" => name == "notice",
+        "keep" => matches!(name, "notice" | "reason"),
         "judge" => matches!(
             name,
             "artifact_id" | "verdict" | "reason" | "as" | "attests_not_source_author"
@@ -1128,6 +1349,9 @@ pub async fn user_act(
     }
     if action == "dismiss" {
         return dismiss(&web, &session, &calls, &fields).await;
+    }
+    if action == "keep" {
+        return keep(&web, &session, &calls, &fields).await;
     }
     let acting = match fields.given("as") {
         None => None,

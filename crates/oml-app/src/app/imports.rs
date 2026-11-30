@@ -720,12 +720,16 @@ where
         }
         counts.insert("edges_proposed".to_owned(), proposed);
         counts.insert("edges_reported".to_owned(), reported);
-        // d13: a marker for a version already imported is counted; the
-        // notice itself is not built in this release.
+        // d13: a marker for a version already imported is counted, and
+        // writes a notice to each person holding reviewer on the target,
+        // naming the target's version only (decision 8 of 2026-11-29).
         counts.insert(
             "erasure_markers".to_owned(),
             planned.plan.erasure_notices.len() as u64,
         );
+        let notices = self
+            .erasure_notices(key.tenant_id, import, view, &planned.plan.erasure_notices)
+            .await?;
 
         let manifest = &verified.contents.manifest;
         let ledger = ImportLedgerEntry {
@@ -774,12 +778,72 @@ where
                 refusals: refusals.clone(),
                 ledger: ledger.clone(),
             });
-            match self.commit(event, fold, None).await {
+            let mut reqs = vec![super::commit_request(event, fold, None)];
+            for spec in notices.iter().cloned() {
+                let prev = reqs
+                    .last()
+                    .map(|r| r.event.clone())
+                    .expect("the import's event");
+                let (event, fold) = self.notice_link(&prev, None, spec)?;
+                reqs.push(super::commit_request(event, fold, None));
+            }
+            match self.commit_requests(reqs).await.map_err(AppError::from) {
                 Err(e) if head_moved(&e) && attempt + 1 < BULK_CHAIN_RETRIES => attempt += 1,
                 Err(e) => return self.fail_import(import, &counts, &refusals, e).await,
                 Ok(_) => return Ok(()),
             }
         }
+    }
+
+    /// The erasure notices of an import (ADR-0084 d13; decision 8 of
+    /// 2026-11-29): for each marker naming a source version an earlier
+    /// import into this target carried, one notice to every person holding
+    /// reviewer on the target, naming only the target's artifact id and
+    /// version. None where no person holds reviewer there; doctor counts
+    /// the open ones.
+    async fn erasure_notices(
+        &self,
+        tenant_id: Uuid,
+        import: &ImportRecord,
+        view: &ImportTargetView,
+        markers: &[(String, u64)],
+    ) -> Result<Vec<super::notices::NoticeSpec>, AppError> {
+        if markers.is_empty() {
+            return Ok(Vec::new());
+        }
+        // The view lists each imported source version beside the target
+        // version that carries it, row for row.
+        let carried: BTreeMap<(String, u64), Uuid> = view
+            .imported
+            .iter()
+            .cloned()
+            .zip(view.carried.iter().map(|(_, id)| *id))
+            .collect();
+        let ids: Vec<Uuid> = markers
+            .iter()
+            .filter_map(|m| carried.get(m).copied())
+            .collect();
+        let recipients = self
+            .reviewer_persons_of(tenant_id, import.target_workspace_id)
+            .await?;
+        if ids.is_empty() || recipients.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .journal
+            .memories(tenant_id, &ids)
+            .await?
+            .into_iter()
+            .filter(|m| m.status != oml_domain::MemoryStatus::Erased)
+            .map(|m| super::notices::NoticeSpec {
+                kind: oml_domain::notice::NoticeKind::ImportErasure,
+                recipients: recipients.clone(),
+                detail: json!({
+                    "artifact_id": m.memory_id.to_string(),
+                    "version": m.version,
+                }),
+            })
+            .collect())
     }
 
     /// `sha256:` and the upload's declared digest, which completion

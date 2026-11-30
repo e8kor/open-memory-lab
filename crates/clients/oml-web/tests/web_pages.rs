@@ -9689,7 +9689,7 @@ async fn the_workspace_page_lists_skills_with_edit_and_retire_on_an_approved_tip
         "{page}"
     );
     assert!(
-        page.contains(r#"<nav class="oml-views" aria-label="Approved contents by kind"><a href="/web/memories?workspace=alice">Memories <span class="n">1</span></a><a href="/web/workspace?workspace=alice&amp;kind=skill" aria-current="page">Skills <span class="n">1</span></a><a href="/web/workspace?workspace=alice&amp;kind=guardrail">Guardrails <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=document">Documents <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=brief">Brief <span class="n">0</span></a></nav>"#),
+        page.contains(r#"<nav class="oml-views" aria-label="Approved contents by kind"><a href="/web/memories?workspace=alice">Memories <span class="n">1</span></a><a href="/web/workspace?workspace=alice&amp;kind=skill" aria-current="page">Skills <span class="n">1</span></a><a href="/web/workspace?workspace=alice&amp;kind=guardrail">Guardrails <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=document">Documents <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=brief">Brief <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=releases">Releases</a></nav>"#),
         "{page}"
     );
     assert!(
@@ -12917,4 +12917,39 @@ async fn a_quota_raise_from_the_quotas_page_says_it_waits_on_another_admin_and_l
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(headers[header::LOCATION], "/web/admin/users?done=set");
+}
+
+/// The workspace page's Releases view draws the stage tabs Drafts ·
+/// Candidate · Published under the place's captions, and Drafts offers
+/// the cut (ADR-0083 d11, amended 2026-11-18; ADR-0085 d12; #417, #491).
+#[tokio::test]
+async fn the_releases_view_draws_the_stage_tabs_captioned_by_the_place() {
+    let rig = rig().await;
+    let (cookie, _) = approved_skill(&rig).await;
+    let (status, _, page) = send(
+        &rig.router,
+        get("/web/workspace?kind=releases", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_builder_copy(&page);
+    assert!(
+        page.contains(r#"<nav class="oml-views" aria-label="Release stages">"#),
+        "{page}"
+    );
+    for (tab, caption) in [
+        ("Drafts", "Development"),
+        ("Candidate", "Staging"),
+        ("Published", "Production"),
+    ] {
+        assert!(
+            page.contains(&format!(r#"{tab} <span class="dim">{caption}</span>"#)),
+            "{tab}: {page}"
+        );
+    }
+    assert!(
+        page.contains(r#"name="action" value="propose_release""#),
+        "{page}"
+    );
+    assert!(page.contains("Cut a candidate"), "{page}");
 }
