@@ -1255,6 +1255,7 @@ paths:
         - { $ref: '#/components/parameters/Traceparent' }
         - { $ref: '#/components/parameters/WorkspaceId' }
         - { $ref: '#/components/parameters/ReleaseRef' }
+        - { $ref: '#/components/parameters/ReleaseActIdempotencyKey' }
       requestBody:
         required: true
         content:
@@ -1290,6 +1291,7 @@ paths:
         - { $ref: '#/components/parameters/Traceparent' }
         - { $ref: '#/components/parameters/WorkspaceId' }
         - { $ref: '#/components/parameters/ReleaseRef' }
+        - { $ref: '#/components/parameters/ReleaseActIdempotencyKey' }
       requestBody:
         required: true
         content:
@@ -1324,6 +1326,7 @@ paths:
         - { $ref: '#/components/parameters/Traceparent' }
         - { $ref: '#/components/parameters/WorkspaceId' }
         - { $ref: '#/components/parameters/ReleaseRef' }
+        - { $ref: '#/components/parameters/ReleaseActIdempotencyKey' }
       responses:
         '200':
           description: The release, its withdrawal acknowledged.
@@ -1401,6 +1404,7 @@ paths:
         - { $ref: '#/components/parameters/XCorrelationId' }
         - { $ref: '#/components/parameters/Traceparent' }
         - { $ref: '#/components/parameters/WorkspaceId' }
+        - { $ref: '#/components/parameters/ReleaseActIdempotencyKey' }
       requestBody:
         required: true
         content:
@@ -5461,6 +5465,16 @@ components:
         starts a new trace. tracestate is not read, and no response carries traceparent
         (ADR-0042 d13).
       schema: { type: string }
+    ReleaseActIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: { type: string, maxLength: 256 }
+      description: >-
+        Optional on a release act. When sent, the act claims it before it acts, as a cut claims
+        its key: a second send under the same key and request replays the first answer with
+        Idempotency-Replay true, and the same key on another request is
+        idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once.
     IdempotencyKey:
       name: Idempotency-Key
       in: header
