@@ -13483,3 +13483,98 @@ async fn the_recover_route_refuses_log_too_short_on_a_table_installed_today() {
     );
     drop_db(&rig.db_name).await;
 }
+
+/// The release routes run as the person's linked key named in
+/// `OML-Acting-Key` beside the review capacity credential, and R2 by person
+/// reads that key's link: a candidate the linked key cut is refused
+/// `review.ratifier_is_proposer` to the same key's bearer value; a key
+/// linked to no one, or to another person, runs nothing on any release
+/// route, `acting_key_not_linked` (ADR-0085 d16, C2, F2; review finding
+/// console-7).
+#[tokio::test]
+async fn the_release_routes_act_as_the_linked_key_and_count_its_person() {
+    let Some(rig) = web_rig().await else {
+        return;
+    };
+    let token = rig.signed_in("alice@example.com", "alice", false).await;
+    let bob_web = credential(&rig.signed_in("bob@example.com", "bob", false).await, "web");
+    let review = credential(&token, "review");
+    let rel = create_workspace(&rig.router, &rig.admin, rig.root, "rel").await;
+    let on_rel = json!([
+        { "workspace": rel, "role": "reviewer" },
+        { "workspace": rel, "role": "reader" },
+    ]);
+    let alices = issue_key_with(&rig.router, &rig.admin, "reviewer", "alice", on_rel.clone()).await;
+    let bobs = issue_key_with(&rig.router, &rig.admin, "reviewer", "bob", on_rel).await;
+    let agent = issue_key_with(
+        &rig.router,
+        &rig.admin,
+        "submitter",
+        "rel-bot",
+        json!([{ "workspace": rel, "role": "submitter" }]),
+    )
+    .await;
+    let id = |key: &Value| key["key_id"].as_str().expect("key id").to_owned();
+    let ops = credential(
+        &rig.signed_in("ops@example.com", "ops", true).await,
+        "admin",
+    );
+    let (status, linked) = link_key(&rig, &ops, "reviewer-alice", Some("alice")).await;
+    assert_eq!(status, StatusCode::OK, "{linked}");
+    let (status, accepted) = accept_link(&rig, &credential(&token, "web"), "reviewer-alice").await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    let (status, linked) = link_key(&rig, &ops, "reviewer-bob", Some("bob")).await;
+    assert_eq!(status, StatusCode::OK, "{linked}");
+    let (status, accepted) = accept_link(&rig, &bob_web, "reviewer-bob").await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+
+    let releases = format!("/v2/workspaces/{rel}/releases");
+    let (status, _, cut) = send(
+        &rig.router,
+        "POST",
+        &releases,
+        web_call(&review)
+            .header("oml-acting-key", &id(&alices))
+            .idem("acting-cut")
+            .body(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{cut}");
+    let release = cut["release_id"].as_str().expect("an id").to_owned();
+    let (status, _, refused) = send(
+        &rig.router,
+        "POST",
+        &format!("{releases}/{release}/ratify"),
+        Call::auth(alices["value"].as_str().expect("value"))
+            .idem("same-person-ratify")
+            .body(json!({ "label": "1.0.0" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_envelope(&refused, "review.ratifier_is_proposer");
+
+    let routes = [
+        ("GET", format!("/v2/workspaces/{rel}")),
+        ("GET", releases.clone()),
+        ("GET", format!("/v2/workspaces/{rel}/consumers")),
+        ("POST", releases.clone()),
+        ("POST", format!("{releases}/{release}/ratify")),
+        ("POST", format!("{releases}/{release}/withdraw")),
+        ("POST", format!("{releases}/{release}/acknowledge")),
+        ("POST", format!("/v2/workspaces/{rel}/restore")),
+    ];
+    for (key, case) in [(id(&agent), "linked to no one"), (id(&bobs), "another person's")] {
+        for (method, path) in &routes {
+            let mut call = web_call(&review).header("oml-acting-key", &key);
+            if *method == "POST" {
+                call = call.idem(&format!("refused-{case}-{path}")).body(json!({ "label": "1.0.0", "to": "1.0.0" }));
+            }
+            let (status, _, body) = send(&rig.router, method, path, call).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{case} {method} {path}: {body}");
+            assert_eq!(
+                body["error"]["details"]["reason"], "acting_key_not_linked",
+                "{case} {method} {path}: {body}"
+            );
+        }
+    }
+}
