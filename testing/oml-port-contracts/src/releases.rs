@@ -639,7 +639,10 @@ pub async fn gate_records_runs_reports_and_gate_lists_read_back<S: JournalStore>
             &store,
             oml_app::domain::event_types::WORKSPACE_TEST_RUN,
             json!({}),
-            MetadataFold::TestRunRecorded(Box::new((run.clone(), Some((release_id, tests.clone()))))),
+            MetadataFold::TestRunRecorded(Box::new((
+                run.clone(),
+                Some((release_id, tests.clone())),
+            ))),
             None,
         )
         .await
@@ -653,19 +656,30 @@ pub async fn gate_records_runs_reports_and_gate_lists_read_back<S: JournalStore>
     assert!(read.gate);
     assert_eq!(
         store
-            .test_runs_since(tenant_id, team, &EventTime::parse("2000-01-01T00:00:00.000000Z").expect("time"))
+            .test_runs_since(
+                tenant_id,
+                team,
+                &EventTime::parse("2000-01-01T00:00:00.000000Z").expect("time")
+            )
             .await
             .expect("count"),
         1
     );
-    let gates = store.release_gates(tenant_id, release_id).await.expect("gates");
+    let gates = store
+        .release_gates(tenant_id, release_id)
+        .await
+        .expect("gates");
     let names: Vec<(&str, &str)> = gates
         .iter()
         .map(|g| (g.gate.as_str(), g.outcome.as_str()))
         .collect();
     assert_eq!(
         names,
-        vec![("scan", "passed"), ("review", "passed"), ("tests", "failed")]
+        vec![
+            ("scan", "passed"),
+            ("review", "passed"),
+            ("tests", "failed")
+        ]
     );
     assert_eq!(gates[2].failing(), vec!["test/a".to_owned()]);
     let mut overridden = tests.clone();
@@ -734,7 +748,11 @@ pub async fn gate_records_runs_reports_and_gate_lists_read_back<S: JournalStore>
                 json!({}),
                 MetadataFold::ImpactReported(Box::new((
                     report(body),
-                    Some(GateRecord::plain(Gate::Impact, &digest, GateOutcome::Passed)),
+                    Some(GateRecord::plain(
+                        Gate::Impact,
+                        &digest,
+                        GateOutcome::Passed,
+                    )),
                 ))),
                 None,
             )
@@ -746,7 +764,11 @@ pub async fn gate_records_runs_reports_and_gate_lists_read_back<S: JournalStore>
         .await
         .expect("read")
         .expect("cached");
-    assert_eq!(cached.report, json!({ "body": "second" }), "a later report replaces it");
+    assert_eq!(
+        cached.report,
+        json!({ "body": "second" }),
+        "a later report replaces it"
+    );
     assert!(
         store
             .impact_report(tenant_id, release_id, "sha256:22")
@@ -777,7 +799,10 @@ pub async fn gate_records_runs_reports_and_gate_lists_read_back<S: JournalStore>
         )
         .await
         .expect("a proposal");
-    let lists = store.gate_lists(tenant_id, Some(team)).await.expect("lists");
+    let lists = store
+        .gate_lists(tenant_id, Some(team))
+        .await
+        .expect("lists");
     assert_eq!(lists.len(), 1);
     assert!(!lists[0].ratified);
     assert_eq!(lists[0].gates.names(), vec!["impact"]);
@@ -827,5 +852,8 @@ where
     Box::pin(latest_resolves_over_ancestors_skips_withdrawn_and_follows_a_re_point(make().await))
         .await;
     Box::pin(a_re_point_clears_by_its_own_fix_and_a_publish_supersedes_it(make().await)).await;
-    Box::pin(gate_records_runs_reports_and_gate_lists_read_back(make().await)).await;
+    Box::pin(gate_records_runs_reports_and_gate_lists_read_back(
+        make().await,
+    ))
+    .await;
 }

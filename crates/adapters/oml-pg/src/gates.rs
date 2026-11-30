@@ -410,9 +410,8 @@ impl PgStore {
                         proposal_id: id,
                         tenant_id,
                         workspace_id,
-                        gates: GateList::from_names(&gates).map_err(|w| {
-                            StoreError::Backend(format!("gate list names {w:?}"))
-                        })?,
+                        gates: GateList::from_names(&gates)
+                            .map_err(|w| StoreError::Backend(format!("gate list names {w:?}")))?,
                         ratified: ratifier.is_some(),
                         proposer_key_id,
                         proposer_person: person

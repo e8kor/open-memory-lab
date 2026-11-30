@@ -455,10 +455,7 @@ where
                 gates: open,
             });
         }
-        let mut all_gates = self
-            .journal
-            .release_gates(tenant_id, release_id)
-            .await?;
+        let mut all_gates = self.journal.release_gates(tenant_id, release_id).await?;
         for w in &writes {
             match all_gates.iter_mut().find(|g| g.gate == w.gate) {
                 Some(slot) => *slot = w.clone(),

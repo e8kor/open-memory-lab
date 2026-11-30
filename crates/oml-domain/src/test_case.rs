@@ -143,9 +143,10 @@ fn only(obj: &Map<String, Value>, allowed: &[&str]) -> Result<(), FieldRefusal> 
 pub fn parse_case(shape: TestShape, body: &str) -> Result<TestCase, FieldRefusal> {
     let value: Value = serde_json::from_str(body)
         .map_err(|_| refused("/body", "a test case's body is a JSON object of its shape"))?;
-    let obj = value
-        .as_object()
-        .ok_or(refused("/body", "a test case's body is a JSON object of its shape"))?;
+    let obj = value.as_object().ok_or(refused(
+        "/body",
+        "a test case's body is a JSON object of its shape",
+    ))?;
     match shape {
         TestShape::Recall => {
             only(obj, &["query", "kinds", "expected", "within", "absent"])?;
@@ -276,7 +277,12 @@ pub fn parse_case(shape: TestShape, body: &str) -> Result<TestCase, FieldRefusal
 /// Whether a recall case passes on the claim keys served, in rank order
 /// (d1): every expected key among the first `within`, and no absent key.
 #[must_use]
-pub fn recall_passes(expected: &[String], absent: &[String], within: u32, served: &[String]) -> bool {
+pub fn recall_passes(
+    expected: &[String],
+    absent: &[String],
+    within: u32,
+    served: &[String],
+) -> bool {
     let top: Vec<&String> = served
         .iter()
         .take(usize::try_from(within).unwrap_or(usize::MAX))

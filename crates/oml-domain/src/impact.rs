@@ -15,8 +15,7 @@ pub const COVERAGE: &str =
     "computed over the workspaces this key reads; workspaces it does not read are not covered";
 
 /// The sentence the guardrail section carries (d5).
-pub const GUARDRAIL_COVERAGE: &str =
-    "guardrail overlap is tested against the suite's guardrail cases alone; a rule overlap no case shows is not reported";
+pub const GUARDRAIL_COVERAGE: &str = "guardrail overlap is tested against the suite's guardrail cases alone; a rule overlap no case shows is not reported";
 
 /// The kind of a finding (d7): the first three block until a ratifier
 /// overrides them; near-copies and document collisions are advisory.

@@ -75,7 +75,11 @@ where
                 a.ratified_at
                     .as_ref()
                     .map(oml_domain::EventTime::unix_micros)
-                    .cmp(&b.ratified_at.as_ref().map(oml_domain::EventTime::unix_micros))
+                    .cmp(
+                        &b.ratified_at
+                            .as_ref()
+                            .map(oml_domain::EventTime::unix_micros),
+                    )
             });
         Ok(GateListView {
             workspace_id,
@@ -314,7 +318,10 @@ where
         let Some(person) = self.counted_person_of(key).await? else {
             return Ok(false);
         };
-        Ok(record.proposer_key_id != key.key_id && record.proposer_person.as_ref() != Some(&person))
+        Ok(
+            record.proposer_key_id != key.key_id
+                && record.proposer_person.as_ref() != Some(&person),
+        )
     }
 
     /// `POST /v2/workspaces/{w}/releases/{id}/gates/{gate}/override
@@ -378,7 +385,10 @@ where
             (Gate::Tests, Some(c), None) => c,
             (Gate::Impact, None, Some(f)) => f,
             (Gate::Tests, _, _) => {
-                return Err(field("case", "a tests override names one case, and no finding"));
+                return Err(field(
+                    "case",
+                    "a tests override names one case, and no finding",
+                ));
             }
             _ => {
                 return Err(field(
@@ -423,7 +433,11 @@ where
             })?;
         if !stored.open_items().iter().any(|i| i == item) {
             return Err(field(
-                if gate == Gate::Tests { "case" } else { "finding" },
+                if gate == Gate::Tests {
+                    "case"
+                } else {
+                    "finding"
+                },
                 "the gate lists no such open item",
             ));
         }
@@ -434,7 +448,11 @@ where
             "reason": reason,
             "manifest_digest": record.manifest_digest,
         });
-        payload[if gate == Gate::Tests { "case" } else { "finding" }] = json!(item);
+        payload[if gate == Gate::Tests {
+            "case"
+        } else {
+            "finding"
+        }] = json!(item);
         let event = self.seal(
             prev.as_ref(),
             tenant_id,
@@ -474,7 +492,13 @@ where
         &self,
         caller: &super::Caller,
         record: &ReleaseRecord,
-    ) -> Result<(Vec<GateRecord>, Vec<(&'static str, &'static str, Vec<String>)>), AppError> {
+    ) -> Result<
+        (
+            Vec<GateRecord>,
+            Vec<(&'static str, &'static str, Vec<String>)>,
+        ),
+        AppError,
+    > {
         let tenant_id = record.tenant_id;
         let digest = record.manifest_digest.as_str();
         let list = self.gate_list(tenant_id, record.workspace_id).await?.gates;
@@ -488,7 +512,11 @@ where
             .journal
             .release_gates(tenant_id, record.release_id)
             .await?;
-        let mut writes = vec![GateRecord::plain(Gate::Publish, digest, GateOutcome::Passed)];
+        let mut writes = vec![GateRecord::plain(
+            Gate::Publish,
+            digest,
+            GateOutcome::Passed,
+        )];
         let mut open = Vec::new();
         for gate in [Gate::Tests, Gate::Impact] {
             if !list.applies(gate, suite) {

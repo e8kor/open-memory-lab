@@ -101,8 +101,10 @@ fn review_json(r: &ReviewGates) -> Value {
 
 fn no_params(params: &HashMap<String, String>, allowed: &[&str]) -> Result<(), ApiError> {
     match params.keys().find(|k| !allowed.contains(&k.as_str())) {
-        Some(other) => Err(ApiError::validation(format!("unknown query parameter {other}"))
-            .with_details(json!({ "field": other }))),
+        Some(other) => Err(
+            ApiError::validation(format!("unknown query parameter {other}"))
+                .with_details(json!({ "field": other })),
+        ),
         None => Ok(()),
     }
 }
@@ -187,9 +189,12 @@ where
                 params.get("candidate").map_or("", String::as_str),
             )?;
             let node = reference("workspace", &workspace)?;
-            let report = retry_chain(|| st.app.impact_report(acting.bearer(), node.clone(), candidate))
-                .await
-                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            let report = retry_chain(|| {
+                st.app
+                    .impact_report(acting.bearer(), node.clone(), candidate)
+            })
+            .await
+            .map_err(|e| map_app_error(e, ErrorContext::Write))?;
             Ok(json_response(StatusCode::OK, &impact_json(&report)))
         };
         finish(&rid, inner.await)

@@ -2116,14 +2116,14 @@ where
                     {
                         stats.proposals_without_gate_run += 1;
                     }
-                    if [oml_domain::release::Gate::Tests, oml_domain::release::Gate::Impact]
-                        .into_iter()
-                        .any(|g| {
-                            of(g).is_some_and(|r| {
-                                r.outcome == oml_domain::release::GateOutcome::Failed
-                            })
-                        })
-                    {
+                    if [
+                        oml_domain::release::Gate::Tests,
+                        oml_domain::release::Gate::Impact,
+                    ]
+                    .into_iter()
+                    .any(|g| {
+                        of(g).is_some_and(|r| r.outcome == oml_domain::release::GateOutcome::Failed)
+                    }) {
                         stats.proposals_gate_blocked += 1;
                     }
                 }

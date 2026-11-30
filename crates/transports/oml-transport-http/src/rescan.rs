@@ -143,7 +143,10 @@ fn report_json(
         );
         // Doctor's gate lines (ADR-0086 d2, d6, Consequences; decision 15).
         for (field, value) in [
-            ("proposals_without_gate_run", fixes.proposals_without_gate_run),
+            (
+                "proposals_without_gate_run",
+                fixes.proposals_without_gate_run,
+            ),
             ("proposals_gate_blocked", fixes.proposals_gate_blocked),
             ("releases_overridden", fixes.releases_overridden),
             ("gate_runs_scope_refused", fixes.gate_runs_scope_refused),

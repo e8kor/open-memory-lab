@@ -652,7 +652,8 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         &self,
         tenant_id: Uuid,
         run_id: Uuid,
-    ) -> impl Future<Output = Result<Option<oml_app::types::TestRunRecord>, StoreError>> + Send {
+    ) -> impl Future<Output = Result<Option<oml_app::types::TestRunRecord>, StoreError>> + Send
+    {
         timed("test_run", self.inner.test_run(tenant_id, run_id))
     }
 
@@ -676,7 +677,8 @@ impl<J: JournalStore> JournalStore for Timed<J> {
     ) -> impl Future<Output = Result<Option<oml_app::types::ImpactRecord>, StoreError>> + Send {
         timed(
             "impact_report",
-            self.inner.impact_report(tenant_id, release_id, scope_digest),
+            self.inner
+                .impact_report(tenant_id, release_id, scope_digest),
         )
     }
 

@@ -30,6 +30,8 @@ mod releases;
 pub use release_fixes::RELEASE_READ_REASON_MAX_BYTES;
 pub use release_notes::{BindingCounts, ConsumerKey, Consumers, NotedItem, ReleaseNotes, Restored};
 pub use releases::ReleaseView;
+mod gates;
+mod impact;
 mod rescan;
 mod revocation;
 mod rotation;
@@ -37,8 +39,6 @@ mod search;
 mod signup;
 mod sparse;
 mod test_runs;
-mod gates;
-mod impact;
 pub use gates::{BlockingGate, GateListView, ReviewGates};
 mod uploads;
 mod usage;
@@ -10686,7 +10686,7 @@ where
         let key = &caller.key;
         require_admissible(key, Role::Reader, "guardrails")?;
         let scope_node = self.target_workspace(key, req.workspace.as_ref()).await?;
-        self.require_access(&caller, scope_node, Role::Reader, "guardrails")
+        self.require_access(caller, scope_node, Role::Reader, "guardrails")
             .await?;
         let tenant_id = key.tenant_id;
         let guardrail_scope = key.guardrail_scope;
@@ -10700,7 +10700,7 @@ where
             .await?
             .unwrap_or_default();
         let ids: Vec<Uuid> = chain.iter().map(|w| w.workspace_id).collect();
-        let scope_path = served_path(&caller, &chain);
+        let scope_path = served_path(caller, &chain);
         let bound = match guardrail_scope {
             GuardrailScope::Workspace => ids.len().min(1),
             GuardrailScope::Ancestors => ids.len(),
@@ -10710,7 +10710,7 @@ where
             let depth = u32::try_from(ids.len() - 1 - i).unwrap_or(u32::MAX);
             let reads = caller.effective(&ids[i..]).contains(&Role::Reader);
             if reads || !caller.denied(&ids[i..]) {
-                nodes.insert(ids[i], (depth, reads, served_path(&caller, &chain[i..])));
+                nodes.insert(ids[i], (depth, reads, served_path(caller, &chain[i..])));
             }
         }
         let listed: Vec<Uuid> = nodes.keys().copied().collect();
@@ -10718,7 +10718,7 @@ where
         // workspace with no published release serves its promoted
         // guardrails marked (decision 3 of 2026-11-29).
         let binding = self
-            .served_binding(&caller, &scope_reach(&listed), ReadKind::GuardrailSet)
+            .served_binding(caller, &scope_reach(&listed), ReadKind::GuardrailSet)
             .await?;
         // The chain's nodes inside an in-progress subtree, where every
         // reader is served every author's held guardrail (ADR-0080 d10,
@@ -10742,7 +10742,7 @@ where
         // A released workspace serves its members, not its tips (ADR-0085
         // d6; amends ADR-0037 d5).
         let released = self
-            .release_rows(&caller, &binding, &[MemoryKind::Guardrail])
+            .release_rows(caller, &binding, &[MemoryKind::Guardrail])
             .await?;
         let rows: Vec<MemoryRecord> = rows
             .into_iter()

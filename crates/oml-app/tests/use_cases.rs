@@ -16860,12 +16860,14 @@ async fn a_test_case_needs_its_shape_and_a_test_key() {
     let shape = Some(oml_app::types::KindFields::Test {
         shape: oml_app::domain::claim_kinds::TestShape::Recall,
     });
-    let case = |idem: &str| kind_req(
-        idem,
-        MemoryKind::Test,
-        r#"{"query":"runbook","expected":["doc/runbook"],"within":3}"#,
-        crew,
-    );
+    let case = |idem: &str| {
+        kind_req(
+            idem,
+            MemoryKind::Test,
+            r#"{"query":"runbook","expected":["doc/runbook"],"within":3}"#,
+            crew,
+        )
+    };
     let err = app
         .submit_memory(
             &writer.value,
@@ -16942,7 +16944,12 @@ async fn an_agent_reviewer_key_is_refused_on_a_skill_and_approves_a_document_and
             shape: oml_app::domain::claim_kinds::TestShape::Document,
         }),
         claim_key: Some("test/runbook-parses".to_owned()),
-        ..kind_req("a3", MemoryKind::Test, r#"{"document":"doc/runbook"}"#, crew)
+        ..kind_req(
+            "a3",
+            MemoryKind::Test,
+            r#"{"document":"doc/runbook"}"#,
+            crew,
+        )
     })
     .await;
     for id in [document, case] {

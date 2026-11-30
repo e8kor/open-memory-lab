@@ -3228,10 +3228,11 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
         }
 
         Command::Workspaces {
-            command: WorkspacesCommand::Impact {
-                workspace,
-                candidate,
-            },
+            command:
+                WorkspacesCommand::Impact {
+                    workspace,
+                    candidate,
+                },
         } => {
             let client = resolve(cli, &stored)?;
             let (_, r) = client.get(&format!(
@@ -3243,7 +3244,11 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 print_json(&r);
             } else {
                 println!("{}", r["header"]["coverage"].as_str().unwrap_or_default());
-                for f in r["findings"].as_array().map(Vec::as_slice).unwrap_or_default() {
+                for f in r["findings"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+                {
                     println!(
                         "{} {}",
                         if f["blocking"].as_bool() == Some(true) {
@@ -3267,11 +3272,9 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
             };
             let (_, r) = match command {
                 WorkspaceGatesCommand::Show { workspace } => client.get(&base(workspace)?)?,
-                WorkspaceGatesCommand::Propose { workspace, gates } => client.post(
-                    &base(workspace)?,
-                    &json!({ "gates": gates }),
-                    &write_opts(),
-                )?,
+                WorkspaceGatesCommand::Propose { workspace, gates } => {
+                    client.post(&base(workspace)?, &json!({ "gates": gates }), &write_opts())?
+                }
                 WorkspaceGatesCommand::Ratify {
                     workspace,
                     proposal,

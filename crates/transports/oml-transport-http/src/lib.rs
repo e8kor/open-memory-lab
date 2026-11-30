@@ -509,9 +509,7 @@ where
             ("GET", "/v2/workspaces/{workspace}/consumers") => get(Self::consumers_route),
             ("POST", "/v2/workspaces/{workspace}/restore") => post(Self::restore_release_route),
             ("POST", "/v2/workspaces/{workspace}/test-runs") => post(Self::run_tests_route),
-            ("GET", "/v2/workspaces/{workspace}/test-runs/{run}") => {
-                get(Self::get_test_run_route)
-            }
+            ("GET", "/v2/workspaces/{workspace}/test-runs/{run}") => get(Self::get_test_run_route),
             ("GET", "/v2/workspaces/{workspace}/impact") => get(Self::impact_route),
             ("GET", "/v2/workspaces/{workspace}/gates") => get(Self::gate_list_route),
             ("POST", "/v2/workspaces/{workspace}/gates") => post(Self::propose_gates_route),

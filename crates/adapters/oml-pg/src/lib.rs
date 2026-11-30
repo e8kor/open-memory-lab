@@ -10,8 +10,8 @@
 //! Every query is the sqlx runtime API — no compile-time checked macros, so
 //! no `DATABASE_URL` at build (workspace-plan.md).
 
-pub mod recall_meter;
 mod gates;
+pub mod recall_meter;
 mod releases;
 pub mod telemetry;
 
@@ -12622,7 +12622,8 @@ impl JournalStore for PgStore {
         workspace_id: Uuid,
         since: &EventTime,
     ) -> Result<u32, StoreError> {
-        self.pg_test_runs_since(tenant_id, workspace_id, since).await
+        self.pg_test_runs_since(tenant_id, workspace_id, since)
+            .await
     }
 
     async fn impact_report(

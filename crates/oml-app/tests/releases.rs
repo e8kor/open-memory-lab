@@ -1227,7 +1227,12 @@ impl Rig {
         id
     }
 
-    async fn run(&self, by: &IssuedKey, node: &str, against: &str) -> Result<oml_app::types::TestRunRecord, AppError> {
+    async fn run(
+        &self,
+        by: &IssuedKey,
+        node: &str,
+        against: &str,
+    ) -> Result<oml_app::types::TestRunRecord, AppError> {
         self.app
             .run_tests(by.value.as_str(), by_name(node), against)
             .await
@@ -1244,8 +1249,12 @@ fn outcome_of<'a>(run: &'a oml_app::types::TestRunRecord, key: &str) -> &'a str 
 #[tokio::test]
 async fn a_recall_case_passes_and_fails_as_specified() {
     let r = rig().await;
-    r.fact("refund-runbook", "team", "the refund runbook lists each refund step")
-        .await;
+    r.fact(
+        "refund-runbook",
+        "team",
+        "the refund runbook lists each refund step",
+    )
+    .await;
     r.case(
         "finds-runbook",
         "team",
@@ -1347,8 +1356,12 @@ impl oml_app::telemetry::Telemetry for Offered {
 #[tokio::test]
 async fn a_test_run_writes_no_recall_event_and_moves_no_meter() {
     let r = rig().await;
-    r.fact("refund-runbook", "team", "the refund runbook lists each refund step")
-        .await;
+    r.fact(
+        "refund-runbook",
+        "team",
+        "the refund runbook lists each refund step",
+    )
+    .await;
     r.case(
         "finds-runbook",
         "team",
@@ -1430,7 +1443,12 @@ async fn a_guardrail_case_reads_the_signed_effect_not_the_in_progress_ask() {
                     "rule": "oml-gr/1", "tool": "shell",
                     "command": ["git", "push", "*"], "effect": "deny"
                 })),
-                ..submit("no-push", "never push from the lab", "lab", MemoryKind::Guardrail)
+                ..submit(
+                    "no-push",
+                    "never push from the lab",
+                    "lab",
+                    MemoryKind::Guardrail,
+                )
             },
         )
         .await
@@ -1474,7 +1492,11 @@ async fn a_gate_run_with_insufficient_scope_is_refused() {
         .expect("a CI key");
     let err = r
         .app
-        .run_tests(narrow.value.as_str(), by_name("team"), &format!("candidate:{id}"))
+        .run_tests(
+            narrow.value.as_str(),
+            by_name("team"),
+            &format!("candidate:{id}"),
+        )
         .await
         .unwrap_err();
     assert!(
@@ -1505,9 +1527,7 @@ async fn a_workspace_past_thirty_runs_an_hour_is_refused_before_any_case_runs() 
 
 fn gates_refused(err: &AppError) -> Vec<(&'static str, &'static str)> {
     match err {
-        AppError::GatesNotCleared { gates, .. } => {
-            gates.iter().map(|(g, s, _)| (*g, *s)).collect()
-        }
+        AppError::GatesNotCleared { gates, .. } => gates.iter().map(|(g, s, _)| (*g, *s)).collect(),
         _ => Vec::new(),
     }
 }
@@ -1515,8 +1535,12 @@ fn gates_refused(err: &AppError) -> Vec<(&'static str, &'static str)> {
 #[tokio::test]
 async fn publish_is_refused_until_tests_and_impact_are_recorded_for_the_digest() {
     let r = rig().await;
-    r.fact("refund-runbook", "team", "the refund runbook lists each refund step")
-        .await;
+    r.fact(
+        "refund-runbook",
+        "team",
+        "the refund runbook lists each refund step",
+    )
+    .await;
     r.case(
         "finds-runbook",
         "team",
@@ -1588,7 +1612,13 @@ async fn a_failing_case_blocks_publish_until_a_ratifier_overrides_it_with_a_reas
         .await
         .unwrap_err();
     assert!(
-        matches!(err, AppError::AdminField { field: "reason", .. }),
+        matches!(
+            err,
+            AppError::AdminField {
+                field: "reason",
+                ..
+            }
+        ),
         "{err:?}"
     );
     let record = r
@@ -1767,7 +1797,10 @@ async fn a_gate_list_takes_effect_only_when_another_person_ratifies_it() {
         .workspace_gates(r.carol.value.as_str(), by_name("team"))
         .await
         .expect("read");
-    assert!(!before.set && pending.is_some(), "the default until ratified");
+    assert!(
+        !before.set && pending.is_some(),
+        "the default until ratified"
+    );
     r.app
         .ratify_gates(r.bob.value.as_str(), by_name("team"), p.proposal_id)
         .await
@@ -1816,7 +1849,11 @@ async fn review_gates_lists_a_blocking_gate_to_a_ratifier_and_never_to_the_propo
         .await
         .expect("read");
     assert!(mine.gates.is_empty(), "the proposer ratifies nothing of it");
-    let bobs = r.app.review_gates(r.bob.value.as_str()).await.expect("read");
+    let bobs = r
+        .app
+        .review_gates(r.bob.value.as_str())
+        .await
+        .expect("read");
     let found: Vec<(&str, &str)> = bobs
         .gates
         .iter()
@@ -1896,7 +1933,11 @@ async fn a_gate_list_ratification_sent_while_another_ratifies_it_finds_it_settle
     let r = rig().await;
     let p = r
         .app
-        .propose_gates(r.alice.value.as_str(), by_name("team"), &["impact".to_owned()])
+        .propose_gates(
+            r.alice.value.as_str(),
+            by_name("team"),
+            &["impact".to_owned()],
+        )
         .await
         .expect("proposed");
     let racing = App::new(

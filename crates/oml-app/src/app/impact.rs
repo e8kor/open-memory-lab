@@ -12,8 +12,7 @@ use uuid::Uuid;
 use oml_domain::claim_kinds::TestShape;
 use oml_domain::guardrail::{CachedRule, Rule, ToolCall, check};
 use oml_domain::impact::{
-    COVERAGE, FindingKind, GUARDRAIL_COVERAGE, Shadowing, finding_id, newly_shadowed,
-    report_digest,
+    COVERAGE, FindingKind, GUARDRAIL_COVERAGE, Shadowing, finding_id, newly_shadowed, report_digest,
 };
 use oml_domain::name::{NamedKind, Reference};
 use oml_domain::release::{Gate, GateOutcome, GateRecord, ReleaseRecord, ReleaseState};
@@ -145,11 +144,8 @@ fn diff_kind(before: &[&MemoryRecord], after: &[&MemoryRecord], kind: MemoryKind
         .filter_map(|(k, m)| {
             let o = old.get(k)?;
             (o.body_digest != m.body_digest).then(|| {
-                let severity = |m: &MemoryRecord| {
-                    m.guardrail
-                        .as_ref()
-                        .map(|g| g.severity.as_str().to_owned())
-                };
+                let severity =
+                    |m: &MemoryRecord| m.guardrail.as_ref().map(|g| g.severity.as_str().to_owned());
                 json!({ "name": k, "severity": severity(m), "from_severity": severity(o) })
             })
         })
@@ -276,7 +272,9 @@ where
             .filter_map(|m| match m.kind_fields.as_deref() {
                 Some(KindFields::Test {
                     shape: TestShape::Guardrail,
-                }) => parse_case(TestShape::Guardrail, &m.body).ok().map(|c| (m, c)),
+                }) => parse_case(TestShape::Guardrail, &m.body)
+                    .ok()
+                    .map(|c| (m, c)),
                 _ => None,
             })
             .collect();
@@ -287,7 +285,12 @@ where
                 .await?
                 .unwrap_or_default()
                 .iter()
-                .map(|w| (w.workspace_id, names.get(&w.workspace_id).cloned().unwrap_or_default()))
+                .map(|w| {
+                    (
+                        w.workspace_id,
+                        names.get(&w.workspace_id).cloned().unwrap_or_default(),
+                    )
+                })
                 .collect();
             let on_chain = |rows: &'_ [MemoryRecord]| -> Vec<MemoryRecord> {
                 rows.iter()
@@ -300,8 +303,7 @@ where
             let outside = on_chain(&others);
             let before: Vec<&MemoryRecord> = before_rows.iter().chain(&outside).collect();
             let after: Vec<&MemoryRecord> = after_rows.iter().chain(&outside).collect();
-            let shadowed =
-                newly_shadowed(&shadowing(&chain, &before), &shadowing(&chain, &after));
+            let shadowed = newly_shadowed(&shadowing(&chain, &before), &shadowing(&chain, &after));
             for (command, place) in &shadowed {
                 findings.push(Finding {
                     kind: FindingKind::Shadowed,
@@ -379,7 +381,10 @@ where
             if !read.contains(&ws) {
                 continue;
             }
-            let claim = b.get("claim_key").and_then(Value::as_str).unwrap_or_default();
+            let claim = b
+                .get("claim_key")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             findings.push(Finding {
                 kind: FindingKind::Breaking,
                 scope: ws,
@@ -393,9 +398,11 @@ where
         let members: BTreeSet<Uuid> = candidate.iter().map(|m| m.memory_id).collect();
         let changed = candidate.iter().filter(|m| {
             SIMILAR_KINDS.contains(&m.kind)
-                && !baseline
-                    .iter()
-                    .any(|b| b.workspace_id == m.workspace_id && b.claim_key == m.claim_key && b.body_digest == m.body_digest)
+                && !baseline.iter().any(|b| {
+                    b.workspace_id == m.workspace_id
+                        && b.claim_key == m.claim_key
+                        && b.body_digest == m.body_digest
+                })
         });
         for m in changed {
             let written = Fingerprint::of(m.searched());
@@ -446,7 +453,7 @@ where
                 }
             }
         }
-        findings.sort_by(|a, b| a.id().cmp(&b.id()));
+        findings.sort_by_key(Finding::id);
         findings.dedup_by(|a, b| a.id() == b.id());
         let tests = self
             .journal
@@ -573,7 +580,8 @@ where
         // The keys each binding holds where the release lands, the public
         // reach its own bucket (d2, d6; decision 5 of 2026-11-29).
         let consumers = self.consumers_of(tenant_id, workspace_id, false).await?;
-        let counts = |c: &super::BindingCounts| json!({ "tip": c.tip, "latest": c.latest, "pin": c.pin });
+        let counts =
+            |c: &super::BindingCounts| json!({ "tip": c.tip, "latest": c.latest, "pin": c.pin });
         report["consumers"] = json!({
             "by_binding": counts(&consumers.by_binding),
             "via_public": counts(&consumers.via_public),
@@ -587,7 +595,8 @@ where
             .release(tenant_id, record.release_id)
             .await?
             .ok_or(AppError::NotFound)?;
-        if current.state != ReleaseState::Proposed || current.manifest_digest != record.manifest_digest
+        if current.state != ReleaseState::Proposed
+            || current.manifest_digest != record.manifest_digest
         {
             return Err(AppError::ReleaseRefused {
                 workspace_id,

@@ -211,13 +211,11 @@ where
         against: &str,
     ) -> Result<TestRunRecord, AppError> {
         const VERB: &str = "run_tests";
-        let caller = self.authenticate_bearer(bearer.into()).await?;
+        let caller = self.authenticate_bearer(bearer).await?;
         let key = caller.key.clone();
         require_admissible(&key, Role::Reader, VERB)?;
         let tenant_id = key.tenant_id;
-        let workspace_id = self
-            .resolve(&key, NamedKind::Workspace, &workspace)
-            .await?;
+        let workspace_id = self.resolve(&key, NamedKind::Workspace, &workspace).await?;
         self.require_access(&caller, workspace_id, Role::Reader, VERB)
             .await?;
         let target = self.run_target(&caller, workspace_id, against).await?;
@@ -245,9 +243,7 @@ where
             .iter()
             .map(|w| w.workspace_id)
             .collect();
-        let readable = self
-            .nodes_with(&caller, workspace_id, Role::Reader)
-            .await?;
+        let readable = self.nodes_with(&caller, workspace_id, Role::Reader).await?;
         let gate = target.against.gate();
         if gate && subtree.iter().any(|n| !readable.contains(n)) {
             return Err(self.refusal(
@@ -264,7 +260,11 @@ where
             .iter()
             .filter(|m| m.kind == MemoryKind::Test && m.status == MemoryStatus::Promoted)
             .collect();
-        suite.sort_by(|a, b| a.claim_key.cmp(&b.claim_key).then(a.memory_id.cmp(&b.memory_id)));
+        suite.sort_by(|a, b| {
+            a.claim_key
+                .cmp(&b.claim_key)
+                .then(a.memory_id.cmp(&b.memory_id))
+        });
         if suite.len() > CASES_PER_SUITE_MAX {
             return Err(self.refusal(
                 tenant_id,
@@ -291,13 +291,16 @@ where
             let (outcome, detail) = match shape {
                 None => (Outcome::Fail, json!({ "reason": "no_shape" })),
                 Some(shape) => match parse_case(shape, &m.body) {
-                    Err(r) => (
-                        Outcome::Fail,
-                        json!({ "reason": "body", "field": r.field }),
-                    ),
+                    Err(r) => (Outcome::Fail, json!({ "reason": "body", "field": r.field })),
                     Ok(case) => {
-                        self.run_case(&run_caller, m, &case, &content.rows, target.release.is_some())
-                            .await?
+                        self.run_case(
+                            &run_caller,
+                            m,
+                            &case,
+                            &content.rows,
+                            target.release.is_some(),
+                        )
+                        .await?
                     }
                 },
             };
@@ -512,23 +515,25 @@ where
                 ))
             }
             TestCase::Skill { skill, shadows } => {
-                let (_, offer, rows) = match self
-                    .offered_skills(caller, Some(&workspace), false)
-                    .await
-                {
-                    Ok(found) => found,
-                    Err(AppError::Store(e)) => return Err(AppError::Store(e)),
-                    Err(e) => {
-                        return Ok((Outcome::Fail, json!({ "reason": refusal_word(&e) })));
-                    }
-                };
+                let (_, offer, rows) =
+                    match self.offered_skills(caller, Some(&workspace), false).await {
+                        Ok(found) => found,
+                        Err(AppError::Store(e)) => return Err(AppError::Store(e)),
+                        Err(e) => {
+                            return Ok((Outcome::Fail, json!({ "reason": refusal_word(&e) })));
+                        }
+                    };
                 let binding = self.skills_binding(caller, &offer).await?;
                 let released = self
                     .release_rows(caller, &binding, &[MemoryKind::Skill])
                     .await?;
                 let found = offer.offered.iter().find(|o| {
                     o.command == *skill
-                        && released.admits(o.candidate.node, o.candidate.artifact_id, o.candidate.held)
+                        && released.admits(
+                            o.candidate.node,
+                            o.candidate.artifact_id,
+                            o.candidate.held,
+                        )
                 });
                 let Some(found) = found else {
                     return Ok((Outcome::Fail, json!({ "reason": "not_offered" })));
