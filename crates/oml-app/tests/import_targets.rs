@@ -1129,3 +1129,41 @@ async fn a_rollback_skips_and_names_a_member_it_cannot_take_and_rolls_back_the_r
     assert_eq!(retired.state.as_deref(), Some("retirement"));
     assert_eq!(outcome_of(&fix, "canary"), "retired", "the rest is rolled back");
 }
+
+/// A version already noticed is never noticed again: a second re-import
+/// carrying the same marker writes no second notice while the first is
+/// open, and none after a person kept it (ADR-0084 d13; decision 8 of
+/// 2026-11-29; review finding imports-3).
+#[tokio::test]
+async fn a_reimport_of_a_noticed_or_kept_version_writes_no_second_notice() {
+    let r = rig().await;
+    r.imported_held("team").await;
+    for _ in 0..2 {
+        r.import_bytes("team", erased_bundle())
+            .await
+            .expect("re-import");
+    }
+    for who in [&r.alice, &r.bob, &r.dan] {
+        assert_eq!(erasure_notices(&r, who).await.len(), 1, "one open notice");
+    }
+    let notice = erasure_notices(&r, &r.alice).await.remove(0);
+    r.app
+        .keep_erasure_notice(
+            r.alice.value.as_str(),
+            notice.notice_id,
+            "the team keeps it on purpose",
+        )
+        .await
+        .expect("kept");
+    r.import_bytes("team", erased_bundle())
+        .await
+        .expect("re-import after the Keep");
+    for who in [&r.alice, &r.bob, &r.dan] {
+        assert!(
+            erasure_notices(&r, who).await.is_empty(),
+            "the Keep stands"
+        );
+    }
+    let stats = r.app.import_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(stats.erasure_notices, 0);
+}
