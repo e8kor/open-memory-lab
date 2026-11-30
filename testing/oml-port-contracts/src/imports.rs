@@ -33,6 +33,8 @@ use oml_bundle::{
 const TEST_SEED: [u8; 32] = [9; 32];
 const SOURCE_TENANT: &str = "00000000-0000-4000-8000-0000000000aa";
 const SOURCE_SERVER: &str = "00000000-0000-4000-8000-0000000000f1";
+/// The source workspace the bundles export, the manifest's first path.
+const SOURCE_WORKSPACE: &str = "universe.ada.notes";
 
 static NAMES: AtomicU64 = AtomicU64::new(0);
 
@@ -383,6 +385,7 @@ async fn imported_versions_are_held_and_authored_by_the_importer<S: JournalStore
             done.target_workspace_id,
             SOURCE_SERVER,
             SOURCE_TENANT,
+            SOURCE_WORKSPACE,
         )
         .await
         .expect("the view");
@@ -726,6 +729,7 @@ fn begun<S>(rig: &Rig<S>, upload_id: Uuid, target: Uuid, signer: &SigningKey) ->
         upload_id: Some(upload_id),
         source_server_id: "00000000-0000-4000-8000-0000000000f2".to_owned(),
         source_tenant_id: SOURCE_TENANT.to_owned(),
+        source_workspace: SOURCE_WORKSPACE.to_owned(),
         manifest_digest: "sha256:00".to_owned(),
         signer_fingerprint: fingerprint(signer),
         authenticated: true,
@@ -1055,6 +1059,7 @@ async fn imported_steering_guardrail_and_skill_versions_land_held<S: JournalStor
             done.target_workspace_id,
             SOURCE_SERVER,
             SOURCE_TENANT,
+            SOURCE_WORKSPACE,
         )
         .await
         .expect("the view");
@@ -1078,6 +1083,40 @@ async fn imported_steering_guardrail_and_skill_versions_land_held<S: JournalStor
     }
 }
 
+/// G1 of 2026-12-01: the ledger and the imported keys are per source
+/// workspace. Another workspace of the same source sees none of this
+/// import's keys as its own and inherits only the source's pin, with no
+/// export instant; this workspace sees its own keys and its ledger.
+async fn the_ledger_and_imported_keys_are_per_source_workspace<S: JournalStore + Clone>(store: S) {
+    let rig = rig(store).await;
+    let done = imported_target(&rig, "notes").await;
+    let view = |workspace: &'static str| {
+        let store = rig.store.clone();
+        let (tenant, target) = (rig.tenant_id, done.target_workspace_id);
+        async move {
+            store
+                .import_target_view(tenant, target, SOURCE_SERVER, SOURCE_TENANT, workspace)
+                .await
+                .expect("the view")
+        }
+    };
+    let own = view(SOURCE_WORKSPACE).await;
+    assert!(own.tips.iter().all(|t| t.imported_from_source), "{own:?}");
+    let ledger = own.ledger.expect("its ledger");
+    assert!(!ledger.exported_at.is_empty(), "{ledger:?}");
+    let other = view("universe.ada.other").await;
+    assert!(
+        other.tips.iter().all(|t| !t.imported_from_source),
+        "another workspace's keys are not this one's: {other:?}"
+    );
+    let pin = other.ledger.expect("the source's pin");
+    assert_eq!(
+        pin.exported_at, "",
+        "no export instant of another workspace"
+    );
+    assert_eq!(pin.signer_fingerprint, ledger.signer_fingerprint);
+}
+
 /// d4, I14: each imported version carries its provenance from its own
 /// commit, `workspace.imported` lists it, and the doctor counts none
 /// without provenance.
@@ -1095,6 +1134,7 @@ async fn import_provenance_names_the_source_line_and_the_journal_lists_each_vers
             done.target_workspace_id,
             SOURCE_SERVER,
             SOURCE_TENANT,
+            SOURCE_WORKSPACE,
         )
         .await
         .expect("the view");
@@ -1676,6 +1716,7 @@ where
     the_over_quota_pre_pass_writes_nothing(make().await).await;
     imported_steering_guardrail_and_skill_versions_land_held(make().await).await;
     import_provenance_names_the_source_line_and_the_journal_lists_each_version(make().await).await;
+    the_ledger_and_imported_keys_are_per_source_workspace(make().await).await;
     an_import_that_fails_shreds_its_upload_key(make().await).await;
     an_import_stopped_for_an_hour_is_ended_and_shredded_by_the_sweep(make().await).await;
     a_new_target_is_created_standard(make().await).await;

@@ -4676,17 +4676,15 @@ impl JournalStore for MemStore {
                 pinned: pinned.clone(),
             });
         }
-        if !state.import_ledger.contains_key(&ledger_key) {
-            state.import_ledger.insert(
-                ledger_key,
-                crate::types::ImportLedgerEntry {
-                    exported_at: String::new(),
-                    release_label: None,
-                    release_manifest_digest: None,
-                    signer_fingerprint: import.signer_fingerprint.clone(),
-                },
-            );
-        }
+        state
+            .import_ledger
+            .entry(ledger_key)
+            .or_insert_with(|| crate::types::ImportLedgerEntry {
+                exported_at: String::new(),
+                release_label: None,
+                release_manifest_digest: None,
+                signer_fingerprint: import.signer_fingerprint.clone(),
+            });
         if let Some(upload_id) = import.upload_id {
             let (session, _) = state
                 .uploads
