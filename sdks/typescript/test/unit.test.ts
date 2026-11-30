@@ -300,6 +300,16 @@ test("approve without serve_id sends none", async () => {
   assert.equal(written.value.state, "promoted");
 });
 
+test("approve sends the attestation an imported version needs when asked", async () => {
+  const result = { artifact_id: "art_1", version: 1, verdict: "approve", state: "promoted" };
+  const { requests, fetcher } = recorder(200, result);
+  await client(fetcher).approve({ attests_not_source_author: true });
+  assert.deepEqual(await requests[0]?.json(), {
+    verdict: "approve",
+    attests_not_source_author: true,
+  });
+});
+
 test("reject sends its reason and serve_id", async () => {
   const result = { artifact_id: "art_1", version: 1, verdict: "reject", state: "rejected" };
   const { requests, fetcher } = recorder(200, result);

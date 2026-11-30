@@ -939,11 +939,19 @@ class OmlClient:
         *,
         reason: str | None = None,
         idempotency_key: str | None = None,
+        attests_not_source_author: bool | None = None,
     ) -> Written[VerdictResult]:
         """Approve the `serve_id` that `review_next` returned, or, omitted, the
         one item this key has claimed (ADR-0039 d10); the id is opaque and
-        never built here."""
-        return self._verdict(VerdictRequestVerdict.APPROVE, serve_id, reason, idempotency_key)
+        never built here. An approval of a version an import wrote needs
+        `attests_not_source_author=True` (ADR-0084 d4)."""
+        return self._verdict(
+            VerdictRequestVerdict.APPROVE,
+            serve_id,
+            reason,
+            idempotency_key,
+            attests_not_source_author,
+        )
 
     def reject(
         self,
@@ -962,8 +970,14 @@ class OmlClient:
         serve_id: str | None,
         reason: str | None,
         idempotency_key: str | None,
+        attests_not_source_author: bool | None = None,
     ) -> Written[VerdictResult]:
-        request = VerdictRequest(verdict=verdict, serve_id=_opt(serve_id), reason=_opt(reason))
+        request = VerdictRequest(
+            verdict=verdict,
+            serve_id=_opt(serve_id),
+            reason=_opt(reason),
+            attests_not_source_author=_opt(attests_not_source_author),
+        )
         return self._write(
             idempotency_key,
             lambda key: post_verdict.sync_detailed(
