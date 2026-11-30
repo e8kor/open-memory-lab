@@ -355,6 +355,23 @@ where
         // The head before the candidate is read again, so a publish or a
         // second gate record between the two fails the commit (#539).
         let prev = self.head_event(tenant_id).await?;
+        // The hour's runs counted again after the head: a run committed in
+        // between moves the head and fails this commit, so two concurrent
+        // runs never both pass the cap (decision 15; gates-10).
+        if self
+            .journal
+            .test_runs_since(tenant_id, workspace_id, &hour_ago)
+            .await?
+            >= RUNS_PER_HOUR_MAX
+        {
+            return Err(self.refusal(
+                tenant_id,
+                AppError::TestRunsRate {
+                    limit: RUNS_PER_HOUR_MAX,
+                    retry_after_secs: 60,
+                },
+            ));
+        }
         let gate_record = match &target.release {
             Some(r) if gate => {
                 let current = self

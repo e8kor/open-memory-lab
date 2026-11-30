@@ -2373,3 +2373,57 @@ async fn a_suite_over_two_hundred_cases_is_refused_before_any_case_runs() {
         "{err:?}"
     );
 }
+
+/// The doctor counts a candidate whose impact report is missing, or older
+/// than an approval in the workspaces that receive it (ADR-0087
+/// Consequences).
+#[tokio::test]
+async fn the_doctor_counts_a_candidate_whose_impact_report_is_stale() {
+    let r = rig().await;
+    let id = r.shadowing_candidate().await;
+    let stale = || async {
+        r.app
+            .fix_stats(r.boot.tenant_id)
+            .await
+            .expect("stats")
+            .proposals_impact_stale
+    };
+    assert_eq!(stale().await, 1, "no report yet");
+    r.app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    assert_eq!(stale().await, 0, "a report newer than every approval");
+    r.fact("later", "team", "the team keeps a later fact").await;
+    assert_eq!(stale().await, 1, "an approval since the report");
+}
+
+/// `workspace.impact_report` journals gate 4's outcome and blocking ids,
+/// no claim text, so a rebuild folds the gate an override names (ADR-0087
+/// Twin parts; ADR-0090 d18).
+#[tokio::test]
+async fn the_impact_report_event_carries_gate_fours_outcome_and_blocking_ids() {
+    use oml_app::ports::JournalStore as _;
+    let r = rig().await;
+    let id = r.shadowing_candidate().await;
+    let report = r
+        .app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    let events = r
+        .store
+        .events_range(r.boot.tenant_id, 1, 100_000)
+        .await
+        .expect("journal");
+    let event = events
+        .iter()
+        .rev()
+        .find(|e| e.envelope.event_type == "workspace.impact_report")
+        .expect("the report event");
+    assert_eq!(event.envelope.payload["gate_outcome"], "failed");
+    assert_eq!(
+        event.envelope.payload["gate_blocking"],
+        report.report["blocking"]
+    );
+}

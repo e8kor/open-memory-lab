@@ -6531,6 +6531,12 @@ pub fn memory_json(served: &ServedMemory, include_text: bool) -> Value {
     {
         obj.insert("binding_fallback".to_owned(), json!("tip"));
     }
+    // A pinned release since withdrawn, marked on the item (ADR-0085 d6).
+    if served.release_withdrawn
+        && let Some(obj) = value.as_object_mut()
+    {
+        obj.insert("withdrawn".to_owned(), json!(true));
+    }
     // Every finding stored on the version, on the surfaces a reviewer
     // judges from; absent elsewhere (ADR-0074 d17, d23).
     if let (Some(list), Some(obj)) = (&served.scan_findings, value.as_object_mut()) {
@@ -6612,7 +6618,7 @@ pub(crate) fn guardrail_set_json(set: &GuardrailSet) -> Value {
                 "confirmed": f.confirmed,
                 "reverted": f.reverted,
             })),
-        }), g.binding_fallback)).collect::<Vec<_>>(),
+        }), g.binding_fallback, g.release_withdrawn)).collect::<Vec<_>>(),
         "own_held": set.own_held.iter().map(|h| json!({
             "claim_key": h.claim_key,
             "version": h.version,
@@ -6659,14 +6665,22 @@ pub(crate) fn served_skill_json(s: &oml_app::types::ServedSkill) -> Value {
             "unreviewed": s.unreviewed,
         }),
         s.binding_fallback,
+        s.release_withdrawn,
     )
 }
 
 /// `binding_fallback: "tip"` on an item a release-bound key is served from a
-/// workspace with no published release; absent otherwise (ADR-0085 D2).
-fn marked_fallback(mut item: Value, fallback: bool) -> Value {
-    if fallback && let Some(obj) = item.as_object_mut() {
-        obj.insert("binding_fallback".to_owned(), json!("tip"));
+/// workspace with no published release, and `withdrawn: true` on one served
+/// from a pinned release since withdrawn; each absent otherwise (ADR-0085
+/// d6, D2).
+fn marked_fallback(mut item: Value, fallback: bool, withdrawn: bool) -> Value {
+    if let Some(obj) = item.as_object_mut() {
+        if fallback {
+            obj.insert("binding_fallback".to_owned(), json!("tip"));
+        }
+        if withdrawn {
+            obj.insert("withdrawn".to_owned(), json!(true));
+        }
     }
     item
 }

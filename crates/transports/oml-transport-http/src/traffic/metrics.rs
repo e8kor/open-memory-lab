@@ -124,6 +124,11 @@ struct FixLabels {
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct BindingLabels {
+    binding: String,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct WithdrawalLabels {
     loosens_guardrail: String,
 }
@@ -256,6 +261,7 @@ pub struct Metrics {
     admin_reads: Counter,
     admin_fixes: Family<FixLabels, Counter>,
     release_withdrawals: Family<WithdrawalLabels, Counter>,
+    key_bindings: Family<BindingLabels, Gauge>,
     admin_fixes_unconfirmed: Gauge,
     admin_fix_oldest_unconfirmed: Gauge,
     scan_findings: Family<ScanLabels, Counter>,
@@ -434,6 +440,7 @@ impl Default for Metrics {
         let admin_reads = Counter::default();
         let admin_fixes = Family::<FixLabels, Counter>::default();
         let release_withdrawals = Family::<WithdrawalLabels, Counter>::default();
+        let key_bindings = Family::<BindingLabels, Gauge>::default();
         let admin_fixes_unconfirmed = Gauge::default();
         let admin_fix_oldest_unconfirmed = Gauge::default();
         registry.register(
@@ -683,6 +690,12 @@ impl Default for Metrics {
             "release withdrawals, by whether each loosens a guardrail (ADR-0085 d9, d12)",
             release_withdrawals.clone(),
         );
+        // The binding is a closed set: tip, latest or pin (ADR-0085 d6).
+        registry.register(
+            "oml_key_bindings",
+            "live reading keys by binding, tip, latest or pin, at the last sweep (ADR-0085 d12)",
+            key_bindings.clone(),
+        );
         registry.register(
             "oml_admin_fixes",
             "admin fixes committed, by act and whether each loosens a guardrail (ADR-0089 d6, d15)",
@@ -760,6 +773,7 @@ impl Default for Metrics {
             admin_reads,
             admin_fixes,
             release_withdrawals,
+            key_bindings,
             admin_fixes_unconfirmed,
             admin_fix_oldest_unconfirmed,
             scan_findings,
@@ -985,6 +999,18 @@ impl Metrics {
             .set(i64::try_from(unconfirmed).unwrap_or(i64::MAX));
         self.admin_fix_oldest_unconfirmed
             .set(i64::try_from(oldest_seconds).unwrap_or(i64::MAX));
+    }
+
+    /// The deployment's live reading keys by binding, at one sweep
+    /// (ADR-0085 d12).
+    pub fn binding_sweep(&self, tip: u64, latest: u64, pin: u64) {
+        for (binding, n) in [("tip", tip), ("latest", latest), ("pin", pin)] {
+            self.key_bindings
+                .get_or_create(&BindingLabels {
+                    binding: binding.to_owned(),
+                })
+                .set(i64::try_from(n).unwrap_or(i64::MAX));
+        }
     }
 
     /// One curator act (ADR-0030 d5, d9).

@@ -44,6 +44,7 @@ pub use gates::{BlockingGate, GateListView, ReviewGates};
 mod uploads;
 mod usage;
 mod widen;
+pub use bindings::BindingNames;
 pub use auth::{Callback, CallbackRefusal, ContestGrant, WEB_SESSION_TTL_SECS};
 pub use exports::{ExportCounts, ExportRequest, Exported};
 pub use federation::WideKey;
@@ -654,6 +655,7 @@ fn served_skill(
         unreviewed: held,
         body_bytes: row.body_bytes,
         binding_fallback: false,
+        release_withdrawn: false,
     })
 }
 
@@ -3063,6 +3065,7 @@ where
             load_warning,
             scan_findings: None,
             binding_fallback: false,
+            release_withdrawn: false,
             import_provenance: None,
         })
     }
@@ -7757,6 +7760,7 @@ where
             if admitted && filtered {
                 let mut item = self.served(&caller, m).await?;
                 item.binding_fallback = listing_bound.falls_back(item.memory.workspace_id);
+                item.release_withdrawn = listing_bound.withdrawn(item.memory.workspace_id);
                 items.push(item);
             }
         }
@@ -11090,6 +11094,7 @@ where
                 effect_inside: (m.status == MemoryStatus::Held).then_some(Effect::Ask),
                 fix: m.approval.as_ref().and_then(|a| a.fix),
                 binding_fallback: binding.falls_back(m.workspace_id),
+                release_withdrawn: binding.withdrawn(m.workspace_id),
                 promoted_at: m.promoted_at,
                 conflict,
             })
@@ -11447,6 +11452,7 @@ where
             })
             .map(|mut s| {
                 s.binding_fallback = scope.binding.falls_back(s.workspace_id);
+                s.release_withdrawn = scope.binding.withdrawn(s.workspace_id);
                 s
             })
             .take(SKILL_PAGE.saturating_add(1))
@@ -11524,6 +11530,7 @@ where
             return Ok(None);
         }
         skill.binding_fallback = scope.binding.falls_back(skill.workspace_id);
+        skill.release_withdrawn = scope.binding.withdrawn(skill.workspace_id);
         // The set was read without bodies; the one served is read here
         // (ADR-0080 d11). A row gone since, or one whose state, tip or
         // version moved between the two reads, is not served: the header
@@ -11943,8 +11950,8 @@ where
             );
             // Another key's version is read through the binding: refused
             // where D2 refuses, marked where it falls back (ADR-0085 d6).
-            let fallback = if caller.owns(memory.author_key_id) {
-                false
+            let (fallback, withdrawn) = if caller.owns(memory.author_key_id) {
+                (false, false)
             } else {
                 let bound = self
                     .served_binding(
@@ -11960,10 +11967,14 @@ where
                 {
                     return Err(AppError::NotFound);
                 }
-                bound.falls_back(memory.workspace_id)
+                (
+                    bound.falls_back(memory.workspace_id),
+                    bound.withdrawn(memory.workspace_id),
+                )
             };
             let mut served = self.served(&caller, memory).await?;
             served.binding_fallback = fallback;
+            served.release_withdrawn = withdrawn;
             Ok(served)
         } else {
             Err(AppError::NotFound)

@@ -39,6 +39,17 @@ pub struct ServedBinding {
     pub released: Vec<(Uuid, NamedRelease)>,
 }
 
+impl ServedBinding {
+    /// Whether `workspace` is served from a pinned release since withdrawn,
+    /// each item marked `withdrawn: true` (ADR-0085 d6).
+    #[must_use]
+    pub fn withdrawn(&self, workspace: Uuid) -> bool {
+        self.released
+            .iter()
+            .any(|(w, r)| *w == workspace && r.withdrawn)
+    }
+}
+
 /// What this process served release-bound keys of one tenant since it
 /// started: the doctor's `binding.fallback` and `release.none_published`
 /// lines (ADR-0085 d12, D2).
@@ -48,6 +59,27 @@ pub struct BindingReads {
     pub fallback_keys: BTreeSet<Uuid>,
     /// Refusals `release.none_published`, by workspace.
     pub refused: std::collections::BTreeMap<Uuid, u64>,
+    /// Keys served a guardrail set from a `protected` or `frozen`
+    /// workspace with no published release, each with that workspace
+    /// (decision 3 of 2026-11-29), apart from `fallback_keys`.
+    pub guardrail_fallbacks: BTreeSet<(Uuid, Uuid)>,
+}
+
+/// The keys the doctor's binding lines name (ADR-0085 d12; decisions 3 and
+/// 4 of 2026-11-29): never claim text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BindingNames {
+    /// Live keys pinned to a release since withdrawn: (key, workspace,
+    /// label), `binding.pin_withdrawn`.
+    pub withdrawn_pins: Vec<(Uuid, Uuid, String)>,
+    /// (key, workspace) pairs this process served a guardrail set at the
+    /// promoted tip, `binding.guardrail_fallback`.
+    pub guardrail_fallbacks: Vec<(Uuid, Uuid)>,
+    /// Live keys an admin issued at `tip` marked `one_person`, still at
+    /// `tip`, `binding.one_person_key`.
+    pub one_person_keys: Vec<Uuid>,
+    /// The tenant's persons, its user roots (B4 of 2026-11-30).
+    pub persons: u64,
 }
 
 /// The rows a read serves from its released workspaces.
@@ -549,13 +581,17 @@ where
         }
         if !served.fallback.is_empty() {
             self.observer.binding_fallback();
-            self.binding_reads
-                .lock()
-                .expect("binding reads")
-                .entry(tenant_id)
-                .or_default()
-                .fallback_keys
-                .insert(key.key_id);
+            let mut reads = self.binding_reads.lock().expect("binding reads");
+            let reads = reads.entry(tenant_id).or_default();
+            // A guardrail set served at the tip is decision 3's own line,
+            // named by key and workspace; every other fallback is D2's.
+            if read == ReadKind::GuardrailSet {
+                for workspace in &served.fallback {
+                    reads.guardrail_fallbacks.insert((key.key_id, *workspace));
+                }
+            } else {
+                reads.fallback_keys.insert(key.key_id);
+            }
         }
         Ok(served)
     }
@@ -742,6 +778,75 @@ where
     }
 }
 
+impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
+where
+    J: crate::ports::WebStore,
+    S: Signer,
+    C: Clock,
+    I: IdGen,
+    Sc: Scanner,
+{
+    /// The keys the doctor's binding lines name (ADR-0085 d12; decisions 3
+    /// and 4 of 2026-11-29): live keys pinned to a withdrawn release, the
+    /// guardrail-set fallbacks this process served, and the `one_person`
+    /// keys still at `tip`, with the tenant's persons.
+    ///
+    /// # Errors
+    /// The store's.
+    pub async fn binding_names(&self, tenant_id: Uuid) -> Result<BindingNames, AppError> {
+        let mut out = BindingNames {
+            guardrail_fallbacks: self
+                .binding_reads(tenant_id)
+                .guardrail_fallbacks
+                .into_iter()
+                .collect(),
+            persons: self.tenant_persons(tenant_id).await?,
+            ..BindingNames::default()
+        };
+        for key in self.journal.live_reading_keys(tenant_id).await? {
+            if let Binding::Pin(pins) = &key.binding.binding {
+                for (workspace, label) in pins {
+                    if self
+                        .published_release(tenant_id, *workspace, label)
+                        .await?
+                        .is_some_and(|r| r.withdrawn)
+                    {
+                        out.withdrawn_pins
+                            .push((key.key_id, *workspace, label.clone()));
+                    }
+                }
+            }
+        }
+        out.one_person_keys = self
+            .journal
+            .live_tip_agent_keys(tenant_id)
+            .await?
+            .into_iter()
+            .filter(|k| k.binding.one_person)
+            .map(|k| k.key_id)
+            .collect();
+        Ok(out)
+    }
+
+    /// [`Self::binding_names`] for the doctor's rescan window, to an admin
+    /// key; a `maintenance` key reads the counts alone and no key is named
+    /// (ADR-0097 d18).
+    ///
+    /// # Errors
+    /// The caller's key, and the store's.
+    pub async fn admin_binding_names(
+        &self,
+        bearer: impl Into<crate::types::Bearer<'_>>,
+    ) -> Result<BindingNames, AppError> {
+        let admin = self.counts_caller(bearer, "rescan").await?.key;
+        if admin.role == Role::Maintenance {
+            return Ok(BindingNames::default());
+        }
+        self.binding_names(admin.tenant_id).await
+    }
+
+}
+
 /// The refusal of a binding change, by the domain's reason.
 fn binding_refused(refusal: BindingRefusal) -> AppError {
     AppError::Binding {
@@ -752,17 +857,17 @@ fn binding_refused(refusal: BindingRefusal) -> AppError {
 
 impl crate::types::RecallResult {
     /// Every steering row and hit from a fallback workspace marked
-    /// `binding_fallback: tip` (D2: on every hit, not only the answer).
+    /// `binding_fallback: tip` (D2: on every hit, not only the answer), and
+    /// from a pinned release since withdrawn marked `withdrawn: true` (d6).
     #[must_use]
     pub(crate) fn mark_fallback(mut self, bound: &ServedBinding) -> Self {
-        if bound.fallback.is_empty() {
-            return self;
-        }
         for served in &mut self.steering {
             served.binding_fallback = bound.falls_back(served.memory.workspace_id);
+            served.release_withdrawn = bound.withdrawn(served.memory.workspace_id);
         }
         for hit in &mut self.hits {
             hit.served.binding_fallback = bound.falls_back(hit.served.memory.workspace_id);
+            hit.served.release_withdrawn = bound.withdrawn(hit.served.memory.workspace_id);
         }
         self
     }

@@ -148,6 +148,7 @@ fn report_json(
                 fixes.proposals_without_gate_run,
             ),
             ("proposals_gate_blocked", fixes.proposals_gate_blocked),
+            ("gate_impact_stale", fixes.proposals_impact_stale),
             ("releases_overridden", fixes.releases_overridden),
             ("gate_runs_scope_refused", fixes.gate_runs_scope_refused),
             ("test_runs_capped", fixes.test_runs_capped),
@@ -259,7 +260,54 @@ where
                 .admin_flagged_creates(&token)
                 .await
                 .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            let names = st
+                .app
+                .admin_binding_names(&token)
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
             let mut body = report_json(&report, &fixes, &public);
+            // Doctor's binding lines that name keys (ADR-0085 d12;
+            // decisions 3 and 4 of 2026-11-29): ids alone, none to a
+            // maintenance key.
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert(
+                    "binding_withdrawn_pins".to_owned(),
+                    names
+                        .withdrawn_pins
+                        .iter()
+                        .map(|(key_id, workspace_id, label)| {
+                            json!({ "key_id": key_id, "workspace_id": workspace_id, "label": label })
+                        })
+                        .collect(),
+                );
+                obj.insert(
+                    "binding_guardrail_fallbacks".to_owned(),
+                    names
+                        .guardrail_fallbacks
+                        .iter()
+                        .map(|(key_id, workspace_id)| {
+                            json!({ "key_id": key_id, "workspace_id": workspace_id })
+                        })
+                        .collect(),
+                );
+                obj.insert(
+                    "binding_one_person_keys".to_owned(),
+                    json!(names.one_person_keys),
+                );
+                obj.insert("tenant_persons".to_owned(), json!(names.persons));
+                obj.insert(
+                    "binding_withdrawn_pin_keys".to_owned(),
+                    json!(fixes.withdrawn_pin_keys),
+                );
+                obj.insert(
+                    "binding_guardrail_fallback_count".to_owned(),
+                    json!(fixes.guardrail_fallbacks),
+                );
+                obj.insert(
+                    "binding_one_person_key_count".to_owned(),
+                    json!(fixes.one_person_keys),
+                );
+            }
             // Doctor's `notice.mail_unconfigured` and
             // `notice.mail_delivery_failed` (ADR-0097 d20; answer 14).
             if let (Some(obj), Value::Object(mail)) = (body.as_object_mut(), st.mail_report()) {

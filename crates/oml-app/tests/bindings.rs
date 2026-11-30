@@ -623,6 +623,27 @@ async fn the_guardrail_set_read_is_served_marked_rather_than_refused() {
         .find(|g| g.artifact_id == id)
         .expect("the promoted guardrail is served");
     assert!(served.binding_fallback);
+    // The doctor names the key and the workspace on decision 3's own line,
+    // apart from D2's open-workspace fallbacks (ADR-0085 d12).
+    let names = r
+        .app
+        .binding_names(r.boot.tenant_id)
+        .await
+        .expect("the names");
+    assert!(
+        names
+            .guardrail_fallbacks
+            .iter()
+            .any(|(k, _)| *k == key.key_id),
+        "{names:?}"
+    );
+    assert!(
+        !r.app
+            .binding_reads(r.boot.tenant_id)
+            .fallback_keys
+            .contains(&key.key_id),
+        "a guardrail-set fallback is not counted as D2's"
+    );
 }
 
 #[tokio::test]
@@ -1656,4 +1677,120 @@ async fn pinning_to_a_withdrawn_label_is_refused_pin_unpublished() {
         ),
         "{refused:?}"
     );
+}
+
+/// A pin to a release since withdrawn keeps being served, each item
+/// marked withdrawn, on recall, the listing and get (ADR-0085 d6).
+#[tokio::test]
+async fn a_pin_to_a_withdrawn_release_is_served_marked_withdrawn() {
+    let r = rig().await;
+    let (release, shared) = publish_at(&r, "shared", "1.0.0").await;
+    let key = bound_key(
+        &r,
+        "pim",
+        UsedBy::Agent,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Pin([(shared, "1.0.0".to_owned())].into())),
+    )
+    .await
+    .expect("a pinned key");
+    r.app
+        .withdraw_release(
+            r.reviewer.value.as_str(),
+            by_name("shared"),
+            release,
+            Some("a loosened rule"),
+        )
+        .await
+        .expect("withdrawn");
+    let hits = r
+        .app
+        .recall(key.value.as_str(), &recall("glossary", Some("shared")))
+        .await
+        .expect("recall")
+        .hits;
+    assert_eq!(
+        hits.iter()
+            .map(|h| (h.served.memory.memory_id, h.served.release_withdrawn))
+            .collect::<Vec<_>>(),
+        vec![(r.approved, true)]
+    );
+    let page = r
+        .app
+        .list_memories(key.value.as_str(), &list(Some("shared")))
+        .await
+        .expect("a listing");
+    assert!(page.items.iter().all(|i| i.release_withdrawn));
+    assert!(!page.items.is_empty());
+    assert!(
+        r.app
+            .get_memory(key.value.as_str(), r.approved)
+            .await
+            .expect("get")
+            .release_withdrawn
+    );
+}
+
+/// A released descendant's skill is no recall hit at an ancestor scope: it
+/// is neither offered nor applicable there (ADR-0092 d3; ADR-0080 d11
+/// answer 5).
+#[tokio::test]
+async fn a_released_descendants_skill_is_no_recall_hit_at_its_ancestor() {
+    let r = rig().await;
+    let child = skill_by(&r, &r.writer, "child-probe", "shared-child", "probe").await;
+    r.app
+        .post_verdict(r.reviewer.value.as_str(), child, Verdict::Approve, None)
+        .await
+        .expect("approve");
+    publish_at(&r, "shared", "1.0.0").await;
+    let key = latest_reader(&r, "shared").await;
+    let hits = r
+        .recalled(
+            key.value.as_str(),
+            &RecallRequest {
+                kinds: vec![MemoryKind::Skill],
+                ..recall("lab probe", Some("shared"))
+            },
+        )
+        .await;
+    assert!(!hits.contains(&child), "{hits:?}");
+}
+
+/// The doctor names each key pinned to a withdrawn release, and counts
+/// the tenant's keys by binding (ADR-0085 d12).
+#[tokio::test]
+async fn the_doctor_names_a_key_pinned_to_a_withdrawn_release() {
+    let r = rig().await;
+    let (release, shared) = publish_at(&r, "shared", "1.0.0").await;
+    let key = bound_key(
+        &r,
+        "pim",
+        UsedBy::Agent,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Pin([(shared, "1.0.0".to_owned())].into())),
+    )
+    .await
+    .expect("a pinned key");
+    r.app
+        .withdraw_release(
+            r.reviewer.value.as_str(),
+            by_name("shared"),
+            release,
+            Some("a loosened rule"),
+        )
+        .await
+        .expect("withdrawn");
+    let names = r
+        .app
+        .binding_names(r.boot.tenant_id)
+        .await
+        .expect("the names");
+    assert_eq!(
+        names.withdrawn_pins,
+        vec![(key.key_id, shared, "1.0.0".to_owned())]
+    );
+    let stats = r.app.fix_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(stats.withdrawn_pin_keys, 1);
+    assert_eq!(stats.keys_pin, 1);
+    assert!(stats.keys_latest >= 1 || stats.keys_tip >= 1);
 }

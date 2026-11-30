@@ -2308,6 +2308,9 @@ pub struct ServedMemory {
     /// release, at the promoted tip: answered `binding_fallback: "tip"` on
     /// the item (ADR-0085 D2; decision 3 of 2026-11-29).
     pub binding_fallback: bool,
+    /// Served to a pinned key from a release since withdrawn: answered
+    /// `withdrawn: true` on the item (ADR-0085 d6).
+    pub release_withdrawn: bool,
     /// A held version an import wrote: its `import_provenance`, the source
     /// verdict and author pseudonym a reviewer reads as evidence, on the
     /// held listing and the named read only (ADR-0084 d4; ADR-0083 d11;
@@ -3402,6 +3405,9 @@ pub struct ServedGuardrail {
     /// release, at the promoted tip: `binding_fallback: "tip"` (decision 3
     /// of 2026-11-29).
     pub binding_fallback: bool,
+    /// Served to a pinned key from a release since withdrawn: answered
+    /// `withdrawn: true` on the item (ADR-0085 d6).
+    pub release_withdrawn: bool,
 }
 
 /// One of the caller's own held guardrails in the scope node's chain,
@@ -3482,6 +3488,9 @@ pub struct ServedSkill {
     /// Served to a release-bound key from a workspace with no published
     /// release, at the promoted tip (ADR-0085 D2).
     pub binding_fallback: bool,
+    /// Served to a pinned key from a release since withdrawn: answered
+    /// `withdrawn: true` on the item (ADR-0085 d6).
+    pub release_withdrawn: bool,
 }
 
 /// One page of the skills offered at a scope node (ADR-0080 d11).
