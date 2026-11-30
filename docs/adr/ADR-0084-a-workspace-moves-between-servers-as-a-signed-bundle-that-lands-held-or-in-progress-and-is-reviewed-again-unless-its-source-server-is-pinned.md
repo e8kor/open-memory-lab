@@ -787,3 +787,37 @@ takes it; C2 and C4 are ADR-0085's.
   2026-11-30).** It clears only by the target's erasure act or a person's Keep; a dismissal is
   refused `request.validation`, `details.field: notice`. *Rejected:* dismissal, which would clear
   the notice with no journalled reason, the act decision 8 gives Keep.
+
+## Readings lane E takes to build #471, the same-server copy (2026-11-30) [lane reading, for the operator]
+
+The v0.9.0 lane E builds d14 with decision 10 and C1. Each reading below is where the text above is
+silent; the operator may reverse any of them.
+
+- **The copy is the import route with `from` in place of `upload_id`.** `POST /v2/imports {from,
+  target, dry_run?}` takes exactly one of `upload_id` and `from`; both or neither is
+  `request.validation`, `details.field: /from`. `from` is `<workspace>` or `<workspace>@<label>`,
+  the workspace by id or name. The CLI is d15's `oml workspaces import --from <from> --into <path>`.
+  `allow_older`, `expect_key` and `expect_tenant` belong to a file and are refused with `from`.
+- **What the copy carries is what an export of the same mode carries,** assembled in memory and
+  signed under this server's key, never encrypted or staged: a source in a user root takes
+  `history` and carries its approved versions alone, and erased approved versions as markers
+  (d14's "approved versions", so not the copier's own held, rejected or demoted ones, which a
+  `history` export carries); a source outside one takes `release`, the label named or else the
+  latest published release, as d2's default. A label on a source in a user root is
+  `request.validation`, `details.reason: user_root`, as for an export.
+- **Nothing leaves the server, so the export policy does not apply.** The copy consults no tenant
+  export policy, counts nothing on `exports` and journals no `workspace.exported`; d10's policy
+  governs a bundle file's custody, and the copy makes none. The copier is a person's contributor
+  key, as for any import, and reads every node of the source subtree, or the copy is
+  `export.not_readable`. *Rejected:* the export policy, whose default `own_root` would refuse every
+  copy from a release, the path d14 names first.
+- **A protected target is `import.copy_target_protected` (409),** decision 10's "never a protected
+  one"; a frozen one stays `import.target_frozen`.
+- **The import row.** Its source is this server's signer fingerprint and this tenant's id (C1); the
+  first copy into a target pins this server's own key without an `expect_key`; `upload_id` is null.
+  `workspace.imported` carries `copy: {workspace_id, release}` and no `upload_digest`.
+- **`derives_from` names the copied source version** on each version the copy writes from one; a
+  retirement for a key the source no longer holds names none.
+- **The law.** A copy and an export of the same mode imported into a twin target land the same
+  claim keys, kinds, titles, bodies and states, held by the copier; they differ only in the copy's
+  `derives_from`.
