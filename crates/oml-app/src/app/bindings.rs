@@ -11,7 +11,7 @@ use uuid::Uuid;
 use oml_domain::admin_act::AdminActKind;
 use oml_domain::binding::{
     Binding, BindingActor, BindingRefusal, Direction, KeyBinding, NamedRelease, Reach, ReadKind,
-    Resolution, WorkspaceFacts, change_check, default_binding, moved_pins, resolve, tip_issuance,
+    Resolution, WorkspaceFacts, change_check_over, default_binding, moved_pins, resolve, tip_issuance,
 };
 use oml_domain::name::{NamedKind, Reference};
 use oml_domain::release::ReleaseState;
@@ -169,15 +169,23 @@ where
 
     /// Refuses a pin naming a label that is no published release of its
     /// workspace: a pin names only a published label, never a candidate
-    /// (D3).
-    async fn check_pins(&self, tenant_id: Uuid, binding: &Binding) -> Result<(), AppError> {
+    /// (D3), and never newly a withdrawn one; a pin `from` already holds
+    /// keeps its withdrawn label, served marked (d6).
+    async fn check_pins(
+        &self,
+        tenant_id: Uuid,
+        from: &Binding,
+        binding: &Binding,
+    ) -> Result<(), AppError> {
+        let held = |workspace: &Uuid, label: &str| {
+            matches!(from, Binding::Pin(old) if old.get(workspace).map(String::as_str) == Some(label))
+        };
         if let Binding::Pin(pins) = binding {
             for (workspace, label) in pins {
-                if self
+                let named = self
                     .published_release(tenant_id, *workspace, label)
-                    .await?
-                    .is_none()
-                {
+                    .await?;
+                if named.is_none_or(|n| n.withdrawn && !held(workspace, label)) {
                     return Err(AppError::Binding {
                         reason: "pin_unpublished",
                         message: format!(
@@ -208,7 +216,7 @@ where
         let Some(sent) = &req.binding else {
             return Ok(default.into());
         };
-        self.check_pins(tenant_id, sent).await?;
+        self.check_pins(tenant_id, &Binding::Tip, sent).await?;
         if *sent == Binding::Tip && default != Binding::Tip {
             let audience = match scope {
                 Some(node) => self.in_progress_audience(tenant_id, node).await?,
@@ -227,6 +235,61 @@ where
             };
         }
         Ok(sent.clone().into())
+    }
+
+    /// The pin entries `to` adds that serve newer content than the node
+    /// read under `from` (d7, B3): the release the new entry names was cut
+    /// after the one the node read before, the nearest pinned ancestor's
+    /// or else its latest; one that cannot be compared is counted, the
+    /// stricter class. A node that read no release is narrowed by a pin.
+    async fn widening_adds(
+        &self,
+        tenant_id: Uuid,
+        from: &Binding,
+        to: &Binding,
+    ) -> Result<BTreeSet<Uuid>, AppError> {
+        let mut out = BTreeSet::new();
+        let Binding::Pin(new) = to else {
+            return Ok(out);
+        };
+        let releases = self.journal.releases(tenant_id, None, None).await?;
+        let cut = |workspace: Uuid, label: &str| {
+            releases
+                .iter()
+                .find(|r| r.workspace_id == workspace && r.label.as_deref() == Some(label))
+                .map(|r| r.proposed_seq)
+        };
+        for (workspace, label) in new {
+            if matches!(from, Binding::Pin(old) if old.contains_key(workspace)) {
+                continue;
+            }
+            let ancestry: Vec<Uuid> = self
+                .journal
+                .workspace_ancestry(tenant_id, *workspace)
+                .await?
+                .unwrap_or_default()
+                .iter()
+                .map(|w| w.workspace_id)
+                .collect();
+            let before = match from.pin_for(&ancestry) {
+                Some((node, old)) => Some(cut(node, old)),
+                None => self
+                    .journal
+                    .latest_published(tenant_id, *workspace)
+                    .await?
+                    .map(|r| Some(r.proposed_seq)),
+            };
+            let Some(before) = before else {
+                continue;
+            };
+            match (before, cut(*workspace, label)) {
+                (Some(b), Some(a)) if a <= b => {}
+                _ => {
+                    out.insert(*workspace);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Classes `caller` against `target` for a binding change (d7, O7).
@@ -327,8 +390,10 @@ where
         }
         let from = target.binding.binding.clone();
         let actor = self.binding_actor(&caller, &target, &from, &to).await?;
-        let direction = change_check(&from, &to, actor).map_err(binding_refused)?;
-        self.check_pins(tenant_id, &to).await?;
+        let widening_adds = self.widening_adds(tenant_id, &from, &to).await?;
+        let direction =
+            change_check_over(&from, &to, actor, &widening_adds).map_err(binding_refused)?;
+        self.check_pins(tenant_id, &from, &to).await?;
         let by_kind = match actor {
             BindingActor::Admin => "admin",
             BindingActor::Issuer => "issuer",
