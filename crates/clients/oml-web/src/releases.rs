@@ -118,7 +118,12 @@ fn breaking_list(items: &[Value]) -> String {
             "<li>{} {} {}</li>",
             code(item["claim_key"].as_str().unwrap_or_default()),
             text(item["kind"].as_str().unwrap_or_default()),
-            text(&item["change"].as_str().unwrap_or_default().replace('_', " ")),
+            text(
+                &item["change"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .replace('_', " ")
+            ),
         );
     }
     out.push_str("</ul>");

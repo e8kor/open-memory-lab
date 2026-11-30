@@ -1240,7 +1240,11 @@ async fn a_restore_with_one_refused_write_writes_none_of_them() {
             .await
             .expect("propose");
         r.app
-            .ratify_transition(r.alice.value.as_str(), by_name("sub"), proposal.transition_id)
+            .ratify_transition(
+                r.alice.value.as_str(),
+                by_name("sub"),
+                proposal.transition_id,
+            )
             .await
             .expect("ratify");
     }
@@ -1250,7 +1254,11 @@ async fn a_restore_with_one_refused_write_writes_none_of_them() {
         .await
         .unwrap_err();
     assert!(matches!(err, AppError::WorkspaceFrozen { .. }), "{err:?}");
-    assert_eq!(held_by(&r, &dave).await, 0, "team's restore is not written either");
+    assert_eq!(
+        held_by(&r, &dave).await,
+        0,
+        "team's restore is not written either"
+    );
 }
 
 // ---- #420: the gates recorded against the digest (ADR-0086 d6; decisions
@@ -2278,9 +2286,14 @@ async fn a_tenant_with_one_admin_and_no_user_root_issues_a_tip_agent_key_marked_
         .await
         .expect("bootstrap");
     let admin = boot.admin_key.value.clone();
-    app.create_workspace(admin.as_str(), &name("crew"), Some(by_name("universe")), None)
-        .await
-        .expect("crew");
+    app.create_workspace(
+        admin.as_str(),
+        &name("crew"),
+        Some(by_name("universe")),
+        None,
+    )
+    .await
+    .expect("crew");
     let key = app
         .issue_key_with_reason(
             admin.as_str(),
@@ -2549,12 +2562,18 @@ async fn reverting_a_withdraw_after_an_earlier_repoint_reinstates_the_release() 
     let third = third_release(&r).await;
     let ops = ops(&r).await;
     r.app
-        .admin_fix(Bearer::Session(&ops), &release_fix(FixAct::ReleaseRepoint, first))
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseRepoint, first),
+        )
         .await
         .expect("re-point to 1.0.0");
     let withdraw = r
         .app
-        .admin_fix(Bearer::Session(&ops), &release_fix(FixAct::ReleaseWithdraw, third))
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseWithdraw, third),
+        )
         .await
         .expect("withdraw 1.2.0")
         .fix()
@@ -2652,7 +2671,10 @@ async fn reverting_a_repoint_back_to_a_looser_release_signs_loosens_guardrail() 
     let ops = ops(&r).await;
     let repoint = r
         .app
-        .admin_fix(Bearer::Session(&ops), &release_fix(FixAct::ReleaseRepoint, first))
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseRepoint, first),
+        )
         .await
         .expect("re-point to 1.0.0, which holds g")
         .fix()

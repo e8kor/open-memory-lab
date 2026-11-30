@@ -8023,7 +8023,13 @@ async fn review_approve_sends_the_attestation_when_asked() {
     let id = "00000000-0000-4000-8000-000000000001";
     let _ = lab.json(
         Some(&reviewer),
-        &["review", "approve", "--ids", id, "--attest-not-source-author"],
+        &[
+            "review",
+            "approve",
+            "--ids",
+            id,
+            "--attest-not-source-author",
+        ],
     );
     let sent = lab.take_requests();
     assert_eq!(

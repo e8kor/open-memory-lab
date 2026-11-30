@@ -314,7 +314,10 @@ pub(crate) async fn place_as(
     let ids = calls.next_ids();
     let view = web
         .api
-        .workspace(&crate::session::call_as(&credential, &ids, Some(acting)), sent)
+        .workspace(
+            &crate::session::call_as(&credential, &ids, Some(acting)),
+            sent,
+        )
         .await
         .map_err(|e| Box::new(outcome::page(&e, calls, next)))?;
     let root = format!("universe.{user}");

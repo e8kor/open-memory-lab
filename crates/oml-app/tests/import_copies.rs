@@ -588,7 +588,11 @@ async fn a_release_copy_never_retires_what_a_copy_of_another_workspace_wrote() {
             .app
             .submit_memory(
                 writer.value.as_str(),
-                &submit(&format!("{ws}-rule"), &format!("{ws} keeps its own rule"), ws),
+                &submit(
+                    &format!("{ws}-rule"),
+                    &format!("{ws} keeps its own rule"),
+                    ws,
+                ),
             )
             .await
             .expect("submit")

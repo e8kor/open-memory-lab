@@ -404,15 +404,21 @@ where
             let id = release_id(&release)?;
             let req: RatifyBody = parse_json(&headers, &body)?;
             let digest = console::act_digest(&format!("{workspace}/{release}/ratify"), &body);
-            keyed_act(&st, &headers, "workspace.release_ratify", &digest, move |st, acting| async move {
-                retry_chain(|| {
-                    st.app
-                        .publish_release(acting.bearer(), node.clone(), id, &req.label)
-                })
-                .await
-                .map(|view| view_json(&view))
-                .map_err(|e| map_app_error(e, ErrorContext::Write))
-            })
+            keyed_act(
+                &st,
+                &headers,
+                "workspace.release_ratify",
+                &digest,
+                move |st, acting| async move {
+                    retry_chain(|| {
+                        st.app
+                            .publish_release(acting.bearer(), node.clone(), id, &req.label)
+                    })
+                    .await
+                    .map(|view| view_json(&view))
+                    .map_err(|e| map_app_error(e, ErrorContext::Write))
+                },
+            )
             .await
         };
         finish(&rid, inner.await)
@@ -433,20 +439,26 @@ where
             let node = reference("workspace", &workspace)?;
             let req: WithdrawBody = parse_json(&headers, &body)?;
             let digest = console::act_digest(&format!("{workspace}/{release}/withdraw"), &body);
-            keyed_act(&st, &headers, "workspace.release_withdraw", &digest, move |st, acting| async move {
-                let id = published_id(&st, &acting, &node, &release).await?;
-                retry_chain(|| {
-                    st.app.withdraw_release(
-                        acting.bearer(),
-                        node.clone(),
-                        id,
-                        req.reason.as_deref(),
-                    )
-                })
-                .await
-                .map(|record| release_json(&record))
-                .map_err(|e| map_app_error(e, ErrorContext::Write))
-            })
+            keyed_act(
+                &st,
+                &headers,
+                "workspace.release_withdraw",
+                &digest,
+                move |st, acting| async move {
+                    let id = published_id(&st, &acting, &node, &release).await?;
+                    retry_chain(|| {
+                        st.app.withdraw_release(
+                            acting.bearer(),
+                            node.clone(),
+                            id,
+                            req.reason.as_deref(),
+                        )
+                    })
+                    .await
+                    .map(|record| release_json(&record))
+                    .map_err(|e| map_app_error(e, ErrorContext::Write))
+                },
+            )
             .await
         };
         finish(&rid, inner.await)
@@ -464,17 +476,24 @@ where
             st.require_writes_open()?;
             acting(&headers, None)?;
             let node = reference("workspace", &workspace)?;
-            let digest = console::act_digest(&format!("{workspace}/{release}/acknowledge"), &Bytes::new());
-            keyed_act(&st, &headers, "workspace.release_acknowledge", &digest, move |st, acting| async move {
-                let id = published_id(&st, &acting, &node, &release).await?;
-                retry_chain(|| {
-                    st.app
-                        .acknowledge_release_withdrawal(acting.bearer(), node.clone(), id)
-                })
-                .await
-                .map(|record| release_json(&record))
-                .map_err(|e| map_app_error(e, ErrorContext::Write))
-            })
+            let digest =
+                console::act_digest(&format!("{workspace}/{release}/acknowledge"), &Bytes::new());
+            keyed_act(
+                &st,
+                &headers,
+                "workspace.release_acknowledge",
+                &digest,
+                move |st, acting| async move {
+                    let id = published_id(&st, &acting, &node, &release).await?;
+                    retry_chain(|| {
+                        st.app
+                            .acknowledge_release_withdrawal(acting.bearer(), node.clone(), id)
+                    })
+                    .await
+                    .map(|record| release_json(&record))
+                    .map_err(|e| map_app_error(e, ErrorContext::Write))
+                },
+            )
             .await
         };
         finish(&rid, inner.await)
@@ -633,22 +652,26 @@ where
             let node = reference("workspace", &workspace)?;
             let req: RestoreBody = parse_json(&headers, &body)?;
             let digest = console::act_digest(&format!("{workspace}/restore"), &body);
-            keyed_act(&st, &headers, "workspace.restore", &digest, move |st, acting| async move {
-            let done = st
-                .app
-                .restore_release(acting.bearer(), node, &req.to)
-                .await
-                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
-            Ok(
-                json!({ "items": done.iter().map(|d| json!({
+            keyed_act(
+                &st,
+                &headers,
+                "workspace.restore",
+                &digest,
+                move |st, acting| async move {
+                    let done = st
+                        .app
+                        .restore_release(acting.bearer(), node, &req.to)
+                        .await
+                        .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+                    Ok(json!({ "items": done.iter().map(|d| json!({
                     "workspace_id": d.workspace_id,
                     "claim_key": d.claim_key,
                     "action": d.action,
                     "artifact_id": d.artifact_id,
                     "reason": d.reason,
-                })).collect::<Vec<_>>() }),
+                })).collect::<Vec<_>>() }))
+                },
             )
-            })
             .await
         };
         finish(&rid, inner.await)

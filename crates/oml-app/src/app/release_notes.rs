@@ -237,7 +237,10 @@ where
         let mut attempt = 0;
         loop {
             match self.restore_once(&caller, workspace_id, to).await {
-                Err(e) if super::imports::head_moved(&e) && attempt + 1 < super::BULK_CHAIN_RETRIES => {
+                Err(e)
+                    if super::imports::head_moved(&e)
+                        && attempt + 1 < super::BULK_CHAIN_RETRIES =>
+                {
                     attempt += 1;
                 }
                 other => return other,
@@ -294,11 +297,19 @@ where
                 .iter()
                 .find(|t| t.workspace_id == member.workspace_id && t.claim_key == member.claim_key)
             else {
-                out.push(skipped(member.workspace_id, &member.claim_key, "not_promoted"));
+                out.push(skipped(
+                    member.workspace_id,
+                    &member.claim_key,
+                    "not_promoted",
+                ));
                 continue;
             };
             if tip.status != MemoryStatus::Promoted {
-                out.push(skipped(member.workspace_id, &member.claim_key, "not_promoted"));
+                out.push(skipped(
+                    member.workspace_id,
+                    &member.claim_key,
+                    "not_promoted",
+                ));
                 continue;
             }
             if tip.memory_id == member.memory_id {

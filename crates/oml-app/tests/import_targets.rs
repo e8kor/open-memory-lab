@@ -1127,7 +1127,11 @@ async fn a_rollback_skips_and_names_a_member_it_cannot_take_and_rolls_back_the_r
         .expect("the retirement is named");
     assert_eq!(retired.outcome, "skipped");
     assert_eq!(retired.state.as_deref(), Some("retirement"));
-    assert_eq!(outcome_of(&fix, "canary"), "retired", "the rest is rolled back");
+    assert_eq!(
+        outcome_of(&fix, "canary"),
+        "retired",
+        "the rest is rolled back"
+    );
 }
 
 /// A version already noticed is never noticed again: a second re-import
@@ -1159,10 +1163,7 @@ async fn a_reimport_of_a_noticed_or_kept_version_writes_no_second_notice() {
         .await
         .expect("re-import after the Keep");
     for who in [&r.alice, &r.bob, &r.dan] {
-        assert!(
-            erasure_notices(&r, who).await.is_empty(),
-            "the Keep stands"
-        );
+        assert!(erasure_notices(&r, who).await.is_empty(), "the Keep stands");
     }
     let stats = r.app.import_stats(r.boot.tenant_id).await.expect("stats");
     assert_eq!(stats.erasure_notices, 0);
@@ -1229,10 +1230,7 @@ async fn a_store_failure_during_a_keep_is_answered_as_the_stores() {
         .app
         .keep_erasure_notice(r.alice.value.as_str(), notice.notice_id, "kept on purpose")
         .await;
-    assert!(
-        matches!(refused, Err(AppError::Store(_))),
-        "{refused:?}"
-    );
+    assert!(matches!(refused, Err(AppError::Store(_))), "{refused:?}");
 }
 
 /// A release member demoted since the cut is left out of the copy, as the

@@ -13563,14 +13563,23 @@ async fn the_release_routes_act_as_the_linked_key_and_count_its_person() {
         ("POST", format!("{releases}/{release}/acknowledge")),
         ("POST", format!("/v2/workspaces/{rel}/restore")),
     ];
-    for (key, case) in [(id(&agent), "linked to no one"), (id(&bobs), "another person's")] {
+    for (key, case) in [
+        (id(&agent), "linked to no one"),
+        (id(&bobs), "another person's"),
+    ] {
         for (method, path) in &routes {
             let mut call = web_call(&review).header("oml-acting-key", &key);
             if *method == "POST" {
-                call = call.idem(&format!("refused-{case}-{path}")).body(json!({ "label": "1.0.0", "to": "1.0.0" }));
+                call = call
+                    .idem(&format!("refused-{case}-{path}"))
+                    .body(json!({ "label": "1.0.0", "to": "1.0.0" }));
             }
             let (status, _, body) = send(&rig.router, method, path, call).await;
-            assert_eq!(status, StatusCode::UNAUTHORIZED, "{case} {method} {path}: {body}");
+            assert_eq!(
+                status,
+                StatusCode::UNAUTHORIZED,
+                "{case} {method} {path}: {body}"
+            );
             assert_eq!(
                 body["error"]["details"]["reason"], "acting_key_not_linked",
                 "{case} {method} {path}: {body}"
