@@ -1069,6 +1069,190 @@ async fn restore_to_a_label_writes_held_supersessions_and_retirements_only() {
     }
 }
 
+/// A person's reviewer key on `team` that supersedes others' claims.
+async fn dave(r: &Rig) -> IssuedKey {
+    r.app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reviewer,
+                UsedBy::Person,
+                "dave",
+                vec![grant("team", Role::Reader), grant("team", Role::Reviewer)],
+            ),
+            Some("a person's reviewer key, which supersedes others' claims"),
+        )
+        .await
+        .expect("dave")
+}
+
+/// The held versions `who` authored in the tenant.
+async fn held_by(r: &Rig, who: &IssuedKey) -> usize {
+    use oml_app::domain::MemoryStatus;
+    use oml_app::ports::JournalStore as _;
+    let nodes: Vec<Uuid> = r
+        .store
+        .workspace_subtree(r.boot.tenant_id, r.boot.root_workspace_id)
+        .await
+        .expect("read")
+        .iter()
+        .map(|w| w.workspace_id)
+        .collect();
+    r.store
+        .export_versions(r.boot.tenant_id, &nodes, &[who.key_id])
+        .await
+        .expect("read")
+        .iter()
+        .filter(|m| m.status == MemoryStatus::Held && m.author_key_id == who.key_id)
+        .count()
+}
+
+#[tokio::test]
+async fn restore_carries_a_guardrails_severity_and_a_skills_object_back_to_the_release() {
+    use oml_app::ports::JournalStore as _;
+    let r = rig().await;
+    let dave = dave(&r).await;
+    let g = r.approved("g", "team", MemoryKind::Guardrail).await;
+    let s = skill_at(&r, "s", "team", "deploy").await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    // The guardrail loosens to `should` and the skill's text changes.
+    let loosened = r
+        .app
+        .supersede(
+            r.writer.value.as_str(),
+            &SupersedeRequest {
+                idempotency_key: "g-should".to_owned(),
+                on_similar: Default::default(),
+                target_id: g,
+                body: "the team keeps g in mind".to_owned(),
+                kind: None,
+                retirement: false,
+                derives_from: Vec::new(),
+                reason: None,
+                workspace: None,
+                refuse_vocabulary_target: false,
+                severity: Some(Severity::Should),
+                rule: None,
+                kind_fields: None,
+                valid_from: None,
+                valid_until: None,
+                anchor: None,
+                format: None,
+                title: None,
+                origin: None,
+                expected_version: 1,
+            },
+        )
+        .await
+        .expect("a loosening")
+        .receipt
+        .memory_id;
+    r.approve(loosened).await;
+    let rewritten = r
+        .app
+        .supersede(
+            r.writer.value.as_str(),
+            &SupersedeRequest {
+                idempotency_key: "s-2".to_owned(),
+                on_similar: Default::default(),
+                target_id: s,
+                body: "Run the deploy script twice.".to_owned(),
+                kind: None,
+                retirement: false,
+                derives_from: Vec::new(),
+                reason: None,
+                workspace: None,
+                refuse_vocabulary_target: false,
+                severity: None,
+                rule: None,
+                kind_fields: Some(oml_app::types::KindFields::Skill {
+                    name: "deploy".to_owned(),
+                    description: "Deploy the service and check it.".to_owned(),
+                }),
+                valid_from: None,
+                valid_until: None,
+                anchor: None,
+                format: None,
+                title: None,
+                origin: None,
+                expected_version: 1,
+            },
+        )
+        .await
+        .expect("a skill change")
+        .receipt
+        .memory_id;
+    r.approve(rewritten).await;
+    let done = r
+        .app
+        .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("a guardrail and a skill restore");
+    assert_eq!(done.len(), 2, "{done:?}");
+    for d in &done {
+        assert_eq!(d.action, "superseded", "{d:?}");
+        let m = r
+            .store
+            .memory(r.boot.tenant_id, d.artifact_id.expect("a write"))
+            .await
+            .expect("read")
+            .expect("held");
+        match m.kind {
+            MemoryKind::Guardrail => assert_eq!(
+                m.guardrail.as_ref().map(|g| g.severity),
+                Some(Severity::Never),
+                "the release's severity"
+            ),
+            MemoryKind::Skill => {
+                assert_eq!(m.body, "Run the deploy script.");
+                assert!(
+                    matches!(m.kind_fields.as_deref(), Some(oml_app::types::KindFields::Skill { name, .. }) if name == "deploy"),
+                    "{:?}",
+                    m.kind_fields
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_restore_with_one_refused_write_writes_none_of_them() {
+    use oml_app::domain::ladder::WorkspaceStatus;
+    let r = rig().await;
+    let dave = dave(&r).await;
+    r.app
+        .create_workspace(r.admin(), &name("sub"), Some(by_name("team")), None)
+        .await
+        .expect("sub");
+    // team's supersession is planned before sub's retirement, which the
+    // frozen workspace refuses.
+    let a = r.approved("a", "team", MemoryKind::Memory).await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    changed(&r, "a2", a, "a changed text").await;
+    r.approved("z", "sub", MemoryKind::Memory).await;
+    for to in [WorkspaceStatus::Protected, WorkspaceStatus::Frozen] {
+        let proposal = r
+            .app
+            .propose_transition(r.admin(), by_name("sub"), to)
+            .await
+            .expect("propose");
+        r.app
+            .ratify_transition(r.alice.value.as_str(), by_name("sub"), proposal.transition_id)
+            .await
+            .expect("ratify");
+    }
+    let err = r
+        .app
+        .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::WorkspaceFrozen { .. }), "{err:?}");
+    assert_eq!(held_by(&r, &dave).await, 0, "team's restore is not written either");
+}
+
 // ---- #420: the gates recorded against the digest (ADR-0086 d6; decisions
 // 1 and 15 of 2026-11-29; A7 of 2026-11-30).
 
