@@ -530,6 +530,17 @@ async fn health_readyz_and_fork_refusal() {
         headers.contains_key("retry-after"),
         "retryable refusals carry Retry-After"
     );
+    // The impact read may seal a report and record gate 4, so it waits on
+    // the fork check as a write does (ADR-0087 d7; gates-3).
+    let (status, _, body) = send(
+        &forked_router,
+        "GET",
+        &format!("/v2/workspaces/team/impact?candidate={}", Uuid::nil()),
+        Call::auth("oml_whatever"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_envelope(&body, "system.unavailable");
 
     drop_db(&rig.db_name).await;
 }
