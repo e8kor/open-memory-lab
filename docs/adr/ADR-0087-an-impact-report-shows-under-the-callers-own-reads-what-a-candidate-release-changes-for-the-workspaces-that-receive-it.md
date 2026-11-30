@@ -8,11 +8,12 @@ answers: what a person sees before publishing a release about its effect on othe
 # ADR-0087 — An impact report shows, under the caller's own reads, what a candidate release changes for the workspaces that receive it
 
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, every default as drafted · proposed the same
-day
+day · amended 2026-11-30 by the operator (D4, D5: lane D's readings for #421 decided, and the Twin parts
+line; at the end of this record)
 
 **Release:** not scheduled; after ADR-0085, beside ADR-0086
 
-**Twin parts** (ADR-0090 d18, PR #388): none. The report is computed under the caller's key and stores nothing beyond the gate record ADR-0086 keeps.
+**Twin parts** (ADR-0090 d18, PR #388): the impact report cache, `impact_reports` (migration 0084), is folded from the `workspace.impact_report` events, so a rebuild restores it from the journal, as it does the gate record ADR-0086 keeps. *(Amended 2026-11-30 by the operator, D4: the report is computed on its first read and cached; until then this line said the report stores nothing.)*
 
 **Amends:** ADR-0050 (d1: the near-copy check may run over every workspace the caller reads, for this
 report only)
@@ -112,7 +113,12 @@ Decided, not built.
 | **Model-based contradiction detection now** | Off the write path by ADR-0074 d13 and unmeasured; a blocking gate on an unmeasured detector would stop releases on noise. |
 | **Widen the remembering near-copy scope too** | Every write would pay a tenant-wide search; the cost belongs to the publish, which happens rarely. |
 
-## Readings lane D takes to build #421 (2026-11-30) [lane reading, for the operator]
+## Readings lane D takes to build #421 (2026-11-30), decided by the operator, 2026-11-30
+
+Lane D marked these readings for the operator on PR #552, and the operator accepted them on
+2026-11-30 with ADR-0086's: each is **decided by the operator, 2026-11-30**. **D4** is the first
+reading, the report computed on first read and cached, which amends the Twin parts line above;
+**D5** is the second, the receiving scopes.
 
 - **Off the request path, read as cached.** The first read of a candidate under a read scope
   computes the report on that request and caches it for the candidate's digest and the scope

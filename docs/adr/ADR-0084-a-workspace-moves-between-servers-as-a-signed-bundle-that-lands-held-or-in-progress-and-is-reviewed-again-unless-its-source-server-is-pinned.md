@@ -10,7 +10,7 @@ answers: what a workspace export carries and what it never carries; the bundle's
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its four questions decided at their
 recommendations and every other default as drafted · proposed the same day · the "unless its source server is
 pinned" of its file name is ADR-0088, which is deferred · the format built as the crate `oml-bundle`, with its readings and the
-operator's R1 decision of 2026-11-17 and the integration readings I1–I9 recorded at the end of this record; of d15, `history`-mode export (the route and `oml workspaces export`) is built (#425), and the import (`POST /v2/imports`, `GET /v2/imports/{id}`, `oml workspaces import`, the `imports` doctor line) is built (#426); the rest is not built · amendment of d6 of 2026-11-18 (imports into any open or protected workspace, the operator's answer D4 to the lifecycle review; #429), accepted 2026-11-19 by the operator · amended by [ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md) (d15, 2026-11-24, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (erasure notices in the notices store, the same-server copy into any open workspace, release-mode export tracked as an issue, equivalence by format diff; I10 to I20 confirmed; the decisions of 2026-11-29 at the end of this record)
+operator's R1 decision of 2026-11-17 and the integration readings I1–I9 recorded at the end of this record; of d15, `history`-mode export (the route and `oml workspaces export`) is built (#425), and the import (`POST /v2/imports`, `GET /v2/imports/{id}`, `oml workspaces import`, the `imports` doctor line) is built (#426); the rest is not built · amendment of d6 of 2026-11-18 (imports into any open or protected workspace, the operator's answer D4 to the lifecycle review; #429), accepted 2026-11-19 by the operator · amended by [ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md) (d15, 2026-11-24, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (erasure notices in the notices store, the same-server copy into any open workspace, release-mode export tracked as an issue, equivalence by format diff; I10 to I20 confirmed; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator (C1, C3, C5: the same-server copy's import row, equivalence by title and anchor, an erasure notice that is not dismissed; at the end of this record)
 
 **Release:** imports built in v0.8.3 (#426); release mode waits for ADR-0085, whose release
 manifest `release` mode exports. A trusted source server, the "unless" of the title, is the deferred ADR-0088.
@@ -763,3 +763,27 @@ builds it.
   accepted only #429's sections. The operator confirmed I10 to I20 and the two I6 readings ("I6
   as written" and "I6, a linked key"), each now marked **[operator batch; confirmed
   2026-11-29]**. I16 is confirmed as built and as superseded since by D4.
+
+## The operator's decisions of 2026-11-30 (lane C's report, PR #553)
+
+Lane C's report on PR #553 put five questions, which the operator answered on 2026-11-30. This
+record holds C1, C3 and C5, each **decided by the operator, 2026-11-30**, before the code that
+takes it; C2 and C4 are ADR-0085's.
+
+- **C1 — A same-server copy's import row has no upload; its source is this server and tenant
+  (d14; decision 10; #471; decided by the operator, 2026-11-30).** The copy writes an `imports` row
+  as a file import does and reuses its plan and its write path, so the two land the same rows. It
+  has no upload, since no bundle crosses: `imports.upload_id` becomes nullable under a check that
+  only a copy omits it. Its source is this server and this tenant. Each version it writes gains
+  `derives_from` to the source version it copies, so R2's lineage closure excludes the source's
+  authors from reviewing the copy. *Rejected:* a synthetic upload row, which stages plaintext d14
+  says the copy never stages.
+- **C3 — Equivalence also requires the title and the anchor to match (decision 12; #473; decided by
+  the operator, 2026-11-30).** Decision 12's four preconditions gain two: two versions are
+  equivalent only when their claim key, media type, title, kind fields, anchor and valid time match
+  and the format's diff answers equivalent. *Rejected:* the four preconditions alone, which would
+  drop a renamed title or a moved anchor as no change.
+- **C5 — An `import_erasure` notice is not dismissed (decision 8; #470; decided by the operator,
+  2026-11-30).** It clears only by the target's erasure act or a person's Keep; a dismissal is
+  refused `request.validation`, `details.field: notice`. *Rejected:* dismissal, which would clear
+  the notice with no journalled reason, the act decision 8 gives Keep.

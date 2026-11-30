@@ -13,7 +13,8 @@ the same day · amended 2026-11-29 by the operator's decisions on the v0.9.0 bui
 and 4 recorded `not_built` while unbuilt; the retention, caps and gate list; the decisions of
 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator (A7: lane A's readings
 for #420 accepted, and the gate list, `workspace.gates_set`, the gates review list and the Gate
-overrides group built with #419 and #421; at the end of this record)
+overrides group built with #419 and #421; at the end of this record) · amended 2026-11-30 by the
+operator (D1 to D9: lane D's readings for #419 and #420 decided; at the end of this record)
 
 **Release:** not scheduled; after ADR-0085
 
@@ -225,12 +226,22 @@ Each reading follows from decision 1, and the operator accepted them on 2026-11-
   second reading says. *Rejected:* building the list and the act now, when the only gate it could
   switch off is gate 1, the re-scan the default policy applies everywhere.
 
-## Readings lane D takes to build #419 and #420 (2026-11-30) [lane reading, for the operator]
+## Readings lane D takes to build #419 and #420 (2026-11-30), decided by the operator, 2026-11-30
 
 The v0.9.0 lane D builds d1 to d7 with ADR-0087 (#419, #421) and the rest of #420, as decision 1
-and A7 of 2026-11-30 say. Each reading below is where the text above is silent; the operator may
-reverse any of them. Releases published before this build keep their `not_built` records (decision
-1).
+and A7 of 2026-11-30 say. Each reading below is where the text above is silent. Lane D marked them
+for the operator on PR #552, and the operator accepted all of them on 2026-11-30 (D1 to D9, with
+ADR-0087's readings): each is **decided by the operator, 2026-11-30**. A7's "until then every
+override is refused" ended with this build: an override is recorded against a failing case or a
+blocking finding.
+
+- **D1** is the case body below; **D2** gate 4 at the publish; **D3** a breaking item blocking gate
+  4 until a ratifier overrides it; **D6** the gate run, refused whole when its scope does not cover
+  the subtree, and the empty gate list; **D7** the `test_runs` meter, which the usage reads, the
+  ledger and the console do not show yet, a display tracked as an issue of its own; **D8** the
+  90-day retention; **D9** the upgrade note: releases published before this build keep their
+  `not_built` records (decision 1), and a publish after it needs the impact gate everywhere and
+  the tests gate where a suite exists. D4 and D5 are ADR-0087's.
 
 - **A case's body is a JSON object of its shape's fields** (d1's table): `recall` `{query, kinds?,
   expected, within, absent?}`, `within` 1 to 50 and at least one expected or absent key;
