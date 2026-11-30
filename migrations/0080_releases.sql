@@ -114,12 +114,17 @@ CREATE POLICY tenant_isolation ON release_pointers
     USING (tenant_id = NULLIF(current_setting('oml.tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('oml.tenant_id', true), '')::uuid);
 
+-- Added NOT VALID, a catalog change under the lock, then validated here:
+-- lint:allow validate admin_fixes holds one row per admin fix, a handful per tenant, so the scan under this migration's lock is short
 ALTER TABLE admin_fixes DROP CONSTRAINT admin_fixes_act_check;
 ALTER TABLE admin_fixes ADD CONSTRAINT admin_fixes_act_check
-    CHECK (act IN ('demote', 'edit', 'retire', 'erase', 'release_withdraw', 'release_repoint'));
+    CHECK (act IN ('demote', 'edit', 'retire', 'erase', 'release_withdraw', 'release_repoint'))
+    NOT VALID;
 -- A release rollback names its release and no claim (A3 of 2026-11-30).
 ALTER TABLE admin_fixes ADD CONSTRAINT admin_fixes_release_target
-    CHECK ((act IN ('release_withdraw', 'release_repoint')) = (claim_key = ''));
+    CHECK ((act IN ('release_withdraw', 'release_repoint')) = (claim_key = '')) NOT VALID;
+ALTER TABLE admin_fixes VALIDATE CONSTRAINT admin_fixes_act_check;
+ALTER TABLE admin_fixes VALIDATE CONSTRAINT admin_fixes_release_target;
 
 DO $$
 BEGIN

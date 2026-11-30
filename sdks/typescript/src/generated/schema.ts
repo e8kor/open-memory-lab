@@ -2823,7 +2823,7 @@ export interface components {
             } | null;
             /**
              * Format: uuid
-             * @description The last cut before this one
+             * @description The last cut before this one, whatever its state.
              */
             last_cut: string | null;
             /** @description not_built until ADR-0086's test runs are built. */
@@ -11146,7 +11146,7 @@ export interface operations {
         parameters: {
             query: {
                 reason: string;
-                /** @description A node by name */
+                /** @description A node by name, path or id; its releases alone. */
                 workspace?: string;
                 state?: "proposed" | "published" | "withdrawn" | "refused";
             };

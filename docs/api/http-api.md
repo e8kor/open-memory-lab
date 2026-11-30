@@ -1913,7 +1913,7 @@ Requires: admin key role, counting as a person (a person-linked admin key or an 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|
 | `reason` | query | string | yes |  |
-| `workspace` | query | string | no | A node by name |
+| `workspace` | query | string | no | A node by name, path or id; its releases alone. |
 | `state` | query | `proposed` \| `published` \| `withdrawn` \| `refused` | no |  |
 
 **Responses.** `200` The releases.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).

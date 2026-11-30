@@ -4206,7 +4206,7 @@ paths:
         - { $ref: '#/components/parameters/XCorrelationId' }
         - { $ref: '#/components/parameters/Traceparent' }
         - { name: reason, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 1024 } }
-        - { name: workspace, in: query, required: false, schema: { type: string }, description: A node by name, path or id; its releases alone. }
+        - { name: workspace, in: query, required: false, schema: { type: string }, description: 'A node by name, path or id; its releases alone.' }
         - { name: state, in: query, required: false, schema: { type: string, enum: [proposed, published, withdrawn, refused] } }
       responses:
         '200':
@@ -5728,7 +5728,7 @@ components:
           properties:
             release_id: { type: string, format: uuid }
             label: { type: [string, 'null'] }
-        last_cut: { type: [string, 'null'], format: uuid, description: The last cut before this one, whatever its state. }
+        last_cut: { type: [string, 'null'], format: uuid, description: 'The last cut before this one, whatever its state.' }
         tests: { type: string, description: not_built until ADR-0086's test runs are built. }
         impact: { type: string, description: not_built until ADR-0087's impact report is built. }
         items:

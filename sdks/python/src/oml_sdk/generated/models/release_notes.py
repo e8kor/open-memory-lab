@@ -22,7 +22,7 @@ class ReleaseNotes:
 
         Attributes:
             baseline (None | ReleaseNotesBaselineType0):
-            last_cut (None | UUID): The last cut before this one
+            last_cut (None | UUID): The last cut before this one, whatever its state.
             tests (str): not_built until ADR-0086's test runs are built.
             impact (str): not_built until ADR-0087's impact report is built.
             items (list[ReleaseNotesItemsItem]):
