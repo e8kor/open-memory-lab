@@ -4116,10 +4116,7 @@ export interface components {
             verdict: "approve" | "reject";
             /** @description Required to reject. */
             reason?: string;
-            /**
-             * @description The reviewer attests not to be the source author of the imported version it approves: required true on an approval of a version an import wrote, else request.validation with details.field attests_not_source_author, nothing journalled; journalled with the verdict and the key's used_by (ADR-0084 d4; decision 9 of 2026-11-29). Since v0.9.0.
-             * @default false
-             */
+            /** @description The reviewer attests not to be the source author of the imported version it approves: required true on an approval of a version an import wrote, else request.validation with details.field attests_not_source_author, nothing journalled; journalled with the verdict and the key's used_by (ADR-0084 d4; decision 9 of 2026-11-29). Since v0.9.0. */
             attests_not_source_author?: boolean;
         };
         /** @description Where an imported version came from, as its row keeps it (ADR-0084 d4): never the source's text. Since v0.9.0. */
@@ -4186,10 +4183,7 @@ export interface components {
             artifact_ids: string[];
             /** @description Required to reject; journalled on each item. */
             reason?: string;
-            /**
-             * @description As on POST /v2/review/verdicts, for each approved item an import wrote; an item approved without it is skipped request.validation (ADR-0084 d4). Since v0.9.0.
-             * @default false
-             */
+            /** @description As on POST /v2/review/verdicts, for each approved item an import wrote; an item approved without it is skipped request.validation (ADR-0084 d4). Since v0.9.0. */
             attests_not_source_author?: boolean;
         };
         BulkVerdictResult: {

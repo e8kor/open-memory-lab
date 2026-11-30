@@ -20,13 +20,13 @@ class BulkVerdictRequest:
         artifact_ids (list[UUID]): The ids the reviewer was listed, never a filter (ADR-0055 d3).
         reason (str | Unset): Required to reject; journalled on each item.
         attests_not_source_author (bool | Unset): As on POST /v2/review/verdicts, for each approved item an import
-            wrote; an item approved without it is skipped request.validation (ADR-0084 d4). Since v0.9.0. Default: False.
+            wrote; an item approved without it is skipped request.validation (ADR-0084 d4). Since v0.9.0.
     """
 
     verdict: BulkVerdictRequestVerdict
     artifact_ids: list[UUID]
     reason: str | Unset = UNSET
-    attests_not_source_author: bool | Unset = False
+    attests_not_source_author: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         verdict = self.verdict.value

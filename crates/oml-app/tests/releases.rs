@@ -1168,7 +1168,7 @@ async fn releases_to_ratify_never_lists_the_person_own_proposal() {
         bob.ratify.iter().map(|x| x.release_id).collect::<Vec<_>>(),
         vec![id]
     );
-    assert!(bob.paths.get(&bob.ratify[0].workspace_id).is_some());
+    assert!(bob.paths.contains_key(&bob.ratify[0].workspace_id));
     r.publish(&r.bob, id, "1.0.0").await.expect("published");
     assert!(todo_of(&r, &r.carol).await.ratify.is_empty(), "published");
 }

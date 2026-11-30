@@ -23,13 +23,13 @@ class VerdictRequest:
         attests_not_source_author (bool | Unset): The reviewer attests not to be the source author of the imported
             version it approves: required true on an approval of a version an import wrote, else request.validation with
             details.field attests_not_source_author, nothing journalled; journalled with the verdict and the key's used_by
-            (ADR-0084 d4; decision 9 of 2026-11-29). Since v0.9.0. Default: False.
+            (ADR-0084 d4; decision 9 of 2026-11-29). Since v0.9.0.
     """
 
     verdict: VerdictRequestVerdict
     serve_id: str | Unset = UNSET
     reason: str | Unset = UNSET
-    attests_not_source_author: bool | Unset = False
+    attests_not_source_author: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
