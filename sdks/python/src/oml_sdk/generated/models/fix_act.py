@@ -5,6 +5,7 @@ class FixAct(StrEnum):
     DEMOTE = "demote"
     EDIT = "edit"
     ERASE = "erase"
+    IMPORT_ROLLBACK = "import_rollback"
     RELEASE_REPOINT = "release_repoint"
     RELEASE_WITHDRAW = "release_withdraw"
     RETIRE = "retire"

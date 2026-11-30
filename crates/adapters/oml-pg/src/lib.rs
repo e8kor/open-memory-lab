@@ -10,6 +10,7 @@
 //! Every query is the sqlx runtime API — no compile-time checked macros, so
 //! no `DATABASE_URL` at build (workspace-plan.md).
 
+mod gates;
 pub mod recall_meter;
 mod releases;
 pub mod telemetry;
@@ -4774,6 +4775,24 @@ async fn apply_fold(
                 )));
             }
         }
+        MetadataFold::ImportErasureNoticeKept { notice_id } => {
+            let kept = sqlx::query(
+                "UPDATE notices SET dismissed_at = $3::timestamptz \
+                  WHERE tenant_id = $1 AND id = $2 AND kind = 'import_erasure' \
+                    AND dismissed_at IS NULL",
+            )
+            .bind(tenant_id)
+            .bind(notice_id)
+            .bind(at.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if kept.rows_affected() == 0 {
+                return Err(StoreError::Backend(format!(
+                    "notice {notice_id} is not an open import erasure notice"
+                )));
+            }
+        }
         MetadataFold::RecoveryRequested(recovery) => {
             // One requested recovery per tenant: the partial unique index
             // refuses a second (ADR-0097 d19; 0076).
@@ -4825,9 +4844,10 @@ async fn apply_fold(
             sqlx::query(
                 "INSERT INTO admin_fixes (tenant_id, id, act, target_id, workspace_id, \
                         claim_key, replaced_id, served_id, reason, loosens_guardrail, \
-                        admin_key_id, lifecycle_event_id, fixed_at, fixed_seq, admin_person) \
+                        admin_key_id, lifecycle_event_id, fixed_at, fixed_seq, admin_person, \
+                        parent_id, members) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, \
-                        ($13)::timestamptz, $14, $15)",
+                        ($13)::timestamptz, $14, $15, $16, $17)",
             )
             .bind(tenant_id)
             .bind(fix.fix_id)
@@ -4844,9 +4864,37 @@ async fn apply_fold(
             .bind(at.as_str())
             .bind(seq)
             .bind(fix.admin_person.as_str())
+            .bind(fix.parent_id)
+            .bind(
+                (fix.act == oml_app::types::FixAct::ImportRollback)
+                    .then(|| serde_json::to_value(&fix.members))
+                    .transpose()
+                    .map_err(backend)?,
+            )
             .execute(&mut **tx)
             .await
             .map_err(backend)?;
+            // An import rollback's held members read `rolled_back` in
+            // their provenance, by primary key (ADR-0089 d2; lane E's
+            // reading of 2026-11-30).
+            let marked: Vec<Uuid> = fix
+                .members
+                .iter()
+                .filter(|m| m.outcome == "marked")
+                .map(|m| m.memory_id)
+                .collect();
+            if !marked.is_empty() {
+                sqlx::query(
+                    "UPDATE memories SET import_provenance = \
+                            COALESCE(import_provenance, '{}'::jsonb) || '{\"rolled_back\": true}'::jsonb \
+                      WHERE tenant_id = $1 AND id = ANY($2)",
+                )
+                .bind(tenant_id)
+                .bind(&marked)
+                .execute(&mut **tx)
+                .await
+                .map_err(backend)?;
+            }
             if let Some(served) = fix.served_id {
                 // An unconfirmed fix whose mark this one takes over leaves
                 // the queue: settled `superseded` by this fix, at its seq,
@@ -4915,6 +4963,58 @@ async fn apply_fold(
             .map_err(backend)?;
             if settled.rows_affected() != 1 {
                 return Err(StoreError::FixSettled { fix_id });
+            }
+            // An import rollback settles its members with it: confirmed with
+            // it, or, at its revert, each member a revert did not restore
+            // settled superseded by the rollback; its held members' marks
+            // are cleared (ADR-0089 d2, d8; lane E's reading of 2026-11-30).
+            let confirmed = state == oml_app::types::FixState::Confirmed;
+            sqlx::query(
+                "UPDATE admin_fixes SET \
+                        state = CASE WHEN $3 THEN 'confirmed' ELSE 'superseded' END, \
+                        settled_by_key_id = CASE WHEN $3 THEN $4 END, \
+                        settled_same_user = CASE WHEN $3 THEN $5 END, \
+                        superseded_by = CASE WHEN $3 THEN NULL ELSE $2 END, \
+                        settled_at = ($6)::timestamptz, settled_seq = $7 \
+                  WHERE tenant_id = $1 AND parent_id = $2 AND state = 'unconfirmed'",
+            )
+            .bind(tenant_id)
+            .bind(fix_id)
+            .bind(confirmed)
+            .bind(settled_by_key_id)
+            .bind(same_user)
+            .bind(at.as_str())
+            .bind(seq)
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if confirmed {
+                sqlx::query(
+                    "UPDATE memories m SET admin_fix_confirmed = true, admin_fix_same_user = $3 \
+                       FROM admin_fixes f \
+                      WHERE f.tenant_id = $1 AND f.parent_id = $2 AND f.state = 'confirmed' \
+                        AND m.tenant_id = $1 AND m.id = f.served_id AND m.admin_fix_id = f.id",
+                )
+                .bind(tenant_id)
+                .bind(fix_id)
+                .bind(same_user)
+                .execute(&mut **tx)
+                .await
+                .map_err(backend)?;
+            } else {
+                sqlx::query(
+                    "UPDATE memories SET import_provenance = import_provenance - 'rolled_back' \
+                      WHERE tenant_id = $1 AND id IN ( \
+                            SELECT (e->>'memory_id')::uuid \
+                              FROM admin_fixes f, jsonb_array_elements(f.members) e \
+                             WHERE f.tenant_id = $1 AND f.id = $2 AND f.members IS NOT NULL \
+                               AND e->>'outcome' = 'marked')",
+                )
+                .bind(tenant_id)
+                .bind(fix_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(backend)?;
             }
             // The served version, by its primary key: confirmed and
             // same_user as judged, or marked reverted; one row, or the
@@ -6137,6 +6237,20 @@ async fn apply_fold(
         }
         MetadataFold::ClaimErased { memory_ids } => {
             erase_claim(tx, tenant_id, &memory_ids).await?;
+            // The erasure an import's erasure notice asked for clears it
+            // (ADR-0084 d13; decision 8 of 2026-11-29).
+            let ids: Vec<String> = memory_ids.iter().map(Uuid::to_string).collect();
+            sqlx::query(
+                "UPDATE notices SET dismissed_at = $3::timestamptz \
+                  WHERE tenant_id = $1 AND kind = 'import_erasure' AND dismissed_at IS NULL \
+                    AND detail->>'artifact_id' = ANY($2)",
+            )
+            .bind(tenant_id)
+            .bind(&ids)
+            .bind(at.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
         }
         MetadataFold::SourceChecked { memory_id, check } => {
             // The version's latest check; the journal keeps every one
@@ -6251,8 +6365,8 @@ async fn apply_fold(
             .map_err(backend)?;
         }
         MetadataFold::ReleaseProposed(boxed) => {
-            let (record, members) = &*boxed;
-            releases::fold_proposed(tx, tenant_id, seq, at, record, members).await?;
+            let (record, members, gates) = &*boxed;
+            releases::fold_proposed(tx, tenant_id, seq, at, record, members, gates).await?;
         }
         MetadataFold::ReleaseRatified {
             release_id,
@@ -6260,6 +6374,7 @@ async fn apply_fold(
             publisher_key_id,
             publisher_person,
             ends_repoint,
+            gates,
         } => {
             releases::fold_ratified(
                 tx,
@@ -6270,6 +6385,7 @@ async fn apply_fold(
                 releases::Published {
                     label: &label,
                     ends_repoint,
+                    gates: &gates,
                 },
                 releases::Actor {
                     key_id: publisher_key_id,
@@ -6325,6 +6441,26 @@ async fn apply_fold(
         }
         MetadataFold::ReleaseReinstated { release_id } => {
             releases::fold_reinstated(tx, tenant_id, release_id).await?;
+        }
+        MetadataFold::TestRunRecorded(boxed) => {
+            let (run, gate) = &*boxed;
+            gates::fold_test_run(tx, tenant_id, seq, at, run, gate.as_ref()).await?;
+        }
+        MetadataFold::ImpactReported(boxed) => {
+            let (report, gate) = &*boxed;
+            gates::fold_impact(tx, tenant_id, seq, at, report, gate.as_ref()).await?;
+        }
+        MetadataFold::GateOverridden { release_id, record } => {
+            gates::fold_overridden(tx, tenant_id, seq, at, release_id, &record).await?;
+        }
+        MetadataFold::GatesProposed(proposal) => {
+            gates::fold_gates_proposed(tx, tenant_id, seq, at, &proposal).await?;
+        }
+        MetadataFold::GatesSet {
+            proposal_id,
+            ratifier_key_id,
+        } => {
+            gates::fold_gates_set(tx, tenant_id, seq, at, proposal_id, ratifier_key_id).await?;
         }
         MetadataFold::TransitionRatified {
             transition_id,
@@ -7089,6 +7225,7 @@ async fn meter_plan(
         | MetadataFold::AdminMemoryRead { .. }
         | MetadataFold::NoticeWritten { .. }
         | MetadataFold::NoticeDismissed { .. }
+        | MetadataFold::ImportErasureNoticeKept { .. }
         | MetadataFold::RecoveryRequested(_)
         | MetadataFold::RecoverySettled { .. }
         | MetadataFold::InvestigationOpened { .. }
@@ -7114,6 +7251,11 @@ async fn meter_plan(
         | MetadataFold::ReleasePointerSet(_)
         | MetadataFold::ReleasePointerCleared { .. }
         | MetadataFold::ReleaseReinstated { .. }
+        | MetadataFold::TestRunRecorded(_)
+        | MetadataFold::ImpactReported(_)
+        | MetadataFold::GateOverridden { .. }
+        | MetadataFold::GatesProposed(_)
+        | MetadataFold::GatesSet { .. }
         | MetadataFold::ClaimEdgeProposed(_)
         | MetadataFold::ClaimEdgeRatified { .. }
         | MetadataFold::BriefEdgeProposed(_)
@@ -9556,23 +9698,26 @@ impl JournalStore for PgStore {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, import.tenant_id).await?;
         // The bind, the pin and the row are one transaction (ADR-0004 d3;
-        // I4, I12): a session past its expiry at `at` binds nothing.
-        let bound = sqlx::query(
-            "UPDATE upload_sessions SET state = 'bound', expires_at = NULL, \
+        // I4, I12): a session past its expiry at `at` binds nothing. A
+        // same-server copy binds no upload (ADR-0084 d14; C1).
+        if let Some(upload_id) = import.upload_id {
+            let bound = sqlx::query(
+                "UPDATE upload_sessions SET state = 'bound', expires_at = NULL, \
                     bound_at = COALESCE(bound_at, ($4)::timestamptz) \
               WHERE tenant_id = $1 AND id = $2 AND key_id = $3 AND state = 'completed' \
                 AND expires_at > ($4)::timestamptz",
-        )
-        .bind(import.tenant_id)
-        .bind(import.upload_id)
-        .bind(import.importer_key_id)
-        .bind(at.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(backend)?
-        .rows_affected();
-        if bound != 1 {
-            return Ok(oml_app::types::ImportBegin::NotBindable);
+            )
+            .bind(import.tenant_id)
+            .bind(upload_id)
+            .bind(import.importer_key_id)
+            .bind(at.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(backend)?
+            .rows_affected();
+            if bound != 1 {
+                return Ok(oml_app::types::ImportBegin::NotBindable);
+            }
         }
         // R11, I12: the first import from a source pins its signer here;
         // an empty exported_at bounds no later bundle's age.
@@ -9611,9 +9756,9 @@ impl JournalStore for PgStore {
         sqlx::query(
             "INSERT INTO imports (tenant_id, id, target_workspace_id, importer_key_id, upload_id, \
                     source_server_id, source_tenant_id, manifest_digest, signer_fingerprint, \
-                    authenticated, allow_older, state, counts, refusals, created_at) \
+                    authenticated, allow_older, state, counts, refusals, created_at, copy) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
-                    ($15)::timestamptz)",
+                    ($15)::timestamptz, $5 IS NULL)",
         )
         .bind(import.tenant_id)
         .bind(import.import_id)
@@ -9648,7 +9793,7 @@ impl JournalStore for PgStore {
         set_tenant(&mut tx, tenant_id).await?;
         // I11: the import ends failed and its staging key goes in one
         // transaction; the upload sweep removes the objects.
-        let uploads: Vec<Uuid> = sqlx::query_scalar(
+        let stopped: Vec<Option<Uuid>> = sqlx::query_scalar(
             "UPDATE imports SET state = 'failed', ended_at = ($3)::timestamptz \
               WHERE tenant_id = $1 AND state = 'running' AND created_at < ($2)::timestamptz \
                 AND NOT (id = ANY($4)) \
@@ -9661,6 +9806,8 @@ impl JournalStore for PgStore {
         .fetch_all(&mut *tx)
         .await
         .map_err(backend)?;
+        // A same-server copy's row has no upload (ADR-0084 d14; C1).
+        let uploads: Vec<Uuid> = stopped.iter().flatten().copied().collect();
         if !uploads.is_empty() {
             sqlx::query(
                 "UPDATE upload_sessions SET part_key = NULL \
@@ -9684,7 +9831,7 @@ impl JournalStore for PgStore {
         .await
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
-        Ok(uploads.len() as u64)
+        Ok(stopped.len() as u64)
     }
 
     async fn flagged_creates(&self, tenant_id: Uuid) -> Result<Vec<(Uuid, u64)>, StoreError> {
@@ -9771,6 +9918,41 @@ impl JournalStore for PgStore {
         Ok(())
     }
 
+    async fn import_members(
+        &self,
+        tenant_id: Uuid,
+        import_id: Uuid,
+    ) -> Result<Vec<oml_app::types::ImportedVersion>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        // The import's own rows (ADR-0084 I14), in the order the import
+        // wrote the versions.
+        let rows: Vec<(Uuid, String, i64, String)> = sqlx::query_as(
+            "SELECT v.memory_id, v.source_artifact_id, v.source_version, v.outcome \
+               FROM import_versions v JOIN memories m \
+                 ON m.tenant_id = v.tenant_id AND m.id = v.memory_id \
+              WHERE v.tenant_id = $1 AND v.import_id = $2 \
+              ORDER BY m.created_at, v.memory_id",
+        )
+        .bind(tenant_id)
+        .bind(import_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.into_iter()
+            .map(|(memory_id, source_artifact_id, version, outcome)| {
+                Ok(oml_app::types::ImportedVersion {
+                    memory_id,
+                    source_artifact_id,
+                    source_version: u64::try_from(version).map_err(backend)?,
+                    outcome,
+                    provenance: Value::Null,
+                })
+            })
+            .collect()
+    }
+
     async fn import_provenance(
         &self,
         tenant_id: Uuid,
@@ -9788,6 +9970,52 @@ impl JournalStore for PgStore {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         Ok(provenance.flatten())
+    }
+
+    async fn promoted_tip_ids(
+        &self,
+        tenant_id: Uuid,
+        nodes: &[Uuid],
+    ) -> Result<Vec<Uuid>, StoreError> {
+        if nodes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM memories WHERE tenant_id = $1 AND workspace_id = ANY($2) \
+               AND status = 'promoted' AND is_tip AND NOT retirement",
+        )
+        .bind(tenant_id)
+        .bind(nodes)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(ids)
+    }
+
+    async fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Value)>, StoreError> {
+        if memory_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows: Vec<(Uuid, Value)> = sqlx::query_as(
+            "SELECT id, import_provenance FROM memories \
+             WHERE tenant_id = $1 AND id = ANY($2) AND import_provenance IS NOT NULL",
+        )
+        .bind(tenant_id)
+        .bind(memory_ids)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(rows)
     }
 
     async fn import_failed(
@@ -9898,6 +10126,15 @@ impl JournalStore for PgStore {
         .fetch_one(&mut *tx)
         .await
         .map_err(backend)?;
+        // ADR-0084 d13: open import erasure notices, one per notice.
+        let erasure_notices: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT id) FROM notices \
+              WHERE tenant_id = $1 AND kind = 'import_erasure' AND dismissed_at IS NULL",
+        )
+        .bind(tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         let mut stats = oml_app::types::ImportStats::default();
         for row in &rows {
@@ -9912,6 +10149,7 @@ impl JournalStore for PgStore {
             stats.stopped += u64::try_from(stopped).map_err(backend)?;
         }
         stats.unprovenanced = u64::try_from(unprovenanced).map_err(backend)?;
+        stats.erasure_notices = u64::try_from(erasure_notices).map_err(backend)?;
         Ok(stats)
     }
 
@@ -12580,6 +12818,42 @@ impl JournalStore for PgStore {
         self.pg_release_gates(tenant_id, release_id).await
     }
 
+    async fn test_run(
+        &self,
+        tenant_id: Uuid,
+        run_id: Uuid,
+    ) -> Result<Option<oml_app::types::TestRunRecord>, StoreError> {
+        self.pg_test_run(tenant_id, run_id).await
+    }
+
+    async fn test_runs_since(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        since: &EventTime,
+    ) -> Result<u32, StoreError> {
+        self.pg_test_runs_since(tenant_id, workspace_id, since)
+            .await
+    }
+
+    async fn impact_report(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        scope_digest: &str,
+    ) -> Result<Option<oml_app::types::ImpactRecord>, StoreError> {
+        self.pg_impact_report(tenant_id, release_id, scope_digest)
+            .await
+    }
+
+    async fn gate_lists(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+    ) -> Result<Vec<oml_app::types::GateListProposal>, StoreError> {
+        self.pg_gate_lists(tenant_id, workspace_id).await
+    }
+
     async fn pending_transitions(
         &self,
         tenant_id: Uuid,
@@ -13589,10 +13863,12 @@ impl PgStore {
                     to_char(fixed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
                     AS fixed_at_s, settled_by_key_id, settled_same_user, \
                     to_char(settled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-                    AS settled_at_s, restored_id, admin_person, superseded_by \
+                    AS settled_at_s, restored_id, admin_person, superseded_by, parent_id, \
+                    members \
                FROM admin_fixes \
               WHERE tenant_id = $1 AND ($2::uuid IS NULL OR id = $2) \
                 AND (NOT $3 OR state = 'unconfirmed') \
+                AND ($2::uuid IS NOT NULL OR parent_id IS NULL) \
               ORDER BY fixed_at, id",
         )
         .bind(tenant_id)
@@ -13638,6 +13914,14 @@ impl PgStore {
                         .map_err(backend)?,
                     restored_id: row.try_get("restored_id").map_err(backend)?,
                     superseded_by: row.try_get("superseded_by").map_err(backend)?,
+                    parent_id: row.try_get("parent_id").map_err(backend)?,
+                    members: row
+                        .try_get::<Option<Value>, _>("members")
+                        .map_err(backend)?
+                        .map(serde_json::from_value)
+                        .transpose()
+                        .map_err(backend)?
+                        .unwrap_or_default(),
                 })
             })
             .collect()

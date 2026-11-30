@@ -26,16 +26,21 @@ mod pages;
 mod public;
 mod release_fixes;
 mod release_notes;
+mod release_todo;
 mod releases;
 pub use release_fixes::RELEASE_READ_REASON_MAX_BYTES;
 pub use release_notes::{BindingCounts, ConsumerKey, Consumers, NotedItem, ReleaseNotes, Restored};
 pub use releases::ReleaseView;
+mod gates;
+mod impact;
 mod rescan;
 mod revocation;
 mod rotation;
 mod search;
 mod signup;
 mod sparse;
+mod test_runs;
+pub use gates::{BlockingGate, GateListView, ReviewGates};
 mod uploads;
 mod usage;
 mod widen;
@@ -47,7 +52,8 @@ pub use fixes::{
     SERVER_KEY_PRINCIPAL, server_issuer_id,
 };
 pub use imports::{
-    ImportAnswer, ImportFinished, ImportJob, ImportPlan, ImportRequest, ImportStart,
+    ComparedVersion, CopyRequest, CopySource, ImportAnswer, ImportFinished, ImportJob, ImportPlan,
+    ImportRequest, ImportStart, equivalent_versions,
 };
 pub use investigations::{INVESTIGATION_OPEN_LONG_SECONDS, INVESTIGATION_REASON_MAX_BYTES};
 pub use metering::{AccountLimits, UsageDriftReport};
@@ -57,6 +63,7 @@ pub use pages::{
     WorkspaceOffer, WorkspaceOffers,
 };
 pub use public::{PublicNodeStats, PublicStats};
+pub use release_todo::{RELEASE_TODO_MAX, ReleaseTodo, UnreleasedRow};
 pub use rescan::{RESCAN_MAX_EVENTS, RescanHit, RescanReport};
 pub use search::SearchSettings;
 pub use signup::{
@@ -369,6 +376,10 @@ pub struct App<J, S, C, I, Sc> {
     /// fallback and refused `release.none_published`, by workspace: the
     /// doctor's binding lines (ADR-0085 d12, D2; decision 3).
     binding_reads: std::sync::Mutex<BTreeMap<Uuid, bindings::BindingReads>>,
+    /// Per tenant, the test runs this process refused before any case ran:
+    /// `(scope, rate, cap)`, the doctor's `gate.run_scope_insufficient` and
+    /// `test_run.refused` lines (ADR-0086 d2; decision 15).
+    run_refusals: std::sync::Mutex<BTreeMap<Uuid, (u64, u64, u64)>>,
 }
 
 /// The authenticated key and what its effective access is computed from,
@@ -409,6 +420,10 @@ pub struct Caller {
     /// email digest: an acceptance records the provider subject and the
     /// session's age from them (ADR-0097 d7).
     session: Option<(EventTime, Sha256Hash)>,
+    /// A test run's read (ADR-0086 d2, d5): the release node and the
+    /// release or candidate the run reads there, in place of the key's
+    /// binding; `None` on every other caller.
+    run_release: Option<(Uuid, Uuid)>,
 }
 
 impl Caller {
@@ -429,6 +444,7 @@ impl Caller {
                 gate_read: std::sync::Mutex::new(None),
                 previous_value: false,
                 session: None,
+                run_release: None,
             };
         };
         let permission_epoch = access.permission_epoch();
@@ -459,6 +475,30 @@ impl Caller {
             gate_read: std::sync::Mutex::new(None),
             previous_value: false,
             session: None,
+            run_release: None,
+        }
+    }
+
+    /// This caller as a test run reads (ADR-0086 d2): `against` in place of
+    /// the key's binding, under the same grants, denials and public reach,
+    /// so access still bounds it. `release` is the release node and the
+    /// release or candidate a release or candidate run reads; `None` reads
+    /// the tip.
+    pub(crate) fn for_run(&self, release: Option<(Uuid, Uuid)>) -> Caller {
+        let mut key = self.key.clone();
+        key.binding.binding = oml_domain::binding::Binding::Tip;
+        Caller {
+            key,
+            grants: self.grants.clone(),
+            denials: self.denials.clone(),
+            reach: self.reach.clone(),
+            public: self.public.clone(),
+            permission_epoch: self.permission_epoch,
+            own_keys: self.own_keys.clone(),
+            gate_read: std::sync::Mutex::new(None),
+            previous_value: self.previous_value,
+            session: None,
+            run_release: release,
         }
     }
 
@@ -480,7 +520,7 @@ impl Caller {
     /// never another key's held item (ADR-0085 d6).
     #[must_use]
     pub fn serves_others_held(&self) -> bool {
-        !self.key.binding.binding.release_bound()
+        !self.key.binding.binding.release_bound() && self.run_release.is_none()
     }
 
     /// Refuses an act that is not a memory read or write to a caller that
@@ -1396,10 +1436,13 @@ fn kind_fields(
             Ok((Some(KindFields::Document { title: Some(title) }), Some(key)))
         }
         MemoryKind::Test => {
-            let Some(KindFields::Test { .. }) = sent else {
+            let Some(KindFields::Test { shape }) = sent else {
                 return Err(refuse("/test", "a test case carries test {shape}"));
             };
             ck::check_test_key(claim_key.unwrap_or_default()).map_err(field)?;
+            // The body is the shape's JSON object (ADR-0086 d1; lane D's
+            // reading of 2026-11-30).
+            oml_domain::test_case::parse_case(*shape, body).map_err(field)?;
             Ok((sent.cloned(), claim_key.map(str::to_owned)))
         }
         _ => Ok((None, None)),
@@ -1504,7 +1547,7 @@ fn supersede_request_digest(req: &SupersedeRequest) -> Result<String, AppError> 
 /// serve and the same verdict by default are two requests (http-api.md
 /// idempotency; ADR-0039 d10).
 fn verdict_request_digest(req: &VerdictRequest) -> Result<String, AppError> {
-    let doc = json!({
+    let mut doc = json!({
         "method": "POST",
         "route": "/v2/review/verdicts",
         "path_params": {},
@@ -1514,6 +1557,10 @@ fn verdict_request_digest(req: &VerdictRequest) -> Result<String, AppError> {
             "reason": req.reason,
         },
     });
+    // Named only when sent, so a verdict without it digests as before.
+    if req.attests_not_source_author {
+        doc["body"]["attests_not_source_author"] = json!(true);
+    }
     Ok(sha256_digest_string(&canonical_bytes(&doc)?))
 }
 
@@ -2163,6 +2210,7 @@ where
             imports_busy: busy::BusyGate::new(busy::IMPORTS_AT_ONCE),
             exports_busy: busy::BusyGate::new(busy::EXPORTS_AT_ONCE),
             binding_reads: std::sync::Mutex::new(BTreeMap::new()),
+            run_refusals: std::sync::Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -3007,6 +3055,7 @@ where
             load_warning,
             scan_findings: None,
             binding_fallback: false,
+            import_provenance: None,
         })
     }
 
@@ -5747,7 +5796,7 @@ where
             stale_versions,
             approved_by_kind,
             path: served_path(&caller, &ancestry),
-            policy: review_policy(),
+            policy: self.review_policy_of(tenant_id, node).await?,
             federation,
             pending_transitions,
             brief,
@@ -6745,6 +6794,45 @@ where
     /// `same_user` mark nor R2 by person (ADR-0085 d16, amended 2026-11-18;
     /// #448). The reviewer is read as it stands, as [`Self::same_person`]
     /// reads it.
+    /// ADR-0084 D4: in a `protected` workspace, or one a published or
+    /// withdrawn release covers, an approval of `memory`, a version an
+    /// import wrote,
+    /// counts only from a person's reviewer key that counts as a person
+    /// other than the importer's (`same_user` names the importer's, since
+    /// the importer is the version's author). Anything else is
+    /// [`AppError::ImportedNeedsPerson`] and the version stays held. Read
+    /// after the chain head, as every state the verdict decides from.
+    async fn refuse_imported_without_person(
+        &self,
+        key: &KeyRecord,
+        memory: &MemoryRecord,
+        same_user: bool,
+    ) -> Result<(), AppError> {
+        let protected = self
+            .journal
+            .workspace(key.tenant_id, memory.workspace_id)
+            .await?
+            .is_some_and(|w| w.status == WorkspaceStatus::Protected);
+        if !protected
+            && !self
+                .journal
+                .has_release(key.tenant_id, memory.workspace_id)
+                .await?
+        {
+            return Ok(());
+        }
+        let person_reviewer = oml_domain::is_person_reviewer(
+            key.role,
+            key.used_by,
+            key.crew_id.is_some(),
+            key.profile.is_some(),
+        );
+        if !person_reviewer || same_user || self.counted_person_of(key).await?.is_none() {
+            return Err(AppError::ImportedNeedsPerson);
+        }
+        Ok(())
+    }
+
     async fn same_person_as_author(
         &self,
         memory: &MemoryRecord,
@@ -6953,7 +7041,7 @@ where
         Ok(WorkspaceStatusView {
             workspace_id,
             status: node.status,
-            policy: review_policy(),
+            policy: self.review_policy_of(key.tenant_id, workspace_id).await?,
             pending,
         })
     }
@@ -8515,8 +8603,33 @@ where
         let caller = self.authenticate_bearer(bearer.into()).await?;
         require_admissible(&caller.key, Role::Reviewer, "verdict")?;
         refuse_service(&caller.key, "verdict")?;
-        self.verdict_on(&caller, memory_id, verdict, reason, None)
+        self.verdict_on(&caller, memory_id, verdict, reason, false, None)
             .await
+    }
+
+    /// [`Self::post_verdict`] carrying the reviewer's
+    /// `attests_not_source_author`, which an approval of an imported version
+    /// requires (ADR-0084 d4).
+    pub async fn post_verdict_attested(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        memory_id: Uuid,
+        verdict: Verdict,
+        reason: Option<&str>,
+        attests_not_source_author: bool,
+    ) -> Result<VerdictOutcome, AppError> {
+        let caller = self.authenticate_bearer(bearer.into()).await?;
+        require_admissible(&caller.key, Role::Reviewer, "verdict")?;
+        refuse_service(&caller.key, "verdict")?;
+        self.verdict_on(
+            &caller,
+            memory_id,
+            verdict,
+            reason,
+            attests_not_source_author,
+            None,
+        )
+        .await
     }
 
     /// Record a verdict as `POST /v2/review/verdicts` received it, under
@@ -8580,6 +8693,7 @@ where
             memory_id,
             req.verdict,
             req.reason.as_deref(),
+            req.attests_not_source_author,
             Some(recording),
         )
         .await
@@ -8699,6 +8813,7 @@ where
         }
         let mut served: Vec<&mut ServedMemory> = items.iter_mut().map(|i| &mut i.served).collect();
         self.with_findings(tenant_id, &mut served).await?;
+        self.with_import_provenance(tenant_id, &mut served).await?;
         // The lane's count per author key, beside its page (ADR-0074 d19).
         let lane_authors = if lane == ReviewLane::Person {
             Some(
@@ -8936,8 +9051,10 @@ where
         let reviewer_person = self.person_of(key).await?;
         let mut after: Option<ListingPosition> = None;
         let mut review = 0u64;
+        let mut imports = 0u64;
         let mut scanned = 0usize;
-        loop {
+        let mut truncated = briefs_truncated;
+        'pages: loop {
             let rows = self
                 .journal
                 .review_held(
@@ -8949,18 +9066,17 @@ where
                     HELD_PAGE_MAX,
                 )
                 .await?;
+            let mut admitted = Vec::new();
+            let mut stop = false;
             for row in &rows {
                 // The scan is bounded as the count is: rows the person may
                 // not judge are read and never counted, so past
                 // `TODO_SCAN_ROWS_MAX` read the count stops and says so
                 // (ADR-0083 d11; the review of PR #494, L4).
                 if scanned == TODO_SCAN_ROWS_MAX {
-                    return Ok(TodoCounts {
-                        review,
-                        briefs,
-                        notices: 0,
-                        truncated: true,
-                    });
+                    truncated = true;
+                    stop = true;
+                    break;
                 }
                 scanned += 1;
                 if self
@@ -8976,15 +9092,25 @@ where
                     .is_some()
                 {
                     review += 1;
+                    admitted.push(row.memory.memory_id);
                     if review > TODO_COUNT_CAP {
-                        return Ok(TodoCounts {
-                            review: TODO_COUNT_CAP,
-                            briefs,
-                            notices: 0,
-                            truncated: true,
-                        });
+                        review = TODO_COUNT_CAP;
+                        truncated = true;
+                        stop = true;
+                        break;
                     }
                 }
+            }
+            // The Imported versions to review group: the admitted rows an
+            // import wrote, read in one statement a page (ADR-0083 d11;
+            // ADR-0084 d4).
+            imports += self
+                .journal
+                .import_provenances(tenant_id, &admitted)
+                .await?
+                .len() as u64;
+            if stop {
+                break 'pages;
             }
             match rows.last() {
                 Some(last) if rows.len() == HELD_PAGE_MAX => {
@@ -8996,11 +9122,29 @@ where
                 _ => break,
             }
         }
+        // The release groups, under the same reviewer key and workspace
+        // (ADR-0083 d11; A4 of 2026-11-30).
+        let releases = self.release_todo_of(&reviewer, workspace).await?;
+        let unreleased: u64 = releases
+            .unreleased
+            .iter()
+            .map(|r| r.approved_not_released)
+            .sum();
+        let ratify = releases.ratify.len() as u64;
+        let withdrawals = releases.withdrawals.len() as u64;
+        truncated |= releases.truncated
+            || ratify > TODO_COUNT_CAP
+            || withdrawals > TODO_COUNT_CAP
+            || unreleased > TODO_COUNT_CAP;
         Ok(TodoCounts {
             review,
             briefs,
-            notices: 0,
-            truncated: briefs_truncated,
+            imports: imports.min(TODO_COUNT_CAP),
+            ratify: ratify.min(TODO_COUNT_CAP),
+            withdrawals: withdrawals.min(TODO_COUNT_CAP),
+            unreleased: unreleased.min(TODO_COUNT_CAP),
+            truncated,
+            ..TodoCounts::default()
         })
     }
 
@@ -9225,7 +9369,32 @@ where
         let mut served: Vec<&mut ServedMemory> =
             named.iter_mut().filter_map(|(_, s)| s.as_mut()).collect();
         self.with_findings(key.tenant_id, &mut served).await?;
+        self.with_import_provenance(key.tenant_id, &mut served)
+            .await?;
         Ok(named)
+    }
+
+    /// Sets each served held version's `import_provenance`, read in one
+    /// statement (ADR-0083 d11; ADR-0084 d4).
+    async fn with_import_provenance(
+        &self,
+        tenant_id: Uuid,
+        served: &mut [&mut ServedMemory],
+    ) -> Result<(), AppError> {
+        let ids: Vec<Uuid> = served.iter().map(|s| s.memory.memory_id).collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut by_id: BTreeMap<Uuid, serde_json::Value> = self
+            .journal
+            .import_provenances(tenant_id, &ids)
+            .await?
+            .into_iter()
+            .collect();
+        for s in served.iter_mut() {
+            s.import_provenance = by_id.remove(&s.memory.memory_id).map(Box::new);
+        }
+        Ok(())
     }
 
     /// A bulk verdict (ADR-0055 d3, d4): each named id judged in turn by
@@ -9289,7 +9458,7 @@ where
         memory_id: Uuid,
     ) -> Result<VerdictOutcome, AppError> {
         let key = &caller.key;
-        let doc = json!({
+        let mut doc = json!({
             "method": "POST",
             "route": "/v2/review/verdicts/bulk",
             "item": {
@@ -9298,6 +9467,9 @@ where
                 "reason": req.reason,
             },
         });
+        if req.attests_not_source_author {
+            doc["item"]["attests_not_source_author"] = json!(true);
+        }
         let recording = || -> Result<VerdictRecording, AppError> {
             Ok(VerdictRecording {
                 scope: IdempotencyScope {
@@ -9324,6 +9496,7 @@ where
                     memory_id,
                     req.verdict,
                     req.reason.as_deref(),
+                    req.attests_not_source_author,
                     Some(recording()?),
                 )
                 .await
@@ -9345,6 +9518,7 @@ where
         memory_id: Uuid,
         verdict: Verdict,
         reason: Option<&str>,
+        attests: bool,
         recording: Option<VerdictRecording>,
     ) -> Result<VerdictOutcome, AppError> {
         let curator = caller.key.profile == Some(KeyProfile::Curator);
@@ -9357,7 +9531,7 @@ where
             });
         }
         let outcome = self
-            .verdict_judged(caller, memory_id, verdict, reason, recording)
+            .verdict_judged(caller, memory_id, verdict, reason, attests, recording)
             .await?;
         if curator {
             self.observer.curation(CuratorAct::Reject.as_str());
@@ -9371,6 +9545,7 @@ where
         memory_id: Uuid,
         verdict: Verdict,
         reason: Option<&str>,
+        attests: bool,
         recording: Option<VerdictRecording>,
     ) -> Result<VerdictOutcome, AppError> {
         let key = &caller.key;
@@ -9429,6 +9604,29 @@ where
         // for that person counts no verdict, approve or reject (ADR-0001 d5;
         // ADR-0082 d7). Inside the root the verdict stands, marked
         // `same_user`.
+        // D4: an imported version in a protected or released workspace is
+        // approved only by a person other than the importer, judged by where
+        // the version is at this verdict (ADR-0084 D4). Before R2 by person,
+        // so the importer's own person reads D4's reason.
+        // An approval of an imported version carries the reviewer's
+        // `attests_not_source_author`, required (ADR-0084 d4; ADR-0083 d11;
+        // decision 9 of 2026-11-29), and is recorded with its `used_by`.
+        let imported = verdict == Verdict::Approve
+            && self
+                .journal
+                .import_provenance(key.tenant_id, memory.memory_id)
+                .await?
+                .is_some();
+        if imported {
+            if !attests {
+                return Err(AppError::BulkShape {
+                    field: "attests_not_source_author",
+                    reason: "an approval of an imported version attests that the reviewer is not its source author: send attests_not_source_author: true (ADR-0084 d4)".to_owned(),
+                });
+            }
+            self.refuse_imported_without_person(key, &memory, same_user)
+                .await?;
+        }
         if same_user && !self.in_own_root(key, memory.workspace_id).await? {
             return Err(AppError::SamePerson);
         }
@@ -9500,19 +9698,26 @@ where
             });
         }
 
+        let mut payload = json!({
+            "artifact_id": memory_id.to_string(),
+            "verdict": match verdict { Verdict::Approve => "approve", Verdict::Reject => "reject" },
+            "reason": reason,
+            "served_body_digest": memory.body_digest,
+            "format": memory.format.media_type,
+        });
+        if imported && let Some(obj) = payload.as_object_mut() {
+            obj.insert(
+                "attestation".to_owned(),
+                json!({ "attests_not_source_author": true, "used_by": key.used_by.as_str() }),
+            );
+        }
         let verdict_event = self.seal(
             prev.as_ref(),
             key.tenant_id,
             verdict_type,
             &key.principal,
             Some(key.key_id),
-            json!({
-                "artifact_id": memory_id.to_string(),
-                "verdict": match verdict { Verdict::Approve => "approve", Verdict::Reject => "reject" },
-                "reason": reason,
-                "served_body_digest": memory.body_digest,
-                "format": memory.format.media_type,
-            }),
+            payload,
         )?;
         let verdict_event_id = verdict_event.envelope.event_id;
 
@@ -10632,10 +10837,20 @@ where
         req: &GuardrailRequest,
     ) -> Result<GuardrailSet, AppError> {
         let caller = self.authenticate_bearer(bearer.into()).await?;
+        self.guardrails_as(&caller, req).await
+    }
+
+    /// [`Self::guardrails`] for a caller already resolved: a test run's
+    /// guardrail case reads the set through it (ADR-0086 d2, d4).
+    pub(crate) async fn guardrails_as(
+        &self,
+        caller: &Caller,
+        req: &GuardrailRequest,
+    ) -> Result<GuardrailSet, AppError> {
         let key = &caller.key;
         require_admissible(key, Role::Reader, "guardrails")?;
         let scope_node = self.target_workspace(key, req.workspace.as_ref()).await?;
-        self.require_access(&caller, scope_node, Role::Reader, "guardrails")
+        self.require_access(caller, scope_node, Role::Reader, "guardrails")
             .await?;
         let tenant_id = key.tenant_id;
         let guardrail_scope = key.guardrail_scope;
@@ -10649,7 +10864,7 @@ where
             .await?
             .unwrap_or_default();
         let ids: Vec<Uuid> = chain.iter().map(|w| w.workspace_id).collect();
-        let scope_path = served_path(&caller, &chain);
+        let scope_path = served_path(caller, &chain);
         let bound = match guardrail_scope {
             GuardrailScope::Workspace => ids.len().min(1),
             GuardrailScope::Ancestors => ids.len(),
@@ -10659,7 +10874,7 @@ where
             let depth = u32::try_from(ids.len() - 1 - i).unwrap_or(u32::MAX);
             let reads = caller.effective(&ids[i..]).contains(&Role::Reader);
             if reads || !caller.denied(&ids[i..]) {
-                nodes.insert(ids[i], (depth, reads, served_path(&caller, &chain[i..])));
+                nodes.insert(ids[i], (depth, reads, served_path(caller, &chain[i..])));
             }
         }
         let listed: Vec<Uuid> = nodes.keys().copied().collect();
@@ -10667,7 +10882,7 @@ where
         // workspace with no published release serves its promoted
         // guardrails marked (decision 3 of 2026-11-29).
         let binding = self
-            .served_binding(&caller, &scope_reach(&listed), ReadKind::GuardrailSet)
+            .served_binding(caller, &scope_reach(&listed), ReadKind::GuardrailSet)
             .await?;
         // The chain's nodes inside an in-progress subtree, where every
         // reader is served every author's held guardrail (ADR-0080 d10,
@@ -10691,7 +10906,7 @@ where
         // A released workspace serves its members, not its tips (ADR-0085
         // d6; amends ADR-0037 d5).
         let released = self
-            .release_rows(&caller, &binding, &[MemoryKind::Guardrail])
+            .release_rows(caller, &binding, &[MemoryKind::Guardrail])
             .await?;
         let rows: Vec<MemoryRecord> = rows
             .into_iter()

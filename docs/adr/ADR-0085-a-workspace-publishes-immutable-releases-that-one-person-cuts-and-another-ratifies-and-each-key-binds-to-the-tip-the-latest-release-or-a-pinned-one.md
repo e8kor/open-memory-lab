@@ -8,7 +8,7 @@ answers: what a workspace release is, when its manifest is fixed and what it may
 # ADR-0085 — A workspace publishes immutable releases that one person cuts and another ratifies, and each key binds to the tip, the latest release or a pinned one
 
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its three questions decided at their
-recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's build (B1 to B5: the contract suites under O3, the store-side member filter, the nearest pin, the person count, public reach and federated statistics; the decisions of 2026-11-30 at the end of this record)
+recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's build (B1 to B5: the contract suites under O3, the store-side member filter, the nearest pin, the person count, public reach and federated statistics; the decisions of 2026-11-30 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's second report (B6 to B10: a bound key's history export, the fixture keys, members in BM25's statistics, the recall's release, an edit fix in the degraded count) and lane A's second report (A8: the notes document at publish is follow-up #551); at the end of this record · amended 2026-11-30 by the operator's answers to lane C's report (C2: the console's release routes for a linked key; C4: the unreleased rows inside the releases review list; at the end of this record)
 
 **Release:** not scheduled; the first record of the workspace lifecycle
 ([review](https://github.com/e8kor/open-memory-lab/blob/main/design/workspace-lifecycle.md)), before
@@ -442,7 +442,8 @@ Decided, not built.
       `GET /v2/whoami`, `GET /v2/review/held` (the listing and the named read, `?ids=`),
       `GET /v1/memories/{artifact_id}` and `POST /v2/review/verdicts/bulk`. On any other route,
       or sent twice, it answers `acting_key_not_linked` and runs nothing. A route joins this
-      list with the console act that uses it.
+      list with the console act that uses it. *(Extended 2026-11-30 by the operator, C2 at the end
+      of this record: the console's release routes.)*
     - *The one-request window.* The link is read once, at the gate, as the session is: an
       unlink or a revocation that commits while a request is in flight takes effect from the
       next request.
@@ -923,3 +924,57 @@ governs.
   - *Rejected:* resolving such a node by the grant, as the key's own scope, which lets one public
     workspace with no release refuse every recall of a key that also holds a grant on it;
     statistics per release, which adds a members read per source to every federated recall.
+
+## The operator's decisions of 2026-11-30 (the read path's second report, and lane A's)
+
+Lane B's second report on PR #546 and lane A's on PR #545 put six more questions, which the
+operator answered on 2026-11-30. Each is recorded here, marked **decided by the operator,
+2026-11-30**, before the code that takes it.
+
+- **B6 — A release-bound key's `history` export stays as it is today (decided by the operator,
+  2026-11-30).** `--history` exports the subtree's approved versions under the key's grants
+  whatever the key's binding, as it did before bindings. Release-mode export, the default outside
+  a user root, is #543's (ADR-0084 d2, d8). *Rejected:* filtering a `history` export by the
+  binding, which gives one mode two meanings.
+- **B7 — Fixture keys are person keys at `tip`, and agent keys at `tip` only inside in-progress
+  workspaces (applies d7; decided by the operator, 2026-11-30).** A suite's fixture that needs a
+  `tip` agent key scopes it to an in-progress workspace, as d7 lets an admin issue one; a fixture
+  that needs a key outside in-progress is a person key or a `latest` key. *Rejected:* `tip` agent
+  keys outside in-progress in the fixtures, which tests a state the doctor names as a fault
+  (`binding.tip_agent_key`).
+- **B8 — A released workspace's members count in BM25's statistics through the by-id channel, and
+  its tips do not; federated sources stay at the tip (reads B2 and B5; decided by the operator,
+  2026-11-30).** The reference statistics of a recall that serves a released workspace count the
+  members the store admits by id (B2), not that workspace's newer tips. A federated source's rows
+  still count at its promoted tip (B5). *Rejected:* counting the tips, which scores a member
+  against text no `latest` key reads.
+- **B9 — `recall_events.release_id` records the scope node's release, or else the single release
+  that served the read (decided by the operator, 2026-11-30).** It is null when several releases
+  served the read, and for a federated source's hits. *Rejected:* an array of release ids, which
+  the join that reads the column does not need.
+- **B10 — The `degraded` count covers members an admin's edit fix overlays (reads O4 and ADR-0089
+  d5; decided by the operator, 2026-11-30).** A member whose served version an admin edit overlays
+  reads `degraded`, as a member a retire fix removes does.
+- **A8 — O6's notes document written at publish is follow-up #551 (decided by the operator,
+  2026-11-30).** v0.9.0 serves a release's notes generated on read (O6's third reading); the
+  `doc/releases/<label>` document the publisher's verdict promotes in the publish's transaction is
+  built under #551. *Rejected:* holding the publish until the document is built.
+
+## The operator's decisions of 2026-11-30 (lane C's report, PR #553)
+
+This record holds C2 and C4 of lane C's report on PR #553, each **decided by the operator,
+2026-11-30**; C1, C3 and C5 are ADR-0084's.
+
+- **C2 — The console's release acts are honoured from a linked key on the routes PR #553 lists
+  (amends d16's list; #417; decided by the operator, 2026-11-30).** `OML-Acting-Key` is honoured,
+  beside the session's capacity credential, on `GET /v2/review/releases`,
+  `GET /v2/review/withdrawals`, `GET /v2/workspaces/{workspace}/releases`,
+  `GET /v2/workspaces/{workspace}/releases/{release}`, `GET /v2/workspaces/{workspace}/consumers`,
+  `POST /v2/workspaces/{workspace}/releases`, `POST /v2/workspaces/{workspace}/releases/{release}/ratify`,
+  `.../withdraw`, `.../acknowledge` and `POST /v2/workspaces/{workspace}/restore`, beside d16's four. Each
+  is a person's act, so R2 by person still reads the linked key's accepted link alone. The
+  independent review of the bulk checks the list against the console acts that use it.
+- **C4 — To do's unreleased rows are served as `unreleased[]` inside `GET /v2/review/releases`
+  (A4; decision 14 of 2026-11-29; decided by the operator, 2026-11-30).** The Approved, not in a
+  release group reads them there, with no route of its own. *Rejected:* a third review route for
+  one group.

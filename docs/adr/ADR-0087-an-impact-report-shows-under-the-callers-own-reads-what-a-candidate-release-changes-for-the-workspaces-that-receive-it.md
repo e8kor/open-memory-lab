@@ -8,11 +8,12 @@ answers: what a person sees before publishing a release about its effect on othe
 # ADR-0087 — An impact report shows, under the caller's own reads, what a candidate release changes for the workspaces that receive it
 
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, every default as drafted · proposed the same
-day
+day · amended 2026-11-30 by the operator (D4, D5: lane D's readings for #421 decided, and the Twin parts
+line; at the end of this record)
 
 **Release:** not scheduled; after ADR-0085, beside ADR-0086
 
-**Twin parts** (ADR-0090 d18, PR #388): none. The report is computed under the caller's key and stores nothing beyond the gate record ADR-0086 keeps.
+**Twin parts** (ADR-0090 d18, PR #388): the impact report cache, `impact_reports` (migration 0084), is folded from the `workspace.impact_report` events, so a rebuild restores it from the journal, as it does the gate record ADR-0086 keeps. *(Amended 2026-11-30 by the operator, D4: the report is computed on its first read and cached; until then this line said the report stores nothing.)*
 
 **Amends:** ADR-0050 (d1: the near-copy check may run over every workspace the caller reads, for this
 report only)
@@ -111,3 +112,32 @@ Decided, not built.
 | **Pattern-level guardrail conflict analysis** | Rules are shell-token patterns; proving two never overlap is undecidable in general, and a heuristic without cases produces findings nobody can check. |
 | **Model-based contradiction detection now** | Off the write path by ADR-0074 d13 and unmeasured; a blocking gate on an unmeasured detector would stop releases on noise. |
 | **Widen the remembering near-copy scope too** | Every write would pay a tenant-wide search; the cost belongs to the publish, which happens rarely. |
+
+## Readings lane D takes to build #421 (2026-11-30), decided by the operator, 2026-11-30
+
+Lane D marked these readings for the operator on PR #552, and the operator accepted them on
+2026-11-30 with ADR-0086's: each is **decided by the operator, 2026-11-30**. **D4** is the first
+reading, the report computed on first read and cached, which amends the Twin parts line above;
+**D5** is the second, the receiving scopes.
+
+- **Off the request path, read as cached.** The first read of a candidate under a read scope
+  computes the report on that request and caches it for the candidate's digest and the scope
+  (migration 0084); later reads serve the cache. A key that may publish the candidate and whose
+  report is not yet recorded for gate 4 computes afresh, so its own report is the one recorded
+  (Consequences). No background worker computes reports. The cost is a bottleneck row.
+- **Receiving scopes** are the release node and its descendants the caller reads. Keys that
+  federate to the node are counted through the release node's consumers (ADR-0085 d8; decision 5,
+  the public reach its own bucket) at the report's level, not per scope; federation sources read a
+  release only once it is published (O3), so no federating scope is listed. The operator may
+  extend this.
+- **Near-copies** compare each added or changed member against the promoted tips of every
+  workspace the caller reads, never a held row of anyone, the caller's included, and never a member
+  of the candidate or of the baseline.
+- **Name collisions.** A shadowing is a `(command, place)` pair the offered set at a receiving scope
+  holds after publication and not before, over the members on that scope's chain and the
+  promoted skills of the node's readable ancestors; both directions of d4 are findings of kind
+  `shadowed`. A document key the release adds at its node that a receiving workspace below holds
+  too is an advisory `document_collision`.
+- **Finding ids** are `<kind>:<workspace_id>:<subject>`, stable for one candidate and read scope;
+  an impact override names one. A breaking item is counted only in a workspace the caller reads.
+- **`baseline`** takes `latest` alone: the node's latest published release, or none.

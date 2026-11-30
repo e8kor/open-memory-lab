@@ -387,6 +387,18 @@ where
             self.require_access(&caller, workspace_id, Role::Reviewer, VERB)
                 .await?;
         }
+        self.consumers_of(tenant_id, workspace_id, admin).await
+    }
+
+    /// [`Self::consumers`] once the caller is admitted: the counts, and
+    /// the keys named when `admin`; an impact report reads the counts
+    /// through it (ADR-0087 d2, d6).
+    pub(crate) async fn consumers_of(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        admin: bool,
+    ) -> Result<Consumers, AppError> {
         let ancestry = self.ancestry(tenant_id, workspace_id).await?;
         let now = self.clock.now();
         let mut out = Consumers {

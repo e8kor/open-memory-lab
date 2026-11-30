@@ -297,6 +297,17 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn import_members(
+        &self,
+        tenant_id: Uuid,
+        import_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<oml_app::types::ImportedVersion>, StoreError>> + Send {
+        timed(
+            "import_members",
+            self.inner.import_members(tenant_id, import_id),
+        )
+    }
+
     fn import_provenance(
         &self,
         tenant_id: Uuid,
@@ -305,6 +316,28 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         timed(
             "import_provenance",
             self.inner.import_provenance(tenant_id, memory_id),
+        )
+    }
+
+    fn promoted_tip_ids(
+        &self,
+        tenant_id: Uuid,
+        nodes: &[Uuid],
+    ) -> impl Future<Output = Result<Vec<Uuid>, StoreError>> + Send {
+        timed(
+            "promoted_tip_ids",
+            self.inner.promoted_tip_ids(tenant_id, nodes),
+        )
+    }
+
+    fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> impl Future<Output = Result<Vec<(Uuid, serde_json::Value)>, StoreError>> + Send {
+        timed(
+            "import_provenances",
+            self.inner.import_provenances(tenant_id, memory_ids),
         )
     }
 
@@ -646,6 +679,49 @@ impl<J: JournalStore> JournalStore for Timed<J> {
             "release_gates",
             self.inner.release_gates(tenant_id, release_id),
         )
+    }
+
+    fn test_run(
+        &self,
+        tenant_id: Uuid,
+        run_id: Uuid,
+    ) -> impl Future<Output = Result<Option<oml_app::types::TestRunRecord>, StoreError>> + Send
+    {
+        timed("test_run", self.inner.test_run(tenant_id, run_id))
+    }
+
+    fn test_runs_since(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        since: &EventTime,
+    ) -> impl Future<Output = Result<u32, StoreError>> + Send {
+        timed(
+            "test_runs_since",
+            self.inner.test_runs_since(tenant_id, workspace_id, since),
+        )
+    }
+
+    fn impact_report(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        scope_digest: &str,
+    ) -> impl Future<Output = Result<Option<oml_app::types::ImpactRecord>, StoreError>> + Send {
+        timed(
+            "impact_report",
+            self.inner
+                .impact_report(tenant_id, release_id, scope_digest),
+        )
+    }
+
+    fn gate_lists(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+    ) -> impl Future<Output = Result<Vec<oml_app::types::GateListProposal>, StoreError>> + Send
+    {
+        timed("gate_lists", self.inner.gate_lists(tenant_id, workspace_id))
     }
 
     fn release_pointer(

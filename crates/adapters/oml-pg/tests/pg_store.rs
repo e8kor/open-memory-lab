@@ -6480,7 +6480,7 @@ async fn a_v0_5_1_database_whose_root_is_stored_development_upgrades_through_001
             .await
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
-    assert_eq!(applied, 83, "every migration through 0083_release_gates");
+    assert_eq!(applied, 87, "every migration through 0087_import_rollbacks");
     drop(conn);
     drop_dbs(&created).await;
 }
@@ -8030,7 +8030,7 @@ async fn a_v0_5_4_database_with_memories_migrates_through_0020_storing_every_row
             .await
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
-    assert_eq!(applied, 83, "every migration through 0083_release_gates");
+    assert_eq!(applied, 87, "every migration through 0087_import_rollbacks");
     drop(conn);
 
     let fresh = fresh_search_store(&created).await;
@@ -9034,7 +9034,7 @@ async fn a_v0_5_5_database_migrated_through_0021_ranks_as_one_written_after_it()
             .await
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
-    assert_eq!(applied, 83, "every migration through 0083_release_gates");
+    assert_eq!(applied, 87, "every migration through 0087_import_rollbacks");
     drop(conn);
 
     let fresh = fresh_search_store(&created).await;
@@ -10404,6 +10404,18 @@ async fn imports_pass_the_suite() {
     }
     let created = Mutex::new(Vec::new());
     oml_port_contracts::imports::run_import_suite(|| fresh_store(&created)).await;
+    drop_dbs(&created).await;
+}
+
+/// The import rollback on PostgreSQL as the serving role, exactly as the
+/// double passes it (ADR-0089 d2, d8; #472).
+#[tokio::test]
+async fn import_rollbacks_pass_the_suite() {
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    oml_port_contracts::imports::run_import_rollback_suite(|| fresh_store(&created)).await;
     drop_dbs(&created).await;
 }
 
@@ -12329,7 +12341,7 @@ async fn a_skill_a_document_and_a_test_case_round_trip_their_fields_through_post
             kind_submit(
                 "k-test",
                 MemoryKind::Test,
-                "query: runbook",
+                r#"{"query":"runbook","expected":["doc/runbook"],"within":3}"#,
                 Some("test/finds-the-runbook"),
                 Some(test.clone()),
             ),
@@ -13798,7 +13810,7 @@ async fn migrations_0059_and_0060_apply_over_0058_with_a_document_row_and_count_
             .fetch_one(&mut conn)
             .await
             .expect("versions");
-    assert_eq!(applied, 83, "every migration through 0083_release_gates");
+    assert_eq!(applied, 87, "every migration through 0087_import_rollbacks");
     let (partitions, attached, valid, carries, validated): (i64, i64, bool, bool, bool) =
         sqlx::query_as(
             "SELECT (SELECT count(*) FROM pg_inherits WHERE inhparent = 'search_postings'::regclass), \

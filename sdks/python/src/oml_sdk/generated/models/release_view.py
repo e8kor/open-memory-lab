@@ -48,8 +48,11 @@ class ReleaseView:
             ADR-0089 d7); null otherwise. Since v0.9.0.
         members (list[ReleaseViewMembersItem]):
         degraded (list[UUID]):
-        gates (ReleaseViewGates): ADR-0086 d6's gates; tests and impact read not_built until they are built (decision 1
-            of 2026-11-29).
+        gates (ReleaseViewGates): ADR-0086 d6's gates, each passed, failed, overridden, off, not_built (a release
+            published before the gates were built, decision 1 of 2026-11-29) or pending; records holds each recorded gate
+            with what it rests on, its open items and its overrides.
+        workspace_path (None | str | Unset): On GET /v2/review/releases and /v2/review/withdrawals alone: the
+            workspace's path as the key reads it. Since v0.9.0.
         notes (ReleaseNotes | Unset): A release's notes, generated on read against the newest release of its node
             published before it, each item with its line diff against that baseline, which is the change set (ADR-0085 d10,
             d11, O6). Never names a reviewer (ADR-0077 d2). Served by the release reads. Since v0.9.0.
@@ -78,6 +81,7 @@ class ReleaseView:
     members: list[ReleaseViewMembersItem]
     degraded: list[UUID]
     gates: ReleaseViewGates
+    workspace_path: None | str | Unset = UNSET
     notes: ReleaseNotes | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -140,6 +144,12 @@ class ReleaseView:
 
         gates = self.gates.to_dict()
 
+        workspace_path: None | str | Unset
+        if isinstance(self.workspace_path, Unset):
+            workspace_path = UNSET
+        else:
+            workspace_path = self.workspace_path
+
         notes: dict[str, Any] | Unset = UNSET
         if not isinstance(self.notes, Unset):
             notes = self.notes.to_dict()
@@ -168,6 +178,8 @@ class ReleaseView:
                 "gates": gates,
             }
         )
+        if workspace_path is not UNSET:
+            field_dict["workspace_path"] = workspace_path
         if notes is not UNSET:
             field_dict["notes"] = notes
 
@@ -299,6 +311,15 @@ class ReleaseView:
 
         gates = ReleaseViewGates.from_dict(d.pop("gates"))
 
+        def _parse_workspace_path(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        workspace_path = _parse_workspace_path(d.pop("workspace_path", UNSET))
+
         _notes = d.pop("notes", UNSET)
         notes: ReleaseNotes | Unset
         if isinstance(_notes, Unset):
@@ -325,6 +346,7 @@ class ReleaseView:
             members=members,
             degraded=degraded,
             gates=gates,
+            workspace_path=workspace_path,
             notes=notes,
         )
 

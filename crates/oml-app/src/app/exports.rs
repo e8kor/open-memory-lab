@@ -38,6 +38,15 @@ struct Released {
     dropped: Vec<String>,
 }
 
+/// A bundle assembled and signed, before it is encrypted or imported.
+pub(super) struct BuiltBundle {
+    /// The plain `oml-bundle/1` tar.
+    pub tar: Vec<u8>,
+    pub manifest: Manifest,
+    released: Option<Released>,
+    pub counts: ExportCounts,
+}
+
 /// How many journal events one read of the export's journal walk takes.
 const EVENT_PAGE: usize = 500;
 
@@ -89,7 +98,7 @@ pub struct Exported {
 /// default outside a user root. A user root has no release, so `release`
 /// mode, `release` and `since` refuse there, `user_root`; `release` and
 /// `since` are release mode's and refuse in `history`, `history_mode`.
-fn export_mode(req: &ExportRequest, in_user_root: bool) -> Result<Mode, AppError> {
+pub(super) fn export_mode(req: &ExportRequest, in_user_root: bool) -> Result<Mode, AppError> {
     let refused = |field, reason| AppError::ExportModeRefused { field, reason };
     let mode = match req.mode.as_deref() {
         Some("history") => Mode::History,
@@ -281,6 +290,95 @@ where
             }
             ExportPolicy::Allowed => {}
         }
+        let user_root = self.person_root_of(&key).await?;
+        let built = self
+            .export_bundle(&caller, workspace_id, &ancestry, mode, req, false)
+            .await?;
+        let BuiltBundle {
+            tar,
+            manifest,
+            released,
+            counts,
+        } = built;
+        let server_id = self.signer.fingerprint();
+        let manifest_digest = sha256_digest(
+            &serde_json::to_vec(&manifest)
+                .map_err(|e| AppError::Store(StoreError::Backend(format!("manifest: {e}"))))?,
+        );
+        let refs: Vec<&str> = req.recipients.iter().map(String::as_str).collect();
+        let mut file = Vec::new();
+        let mut writer = crypt::encrypting_writer(&refs, &mut file).map_err(|_| {
+            AppError::BundleUnencrypted {
+                detail: "the recipients could not be encrypted to".to_owned(),
+            }
+        })?;
+        writer
+            .write_all(&tar)
+            .and_then(|()| writer.finish().map(drop))
+            .map_err(|e| AppError::Store(StoreError::Backend(format!("encrypting: {e}"))))?;
+        drop(tar);
+
+        let prev = self.head_event(tenant_id).await?;
+        let event = self.seal(
+            prev.as_ref(),
+            tenant_id,
+            event_types::WORKSPACE_EXPORTED,
+            &key.principal,
+            Some(key.key_id),
+            json!({
+                "workspace_id": workspace_id.to_string(),
+                "manifest_digest": manifest_digest,
+                "mode": if mode == Mode::Release { "release" } else { "history" },
+                "release": released.as_ref().map(|r| r.release.label.clone()),
+                "since": released.as_ref().and_then(|r| r.since.as_ref().map(|s| s.label.clone())),
+                "counts": {
+                    "workspaces": counts.workspaces,
+                    "versions": counts.versions,
+                    "erased": counts.erased,
+                    "verdicts": counts.verdicts,
+                    "events": counts.events,
+                    "edges": counts.edges,
+                },
+                "recipients": recipients,
+                "bytes": file.len(),
+            }),
+        )?;
+        self.commit(
+            event,
+            MetadataFold::WorkspaceExported {
+                user_root,
+                bytes: file.len() as u64,
+            },
+            None,
+        )
+        .await?;
+        Ok(Exported {
+            file,
+            manifest_digest,
+            counts,
+            recipients,
+            signer_fingerprint: server_id,
+        })
+    }
+
+    /// The signed bundle of `workspace_id`'s subtree as an export of `mode`
+    /// carries it (ADR-0084 d1-d4, d8, d13): every node read by `caller` or
+    /// `export.not_readable`; at most one upload's bytes or
+    /// `export.too_large`. With `approved_only`, the same-server copy's
+    /// reading of d14: a `history` bundle carries approved versions and
+    /// erasure markers alone, never the caller's own held, rejected or
+    /// demoted ones.
+    pub(super) async fn export_bundle(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+        ancestry: &[WorkspaceRecord],
+        mode: Mode,
+        req: &ExportRequest,
+        approved_only: bool,
+    ) -> Result<BuiltBundle, AppError> {
+        let key = &caller.key;
+        let tenant_id = key.tenant_id;
         let subtree = self
             .journal
             .workspace_subtree(tenant_id, workspace_id)
@@ -291,13 +389,17 @@ where
                 return Err(AppError::ExportNotReadable);
             }
         }
-        let paths = workspace_paths(&ancestry, &subtree, workspace_id);
+        let paths = workspace_paths(ancestry, &subtree, workspace_id);
         let nodes: Vec<Uuid> = subtree.iter().map(|w| w.workspace_id).collect();
-        let user_root = self.person_root_of(&key).await?;
         // I6: a linked key owns itself alone; only a user or session key's
         // person widens the set.
-        let own_root = self.own_set_root_of(&key).await?;
-        let own_keys = self.export_own_keys(&caller, own_root).await?;
+        let own_keys = if approved_only {
+            // A copy carries the approved versions alone (ADR-0084 d14).
+            Vec::new()
+        } else {
+            let own_root = self.own_set_root_of(key).await?;
+            self.export_own_keys(caller, own_root).await?
+        };
         // I13: what the bundle would carry, by its stored bytes, is weighed
         // before a body is read.
         if self
@@ -341,7 +443,7 @@ where
             .map(|m| m.memory_id)
             .collect();
         let facts = self.export_journal_facts(tenant_id, &rows).await?;
-        let edges = self.export_edges(&caller, &nodes, &rows, &paths).await?;
+        let edges = self.export_edges(caller, &nodes, &rows, &paths).await?;
 
         let salt = self.ids.new_secret();
         let mut keys: BTreeMap<Uuid, Option<KeyRecord>> = BTreeMap::new();
@@ -569,63 +671,11 @@ where
                 max_bytes: self.uploads.max_bytes,
             });
         }
-        let manifest_digest = sha256_digest(
-            &serde_json::to_vec(&manifest)
-                .map_err(|e| AppError::Store(StoreError::Backend(format!("manifest: {e}"))))?,
-        );
-        let refs: Vec<&str> = req.recipients.iter().map(String::as_str).collect();
-        let mut file = Vec::new();
-        let mut writer = crypt::encrypting_writer(&refs, &mut file).map_err(|_| {
-            AppError::BundleUnencrypted {
-                detail: "the recipients could not be encrypted to".to_owned(),
-            }
-        })?;
-        writer
-            .write_all(&tar)
-            .and_then(|()| writer.finish().map(drop))
-            .map_err(|e| AppError::Store(StoreError::Backend(format!("encrypting: {e}"))))?;
-        drop(tar);
-
-        let prev = self.head_event(tenant_id).await?;
-        let event = self.seal(
-            prev.as_ref(),
-            tenant_id,
-            event_types::WORKSPACE_EXPORTED,
-            &key.principal,
-            Some(key.key_id),
-            json!({
-                "workspace_id": workspace_id.to_string(),
-                "manifest_digest": manifest_digest,
-                "mode": if mode == Mode::Release { "release" } else { "history" },
-                "release": released.as_ref().map(|r| r.release.label.clone()),
-                "since": released.as_ref().and_then(|r| r.since.as_ref().map(|s| s.label.clone())),
-                "counts": {
-                    "workspaces": counts.workspaces,
-                    "versions": counts.versions,
-                    "erased": counts.erased,
-                    "verdicts": counts.verdicts,
-                    "events": counts.events,
-                    "edges": counts.edges,
-                },
-                "recipients": recipients,
-                "bytes": file.len(),
-            }),
-        )?;
-        self.commit(
-            event,
-            MetadataFold::WorkspaceExported {
-                user_root,
-                bytes: file.len() as u64,
-            },
-            None,
-        )
-        .await?;
-        Ok(Exported {
-            file,
-            manifest_digest,
+        Ok(BuiltBundle {
+            tar,
+            manifest,
+            released,
             counts,
-            recipients,
-            signer_fingerprint: server_id,
         })
     }
 

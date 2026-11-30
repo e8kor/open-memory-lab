@@ -531,13 +531,27 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
         AppError::NotFound => ApiError::not_found(),
         AppError::Upload(refusal) => upload_error(&refusal),
         AppError::Bundle(refusal) => bundle_error(&refusal),
-        AppError::ImportTargetNotInProgress { workspace_id } => ApiError::new(
+        AppError::ImportTargetFrozen { workspace_id } => ApiError::new(
             StatusCode::CONFLICT,
-            "import.target_not_in_progress",
-            "An import lands in a development workspace in progress, or a new name it creates in progress, and every version it writes is held (ADR-0084 d6).",
-            "the import target is not a development workspace in progress",
+            "import.target_frozen",
+            "An import lands held in an open or protected workspace, or a new name it creates; a frozen workspace is read-only for good (ADR-0084 D4).",
+            "the import target is a frozen workspace",
         )
         .with_details(json!({ "workspace_id": workspace_id.to_string() })),
+        AppError::ImportCopyTargetProtected { workspace_id } => ApiError::new(
+            StatusCode::CONFLICT,
+            "import.copy_target_protected",
+            "A same-server copy lands held in an open workspace; work reaches a protected one through a release (ADR-0084 d14, decision 10).",
+            "the copy's target is a protected workspace",
+        )
+        .with_details(json!({ "workspace_id": workspace_id.to_string() })),
+        AppError::ImportedNeedsPerson => ApiError::new(
+            StatusCode::FORBIDDEN,
+            "review.person_required",
+            "In a protected workspace, or one with a published release, only a person's reviewer key of a person other than the importer approves an imported version (ADR-0084 D4).",
+            "an imported version here needs a person's verdict from someone other than the importer",
+        )
+        .with_details(json!({ "reason": "imported_needs_person" })),
         AppError::CreateIsOwnRootOnly { role } => ApiError::new(
             StatusCode::FORBIDDEN,
             "access.verb_ceiling",
@@ -1245,6 +1259,57 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             "A gate is overridden only by a person who may publish the release: never the proposer's key, a key of the proposer's person, or an agent, admin or service key (ADR-0086 d6).",
             "this key may not ratify the release, so it overrides none of its gates",
         ),
+        AppError::GateListPending { proposal_id } => ApiError::new(
+            StatusCode::CONFLICT,
+            "proposal.pending",
+            "A workspace holds one live proposal per target status, and a claim one proposal per brief; a second identity ratifies the live one (ADR-0095 d5, d6).",
+            "a gate-list proposal is already pending on this workspace",
+        )
+        .with_details(json!({ "proposal_id": proposal_id.to_string() })),
+        AppError::GateRunScopeInsufficient { workspace_id } => ApiError::new(
+            StatusCode::FORBIDDEN,
+            "gate.run_scope_insufficient",
+            "A gate run reads every node of the release subtree under the calling key's own access; a key that cannot read one runs no gate (ADR-0086 d2).",
+            "this key's read scope does not cover the release's subtree",
+        )
+        .with_details(json!({ "workspace_id": workspace_id.to_string() })),
+        AppError::TestRunsRate {
+            limit,
+            retry_after_secs,
+        } => ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "limit.rate",
+            "A workspace runs at most 30 test suites an hour, gate and advisory runs together (ADR-0086 decision 15).",
+            format!("this workspace ran {limit} test runs in the last hour, its limit"),
+        )
+        .with_details(json!({ "quota": "test_runs_per_hour", "limit": limit }))
+        .retry_after(retry_after_secs),
+        AppError::TestSuiteOverCap { limit, used } => ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "limit.quota",
+            "A suite holds at most 200 test cases (ADR-0086 decision 15).",
+            format!("the suite holds {used} test cases, over its limit of {limit}"),
+        )
+        .with_details(json!({ "quota": "cases_per_suite", "limit": limit, "used": used })),
+        AppError::GatesNotCleared {
+            workspace_id,
+            gates,
+        } => ApiError::new(
+            StatusCode::CONFLICT,
+            "workspace.release_refused",
+            "A release is published only once every gate the workspace's review policy applies is recorded for the candidate's digest and passed, or overridden in full by a ratifier (ADR-0086 d6).",
+            "the release is refused: gates",
+        )
+        .with_details(json!({
+            "workspace_id": workspace_id.to_string(),
+            "reason": "gates",
+            "members": [],
+            "gates": gates.iter().map(|(gate, state, open)| json!({
+                "gate": gate,
+                "state": state,
+                "open": open,
+            })).collect::<Vec<_>>(),
+        })),
         AppError::FixRequiresPerson { reason } => ApiError::new(
             StatusCode::FORBIDDEN,
             "admin.fix_requires_person",

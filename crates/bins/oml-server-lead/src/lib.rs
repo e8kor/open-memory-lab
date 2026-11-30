@@ -2186,6 +2186,7 @@ pub async fn import_totals(app: &LeadApp, store: &PgStore) -> oml_app::types::Im
             totals.allow_older += stats.allow_older;
             totals.stopped += stats.stopped;
             totals.unprovenanced += stats.unprovenanced;
+            totals.erasure_notices += stats.erasure_notices;
         }
     }
     totals
@@ -2245,6 +2246,7 @@ pub fn spawn_upload_sweep(
                 imports.allow_older,
                 imports.stopped,
                 imports.unprovenanced,
+                imports.erasure_notices,
             );
             let fixes = fix_totals(&app, &store).await;
             metrics.fix_sweep(fixes.unconfirmed, fixes.oldest_unconfirmed_seconds);

@@ -85,7 +85,9 @@ def sync_detailed(
 
      Requires: a key that counts as the notice's recipient. Journals notice.dismissed; it is the person's
     own act, not an admin act. A notice that is not the person's, or is already dismissed, answers
-    access.not_found (ADR-0097 d20). No body. Since v0.8.6.
+    access.not_found (ADR-0097 d20). An import_erasure notice is not dismissed: request.validation with
+    details.field notice, since the erasure of the version it names or POST
+    /v2/web/notices/{notice}/keep clears it (ADR-0084 d13; since v0.9.0). No body. Since v0.8.6.
 
     Args:
         notice (UUID):
@@ -127,7 +129,9 @@ def sync(
 
      Requires: a key that counts as the notice's recipient. Journals notice.dismissed; it is the person's
     own act, not an admin act. A notice that is not the person's, or is already dismissed, answers
-    access.not_found (ADR-0097 d20). No body. Since v0.8.6.
+    access.not_found (ADR-0097 d20). An import_erasure notice is not dismissed: request.validation with
+    details.field notice, since the erasure of the version it names or POST
+    /v2/web/notices/{notice}/keep clears it (ADR-0084 d13; since v0.9.0). No body. Since v0.8.6.
 
     Args:
         notice (UUID):
@@ -164,7 +168,9 @@ async def asyncio_detailed(
 
      Requires: a key that counts as the notice's recipient. Journals notice.dismissed; it is the person's
     own act, not an admin act. A notice that is not the person's, or is already dismissed, answers
-    access.not_found (ADR-0097 d20). No body. Since v0.8.6.
+    access.not_found (ADR-0097 d20). An import_erasure notice is not dismissed: request.validation with
+    details.field notice, since the erasure of the version it names or POST
+    /v2/web/notices/{notice}/keep clears it (ADR-0084 d13; since v0.9.0). No body. Since v0.8.6.
 
     Args:
         notice (UUID):
@@ -204,7 +210,9 @@ async def asyncio(
 
      Requires: a key that counts as the notice's recipient. Journals notice.dismissed; it is the person's
     own act, not an admin act. A notice that is not the person's, or is already dismissed, answers
-    access.not_found (ADR-0097 d20). No body. Since v0.8.6.
+    access.not_found (ADR-0097 d20). An import_erasure notice is not dismissed: request.validation with
+    details.field notice, since the erasure of the version it names or POST
+    /v2/web/notices/{notice}/keep clears it (ADR-0084 d13; since v0.9.0). No body. Since v0.8.6.
 
     Args:
         notice (UUID):

@@ -134,6 +134,7 @@ pub(super) async fn fold_proposed(
     at: &EventTime,
     record: &ReleaseRecord,
     members: &[ReleaseMember],
+    gates: &[oml_app::domain::release::GateRecord],
 ) -> Result<(), StoreError> {
     if record.state != ReleaseState::Proposed || record.label.is_some() {
         return Err(StoreError::Backend(format!(
@@ -184,49 +185,53 @@ pub(super) async fn fold_proposed(
         .await
         .map_err(backend)?;
     }
-    insert_gates(
-        tx,
-        tenant_id,
-        record.release_id,
-        &record.manifest_digest,
-        (at, seq),
-        &oml_app::domain::release::PROPOSAL_GATES,
-    )
-    .await?;
+    for g in gates {
+        upsert_gate(tx, tenant_id, record.release_id, (at, seq), g).await?;
+    }
     Ok(())
 }
 
-/// The gate rows a proposal or a publish records against `digest`
-/// (ADR-0086 d6; decision 1 of 2026-11-29; migration 0083).
-async fn insert_gates(
+/// Upserts one gate record of `release_id` (ADR-0086 d6; migrations 0083
+/// and 0084): a gate is recorded once, and a later record replaces it.
+pub(super) async fn upsert_gate(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
     release_id: Uuid,
-    digest: &str,
     (at, seq): (&EventTime, i64),
-    gates: &[(
-        oml_app::domain::release::Gate,
-        oml_app::domain::release::GateOutcome,
-    )],
+    g: &oml_app::domain::release::GateRecord,
 ) -> Result<(), StoreError> {
-    for (gate, outcome) in gates {
-        sqlx::query(
-            "INSERT INTO release_gates (tenant_id, release_id, gate, manifest_digest, outcome, \
-                    server_version, recorded_at, recorded_seq) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8)",
+    let overrides: Option<Value> = (!g.overrides.is_empty()).then(|| {
+        Value::Array(
+            g.overrides
+                .iter()
+                .map(oml_app::domain::release::GateOverride::to_json)
+                .collect(),
         )
-        .bind(tenant_id)
-        .bind(release_id)
-        .bind(gate.as_str())
-        .bind(digest)
-        .bind(outcome.as_str())
-        .bind(env!("CARGO_PKG_VERSION"))
-        .bind(at.as_str())
-        .bind(seq)
-        .execute(&mut **tx)
-        .await
-        .map_err(backend)?;
-    }
+    });
+    sqlx::query(
+        "INSERT INTO release_gates (tenant_id, release_id, gate, manifest_digest, outcome, \
+                server_version, override_record, recorded_at, recorded_seq, detail) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9, $10) \
+         ON CONFLICT (tenant_id, release_id, gate) DO UPDATE SET \
+                manifest_digest = EXCLUDED.manifest_digest, outcome = EXCLUDED.outcome, \
+                server_version = EXCLUDED.server_version, \
+                override_record = EXCLUDED.override_record, \
+                recorded_at = EXCLUDED.recorded_at, recorded_seq = EXCLUDED.recorded_seq, \
+                detail = EXCLUDED.detail",
+    )
+    .bind(tenant_id)
+    .bind(release_id)
+    .bind(g.gate.as_str())
+    .bind(&g.manifest_digest)
+    .bind(g.outcome.as_str())
+    .bind(&g.server_version)
+    .bind(overrides)
+    .bind(at.as_str())
+    .bind(seq)
+    .bind((!g.detail.is_null()).then(|| g.detail.clone()))
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
     Ok(())
 }
 
@@ -234,6 +239,7 @@ async fn insert_gates(
 pub(super) struct Published<'a> {
     pub label: &'a str,
     pub ends_repoint: Option<Uuid>,
+    pub gates: &'a [oml_app::domain::release::GateRecord],
 }
 
 /// `workspace.release_ratified` (d4, D3, d13).
@@ -246,27 +252,12 @@ pub(super) async fn fold_ratified(
     published: Published<'_>,
     by: Actor<'_>,
 ) -> Result<(), StoreError> {
-    let Published {
-        label,
-        ends_repoint,
-    } = published;
+    let label = published.label;
+    let ends_repoint = published.ends_repoint;
     let (workspace_id, _, _) = locked_in(tx, tenant_id, release_id, ReleaseState::Proposed).await?;
-    let digest: String =
-        sqlx::query_scalar("SELECT manifest_digest FROM releases WHERE tenant_id = $1 AND id = $2")
-            .bind(tenant_id)
-            .bind(release_id)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(backend)?;
-    insert_gates(
-        tx,
-        tenant_id,
-        release_id,
-        &digest,
-        (at, seq),
-        &oml_app::domain::release::PUBLISH_GATES,
-    )
-    .await?;
+    for g in published.gates {
+        upsert_gate(tx, tenant_id, release_id, (at, seq), g).await?;
+    }
     sqlx::query(
         "UPDATE releases SET state = 'published', label = $3, publisher_key_id = $4, \
                 publisher_person = $5, published_at = $6::timestamptz, published_seq = $7 \
@@ -666,9 +657,11 @@ impl super::PgStore {
         use oml_app::domain::release::{Gate, GateOutcome, GateRecord};
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
-        let rows: Vec<(String, String, String, String)> = sqlx::query_as(
-            "SELECT gate, manifest_digest, outcome, server_version FROM release_gates \
-              WHERE tenant_id = $1 AND release_id = $2 ORDER BY recorded_seq, gate",
+        type Row = (String, String, String, String, Option<Value>, Option<Value>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT gate, manifest_digest, outcome, server_version, detail, override_record \
+               FROM release_gates \
+              WHERE tenant_id = $1 AND release_id = $2 ORDER BY gate",
         )
         .bind(tenant_id)
         .bind(release_id)
@@ -676,17 +669,32 @@ impl super::PgStore {
         .await
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
-        rows.into_iter()
-            .map(|(gate, manifest_digest, outcome, server_version)| {
-                Ok(GateRecord {
-                    gate: Gate::parse(&gate)
-                        .ok_or_else(|| StoreError::Backend(format!("gate {gate}")))?,
-                    manifest_digest,
-                    outcome: GateOutcome::parse(&outcome)
-                        .ok_or_else(|| StoreError::Backend(format!("outcome {outcome}")))?,
-                    server_version,
-                })
-            })
-            .collect()
+        let mut out: Vec<GateRecord> = rows
+            .into_iter()
+            .map(
+                |(gate, manifest_digest, outcome, server_version, detail, overrides)| {
+                    Ok(GateRecord {
+                        gate: Gate::parse(&gate)
+                            .ok_or_else(|| StoreError::Backend(format!("gate {gate}")))?,
+                        manifest_digest,
+                        outcome: GateOutcome::parse(&outcome)
+                            .ok_or_else(|| StoreError::Backend(format!("outcome {outcome}")))?,
+                        server_version,
+                        detail: detail.unwrap_or(Value::Null),
+                        overrides: overrides
+                            .as_ref()
+                            .and_then(Value::as_array)
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(oml_app::domain::release::GateOverride::from_json)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    })
+                },
+            )
+            .collect::<Result<_, StoreError>>()?;
+        out.sort_by_key(|g| g.gate);
+        Ok(out)
     }
 }

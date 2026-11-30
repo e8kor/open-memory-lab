@@ -378,8 +378,14 @@ pub(crate) fn kinds_nav(
             },
         );
     }
-    // The admin page's Fix tab while the Releases view is unbuilt
-    // (ADR-0096 d5).
+    // The Releases view, on the Personal side (ADR-0085 d12; #417).
+    if !admin {
+        let _ = write!(
+            out,
+            r#"<a href="{page}?workspace={encoded}&amp;kind=releases">Releases</a>"#
+        );
+    }
+    // The admin page's Fix tab (ADR-0096 d5).
     if admin {
         let _ = write!(
             out,
@@ -782,6 +788,9 @@ pub async fn user_page(
         .map_or(WORKSPACE_PATH, |pq| pq.as_str());
     if fields.get("kind") == Some("brief") {
         return crate::brief::page(&web, &session, &calls, &fields, next).await;
+    }
+    if fields.get("kind") == Some("releases") {
+        return crate::releases::page(&web, &session, &calls, &fields, next).await;
     }
     let kind = match kind_field(&fields, &calls) {
         Ok(kind) => kind,

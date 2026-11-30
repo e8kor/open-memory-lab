@@ -61,6 +61,16 @@ fn fix_json(f: &FixRecord, now_us: i64, admin_view: bool) -> Value {
         obj.insert("release_id".to_owned(), json!(f.target_id));
         obj.insert("claim_key".to_owned(), Value::Null);
     }
+    // An import rollback names its import and its members (ADR-0089 d2;
+    // lane E's reading of 2026-11-30).
+    if f.act == oml_app::types::FixAct::ImportRollback
+        && let Some(obj) = v.as_object_mut()
+    {
+        obj.remove("target_artifact_id");
+        obj.insert("import_id".to_owned(), json!(f.target_id));
+        obj.insert("claim_key".to_owned(), Value::Null);
+        obj.insert("members".to_owned(), json!(f.members));
+    }
     if admin_view && let Some(obj) = v.as_object_mut() {
         obj.insert("admin_key_id".to_owned(), json!(f.admin_key_id));
         obj.insert("admin_person".to_owned(), json!(f.admin_person.as_str()));

@@ -2308,6 +2308,11 @@ pub struct ServedMemory {
     /// release, at the promoted tip: answered `binding_fallback: "tip"` on
     /// the item (ADR-0085 D2; decision 3 of 2026-11-29).
     pub binding_fallback: bool,
+    /// A held version an import wrote: its `import_provenance`, the source
+    /// verdict and author pseudonym a reviewer reads as evidence, on the
+    /// held listing and the named read only (ADR-0084 d4; ADR-0083 d11;
+    /// ADR-0055 d2); `None` elsewhere and on a version no import wrote.
+    pub import_provenance: Option<Box<serde_json::Value>>,
 }
 
 impl ServedMemory {
@@ -2847,6 +2852,9 @@ pub struct BulkVerdictRequest {
     pub artifact_ids: Vec<Uuid>,
     pub reason: Option<String>,
     pub idempotency_key: String,
+    /// The reviewer attests not to be the source author of each imported
+    /// version it approves; required of such an approval (ADR-0084 d4).
+    pub attests_not_source_author: bool,
 }
 
 /// One item of a bulk verdict, judged as one single verdict is: its
@@ -2961,6 +2969,19 @@ pub struct TodoCounts {
     /// The Notices group: the person's notices not dismissed (ADR-0097
     /// d20).
     pub notices: u64,
+    /// The Imported versions to review group: the To review rows an import
+    /// wrote (ADR-0083 d11; ADR-0084 d4).
+    pub imports: u64,
+    /// The Releases to ratify group: candidates another person cut that the
+    /// person's reviewer key may publish (ADR-0083 d11; ADR-0085 d4).
+    pub ratify: u64,
+    /// The Withdrawal alerts group: loosening withdrawals another person
+    /// made, waiting for acknowledgement (ADR-0085 d9).
+    pub withdrawals: u64,
+    /// Approved, not in a release: the promoted tips no published release or
+    /// candidate carries, summed over the listed workspaces (ADR-0083 d11;
+    /// decision 14 of 2026-11-29).
+    pub unreleased: u64,
     /// Whether a count passed [`TODO_COUNT_CAP`].
     pub truncated: bool,
 }
@@ -3033,6 +3054,9 @@ pub struct VerdictRequest {
     pub verdict: Verdict,
     pub reason: Option<String>,
     pub idempotency_key: String,
+    /// The reviewer attests not to be the source author of the imported
+    /// version it approves; required of such an approval (ADR-0084 d4).
+    pub attests_not_source_author: bool,
 }
 
 /// The kinds recall may serve as hits: every kind but steering, which is
@@ -4431,6 +4455,10 @@ pub enum FixAct {
     /// published release, until a person's next publish there (ADR-0085
     /// d13; A3 of 2026-11-30).
     ReleaseRepoint,
+    /// Roll one import back (ADR-0089 d2; decision 7 of 2026-11-29;
+    /// #472): the target is the import; each member is demoted, retired,
+    /// marked, or named superseded or skipped.
+    ImportRollback,
 }
 
 impl FixAct {
@@ -4443,6 +4471,7 @@ impl FixAct {
             Self::Erase => "erase",
             Self::ReleaseWithdraw => "release_withdraw",
             Self::ReleaseRepoint => "release_repoint",
+            Self::ImportRollback => "import_rollback",
         }
     }
 
@@ -4455,6 +4484,7 @@ impl FixAct {
             "erase" => Some(Self::Erase),
             "release_withdraw" => Some(Self::ReleaseWithdraw),
             "release_repoint" => Some(Self::ReleaseRepoint),
+            "import_rollback" => Some(Self::ImportRollback),
             _ => None,
         }
     }
@@ -4465,6 +4495,29 @@ impl FixAct {
     pub const fn on_release(self) -> bool {
         matches!(self, Self::ReleaseWithdraw | Self::ReleaseRepoint)
     }
+
+    /// Whether the act names no claim: a release rollback, or an import
+    /// rollback, whose members are fixes of their own.
+    #[must_use]
+    pub const fn claimless(self) -> bool {
+        self.on_release() || matches!(self, Self::ImportRollback)
+    }
+}
+
+/// One member of an import rollback and what the rollback did to it
+/// (ADR-0089 d2; decision 7 of 2026-11-29): `demoted` or `retired`, by
+/// the member fix `fix_id`; `marked` `import_rolled_back`, held; or left,
+/// `superseded` when its claim moved on, `skipped` when it was no longer
+/// held or promoted (`state` names how it stood).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FixMember {
+    pub memory_id: Uuid,
+    pub claim_key: String,
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 /// Where a fix stands: unconfirmed until a person confirms or reverts it
@@ -4536,6 +4589,12 @@ pub struct FixRecord {
     /// The later fix that took over this one's mark, for a fix
     /// [`FixState::Superseded`] (ADR-0089 d17).
     pub superseded_by: Option<Uuid>,
+    /// The import rollback this fix is a member of, settled with it alone
+    /// (ADR-0089 d2; lane E's reading of 2026-11-30).
+    pub parent_id: Option<Uuid>,
+    /// An import rollback's members, each with its outcome; empty for
+    /// every other act.
+    pub members: Vec<FixMember>,
 }
 
 /// One email the server hands to the mail relay (ADR-0097 d20; answer
@@ -5106,6 +5165,33 @@ pub enum AppError {
     /// proposer's person (`gate.override_not_ratifier`; ADR-0086 d6).
     #[error("only a person who may ratify the release overrides its gates")]
     GateOverrideNotRatifier,
+    /// A gate run whose read scope does not cover every node of the release
+    /// subtree (`gate.run_scope_insufficient`; ADR-0086 d2). Nothing ran
+    /// and nothing is journalled. No uncovered node is named: the caller
+    /// cannot read them.
+    /// A second gate-list proposal while one is pending on the workspace
+    /// (`proposal.pending`, naming the live one; ADR-0086 d6).
+    #[error("a gate-list proposal is already pending on this workspace")]
+    GateListPending { proposal_id: Uuid },
+    #[error("this key's read scope does not cover the release's subtree, so its run is no gate")]
+    GateRunScopeInsufficient { workspace_id: Uuid },
+    /// A workspace past its test runs this hour (`limit.rate`,
+    /// `details.quota: test_runs_per_hour`; decision 15 of 2026-11-29).
+    #[error("the workspace ran {limit} test runs in the last hour, its limit")]
+    TestRunsRate { limit: u32, retry_after_secs: u64 },
+    /// A suite past its case cap (`limit.quota`, `details.quota:
+    /// cases_per_suite`; decision 15). No case ran.
+    #[error("the suite holds {used} test cases, over its limit of {limit}")]
+    TestSuiteOverCap { limit: usize, used: usize },
+    /// A publish whose candidate has a gate the workspace's list applies
+    /// that is not cleared for its digest (`workspace.release_refused`,
+    /// `details.reason: gates`; ADR-0086 d6 gate 5), naming each gate and
+    /// the items still open on it.
+    #[error("the release is refused: gates")]
+    GatesNotCleared {
+        workspace_id: Uuid,
+        gates: Vec<(&'static str, &'static str, Vec<String>)>,
+    },
     /// A field of an admin investigation or fix request that is refused,
     /// as `request.validation` naming the field (ADR-0089 d3, d10).
     #[error("{field}: {message}")]
@@ -5337,11 +5423,24 @@ pub enum AppError {
     /// Nothing is journalled.
     #[error("{0}")]
     Bundle(oml_bundle::BundleError),
-    /// The import target is not a development workspace in progress, nor a
-    /// new name the import creates in progress (`import.target_not_in_progress`;
-    /// ADR-0084 d6).
-    #[error("the import target is not an in-progress development workspace (ADR-0084 d6)")]
-    ImportTargetNotInProgress { workspace_id: Uuid },
+    /// The import target is a `frozen` workspace, read-only for good
+    /// (`import.target_frozen`; ADR-0084 D4, ADR-0009 d5).
+    #[error("the import target is a frozen workspace (ADR-0084 D4)")]
+    ImportTargetFrozen { workspace_id: Uuid },
+    /// A same-server copy names a `protected` target: there is no return
+    /// path into a protected workspace (`import.copy_target_protected`;
+    /// ADR-0084 d14, decision 10 of 2026-11-29).
+    #[error("a same-server copy lands in an open workspace, never a protected one (ADR-0084 d14)")]
+    ImportCopyTargetProtected { workspace_id: Uuid },
+    /// An approval of an imported version in a `protected` workspace, or
+    /// one with a published or withdrawn release, from a key that is not a
+    /// person's reviewer key counting as a person other than the importer's
+    /// (`review.person_required`, `imported_needs_person`; ADR-0084 D4).
+    /// The version stays held.
+    #[error(
+        "an imported version here is approved only by a person other than the importer (ADR-0084 D4)"
+    )]
+    ImportedNeedsPerson,
     /// `oml_write`'s `create_workspace` from a key that is not a contributor
     /// key naming a user: refused before any lookup (`access.verb_ceiling`,
     /// `create_is_own_root_only`; ADR-0095 d3).
@@ -6016,7 +6115,9 @@ pub struct ImportRecord {
     pub import_id: Uuid,
     pub target_workspace_id: Uuid,
     pub importer_key_id: Uuid,
-    pub upload_id: Uuid,
+    /// The bound upload; `None` for a same-server copy, which stages no
+    /// bundle (ADR-0084 d14; C1 of 2026-11-30).
+    pub upload_id: Option<Uuid>,
     pub source_server_id: String,
     pub source_tenant_id: String,
     pub manifest_digest: String,
@@ -6108,6 +6209,9 @@ pub struct ImportStats {
     /// `import_provenance` (ADR-0084 I14), which no import of this build
     /// writes.
     pub unprovenanced: u64,
+    /// Open import erasure notices, each counted once whatever its number
+    /// of recipients (ADR-0084 d13; decision 8 of 2026-11-29).
+    pub erasure_notices: u64,
 }
 
 /// What [`crate::ports::JournalStore::import_begin`] did (ADR-0084 I4,
@@ -6133,4 +6237,100 @@ pub struct ImportedWrite {
     pub source_version: u64,
     pub outcome: String,
     pub provenance: Value,
+}
+
+/// One case of a test run as the journal keeps it (ADR-0086 d3): the
+/// claim key, the version run and its outcome, never a query, a hit, a
+/// tool input or a decision's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaseOutcome {
+    pub claim_key: String,
+    pub artifact_id: Uuid,
+    pub version: u32,
+    pub outcome: oml_domain::test_case::Outcome,
+}
+
+impl CaseOutcome {
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({
+            "claim_key": self.claim_key,
+            "artifact_id": self.artifact_id,
+            "version": self.version,
+            "outcome": self.outcome.as_str(),
+        })
+    }
+}
+
+/// A test run (ADR-0086 d2, d3, d5; migration 0082): what it read
+/// against, the digests it ran under, whether it is a gate run, each
+/// case's outcome, and the full result served to the caller and kept 90
+/// days (decision 15 of 2026-11-29).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestRunRecord {
+    pub run_id: Uuid,
+    pub tenant_id: Uuid,
+    pub workspace_id: Uuid,
+    /// The key that ran it, and the account its run is metered on.
+    pub key_id: Uuid,
+    pub user_root: Option<Uuid>,
+    /// `tip`, `release:<label>` or `candidate:<id>`.
+    pub against: String,
+    pub release_id: Option<Uuid>,
+    /// The manifest digest of the release or candidate; for `tip`, the
+    /// digest of the subtree's promoted tips as a cut would compute it.
+    pub target_digest: String,
+    pub scope_digest: String,
+    pub server_version: String,
+    /// A run against a candidate whose scope covered its subtree (d5);
+    /// every other run is advisory.
+    pub gate: bool,
+    pub cases: Vec<CaseOutcome>,
+    /// The full result: each case with its detail. Dropped after 90 days.
+    pub results: Value,
+    pub created_at: EventTime,
+}
+
+impl TestRunRecord {
+    /// The failing cases' claim keys.
+    #[must_use]
+    pub fn failing(&self) -> Vec<String> {
+        self.cases
+            .iter()
+            .filter(|c| c.outcome == oml_domain::test_case::Outcome::Fail)
+            .map(|c| c.claim_key.clone())
+            .collect()
+    }
+}
+
+/// A cached impact report (ADR-0087 d3, d7; migration 0084): one per
+/// candidate digest and read scope.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImpactRecord {
+    pub tenant_id: Uuid,
+    pub release_id: Uuid,
+    pub workspace_id: Uuid,
+    pub manifest_digest: String,
+    pub scope_digest: String,
+    pub key_id: Uuid,
+    pub report: Value,
+    pub report_digest: String,
+    pub computed_at: EventTime,
+}
+
+/// A proposal of a workspace's gate list (ADR-0086 d6; decision 15 of
+/// 2026-11-29; migration 0084): pending until another person's reviewer
+/// key ratifies it; the newest ratified one is the list in force.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateListProposal {
+    pub proposal_id: Uuid,
+    pub tenant_id: Uuid,
+    pub workspace_id: Uuid,
+    pub gates: oml_domain::release::GateList,
+    pub ratified: bool,
+    pub proposer_key_id: Uuid,
+    pub proposer_person: Option<Name>,
+    pub ratifier_key_id: Option<Uuid>,
+    pub proposed_at: EventTime,
+    pub ratified_at: Option<EventTime>,
 }

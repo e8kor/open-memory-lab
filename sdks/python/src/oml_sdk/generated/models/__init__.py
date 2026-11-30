@@ -152,7 +152,22 @@ from .feedback import Feedback
 from .fix import Fix
 from .fix_act import FixAct
 from .fix_acts_item import FixActsItem
+from .fix_members_item import FixMembersItem
+from .fix_members_item_outcome import FixMembersItemOutcome
 from .fix_state import FixState
+from .gate_list import GateList
+from .gate_list_gates_item import GateListGatesItem
+from .gate_list_proposal import GateListProposal
+from .gate_list_proposal_gates_item import GateListProposalGatesItem
+from .gate_list_proposal_state import GateListProposalState
+from .gate_override import GateOverride
+from .gate_override_result import GateOverrideResult
+from .gate_override_result_gate import GateOverrideResultGate
+from .gate_override_result_outcome import GateOverrideResultOutcome
+from .gate_record import GateRecord
+from .gate_record_gate import GateRecordGate
+from .gate_record_outcome import GateRecordOutcome
+from .get_impact_report_baseline import GetImpactReportBaseline
 from .grant import Grant
 from .grant_covers import GrantCovers
 from .grant_deny_item import GrantDenyItem
@@ -178,6 +193,14 @@ from .held_named_items_item import HeldNamedItemsItem
 from .held_page import HeldPage
 from .held_page_items_item import HeldPageItemsItem
 from .held_page_lane_authors_type_0_item import HeldPageLaneAuthorsType0Item
+from .impact_report import ImpactReport
+from .impact_report_baseline_type_0 import ImpactReportBaselineType0
+from .impact_report_consumers import ImpactReportConsumers
+from .impact_report_findings_item import ImpactReportFindingsItem
+from .impact_report_findings_item_kind import ImpactReportFindingsItemKind
+from .impact_report_header import ImpactReportHeader
+from .impact_report_receiving_item import ImpactReportReceivingItem
+from .impact_report_tests_type_0 import ImpactReportTestsType0
 from .import_ import Import
 from .import_answer import ImportAnswer
 from .import_counts import ImportCounts
@@ -188,6 +211,8 @@ from .import_plan_keys_item import ImportPlanKeysItem
 from .import_plan_keys_item_outcome import ImportPlanKeysItemOutcome
 from .import_plan_keys_item_source_type_0 import ImportPlanKeysItemSourceType0
 from .import_plan_source import ImportPlanSource
+from .import_provenance import ImportProvenance
+from .import_provenance_author_type_0 import ImportProvenanceAuthorType0
 from .import_refusals_item import ImportRefusalsItem
 from .import_refusals_item_source import ImportRefusalsItemSource
 from .import_request import ImportRequest
@@ -198,6 +223,7 @@ from .investigation import Investigation
 from .investigation_state import InvestigationState
 from .journal_event import JournalEvent
 from .journal_event_payload import JournalEventPayload
+from .keep_erasure_notice_body import KeepErasureNoticeBody
 from .key import Key
 from .key_binding import KeyBinding
 from .key_binding_answer import KeyBindingAnswer
@@ -289,11 +315,12 @@ from .origin import Origin
 from .origin_kind import OriginKind
 from .override_release_gate_body import OverrideReleaseGateBody
 from .override_release_gate_gate import OverrideReleaseGateGate
-from .override_release_gate_response_200 import OverrideReleaseGateResponse200
 from .own_admin_reads_response_200 import OwnAdminReadsResponse200
 from .own_admin_reads_response_200_months_item import OwnAdminReadsResponse200MonthsItem
 from .postings_health import PostingsHealth
 from .preview_supersede_request import PreviewSupersedeRequest
+from .propose_gates_body import ProposeGatesBody
+from .propose_gates_body_gates_item import ProposeGatesBodyGatesItem
 from .proposed_by_type_0 import ProposedByType0
 from .protected_resource_metadata import ProtectedResourceMetadata
 from .protected_resource_metadata_bearer_methods_supported_item import (
@@ -384,11 +411,21 @@ from .restore_release_response_200_items_item import RestoreReleaseResponse200It
 from .restore_release_response_200_items_item_action import (
     RestoreReleaseResponse200ItemsItemAction,
 )
+from .review_gates import ReviewGates
+from .review_gates_items_item import ReviewGatesItemsItem
+from .review_gates_items_item_gate import ReviewGatesItemsItemGate
+from .review_gates_items_item_state import ReviewGatesItemsItemState
 from .review_held_needs import ReviewHeldNeeds
 from .review_list_fixes_response_200 import ReviewListFixesResponse200
+from .review_list_releases_response_200 import ReviewListReleasesResponse200
+from .review_list_releases_response_200_unreleased_item import (
+    ReviewListReleasesResponse200UnreleasedItem,
+)
+from .review_list_withdrawals_response_200 import ReviewListWithdrawalsResponse200
 from .review_next_body import ReviewNextBody
 from .review_next_body_needs import ReviewNextBodyNeeds
 from .review_policy import ReviewPolicy
+from .review_policy_gates_item import ReviewPolicyGatesItem
 from .review_queue_response_200 import ReviewQueueResponse200
 from .review_queue_response_200_items_item import ReviewQueueResponse200ItemsItem
 from .revoke_connection_body import RevokeConnectionBody
@@ -397,6 +434,7 @@ from .revoke_key_response_200 import RevokeKeyResponse200
 from .role import Role
 from .rotate_key_body import RotateKeyBody
 from .rotate_key_response_200 import RotateKeyResponse200
+from .run_tests_body import RunTestsBody
 from .scan_finding import ScanFinding
 from .scan_finding_found_by import ScanFindingFoundBy
 from .scan_finding_verdict import ScanFindingVerdict
@@ -460,6 +498,12 @@ from .supersede_request_kind import SupersedeRequestKind
 from .supersede_request_on_similar import SupersedeRequestOnSimilar
 from .test_fields import TestFields
 from .test_fields_shape import TestFieldsShape
+from .test_run import TestRun
+from .test_run_cases_item import TestRunCasesItem
+from .test_run_cases_item_outcome import TestRunCasesItemOutcome
+from .test_run_cases_item_shape_type_1 import TestRunCasesItemShapeType1
+from .test_run_cases_item_shape_type_2_type_1 import TestRunCasesItemShapeType2Type1
+from .test_run_cases_item_shape_type_3_type_1 import TestRunCasesItemShapeType3Type1
 from .todo_counts_response_200 import TodoCountsResponse200
 from .token_request import TokenRequest
 from .token_request_grant_type import TokenRequestGrantType
@@ -701,7 +745,22 @@ __all__ = (
     "Fix",
     "FixAct",
     "FixActsItem",
+    "FixMembersItem",
+    "FixMembersItemOutcome",
     "FixState",
+    "GateList",
+    "GateListGatesItem",
+    "GateListProposal",
+    "GateListProposalGatesItem",
+    "GateListProposalState",
+    "GateOverride",
+    "GateOverrideResult",
+    "GateOverrideResultGate",
+    "GateOverrideResultOutcome",
+    "GateRecord",
+    "GateRecordGate",
+    "GateRecordOutcome",
+    "GetImpactReportBaseline",
     "Grant",
     "GrantCovers",
     "GrantDenyItem",
@@ -727,6 +786,14 @@ __all__ = (
     "HeldPage",
     "HeldPageItemsItem",
     "HeldPageLaneAuthorsType0Item",
+    "ImpactReport",
+    "ImpactReportBaselineType0",
+    "ImpactReportConsumers",
+    "ImpactReportFindingsItem",
+    "ImpactReportFindingsItemKind",
+    "ImpactReportHeader",
+    "ImpactReportReceivingItem",
+    "ImpactReportTestsType0",
     "Import",
     "ImportAnswer",
     "ImportCounts",
@@ -737,6 +804,8 @@ __all__ = (
     "ImportPlanKeysItemOutcome",
     "ImportPlanKeysItemSourceType0",
     "ImportPlanSource",
+    "ImportProvenance",
+    "ImportProvenanceAuthorType0",
     "ImportRefusalsItem",
     "ImportRefusalsItemSource",
     "ImportRequest",
@@ -747,6 +816,7 @@ __all__ = (
     "InvestigationState",
     "JournalEvent",
     "JournalEventPayload",
+    "KeepErasureNoticeBody",
     "Key",
     "KeyBinding",
     "KeyBindingAnswer",
@@ -834,11 +904,12 @@ __all__ = (
     "OriginKind",
     "OverrideReleaseGateBody",
     "OverrideReleaseGateGate",
-    "OverrideReleaseGateResponse200",
     "OwnAdminReadsResponse200",
     "OwnAdminReadsResponse200MonthsItem",
     "PostingsHealth",
     "PreviewSupersedeRequest",
+    "ProposeGatesBody",
+    "ProposeGatesBodyGatesItem",
     "ProposedByType0",
     "ProtectedResourceMetadata",
     "ProtectedResourceMetadataBearerMethodsSupportedItem",
@@ -923,11 +994,19 @@ __all__ = (
     "RestoreReleaseResponse200",
     "RestoreReleaseResponse200ItemsItem",
     "RestoreReleaseResponse200ItemsItemAction",
+    "ReviewGates",
+    "ReviewGatesItemsItem",
+    "ReviewGatesItemsItemGate",
+    "ReviewGatesItemsItemState",
     "ReviewHeldNeeds",
     "ReviewListFixesResponse200",
+    "ReviewListReleasesResponse200",
+    "ReviewListReleasesResponse200UnreleasedItem",
+    "ReviewListWithdrawalsResponse200",
     "ReviewNextBody",
     "ReviewNextBodyNeeds",
     "ReviewPolicy",
+    "ReviewPolicyGatesItem",
     "ReviewQueueResponse200",
     "ReviewQueueResponse200ItemsItem",
     "RevokeConnectionBody",
@@ -936,6 +1015,7 @@ __all__ = (
     "Role",
     "RotateKeyBody",
     "RotateKeyResponse200",
+    "RunTestsBody",
     "ScanFinding",
     "ScanFindingFoundBy",
     "ScanFindingVerdict",
@@ -993,6 +1073,12 @@ __all__ = (
     "SupersedeRequestOnSimilar",
     "TestFields",
     "TestFieldsShape",
+    "TestRun",
+    "TestRunCasesItem",
+    "TestRunCasesItemOutcome",
+    "TestRunCasesItemShapeType1",
+    "TestRunCasesItemShapeType2Type1",
+    "TestRunCasesItemShapeType3Type1",
     "TodoCountsResponse200",
     "TokenRequest",
     "TokenRequestGrantType",

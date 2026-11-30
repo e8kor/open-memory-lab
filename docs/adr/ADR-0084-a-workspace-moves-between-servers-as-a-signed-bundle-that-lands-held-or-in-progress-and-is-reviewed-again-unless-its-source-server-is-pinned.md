@@ -10,7 +10,7 @@ answers: what a workspace export carries and what it never carries; the bundle's
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its four questions decided at their
 recommendations and every other default as drafted · proposed the same day · the "unless its source server is
 pinned" of its file name is ADR-0088, which is deferred · the format built as the crate `oml-bundle`, with its readings and the
-operator's R1 decision of 2026-11-17 and the integration readings I1–I9 recorded at the end of this record; of d15, `history`-mode export (the route and `oml workspaces export`) is built (#425), and the import (`POST /v2/imports`, `GET /v2/imports/{id}`, `oml workspaces import`, the `imports` doctor line) is built (#426); the rest is not built · amendment of d6 of 2026-11-18 (imports into any open or protected workspace, the operator's answer D4 to the lifecycle review; #429), accepted 2026-11-19 by the operator · amended by [ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md) (d15, 2026-11-24, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (erasure notices in the notices store, the same-server copy into any open workspace, release-mode export tracked as an issue, equivalence by format diff; I10 to I20 confirmed; the decisions of 2026-11-29 at the end of this record)
+operator's R1 decision of 2026-11-17 and the integration readings I1–I9 recorded at the end of this record; of d15, `history`-mode export (the route and `oml workspaces export`) is built (#425), and the import (`POST /v2/imports`, `GET /v2/imports/{id}`, `oml workspaces import`, the `imports` doctor line) is built (#426); the same-server copy of d14 is built (#471, with decision 10, C1 and lane E's readings at the end of this record); the rest is not built · amendment of d6 of 2026-11-18 (imports into any open or protected workspace, the operator's answer D4 to the lifecycle review; #429), accepted 2026-11-19 by the operator · amended by [ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md) (d15, 2026-11-24, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (erasure notices in the notices store, the same-server copy into any open workspace, release-mode export tracked as an issue, equivalence by format diff; I10 to I20 confirmed; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator (C1, C3, C5: the same-server copy's import row, equivalence by title and anchor, an erasure notice that is not dismissed; at the end of this record)
 
 **Release:** imports built in v0.8.3 (#426); release mode waits for ADR-0085, whose release
 manifest `release` mode exports. A trusted source server, the "unless" of the title, is the deferred ADR-0088.
@@ -763,3 +763,61 @@ builds it.
   accepted only #429's sections. The operator confirmed I10 to I20 and the two I6 readings ("I6
   as written" and "I6, a linked key"), each now marked **[operator batch; confirmed
   2026-11-29]**. I16 is confirmed as built and as superseded since by D4.
+
+## The operator's decisions of 2026-11-30 (lane C's report, PR #553)
+
+Lane C's report on PR #553 put five questions, which the operator answered on 2026-11-30. This
+record holds C1, C3 and C5, each **decided by the operator, 2026-11-30**, before the code that
+takes it; C2 and C4 are ADR-0085's.
+
+- **C1 — A same-server copy's import row has no upload; its source is this server and tenant
+  (d14; decision 10; #471; decided by the operator, 2026-11-30).** The copy writes an `imports` row
+  as a file import does and reuses its plan and its write path, so the two land the same rows. It
+  has no upload, since no bundle crosses: `imports.upload_id` becomes nullable under a check that
+  only a copy omits it. Its source is this server and this tenant. Each version it writes gains
+  `derives_from` to the source version it copies, so R2's lineage closure excludes the source's
+  authors from reviewing the copy. *Rejected:* a synthetic upload row, which stages plaintext d14
+  says the copy never stages.
+- **C3 — Equivalence also requires the title and the anchor to match (decision 12; #473; decided by
+  the operator, 2026-11-30).** Decision 12's four preconditions gain two: two versions are
+  equivalent only when their claim key, media type, title, kind fields, anchor and valid time match
+  and the format's diff answers equivalent. *Rejected:* the four preconditions alone, which would
+  drop a renamed title or a moved anchor as no change.
+- **C5 — An `import_erasure` notice is not dismissed (decision 8; #470; decided by the operator,
+  2026-11-30).** It clears only by the target's erasure act or a person's Keep; a dismissal is
+  refused `request.validation`, `details.field: notice`. *Rejected:* dismissal, which would clear
+  the notice with no journalled reason, the act decision 8 gives Keep.
+
+## Readings lane E takes to build #471, the same-server copy (2026-11-30) [lane reading, for the operator]
+
+The v0.9.0 lane E builds d14 with decision 10 and C1. Each reading below is where the text above is
+silent; the operator may reverse any of them.
+
+- **The copy is the import route with `from` in place of `upload_id`.** `POST /v2/imports {from,
+  target, dry_run?}` takes exactly one of `upload_id` and `from`; both or neither is
+  `request.validation`, `details.field: /from`. `from` is `<workspace>` or `<workspace>@<label>`,
+  the workspace by id or name. The CLI is d15's `oml workspaces import --from <from> --into <path>`.
+  `allow_older`, `expect_key` and `expect_tenant` belong to a file and are refused with `from`.
+- **What the copy carries is what an export of the same mode carries,** assembled in memory and
+  signed under this server's key, never encrypted or staged: a source in a user root takes
+  `history` and carries its approved versions alone, and erased approved versions as markers
+  (d14's "approved versions", so not the copier's own held, rejected or demoted ones, which a
+  `history` export carries); a source outside one takes `release`, the label named or else the
+  latest published release, as d2's default. A label on a source in a user root is
+  `request.validation`, `details.reason: user_root`, as for an export.
+- **Nothing leaves the server, so the export policy does not apply.** The copy consults no tenant
+  export policy, counts nothing on `exports` and journals no `workspace.exported`; d10's policy
+  governs a bundle file's custody, and the copy makes none. The copier is a person's contributor
+  key, as for any import, and reads every node of the source subtree, or the copy is
+  `export.not_readable`. *Rejected:* the export policy, whose default `own_root` would refuse every
+  copy from a release, the path d14 names first.
+- **A protected target is `import.copy_target_protected` (409),** decision 10's "never a protected
+  one"; a frozen one stays `import.target_frozen`.
+- **The import row.** Its source is this server's signer fingerprint and this tenant's id (C1); the
+  first copy into a target pins this server's own key without an `expect_key`; `upload_id` is null.
+  `workspace.imported` carries `copy: {workspace_id, release}` and no `upload_digest`.
+- **`derives_from` names the copied source version** on each version the copy writes from one; a
+  retirement for a key the source no longer holds names none.
+- **The law.** A copy and an export of the same mode imported into a twin target land the same
+  claim keys, kinds, titles, bodies and states, held by the copier; they differ only in the copy's
+  `derives_from`.

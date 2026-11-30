@@ -11,7 +11,10 @@ answers: what a workspace test case is and how it is reviewed; who runs a suite,
 recommendations, the override route added (#384), and every other default as drafted · proposed
 the same day · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (gates 3
 and 4 recorded `not_built` while unbuilt; the retention, caps and gate list; the decisions of
-2026-11-29 at the end of this record)
+2026-11-29 at the end of this record) · amended 2026-11-30 by the operator (A7: lane A's readings
+for #420 accepted, and the gate list, `workspace.gates_set`, the gates review list and the Gate
+overrides group built with #419 and #421; at the end of this record) · amended 2026-11-30 by the
+operator (D1 to D9: lane D's readings for #419 and #420 decided; at the end of this record)
 
 **Release:** not scheduled; after ADR-0085
 
@@ -193,10 +196,10 @@ written, marked, and the decision below governs. Nothing here is built.
     run; keeping full results for good, which keeps every case's query text and hits beyond the
     release page's use for them.
 
-## Readings lane A takes to build #420 under decision 1 (2026-11-30) [lane reading, for the operator]
+## Readings lane A takes to build #420 under decision 1 (2026-11-30; decided by the operator, 2026-11-30)
 
 The release write side (v0.9.0 lane A) builds d6's gate records while #419 and #421 are not built.
-Each reading follows from decision 1; the operator may reverse any of them.
+Each reading follows from decision 1, and the operator accepted them on 2026-11-30 (A7 below).
 
 - **The gate records are stored, against the manifest digest.** Migration 0083 adds
   `release_gates`: a proposal records gates 1 and 2 as `passed`, a publish records gates 3 and 4 as
@@ -213,3 +216,73 @@ Each reading follows from decision 1; the operator may reverse any of them.
   and while gates 3 and 4 are `not_built` it could only switch off gate 1, and no gate ever blocks
   a candidate for the To do group to list. The recommendation is to build the three with #419 and
   #421.
+
+- **A7 — The gate list, `workspace.gates_set`, `GET /v2/review/gates` and the Gate overrides To do
+  group are built with #419 and #421; until then every override is refused (decided by the
+  operator, 2026-11-30).** The readings above are accepted as written. The gate list in the review
+  policy object (decision 15), its two-person act `workspace.gates_set`, the gates review list and
+  the Gate overrides group wait for the test runs and the impact report, the two gates an override
+  could act on. Until they are built, the override route refuses every request by name, as the
+  second reading says. *Rejected:* building the list and the act now, when the only gate it could
+  switch off is gate 1, the re-scan the default policy applies everywhere.
+
+## Readings lane D takes to build #419 and #420 (2026-11-30), decided by the operator, 2026-11-30
+
+The v0.9.0 lane D builds d1 to d7 with ADR-0087 (#419, #421) and the rest of #420, as decision 1
+and A7 of 2026-11-30 say. Each reading below is where the text above is silent. Lane D marked them
+for the operator on PR #552, and the operator accepted all of them on 2026-11-30 (D1 to D9, with
+ADR-0087's readings): each is **decided by the operator, 2026-11-30**. A7's "until then every
+override is refused" ended with this build: an override is recorded against a failing case or a
+blocking finding.
+
+- **D1** is the case body below; **D2** gate 4 at the publish; **D3** a breaking item blocking gate
+  4 until a ratifier overrides it; **D6** the gate run, refused whole when its scope does not cover
+  the subtree, and the empty gate list; **D7** the `test_runs` meter, which the usage reads, the
+  ledger and the console do not show yet, a display tracked as an issue of its own; **D8** the
+  90-day retention; **D9** the upgrade note: releases published before this build keep their
+  `not_built` records (decision 1), and a publish after it needs the impact gate everywhere and
+  the tests gate where a suite exists. D4 and D5 are ADR-0087's.
+
+- **A case's body is a JSON object of its shape's fields** (d1's table): `recall` `{query, kinds?,
+  expected, within, absent?}`, `within` 1 to 50 and at least one expected or absent key;
+  `guardrail` `{tool, input, cwd?, expect}`, `expect` `allow`, `ask` or `deny`; `skill` `{skill,
+  shadows?}`, `shadows` naming workspaces; `document` `{document}`, a `doc/` key. A body of any
+  other shape is refused at submit, `request.validation` naming the field under `/body`.
+- **What a run reads.** `against: release:<label>` names a published or withdrawn release of the
+  node; `candidate:<id>` a release still `proposed` there, which an agent key never reads
+  (ADR-0085 D3). Inside the release subtree the run reads the release's members; elsewhere it reads
+  the tip, never another key's held item. A `tip` run reads as a `tip` key does, held items inside
+  an in-progress subtree included, and is advisory. The suite is the promoted `test` cases among
+  what the run reads, in the nodes the key reads.
+- **A gate run is any key's candidate run whose read scope covers the subtree**, a CI service
+  key's included (d7). One whose scope does not is refused whole, `gate.run_scope_insufficient`,
+  rather than run as advisory. The run records gate 3 for the candidate's digest, `passed` when
+  every case passes, else `failed` listing the failing claim keys. A later gate run replaces the
+  record and keeps the overrides already given. "None regresses against the latest release" adds
+  nothing to "every case passes", so no regression set is computed.
+- **Gate 4 at the publish.** When no report computed under a ratifier's key is recorded for the
+  digest, the publish computes one under the publisher's key, itself a ratifier's, and records it
+  in the same act when nothing blocks; anything blocking refuses the publish, `gates`, and a
+  ratifier reads the report and overrides each finding first. A breaking item in ADR-0085 d10's
+  sense blocks as ADR-0087 d7 says, although the proposal confirmed it (A1 of 2026-11-30): the
+  proposer confirms it, a ratifier acknowledges it.
+- **The gate list** is the newest ratified proposal of the node, in a table of its own (migration
+  0084), with d6's default until one is ratified. An empty list is admitted: review and publish
+  alone. A gate the list leaves out, and gate 3 on a candidate with no suite, is recorded `off`
+  with its reason; gate 1 off skips the re-scan at the proposal. The workspace read serves the list
+  in the review policy object as `gates` and `gates_default`.
+- **Gate outcomes** add `failed`, `overridden` (every failing item waived) and `off` to `passed`
+  and `not_built`; a record keeps ids and digests only in `detail`. An override names one open
+  item; any other is `request.validation` naming `case` or `finding`. The reason is at most 1,024
+  bytes, as the route's contract says.
+- **The meter and the retention.** A run counts once on its account's `test_runs` meter,
+  `account_activity.test_runs`, in the run's own commit, for a key with a user root, as recalls are
+  counted; the usage reads, the ledger and the console do not show it yet. A run's row is dropped
+  by the next run's commit in its tenant once 90 days old, and no read serves one older.
+- **The caps** are counted per workspace for runs and per suite for cases, as decision 15 says,
+  each refused before any case runs; the doctor counts this process's refusals.
+- **A guardrail case** decides over the guardrail set served at its workspace with each rule's
+  signed `effect` (d4); the plugin's built-in cache rule is checked against no server path. A
+  skill case's `shadows` names the last segment of each place the offered skill shadows. A
+  document's `doc/` links are its markdown link targets under `doc/`, resolved among the run's
+  documents.

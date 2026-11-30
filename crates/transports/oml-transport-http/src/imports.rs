@@ -73,7 +73,8 @@ pub(crate) fn import_json(i: &ImportRecord) -> Value {
         "import_id": i.import_id.to_string(),
         "state": i.state.as_str(),
         "target_workspace_id": i.target_workspace_id.to_string(),
-        "upload_id": i.upload_id.to_string(),
+        "upload_id": i.upload_id.map(|id| id.to_string()),
+        "copy": i.upload_id.is_none(),
         "source": {
             "server_id": i.source_server_id,
             "tenant_id": i.source_tenant_id,
@@ -91,6 +92,30 @@ pub(crate) fn import_json(i: &ImportRecord) -> Value {
         })).collect::<Vec<_>>(),
         "created_at": i.created_at.as_str(),
         "ended_at": i.ended_at.as_ref().map(|t| t.as_str()),
+    })
+}
+
+/// `from` as `<workspace>` or `<workspace>@<label>`, the workspace by id
+/// or name (ADR-0084 d14).
+fn copy_request(
+    from: &str,
+    target: Reference,
+    dry_run: bool,
+) -> Result<oml_app::app::CopyRequest, ApiError> {
+    let invalid = || {
+        ApiError::validation("from is <workspace> or <workspace>@<label>")
+            .with_details(json!({ "field": "/from" }))
+    };
+    let (workspace, release) = match from.rsplit_once('@') {
+        Some((w, label)) if !label.is_empty() => (w, Some(label.to_owned())),
+        Some(_) => return Err(invalid()),
+        None => (from, None),
+    };
+    Ok(oml_app::app::CopyRequest {
+        from: Reference::parse(workspace).map_err(|_| invalid())?,
+        release,
+        target,
+        dry_run,
     })
 }
 
@@ -119,7 +144,10 @@ where
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct ImportBody {
-            upload_id: String,
+            #[serde(default)]
+            upload_id: Option<String>,
+            #[serde(default)]
+            from: Option<String>,
             target: String,
             #[serde(default)]
             dry_run: bool,
@@ -134,37 +162,67 @@ where
             st.require_writes_open()?;
             let token = bearer(&headers)?;
             let req: ImportBody = parse_json(&headers, &body)?;
-            let upload_id = Uuid::parse_str(&req.upload_id).map_err(|_| {
-                ApiError::validation("upload_id is an upload session's id")
-                    .with_details(json!({ "field": "/upload_id" }))
-            })?;
             let target = Reference::parse(&req.target).map_err(|_| {
                 ApiError::validation("target names a workspace by id or name")
                     .with_details(json!({ "field": "/target" }))
             })?;
-            let fingerprint = |field: &str, value: Option<String>| match value {
-                Some(v) if v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()) => {
-                    Ok(Some(v.to_ascii_lowercase()))
+            let start = match (req.upload_id, req.from) {
+                (None, Some(from)) => {
+                    // The same-server copy (ADR-0084 d14; C1 of
+                    // 2026-11-30): a file's fields do not apply.
+                    for (field, set) in [
+                        ("allow_older", req.allow_older),
+                        ("expect_key", req.expect_key.is_some()),
+                        ("expect_tenant", req.expect_tenant.is_some()),
+                    ] {
+                        if set {
+                            return Err(ApiError::validation(format!(
+                                "{field} belongs to a bundle file; a copy with from takes none"
+                            ))
+                            .with_details(json!({ "field": format!("/{field}") })));
+                        }
+                    }
+                    let request = copy_request(&from, target, req.dry_run)?;
+                    st.app
+                        .import_copy_start(token.as_str(), &request)
+                        .await
+                        .map_err(|e| map_app_error(e, ErrorContext::Write))?
                 }
-                Some(_) => Err(ApiError::validation(format!(
-                    "{field} is the source key's fingerprint, 64 hex digits"
-                ))
-                .with_details(json!({ "field": format!("/{field}") }))),
-                None => Ok(None),
+                (Some(upload_id), None) => {
+                    let upload_id = Uuid::parse_str(&upload_id).map_err(|_| {
+                        ApiError::validation("upload_id is an upload session's id")
+                            .with_details(json!({ "field": "/upload_id" }))
+                    })?;
+                    let fingerprint = |field: &str, value: Option<String>| match value {
+                        Some(v) if v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                            Ok(Some(v.to_ascii_lowercase()))
+                        }
+                        Some(_) => Err(ApiError::validation(format!(
+                            "{field} is the source key's fingerprint, 64 hex digits"
+                        ))
+                        .with_details(json!({ "field": format!("/{field}") }))),
+                        None => Ok(None),
+                    };
+                    let request = oml_app::app::ImportRequest {
+                        upload_id,
+                        target,
+                        dry_run: req.dry_run,
+                        allow_older: req.allow_older,
+                        expect_key: fingerprint("expect_key", req.expect_key)?,
+                        expect_tenant: req.expect_tenant,
+                    };
+                    st.app
+                        .import_start(token.as_str(), &request)
+                        .await
+                        .map_err(|e| map_app_error(e, ErrorContext::Write))?
+                }
+                _ => {
+                    return Err(ApiError::validation(
+                        "an import names exactly one of upload_id, a bundle's upload, and from, a workspace of this server",
+                    )
+                    .with_details(json!({ "field": "/from" })));
+                }
             };
-            let request = oml_app::app::ImportRequest {
-                upload_id,
-                target,
-                dry_run: req.dry_run,
-                allow_older: req.allow_older,
-                expect_key: fingerprint("expect_key", req.expect_key)?,
-                expect_tenant: req.expect_tenant,
-            };
-            let start = st
-                .app
-                .import_start(token.as_str(), &request)
-                .await
-                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
             Ok(match start {
                 ImportStart::Planned(plan) => {
                     json_response(StatusCode::OK, &json!({ "plan": plan_json(&plan) }))

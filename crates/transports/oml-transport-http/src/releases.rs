@@ -38,7 +38,6 @@ struct RatifyBody {
 /// case or finding the override waives (ADR-0086 d6).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code, reason = "read once gates 3 and 4 are built")]
 struct OverrideBody {
     reason: String,
     case: Option<String>,
@@ -54,12 +53,12 @@ struct RestoreBody {
 
 /// The notes of a release read (openapi.yaml `ReleaseNotes`): never a
 /// reviewer's name (ADR-0077 d2).
-fn notes_json(n: &oml_app::app::ReleaseNotes) -> Value {
+fn notes_json(n: &oml_app::app::ReleaseNotes, gates: &Value) -> Value {
     json!({
         "baseline": n.baseline.as_ref().map(|(id, label)| json!({ "release_id": id, "label": label })),
         "last_cut": n.last_cut,
-        "tests": "not_built",
-        "impact": "not_built",
+        "tests": gates["tests"],
+        "impact": gates["impact"],
         "items": n.items.iter().map(|i| json!({
             "workspace_id": i.item.workspace_id,
             "claim_key": i.item.claim_key,
@@ -138,7 +137,7 @@ fn view_json(v: &ReleaseView) -> Value {
             json!(v.latest_by.map(oml_app::domain::release::LatestBy::as_str)),
         );
         if let Some(notes) = &v.notes {
-            obj.insert("notes".to_owned(), notes_json(notes));
+            obj.insert("notes".to_owned(), notes_json(notes, &v.gates));
         }
     }
     out
@@ -159,6 +158,67 @@ where
     I: IdGen + 'static,
     Sc: Scanner + 'static,
 {
+    /// `GET /v2/review/releases[?workspace=]` (A4 of 2026-11-30; ADR-0083
+    /// d11): the candidates the reviewer key may publish, oldest proposal
+    /// first, and the workspaces whose approved content no published
+    /// release carries.
+    pub(crate) async fn review_releases_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Query(params): Query<HashMap<String, String>>,
+        headers: HeaderMap,
+    ) -> Response {
+        let inner = async {
+            let (acting, workspace) = review_list_params(&headers, &params)?;
+            let todo = st
+                .app
+                .release_todo(acting.bearer(), workspace.as_ref())
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(
+                StatusCode::OK,
+                &json!({
+                    "items": todo.ratify.iter().map(|r| listed_json(r, &todo.paths)).collect::<Vec<_>>(),
+                    "unreleased": todo.unreleased.iter().map(|u| json!({
+                        "workspace_id": u.workspace_id,
+                        "workspace_path": todo.paths.get(&u.workspace_id),
+                        "approved_not_released": u.approved_not_released,
+                        "published": u.published,
+                    })).collect::<Vec<_>>(),
+                    "truncated": todo.truncated,
+                }),
+            ))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `GET /v2/review/withdrawals[?workspace=]` (A4 of 2026-11-30;
+    /// ADR-0085 d9): the loosening withdrawals another person made, which
+    /// the reviewer key may acknowledge, oldest proposal first.
+    pub(crate) async fn review_withdrawals_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Query(params): Query<HashMap<String, String>>,
+        headers: HeaderMap,
+    ) -> Response {
+        let inner = async {
+            let (acting, workspace) = review_list_params(&headers, &params)?;
+            let todo = st
+                .app
+                .release_todo(acting.bearer(), workspace.as_ref())
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(
+                StatusCode::OK,
+                &json!({
+                    "items": todo.withdrawals.iter().map(|r| listed_json(r, &todo.paths)).collect::<Vec<_>>(),
+                    "truncated": todo.truncated,
+                }),
+            ))
+        };
+        finish(&rid, inner.await)
+    }
+
     /// `POST /v2/workspaces/{workspace}/releases`, operation
     /// `proposeRelease`: 201 with the candidate. A resubmission under the
     /// same `Idempotency-Key` answers the recorded candidate and cuts
@@ -507,8 +567,8 @@ where
     }
 
     /// `POST /v2/workspaces/{workspace}/releases/{release}/gates/{gate}/override`,
-    /// operation `overrideReleaseGate` (ADR-0086 d6; decision 1 of
-    /// 2026-11-29): refused while gates 3 and 4 are `not_built`.
+    /// operation `overrideReleaseGate` (ADR-0086 d6): a ratifier waives one
+    /// failing case or blocking finding, answered with the gate's record.
     pub(crate) async fn override_gate_route(
         State(st): State<Self>,
         rid: Rid,
@@ -521,13 +581,63 @@ where
             let acting = acting(&headers, None)?;
             let node = reference("workspace", &workspace)?;
             let id = release_id(&release)?;
-            let _: OverrideBody = parse_json(&headers, &body)?;
-            st.app
-                .override_gate(acting.bearer(), node, id, &gate)
-                .await
-                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
-            Ok(json_response(StatusCode::OK, &json!({})))
+            let req: OverrideBody = parse_json(&headers, &body)?;
+            let record = retry_chain(|| {
+                st.app.override_gate(
+                    acting.bearer(),
+                    node.clone(),
+                    id,
+                    &gate,
+                    &req.reason,
+                    (req.case.as_deref(), req.finding.as_deref()),
+                )
+            })
+            .await
+            .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(
+                StatusCode::OK,
+                &json!({
+                    "release_id": id,
+                    "gate": record.gate.as_str(),
+                    "outcome": record.outcome.as_str(),
+                    "manifest_digest": record.manifest_digest,
+                    "open": record.open_items(),
+                    "overrides": record.overrides.iter().map(oml_app::domain::release::GateOverride::to_json).collect::<Vec<_>>(),
+                }),
+            ))
         };
         finish(&rid, inner.await)
     }
+}
+
+/// The caller and the one query parameter, `workspace`, of the two release
+/// review lists.
+fn review_list_params<'h>(
+    headers: &'h HeaderMap,
+    params: &HashMap<String, String>,
+) -> Result<(Acting<'h>, Option<oml_app::domain::name::Reference>), ApiError> {
+    let acting = acting(headers, None)?;
+    if let Some(other) = params.keys().find(|k| k.as_str() != "workspace") {
+        return Err(
+            ApiError::validation(format!("unknown query parameter {other}"))
+                .with_details(json!({ "field": other })),
+        );
+    }
+    let workspace = params
+        .get("workspace")
+        .map(|w| reference("workspace", w))
+        .transpose()?;
+    Ok((acting, workspace))
+}
+
+/// A release on a review list: as served, with its workspace's path.
+fn listed_json(r: &ReleaseRecord, paths: &std::collections::BTreeMap<Uuid, String>) -> Value {
+    let mut v = release_json(r);
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert(
+            "workspace_path".to_owned(),
+            json!(paths.get(&r.workspace_id)),
+        );
+    }
+    v
 }

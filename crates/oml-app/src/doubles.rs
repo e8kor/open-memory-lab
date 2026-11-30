@@ -420,6 +420,14 @@ struct TenantState {
     release_pointers: BTreeMap<Uuid, oml_domain::release::LatestPointer>,
     /// Each release's gate records, in the order recorded (migration 0083).
     release_gates: BTreeMap<Uuid, Vec<oml_domain::release::GateRecord>>,
+    /// Test runs by id (migration 0082).
+    test_runs: BTreeMap<Uuid, crate::types::TestRunRecord>,
+    /// Each account's test runs by UTC day (`account_activity.test_runs`).
+    test_run_meter: BTreeMap<(Uuid, String), u64>,
+    /// Cached impact reports by release and read-scope digest (0084).
+    impact_reports: BTreeMap<(Uuid, String), crate::types::ImpactRecord>,
+    /// Gate-list proposals in the order proposed (0084).
+    gate_lists: Vec<crate::types::GateListProposal>,
     outbox: Vec<OutboxRow>,
     idempotency: BTreeMap<(Uuid, Uuid, String), IdempotencyRecord>,
     /// The scopes an act claimed and has not settled or released, each with
@@ -1560,9 +1568,10 @@ fn release_proposed_fold(
     state: &mut TenantState,
     seq: u64,
     at: &EventTime,
-    (mut record, mut members): (
+    (mut record, mut members, gates): (
         oml_domain::release::ReleaseRecord,
         Vec<oml_domain::release::ReleaseMember>,
+        Vec<oml_domain::release::GateRecord>,
     ),
 ) -> Result<(), StoreError> {
     use oml_domain::release::ReleaseState;
@@ -1592,32 +1601,20 @@ fn release_proposed_fold(
     }
     record.proposed_seq = seq;
     record.proposed_at = at.clone();
-    state.release_gates.insert(
-        record.release_id,
-        gate_records(
-            &record.manifest_digest,
-            &oml_domain::release::PROPOSAL_GATES,
-        ),
-    );
+    state.release_gates.insert(record.release_id, gates);
     oml_domain::release::sort_members(&mut members);
     state.releases.insert(record.release_id, (record, members));
     Ok(())
 }
 
-/// The gate records a fold writes (ADR-0086 d6; decision 1 of 2026-11-29).
-fn gate_records(
-    digest: &str,
-    gates: &[(oml_domain::release::Gate, oml_domain::release::GateOutcome)],
-) -> Vec<oml_domain::release::GateRecord> {
-    gates
-        .iter()
-        .map(|(gate, outcome)| oml_domain::release::GateRecord {
-            gate: *gate,
-            manifest_digest: digest.to_owned(),
-            outcome: *outcome,
-            server_version: env!("CARGO_PKG_VERSION").to_owned(),
-        })
-        .collect()
+/// Upserts `record` among a release's gate records: a gate is recorded
+/// once, and a later record replaces it in place (ADR-0086 d6).
+fn upsert_gate(state: &mut TenantState, release_id: Uuid, record: oml_domain::release::GateRecord) {
+    let gates = state.release_gates.entry(release_id).or_default();
+    match gates.iter_mut().find(|g| g.gate == record.gate) {
+        Some(slot) => *slot = record,
+        None => gates.push(record),
+    }
 }
 
 fn propose_transition_fold(
@@ -1939,6 +1936,22 @@ fn apply_fold(
                 }
             }
         }
+        MetadataFold::ImportErasureNoticeKept { notice_id } => {
+            let mut kept = 0;
+            for n in state.notices.iter_mut().filter(|n| {
+                n.notice_id == notice_id
+                    && n.kind == oml_domain::notice::NoticeKind::ImportErasure
+                    && n.dismissed_at.is_none()
+            }) {
+                n.dismissed_at = Some(at.clone());
+                kept += 1;
+            }
+            if kept == 0 {
+                return Err(StoreError::Backend(format!(
+                    "notice {notice_id} is not an open import erasure notice"
+                )));
+            }
+        }
         MetadataFold::RecoveryRequested(recovery) => {
             if state
                 .recoveries
@@ -2080,6 +2093,15 @@ fn apply_fold(
                     }),
                 }));
             }
+            // An import rollback's held members read `rolled_back` in
+            // their provenance (ADR-0089 d2; lane E's reading).
+            for member in fix.members.iter().filter(|m| m.outcome == "marked") {
+                let provenance = state
+                    .import_provenance
+                    .entry(member.memory_id)
+                    .or_insert_with(|| serde_json::json!({}));
+                provenance["rolled_back"] = Value::Bool(true);
+            }
             state.fixes.insert(fix.fix_id, *fix);
         }
         MetadataFold::AdminFixSettled {
@@ -2102,6 +2124,49 @@ fn apply_fold(
             fix.settled_same_user = Some(same_user);
             fix.settled_at = Some(at.clone());
             fix.restored_id = restored_id;
+            let marked: Vec<Uuid> = fix
+                .members
+                .iter()
+                .filter(|m| m.outcome == "marked")
+                .map(|m| m.memory_id)
+                .collect();
+            // An import rollback settles its members with it, as the
+            // store's update does (ADR-0089 d2, d8; lane E's reading).
+            let confirmed = settled == crate::types::FixState::Confirmed;
+            let mut served_members = Vec::new();
+            for member in state.fixes.values_mut().filter(|f| {
+                f.parent_id == Some(fix_id) && f.state == crate::types::FixState::Unconfirmed
+            }) {
+                member.settled_at = Some(at.clone());
+                if confirmed {
+                    member.state = crate::types::FixState::Confirmed;
+                    member.settled_by_key_id = Some(settled_by_key_id);
+                    member.settled_same_user = Some(same_user);
+                    served_members.extend(member.served_id.map(|id| (id, member.fix_id)));
+                } else {
+                    member.state = crate::types::FixState::Superseded;
+                    member.superseded_by = Some(fix_id);
+                }
+            }
+            for (served, member_id) in served_members {
+                if let Some(approval) = state
+                    .memories
+                    .get_mut(&served)
+                    .and_then(|m| m.approval.as_mut())
+                    && let Some(mut mark) = approval.fix.filter(|f| f.fix_id == member_id)
+                {
+                    mark.confirmed = true;
+                    approval.same_user = Some(same_user);
+                    approval.fix = Some(mark);
+                }
+            }
+            if !confirmed {
+                for id in marked {
+                    if let Some(Value::Object(provenance)) = state.import_provenance.get_mut(&id) {
+                        provenance.remove("rolled_back");
+                    }
+                }
+            }
             // The served version, by its id: confirmed and `same_user` as
             // judged, or marked reverted (ADR-0089 d7, d17).
             if let Some(served) = served_id {
@@ -3104,6 +3169,20 @@ fn apply_fold(
                 }
             }
             state.queue.retain(|e| !ids.contains(&e.memory_id));
+            // The erasure an import's erasure notice asked for clears it
+            // (ADR-0084 d13; decision 8 of 2026-11-29).
+            for n in &mut state.notices {
+                if n.kind == oml_domain::notice::NoticeKind::ImportErasure
+                    && n.dismissed_at.is_none()
+                    && n.detail
+                        .get("artifact_id")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|a| Uuid::parse_str(a).ok())
+                        .is_some_and(|a| ids.contains(&a))
+                {
+                    n.dismissed_at = Some(at.clone());
+                }
+            }
         }
         MetadataFold::SourceChecked { memory_id, check } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
@@ -3230,6 +3309,7 @@ fn apply_fold(
             publisher_key_id,
             publisher_person,
             ends_repoint,
+            gates,
         } => {
             use oml_domain::release::ReleaseState;
             let (row, _) = release_row(state, release_id, ReleaseState::Proposed)?;
@@ -3242,18 +3322,15 @@ fn apply_fold(
                 )));
             }
             let (row, _) = state.releases.get_mut(&release_id).expect("checked");
-            let digest = row.manifest_digest.clone();
             row.state = ReleaseState::Published;
             row.label = Some(label);
             row.publisher_key_id = Some(publisher_key_id);
             row.publisher_person = publisher_person;
             row.published_at = Some(at.clone());
             row.published_seq = Some(seq);
-            state
-                .release_gates
-                .entry(release_id)
-                .or_default()
-                .extend(gate_records(&digest, &oml_domain::release::PUBLISH_GATES));
+            for g in gates {
+                upsert_gate(state, release_id, g);
+            }
             let ended = state.release_pointers.remove(&workspace_id);
             if ended.and_then(|p| p.fix_id) != ends_repoint {
                 return Err(StoreError::Backend(format!(
@@ -3270,6 +3347,88 @@ fn apply_fold(
                 f.superseded_by = Some(release_id);
                 f.settled_at = Some(at.clone());
             }
+        }
+        MetadataFold::TestRunRecorded(boxed) => {
+            let (run, gate) = *boxed;
+            if state.test_runs.contains_key(&run.run_id) {
+                return Err(StoreError::Backend(format!(
+                    "test run {} is held already",
+                    run.run_id
+                )));
+            }
+            if let Some(root) = run.user_root {
+                *state
+                    .test_run_meter
+                    .entry((root, oml_domain::usage::day_of(at).to_owned()))
+                    .or_default() += 1;
+            }
+            let cutoff = at.unix_micros()
+                - oml_domain::test_case::RESULT_RETENTION_DAYS * 86_400 * 1_000_000;
+            state
+                .test_runs
+                .retain(|_, r| r.created_at.unix_micros() >= cutoff);
+            let mut run = run;
+            run.created_at = at.clone();
+            if let Some((release_id, record)) = gate {
+                upsert_gate(state, release_id, record);
+            }
+            state.test_runs.insert(run.run_id, run);
+        }
+        MetadataFold::ImpactReported(boxed) => {
+            let (report, gate) = *boxed;
+            let release_id = report.release_id;
+            let mut report = report;
+            report.computed_at = at.clone();
+            state
+                .impact_reports
+                .insert((release_id, report.scope_digest.clone()), report);
+            if let Some(record) = gate {
+                upsert_gate(state, release_id, record);
+            }
+        }
+        MetadataFold::GateOverridden { release_id, record } => {
+            let held = state
+                .release_gates
+                .get(&release_id)
+                .is_some_and(|g| g.iter().any(|g| g.gate == record.gate));
+            if !held {
+                return Err(StoreError::Backend(format!(
+                    "release {release_id} holds no {} gate to override",
+                    record.gate.as_str()
+                )));
+            }
+            upsert_gate(state, release_id, record);
+        }
+        MetadataFold::GatesProposed(mut proposal) => {
+            if state
+                .gate_lists
+                .iter()
+                .any(|p| p.proposal_id == proposal.proposal_id)
+            {
+                return Err(StoreError::Backend(format!(
+                    "gate-list proposal {} is held already",
+                    proposal.proposal_id
+                )));
+            }
+            proposal.proposed_at = at.clone();
+            state.gate_lists.push(proposal);
+        }
+        MetadataFold::GatesSet {
+            proposal_id,
+            ratifier_key_id,
+        } => {
+            let Some(p) = state
+                .gate_lists
+                .iter_mut()
+                .find(|p| p.proposal_id == proposal_id && !p.ratified)
+            else {
+                return Err(StoreError::Backend(format!(
+                    "gate-list proposal {proposal_id} is not pending"
+                )));
+            };
+            p.ratified = true;
+            p.ratifier_key_id = Some(ratifier_key_id);
+            p.ratified_at = Some(at.clone());
         }
         MetadataFold::ReleaseWithdrawn {
             release_id,
@@ -4431,12 +4590,15 @@ impl JournalStore for MemStore {
         use oml_domain::upload::UploadState;
         let state = self.tenant(import.tenant_id);
         let mut state = state.lock().expect("tenant lock");
-        let bindable = state.uploads.get(&import.upload_id).is_some_and(|(s, _)| {
-            s.state == UploadState::Completed
-                && s.key_id == import.importer_key_id
-                && s.expires_at
-                    .as_ref()
-                    .is_some_and(|e| e.unix_micros() > at.unix_micros())
+        // A same-server copy binds no upload (ADR-0084 d14; C1).
+        let bindable = import.upload_id.is_none_or(|upload_id| {
+            state.uploads.get(&upload_id).is_some_and(|(s, _)| {
+                s.state == UploadState::Completed
+                    && s.key_id == import.importer_key_id
+                    && s.expires_at
+                        .as_ref()
+                        .is_some_and(|e| e.unix_micros() > at.unix_micros())
+            })
         });
         if !bindable {
             return Ok(ImportBegin::NotBindable);
@@ -4466,13 +4628,15 @@ impl JournalStore for MemStore {
                 },
             );
         }
-        let (session, _) = state
-            .uploads
-            .get_mut(&import.upload_id)
-            .expect("checked bindable above");
-        session.state = UploadState::Bound;
-        session.expires_at = None;
-        session.bound_at = Some(at.clone());
+        if let Some(upload_id) = import.upload_id {
+            let (session, _) = state
+                .uploads
+                .get_mut(&upload_id)
+                .expect("checked bindable above");
+            session.state = UploadState::Bound;
+            session.expires_at = None;
+            session.bound_at = Some(at.clone());
+        }
         state.imports.insert(import.import_id, import.clone());
         Ok(ImportBegin::Begun)
     }
@@ -4496,6 +4660,8 @@ impl JournalStore for MemStore {
             {
                 import.state = oml_domain::import::ImportState::Failed;
                 import.ended_at = Some(at.clone());
+                // A copy's row has no upload, and counts as stopped all
+                // the same.
                 uploads.push(import.upload_id);
             }
         }
@@ -4505,7 +4671,7 @@ impl JournalStore for MemStore {
             .imports
             .values()
             .filter(|i| i.state != oml_domain::import::ImportState::Running)
-            .map(|i| i.upload_id)
+            .filter_map(|i| i.upload_id)
             .collect();
         for id in &ended {
             if let Some((session, _)) = state.uploads.get_mut(id)
@@ -4596,6 +4762,29 @@ impl JournalStore for MemStore {
         Ok(())
     }
 
+    async fn import_members(
+        &self,
+        tenant_id: Uuid,
+        import_id: Uuid,
+    ) -> Result<Vec<crate::types::ImportedVersion>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|state| {
+                state
+                    .lock()
+                    .expect("tenant lock")
+                    .import_versions
+                    .iter()
+                    .filter(|(id, _)| *id == import_id)
+                    .map(|(_, v)| crate::types::ImportedVersion {
+                        provenance: Value::Null,
+                        ..v.clone()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     async fn import_provenance(
         &self,
         tenant_id: Uuid,
@@ -4609,6 +4798,47 @@ impl JournalStore for MemStore {
                 .get(&memory_id)
                 .cloned()
         }))
+    }
+
+    async fn promoted_tip_ids(
+        &self,
+        tenant_id: Uuid,
+        nodes: &[Uuid],
+    ) -> Result<Vec<Uuid>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|state| {
+                let state = state.lock().expect("tenant lock");
+                state
+                    .memories
+                    .values()
+                    .filter(|m| {
+                        nodes.contains(&m.workspace_id)
+                            && m.status == MemoryStatus::Promoted
+                            && m.is_tip
+                            && !m.retirement
+                    })
+                    .map(|m| m.memory_id)
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    async fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Value)>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|state| {
+                let state = state.lock().expect("tenant lock");
+                memory_ids
+                    .iter()
+                    .filter_map(|id| state.import_provenance.get(id).map(|v| (*id, v.clone())))
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     async fn import_failed(
@@ -4720,6 +4950,15 @@ impl JournalStore for MemStore {
             .filter_map(|(_, record)| record.response.get("memory_id")?.as_str()?.parse().ok())
             .filter(|id: &Uuid| !state.import_provenance.contains_key(id))
             .count() as u64;
+        stats.erasure_notices = state
+            .notices
+            .iter()
+            .filter(|n| {
+                n.kind == oml_domain::notice::NoticeKind::ImportErasure && n.dismissed_at.is_none()
+            })
+            .map(|n| n.notice_id)
+            .collect::<BTreeSet<_>>()
+            .len() as u64;
         Ok(stats)
     }
 
@@ -5818,6 +6057,8 @@ impl JournalStore for MemStore {
             .fixes
             .values()
             .filter(|f| !unconfirmed_only || f.state == crate::types::FixState::Unconfirmed)
+            // A rollback's members are settled with it and listed in it.
+            .filter(|f| f.parent_id.is_none())
             .cloned()
             .collect();
         all.sort_by(|a, b| (a.fixed_at.as_str(), a.fix_id).cmp(&(b.fixed_at.as_str(), b.fix_id)));
@@ -6928,11 +7169,78 @@ impl JournalStore for MemStore {
             return Ok(Vec::new());
         };
         let state = tenant.lock().expect("tenant lock");
-        Ok(state
+        let mut gates = state
             .release_gates
             .get(&release_id)
             .cloned()
-            .unwrap_or_default())
+            .unwrap_or_default();
+        gates.sort_by_key(|g| g.gate);
+        Ok(gates)
+    }
+
+    async fn test_run(
+        &self,
+        tenant_id: Uuid,
+        run_id: Uuid,
+    ) -> Result<Option<crate::types::TestRunRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state.test_runs.get(&run_id).cloned())
+    }
+
+    async fn test_runs_since(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        since: &EventTime,
+    ) -> Result<u32, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(0);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let n = state
+            .test_runs
+            .values()
+            .filter(|r| {
+                r.workspace_id == workspace_id && r.created_at.unix_micros() >= since.unix_micros()
+            })
+            .count();
+        Ok(u32::try_from(n).unwrap_or(u32::MAX))
+    }
+
+    async fn impact_report(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        scope_digest: &str,
+    ) -> Result<Option<crate::types::ImpactRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state
+            .impact_reports
+            .get(&(release_id, scope_digest.to_owned()))
+            .cloned())
+    }
+
+    async fn gate_lists(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+    ) -> Result<Vec<crate::types::GateListProposal>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state
+            .gate_lists
+            .iter()
+            .filter(|p| workspace_id.is_none_or(|w| p.workspace_id == w))
+            .cloned()
+            .collect())
     }
 
     async fn release_pointer(

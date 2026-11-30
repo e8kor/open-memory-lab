@@ -566,6 +566,12 @@ async fn imports_double_passes_the_suite() {
     contracts::imports::run_import_suite(|| async { MemStore::new() }).await;
 }
 
+/// The import rollback over the double (ADR-0089 d2, d8; #472).
+#[tokio::test]
+async fn import_rollbacks_double_passes_the_suite() {
+    contracts::imports::run_import_rollback_suite(|| async { MemStore::new() }).await;
+}
+
 /// The release ports over the double (migration 0080; ADR-0085 d1, d6, d9,
 /// d13; D3).
 #[tokio::test]

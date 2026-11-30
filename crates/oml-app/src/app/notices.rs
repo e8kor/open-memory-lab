@@ -27,6 +27,7 @@ use crate::types::{AdminActRecord, AppError, Bearer, NoticeRecord};
 
 /// A notice the act's commit writes: what it tells about, to whom, and what
 /// it names besides the act.
+#[derive(Clone)]
 pub(crate) struct NoticeSpec {
     pub kind: NoticeKind,
     pub recipients: BTreeSet<Name>,
@@ -288,6 +289,15 @@ where
             .into_iter()
             .find(|n| n.notice_id == notice_id)
             .ok_or(AppError::NotFound)?;
+        // An import's erasure notice is cleared by the erasure it asks for or
+        // by a Keep with its reason, never by a dismissal (ADR-0084 d13;
+        // decision 8 of 2026-11-29).
+        if notice.kind.cleared_by_act() {
+            return Err(AppError::BulkShape {
+                field: "notice",
+                reason: "an import erasure notice is cleared by erasing the version it names, or by Keep with a reason".to_owned(),
+            });
+        }
         let prev = self.head_event(tenant_id).await?;
         let event = self.seal(
             prev.as_ref(),
@@ -308,6 +318,80 @@ where
                     notice_id,
                     recipient: person,
                 },
+                None,
+            )
+            .await
+        {
+            Err(AppError::Store(StoreError::Backend(_))) => return Err(AppError::NotFound),
+            other => {
+                other?;
+            }
+        }
+        notice.dismissed_at = Some(at);
+        Ok(notice)
+    }
+
+    /// `POST /v2/web/notices/{notice}/keep {reason}` (ADR-0084 d13;
+    /// decision 8 of 2026-11-29): a person who holds an import's erasure
+    /// notice keeps the version it names on purpose, journalled
+    /// `import.erasure_notice_kept` with the scanned reason; the notice is
+    /// cleared for every recipient. Any other notice, or one that is not the
+    /// person's or is already cleared, is [`AppError::NotFound`]; an empty
+    /// or long reason is [`AppError::AdminField`].
+    ///
+    /// # Errors
+    /// The above, the caller's authentication, and the store's.
+    pub async fn keep_erasure_notice(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        notice_id: Uuid,
+        reason: &str,
+    ) -> Result<NoticeRecord, AppError> {
+        let caller = self.authenticate_bearer(bearer.into()).await?.key;
+        let reason = reason.trim();
+        if reason.is_empty() || reason.len() > super::fixes::FIX_REASON_MAX_BYTES {
+            return Err(AppError::AdminField {
+                field: "/reason",
+                message: format!(
+                    "a Keep's reason is 1 to {} bytes",
+                    super::fixes::FIX_REASON_MAX_BYTES
+                ),
+            });
+        }
+        let tenant_id = caller.tenant_id;
+        self.scan_veto_only(tenant_id, "reason", reason)?;
+        let person = self
+            .counted_person_of(&caller)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        // The head before the notice it decides from (#539's rule).
+        let prev = self.head_event(tenant_id).await?;
+        let mut notice = self
+            .journal
+            .notices(tenant_id, &person, false)
+            .await?
+            .into_iter()
+            .find(|n| n.notice_id == notice_id && n.kind == NoticeKind::ImportErasure)
+            .ok_or(AppError::NotFound)?;
+        let event = self.seal(
+            prev.as_ref(),
+            tenant_id,
+            event_types::IMPORT_ERASURE_NOTICE_KEPT,
+            &caller.principal,
+            Some(caller.key_id),
+            json!({
+                "notice_id": notice_id.to_string(),
+                "artifact_id": notice.detail.get("artifact_id"),
+                "version": notice.detail.get("version"),
+                "kept_by": person.as_str(),
+                "reason": reason,
+            }),
+        )?;
+        let at = event.envelope.at.clone();
+        match self
+            .commit(
+                event,
+                MetadataFold::ImportErasureNoticeKept { notice_id },
                 None,
             )
             .await

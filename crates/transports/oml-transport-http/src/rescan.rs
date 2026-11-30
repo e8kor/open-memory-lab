@@ -141,6 +141,19 @@ fn report_json(
             "releases_repointed".to_owned(),
             json!(fixes.releases_repointed),
         );
+        // Doctor's gate lines (ADR-0086 d2, d6, Consequences; decision 15).
+        for (field, value) in [
+            (
+                "proposals_without_gate_run",
+                fixes.proposals_without_gate_run,
+            ),
+            ("proposals_gate_blocked", fixes.proposals_gate_blocked),
+            ("releases_overridden", fixes.releases_overridden),
+            ("gate_runs_scope_refused", fixes.gate_runs_scope_refused),
+            ("test_runs_capped", fixes.test_runs_capped),
+        ] {
+            obj.insert(field.to_owned(), json!(value));
+        }
         // Doctor's `admin.recovery_pending`, `admin.recovery_overdue`,
         // `auth.log_coverage` and `auth.log_write_failed` (ADR-0097 d19;
         // answers 22, 24).

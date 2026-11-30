@@ -203,7 +203,9 @@ branch that reserved later renumbers.
 | migration | 0079 | `main` |  | sole admin replayed again with sign ups and unseen changes | used |
 | migration | 0080 | `bulk090/integrate` |  | releases, release members and withdrawals (L-A; ADR-0085 d1-d4, d9; #414) | reserved |
 | migration | 0081 | `bulk090/integrate` |  | key bindings, the release member index and recall_events.release_id (L-B; ADR-0085 d5-d7; #415) | reserved |
-| migration | 0082 | `bulk090/integrate` |  | test runs and the test_runs meter (L-B; ADR-0086 d1-d5; #419) | reserved |
-| migration | 0083 | `bulk090/integrate` |  | release gates and the gate list in the review policy (L-A; ADR-0086 d6, d7; #420) | reserved |
-| migration | 0084 | `bulk090/integrate` |  | impact report cache (L-B; ADR-0087; #421) | reserved |
-| migration | 0085 | `bulk090/integrate` |  | import erasure notices and the import_rolled_back mark (L-C; ADR-0084 d13, ADR-0089 d2; #470, #472) | reserved |
+| migration | 0082 | `bulk090/integrate` |  | test runs and the test_runs meter (L-D; ADR-0086 d1-d5; #419) | reserved |
+| migration | 0083 | `bulk090/integrate` |  | release gates, recorded against the manifest digest (L-A; ADR-0086 d6; #420) | reserved |
+| migration | 0084 | `bulk090/integrate` |  | impact report cache, gate lists and running gate records (L-D; ADR-0087; ADR-0086 d6; #421, #420) | reserved |
+| migration | 0085 | `bulk090/integrate` |  | import erasure notices (L-C; ADR-0084 d13; #470) | reserved |
+| migration | 0086 | `bulk090/integrate` |  | a same-server copy's import row has no upload (L-E; ADR-0084 d14, C1; #471) | reserved |
+| migration | 0087 | `bulk090/integrate` |  | an import rollback's member fixes and their held marks (L-E; ADR-0089 d2, decision 7; #472) | reserved |

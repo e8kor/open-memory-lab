@@ -78,8 +78,9 @@ def sync_detailed(
 
      Requires: reader effective access on the workspace; a candidate is absent to an agent key. degraded
     names the members demoted, erased, or retired or edited by an admin fix since the cut (ADR-0085 d1,
-    O4; B10 of 2026-11-30). gates records ADR-0086 d6's five gates; tests and impact read not_built
-    until they are built (decision 1 of 2026-11-29). Since v0.9.0.
+    O4; B10 of 2026-11-30). gates records ADR-0086 d6's five gates: tests and impact are recorded by a
+    gate run and a ratifier's impact report against the candidate's digest, and read not_built on a
+    release published before they were built (decision 1 of 2026-11-29; A7 of 2026-11-30). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -130,8 +131,9 @@ def sync(
 
      Requires: reader effective access on the workspace; a candidate is absent to an agent key. degraded
     names the members demoted, erased, or retired or edited by an admin fix since the cut (ADR-0085 d1,
-    O4; B10 of 2026-11-30). gates records ADR-0086 d6's five gates; tests and impact read not_built
-    until they are built (decision 1 of 2026-11-29). Since v0.9.0.
+    O4; B10 of 2026-11-30). gates records ADR-0086 d6's five gates: tests and impact are recorded by a
+    gate run and a ratifier's impact report against the candidate's digest, and read not_built on a
+    release published before they were built (decision 1 of 2026-11-29; A7 of 2026-11-30). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -177,8 +179,9 @@ async def asyncio_detailed(
 
      Requires: reader effective access on the workspace; a candidate is absent to an agent key. degraded
     names the members demoted, erased, or retired or edited by an admin fix since the cut (ADR-0085 d1,
-    O4; B10 of 2026-11-30). gates records ADR-0086 d6's five gates; tests and impact read not_built
-    until they are built (decision 1 of 2026-11-29). Since v0.9.0.
+    O4; B10 of 2026-11-30). gates records ADR-0086 d6's five gates: tests and impact are recorded by a
+    gate run and a ratifier's impact report against the candidate's digest, and read not_built on a
+    release published before they were built (decision 1 of 2026-11-29; A7 of 2026-11-30). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -227,8 +230,9 @@ async def asyncio(
 
      Requires: reader effective access on the workspace; a candidate is absent to an agent key. degraded
     names the members demoted, erased, or retired or edited by an admin fix since the cut (ADR-0085 d1,
-    O4; B10 of 2026-11-30). gates records ADR-0086 d6's five gates; tests and impact read not_built
-    until they are built (decision 1 of 2026-11-29). Since v0.9.0.
+    O4; B10 of 2026-11-30). gates records ADR-0086 d6's five gates: tests and impact are recorded by a
+    gate run and a ratifier's impact report against the candidate's digest, and read not_built on a
+    release published before they were built (decision 1 of 2026-11-29; A7 of 2026-11-30). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved

@@ -517,6 +517,9 @@ pub enum MetadataFold {
     /// they do not name; a lost one writes nothing and refuses with
     /// [`StoreError::TipMoved`] naming the first id (ADR-0089 d16; ADR-0005
     /// d2, amended 2026-11-17).
+    /// `lifecycle.erase`: the claim's versions are erased, and every
+    /// undismissed `import_erasure` notice naming one of them is cleared,
+    /// since the erasure is the act it asked for (ADR-0084 d13).
     ClaimErased {
         memory_ids: Vec<Uuid>,
     },
@@ -612,6 +615,13 @@ pub enum MetadataFold {
     NoticeDismissed {
         notice_id: Uuid,
         recipient: oml_domain::name::Name,
+    },
+    /// `import.erasure_notice_kept`: every recipient's row of the import
+    /// erasure notice is dismissed (ADR-0084 d13; decision 8 of
+    /// 2026-11-29); a notice with no undismissed row is refused with
+    /// [`StoreError::Backend`], which the use case's own check rules out.
+    ImportErasureNoticeKept {
+        notice_id: Uuid,
     },
     /// `operator.recovery_requested`: the recovery's row, `requested`
     /// (ADR-0097 d19). A tenant holds one requested recovery at a time; a
@@ -757,10 +767,15 @@ pub enum MetadataFold {
     /// hold, a release id it holds already, a record that is not
     /// `proposed` or that carries a label, and members whose count is not
     /// the record's `member_count` (ADR-0085 d1, D3; migration 0080).
+    ///
+    /// The third part is the gate records the proposal writes against the
+    /// digest: gate 1 (`passed`, or `off` where the node's gate list leaves
+    /// it out) and gate 2 (ADR-0086 d6).
     ReleaseProposed(
         Box<(
             oml_domain::release::ReleaseRecord,
             Vec<oml_domain::release::ReleaseMember>,
+            Vec<oml_domain::release::GateRecord>,
         )>,
     ),
     /// `workspace.release_ratified`: the `proposed` row becomes `published`
@@ -777,6 +792,11 @@ pub enum MetadataFold {
         /// ends: settled `superseded`, naming this release, in the same
         /// transaction (ADR-0089, lane A's reading of 2026-11-30).
         ends_repoint: Option<Uuid>,
+        /// The gate records the publish writes for the candidate's digest:
+        /// gate 5, and gates 3 and 4 where the publish settles them (an
+        /// `off` gate, or gate 4 computed under the publisher's key), each
+        /// upserted (ADR-0086 d6; lane D's readings of 2026-11-30).
+        gates: Vec<oml_domain::release::GateRecord>,
     },
     /// `workspace.release_withdrawn`: the `published` row becomes
     /// `withdrawn`, keeping its label, with who withdrew it, why, and
@@ -808,6 +828,44 @@ pub enum MetadataFold {
     ReleasePointerCleared {
         workspace_id: Uuid,
         fix_id: Uuid,
+    },
+    /// `workspace.test_run`: the run's row with its full result, the
+    /// caller's account's `test_runs` meter counted once, the tenant's
+    /// runs older than 90 days dropped, and, for a gate run, gate 3's
+    /// record of the release upserted (ADR-0086 d2, d3, d5; decision 15 of
+    /// 2026-11-29; migration 0082).
+    TestRunRecorded(
+        Box<(
+            crate::types::TestRunRecord,
+            Option<(Uuid, oml_domain::release::GateRecord)>,
+        )>,
+    ),
+    /// `workspace.impact_report`: the report cached for its candidate
+    /// digest and read scope, replacing an older one of the same pair,
+    /// and, computed under a ratifier's key, gate 4's record upserted
+    /// (ADR-0087 d3, d7; ADR-0086 d6; migration 0084).
+    ImpactReported(
+        Box<(
+            crate::types::ImpactRecord,
+            Option<oml_domain::release::GateRecord>,
+        )>,
+    ),
+    /// `workspace.gate_override`: the release's gate record replaced by
+    /// `record`, which carries the new override and the outcome it gives
+    /// (ADR-0086 d6). A gate with no record is refused.
+    GateOverridden {
+        release_id: Uuid,
+        record: oml_domain::release::GateRecord,
+    },
+    /// `workspace.gates_proposed`: a pending gate-list proposal (d6;
+    /// decision 15). The store refuses an id it holds already.
+    GatesProposed(crate::types::GateListProposal),
+    /// `workspace.gates_set`: the pending proposal is ratified by
+    /// `ratifier_key_id` and its list is in force. A proposal already
+    /// ratified is refused.
+    GatesSet {
+        proposal_id: Uuid,
+        ratifier_key_id: Uuid,
     },
     /// The revert of a `release_withdraw` fix (`admin.fix_reverted`): the
     /// `withdrawn` row returns to `published`, its withdrawal and
@@ -1403,6 +1461,16 @@ pub trait JournalStore: Retriever + Send + Sync {
         version: &crate::types::ImportedVersion,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
+    /// Every version the import `import_id` recorded, in the order it
+    /// wrote them, with each one's outcome (ADR-0084 d11, I14): the members
+    /// an import rollback reads (ADR-0089 d2; #472). `provenance` is not
+    /// read and answers null.
+    fn import_members(
+        &self,
+        tenant_id: Uuid,
+        import_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<crate::types::ImportedVersion>, StoreError>> + Send;
+
     /// The version's `import_provenance`, or `None` for a version no
     /// import wrote (ADR-0084 d4).
     fn import_provenance(
@@ -1410,6 +1478,24 @@ pub trait JournalStore: Retriever + Send + Sync {
         tenant_id: Uuid,
         memory_id: Uuid,
     ) -> impl Future<Output = Result<Option<Value>, StoreError>> + Send;
+
+    /// The ids of the promoted, non-retirement tips on `nodes`, read in one
+    /// statement: the "approved, not in a release" count (ADR-0083 d11;
+    /// decision 14 of 2026-11-29).
+    fn promoted_tip_ids(
+        &self,
+        tenant_id: Uuid,
+        nodes: &[Uuid],
+    ) -> impl Future<Output = Result<Vec<Uuid>, StoreError>> + Send;
+
+    /// The `import_provenance` of each of `memory_ids` an import wrote,
+    /// read in one statement; a version no import wrote is absent (ADR-0084
+    /// d4; ADR-0083 d11, the held listing's evidence).
+    fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> impl Future<Output = Result<Vec<(Uuid, Value)>, StoreError>> + Send;
 
     /// Ends a `running` import `failed` with its counts and refusals so
     /// far; nothing is journalled for a failure (ADR-0084 d11).
@@ -2357,13 +2443,47 @@ pub trait JournalStore: Retriever + Send + Sync {
         workspace_id: Uuid,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
-    /// The gate records of `release_id`, in the order they were recorded
-    /// (ADR-0086 d6; migration 0083).
+    /// The gate records of `release_id`, in gate order: scan, review,
+    /// tests, impact, publish (ADR-0086 d6; migrations 0083, 0084).
     fn release_gates(
         &self,
         tenant_id: Uuid,
         release_id: Uuid,
     ) -> impl Future<Output = Result<Vec<oml_domain::release::GateRecord>, StoreError>> + Send;
+
+    /// The test run `run_id` of this tenant, `None` for one it does not
+    /// hold or one past its 90 days (ADR-0086 d3; decision 15).
+    fn test_run(
+        &self,
+        tenant_id: Uuid,
+        run_id: Uuid,
+    ) -> impl Future<Output = Result<Option<crate::types::TestRunRecord>, StoreError>> + Send;
+
+    /// How many test runs `workspace_id` recorded at or after `since`
+    /// (decision 15's hourly cap).
+    fn test_runs_since(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        since: &EventTime,
+    ) -> impl Future<Output = Result<u32, StoreError>> + Send;
+
+    /// The cached impact report of `release_id` for `scope_digest`, if any
+    /// (ADR-0087 d3).
+    fn impact_report(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        scope_digest: &str,
+    ) -> impl Future<Output = Result<Option<crate::types::ImpactRecord>, StoreError>> + Send;
+
+    /// The gate-list proposals of `workspace_id`, or of the whole tenant
+    /// for `None`, oldest first (ADR-0086 d6; decision 15).
+    fn gate_lists(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+    ) -> impl Future<Output = Result<Vec<crate::types::GateListProposal>, StoreError>> + Send;
 
     /// The live admin re-point of `workspace_id`'s `latest`, if any (d13).
     fn release_pointer(
@@ -3498,6 +3618,25 @@ pub trait RequestObserver: Send + Sync {
     /// guardrail (ADR-0085 d9, d12: `oml_release_withdrawals_total`).
     fn release_withdrawn(&self, loosens_guardrail: bool) {
         let _ = loosens_guardrail;
+    }
+
+    /// A test run finished, its seconds and its failing cases (ADR-0086
+    /// Consequences: `oml_test_run_seconds`, `oml_test_cases_failed_total`).
+    fn test_run_finished(&self, seconds: f64, failed: u64) {
+        let _ = (seconds, failed);
+    }
+
+    /// A ratifier overrode a gate's case or finding (ADR-0086
+    /// Consequences: `oml_gate_overrides_total{gate}`).
+    fn gate_overridden(&self, gate: &'static str) {
+        let _ = gate;
+    }
+
+    /// An impact report was computed, its seconds and blocking findings
+    /// (ADR-0087 Consequences: `oml_impact_report_seconds`,
+    /// `oml_impact_blocking_findings_total`).
+    fn impact_report_computed(&self, seconds: f64, blocking: u64) {
+        let _ = (seconds, blocking);
     }
 }
 

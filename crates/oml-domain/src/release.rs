@@ -83,6 +83,10 @@ pub enum ReleaseRefusal {
     /// An admin's re-point names a release that is not earlier than its
     /// workspace's `latest` (ADR-0085 d13; A3 of 2026-11-30).
     NotEarlier,
+    /// A gate the workspace's list applies is not cleared for the
+    /// candidate's digest: gate 3 or 4 not recorded, failing, or not
+    /// overridden in full (ADR-0086 d6 gate 5).
+    Gates,
 }
 
 impl ReleaseRefusal {
@@ -100,6 +104,7 @@ impl ReleaseRefusal {
             ReleaseRefusal::Scan => "scan",
             ReleaseRefusal::State => "state",
             ReleaseRefusal::NotEarlier => "not_earlier",
+            ReleaseRefusal::Gates => "gates",
         }
     }
 }
@@ -709,12 +714,23 @@ impl Gate {
     }
 }
 
-/// How a gate stands on a release (ADR-0086 d6; decision 1 of 2026-11-29).
+/// How a gate stands on a release (ADR-0086 d6; decision 1 of 2026-11-29;
+/// lane D's readings of 2026-11-30).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateOutcome {
     Passed,
-    /// A gate the server could not run, never one a person waived.
+    /// Gate 3's gate run had a failing case, or gate 4's report a blocking
+    /// finding, not yet overridden.
+    Failed,
+    /// Every failing case or blocking finding is overridden by a ratifier,
+    /// each with its reason (d6).
+    Overridden,
+    /// A gate the server could not run, never one a person waived: a
+    /// release published before #419 and #421 (decision 1).
     NotBuilt,
+    /// Not applied: the workspace's gate list leaves it out, or gate 3's
+    /// default finds no suite (d6).
+    Off,
 }
 
 impl GateOutcome {
@@ -722,7 +738,10 @@ impl GateOutcome {
     pub fn as_str(self) -> &'static str {
         match self {
             GateOutcome::Passed => "passed",
+            GateOutcome::Failed => "failed",
+            GateOutcome::Overridden => "overridden",
             GateOutcome::NotBuilt => "not_built",
+            GateOutcome::Off => "off",
         }
     }
 
@@ -730,14 +749,56 @@ impl GateOutcome {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "passed" => Some(GateOutcome::Passed),
+            "failed" => Some(GateOutcome::Failed),
+            "overridden" => Some(GateOutcome::Overridden),
             "not_built" => Some(GateOutcome::NotBuilt),
+            "off" => Some(GateOutcome::Off),
             _ => None,
         }
+    }
+
+    /// Whether a publish may follow (d6 gate 5): passed, overridden in
+    /// full, or not applied.
+    #[must_use]
+    pub fn clears(self) -> bool {
+        matches!(
+            self,
+            GateOutcome::Passed | GateOutcome::Overridden | GateOutcome::Off
+        )
+    }
+}
+
+/// A ratifier's override of one failing case or blocking finding (d6): the
+/// item it waives, the reason in clear, and the key that gave it. No person
+/// is named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateOverride {
+    /// The case's claim key (gate 3) or the finding's id (gate 4).
+    pub item: String,
+    pub reason: String,
+    pub key_id: Uuid,
+    pub at: String,
+}
+
+impl GateOverride {
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        json!({ "item": self.item, "reason": self.reason, "key_id": self.key_id, "at": self.at })
+    }
+
+    #[must_use]
+    pub fn from_json(v: &Value) -> Option<Self> {
+        Some(GateOverride {
+            item: v.get("item")?.as_str()?.to_owned(),
+            reason: v.get("reason")?.as_str()?.to_owned(),
+            key_id: Uuid::parse_str(v.get("key_id")?.as_str()?).ok()?,
+            at: v.get("at")?.as_str()?.to_owned(),
+        })
     }
 }
 
 /// A gate recorded against a candidate's manifest digest (ADR-0086 d6;
-/// migration 0083).
+/// migrations 0083 and 0084).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateRecord {
     pub gate: Gate,
@@ -745,6 +806,69 @@ pub struct GateRecord {
     pub outcome: GateOutcome,
     /// The server version that recorded it.
     pub server_version: String,
+    /// What the gate rests on: gate 3 `{run_id, scope_digest, failing}`,
+    /// gate 4 `{report_digest, scope_digest, blocking}`, an `off` gate
+    /// `{reason}`; null for the rest. Ids and keys only, never claim text.
+    pub detail: Value,
+    /// The overrides given, oldest first (d6).
+    pub overrides: Vec<GateOverride>,
+}
+
+impl GateRecord {
+    /// A record with no detail and no override.
+    #[must_use]
+    pub fn plain(gate: Gate, digest: &str, outcome: GateOutcome) -> Self {
+        GateRecord {
+            gate,
+            manifest_digest: digest.to_owned(),
+            outcome,
+            server_version: env!("CARGO_PKG_VERSION").to_owned(),
+            detail: Value::Null,
+            overrides: Vec::new(),
+        }
+    }
+
+    /// The items the gate lists as failing: gate 3's failing cases, gate
+    /// 4's blocking findings.
+    #[must_use]
+    pub fn failing(&self) -> Vec<String> {
+        let field = match self.gate {
+            Gate::Tests => "failing",
+            Gate::Impact => "blocking",
+            _ => return Vec::new(),
+        };
+        self.detail
+            .get(field)
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The failing items no override waives yet.
+    #[must_use]
+    pub fn open_items(&self) -> Vec<String> {
+        self.failing()
+            .into_iter()
+            .filter(|i| !self.overrides.iter().any(|o| &o.item == i))
+            .collect()
+    }
+
+    /// The outcome the record's failing items and overrides give: passed
+    /// with none failing, overridden when every one is waived, else failed.
+    #[must_use]
+    pub fn settled_outcome(&self) -> GateOutcome {
+        if self.failing().is_empty() {
+            GateOutcome::Passed
+        } else if self.open_items().is_empty() {
+            GateOutcome::Overridden
+        } else {
+            GateOutcome::Failed
+        }
+    }
 }
 
 /// The gates a proposal records (decision 1 of 2026-11-29): gate 1, the
@@ -755,11 +879,75 @@ pub const PROPOSAL_GATES: [(Gate, GateOutcome); 2] = [
     (Gate::Review, GateOutcome::Passed),
 ];
 
-/// The gates a publish records (decision 1 of 2026-11-29): tests and
-/// impact `not_built` until #419 and #421 build them, and gate 5, the
-/// person's publish.
-pub const PUBLISH_GATES: [(Gate, GateOutcome); 3] = [
-    (Gate::Tests, GateOutcome::NotBuilt),
-    (Gate::Impact, GateOutcome::NotBuilt),
-    (Gate::Publish, GateOutcome::Passed),
-];
+/// Which of gates 1, 3 and 4 a workspace's review policy applies (d6;
+/// decision 15 of 2026-11-29); gates 2 and 5 always apply. `None` in a
+/// workspace that never set one: the default, all three where a suite
+/// exists, gates 1 and 4 everywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GateList {
+    pub scan: bool,
+    pub tests: bool,
+    pub impact: bool,
+}
+
+impl GateList {
+    /// The default list (d6): every gate, gate 3 applying only where the
+    /// candidate holds a suite.
+    pub const DEFAULT: GateList = GateList {
+        scan: true,
+        tests: true,
+        impact: true,
+    };
+
+    /// A list from the gate names it applies: `scan`, `tests`, `impact`;
+    /// `review` and `publish` always apply and are refused here, as is
+    /// any other word or a name given twice.
+    ///
+    /// # Errors
+    /// The word refused.
+    pub fn from_names(names: &[String]) -> Result<Self, String> {
+        let mut list = GateList {
+            scan: false,
+            tests: false,
+            impact: false,
+        };
+        for n in names {
+            let slot = match n.as_str() {
+                "scan" => &mut list.scan,
+                "tests" => &mut list.tests,
+                "impact" => &mut list.impact,
+                _ => return Err(n.clone()),
+            };
+            if *slot {
+                return Err(n.clone());
+            }
+            *slot = true;
+        }
+        Ok(list)
+    }
+
+    /// The names it applies, in gate order.
+    #[must_use]
+    pub fn names(self) -> Vec<&'static str> {
+        [
+            (self.scan, "scan"),
+            (self.tests, "tests"),
+            (self.impact, "impact"),
+        ]
+        .into_iter()
+        .filter_map(|(on, n)| on.then_some(n))
+        .collect()
+    }
+
+    /// Whether `gate` applies to a candidate, `suite` saying whether it
+    /// holds a test case: gate 3 applies only with a suite.
+    #[must_use]
+    pub fn applies(self, gate: Gate, suite: bool) -> bool {
+        match gate {
+            Gate::Scan => self.scan,
+            Gate::Tests => self.tests && suite,
+            Gate::Impact => self.impact,
+            Gate::Review | Gate::Publish => true,
+        }
+    }
+}

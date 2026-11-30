@@ -24,6 +24,7 @@ pub mod error;
 mod exports;
 mod federation;
 mod fixes;
+mod gates;
 mod imports;
 pub mod mcp;
 mod metering;
@@ -177,6 +178,13 @@ pub const ROUTES: &[(&str, &str)] = &[
     ),
     ("GET", "/v2/workspaces/{workspace}/consumers"),
     ("POST", "/v2/workspaces/{workspace}/restore"),
+    ("POST", "/v2/workspaces/{workspace}/test-runs"),
+    ("GET", "/v2/workspaces/{workspace}/test-runs/{run}"),
+    ("GET", "/v2/workspaces/{workspace}/impact"),
+    ("GET", "/v2/workspaces/{workspace}/gates"),
+    ("POST", "/v2/workspaces/{workspace}/gates"),
+    ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/ratify"),
+    ("GET", "/v2/review/gates"),
     ("POST", "/v2/workspaces/{workspace}/transitions"),
     (
         "POST",
@@ -202,6 +210,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/v2/web/admin-reads"),
     ("GET", "/v2/web/notices"),
     ("POST", "/v2/web/notices/{notice}/dismiss"),
+    ("POST", "/v2/web/notices/{notice}/keep"),
     ("POST", "/v2/web/deletion-requests"),
     ("POST", "/v2/admin/memories/search"),
     ("GET", "/v2/admin/memories/{artifact_id}"),
@@ -220,6 +229,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/operator/tenants/{tenant}/acts/{act}/settle"),
     ("POST", "/v2/operator/tenants/{tenant}/recover"),
     ("GET", "/v2/review/fixes"),
+    ("GET", "/v2/review/releases"),
+    ("GET", "/v2/review/withdrawals"),
     ("POST", "/v2/review/fixes/{fix_id}/confirm"),
     ("POST", "/v2/review/fixes/{fix_id}/revert"),
     ("GET", "/v2/admin/rescan"),
@@ -500,6 +511,15 @@ where
             }
             ("GET", "/v2/workspaces/{workspace}/consumers") => get(Self::consumers_route),
             ("POST", "/v2/workspaces/{workspace}/restore") => post(Self::restore_release_route),
+            ("POST", "/v2/workspaces/{workspace}/test-runs") => post(Self::run_tests_route),
+            ("GET", "/v2/workspaces/{workspace}/test-runs/{run}") => get(Self::get_test_run_route),
+            ("GET", "/v2/workspaces/{workspace}/impact") => get(Self::impact_route),
+            ("GET", "/v2/workspaces/{workspace}/gates") => get(Self::gate_list_route),
+            ("POST", "/v2/workspaces/{workspace}/gates") => post(Self::propose_gates_route),
+            ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/ratify") => {
+                post(Self::ratify_gates_route)
+            }
+            ("GET", "/v2/review/gates") => get(Self::review_gates_route),
             ("POST", "/v2/workspaces/{workspace}/transitions") => post(Self::propose_transition),
             ("POST", "/v2/workspaces/{workspace}/transitions/{transition_id}/ratify") => {
                 post(Self::ratify_transition)
@@ -524,6 +544,7 @@ where
             ("GET", "/v2/web/admin-reads") => get(Self::own_admin_reads_route),
             ("GET", "/v2/web/notices") => get(Self::notices_route),
             ("POST", "/v2/web/notices/{notice}/dismiss") => post(Self::notice_dismiss_route),
+            ("POST", "/v2/web/notices/{notice}/keep") => post(Self::notice_keep_route),
             ("POST", "/v2/web/deletion-requests") => post(Self::request_deletion),
             ("POST", "/v2/admin/memories/search") => post(Self::admin_search_route),
             ("GET", "/v2/admin/memories/{artifact_id}") => get(Self::admin_read_route),
@@ -546,6 +567,8 @@ where
             }
             ("POST", "/v2/operator/tenants/{tenant}/recover") => post(Self::operator_recover_route),
             ("GET", "/v2/review/fixes") => get(Self::review_fixes_route),
+            ("GET", "/v2/review/releases") => get(Self::review_releases_route),
+            ("GET", "/v2/review/withdrawals") => get(Self::review_withdrawals_route),
             ("POST", "/v2/review/fixes/{fix_id}/confirm") => post(Self::fix_confirm_route),
             ("POST", "/v2/review/fixes/{fix_id}/revert") => post(Self::fix_revert_route),
             ("GET", "/v2/admin/rescan") => get(Self::rescan_route),
@@ -1983,6 +2006,7 @@ where
             verdict,
             reason: req.reason.clone(),
             idempotency_key: idem_key,
+            attests_not_source_author: req.attests_not_source_author,
         };
         let outcome = retry_chain(|| st.app.review_verdict(acting.bearer(), &request))
             .await
@@ -2161,6 +2185,7 @@ where
             artifact_ids,
             reason: req.reason.clone(),
             idempotency_key: idem_key,
+            attests_not_source_author: req.attests_not_source_author,
         };
         let items = st
             .app
@@ -4396,6 +4421,10 @@ struct BulkBody {
     verdict: String,
     artifact_ids: Vec<String>,
     reason: Option<String>,
+    /// Required `true` on an approval that names an imported version
+    /// (ADR-0084 d4).
+    #[serde(default)]
+    attests_not_source_author: bool,
 }
 
 /// One bulk item's outcome label: `approved`, `rejected` or `skipped`
@@ -4505,6 +4534,9 @@ struct VerdictBody {
     serve_id: Option<String>,
     verdict: String,
     reason: Option<String>,
+    /// Required `true` on an approval of an imported version (ADR-0084 d4).
+    #[serde(default)]
+    attests_not_source_author: bool,
 }
 
 /// A workspace or crew reference is a string, classified after the body
@@ -6507,12 +6539,40 @@ pub fn memory_json(served: &ServedMemory, include_text: bool) -> Value {
             Value::Array(list.iter().map(scan_finding_json).collect()),
         );
     }
+    // A held imported version's evidence on the held listing and the named
+    // read: the source's verdict (its state and promotion time) and its
+    // author's pseudonym and attestation, never the source's text (ADR-0083
+    // d11; ADR-0084 d4; ADR-0055 d2).
+    if let (Some(provenance), Some(obj)) = (&served.import_provenance, value.as_object_mut()) {
+        obj.insert(
+            "import_provenance".to_owned(),
+            import_provenance_json(provenance),
+        );
+    }
     // What a derived format's claim will be found by, which a reviewer's
     // card shows before the verdict (ADR-0056 d9; ADR-0070 d5).
     if let (Some(found), Some(obj)) = (&m.format.search_text, value.as_object_mut()) {
         obj.insert("search_text".to_owned(), json!(found));
     }
     value
+}
+
+/// openapi.yaml `ImportProvenance`: the members of a version's stored
+/// `import_provenance` a reviewer reads, each null where the row holds none.
+fn import_provenance_json(p: &Value) -> Value {
+    let member = |name: &str| p.get(name).cloned().unwrap_or(Value::Null);
+    json!({
+        "import_id": member("import_id"),
+        "source_server_id": member("source_server_id"),
+        "source_tenant_id": member("source_tenant_id"),
+        "workspace": member("workspace"),
+        "artifact_id": member("artifact_id"),
+        "version": member("version"),
+        "state": member("state"),
+        "promoted_at": member("promoted_at"),
+        "author": member("author"),
+        "conflict": member("conflict"),
+    })
 }
 
 /// openapi.yaml `GuardrailSet`: the applicable set at the scope node, its

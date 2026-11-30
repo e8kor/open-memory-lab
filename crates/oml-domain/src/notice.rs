@@ -20,6 +20,11 @@ pub enum NoticeKind {
     Recovery,
     /// A host settlement of a frozen dispute (d19): both parties.
     Settlement,
+    /// A re-import carried an erasure marker for a version an earlier
+    /// import brought in (ADR-0084 d13; decision 8 of 2026-11-29): every
+    /// person holding reviewer on the target workspace. Cleared by the
+    /// target's erasure of the version or by a person's Keep.
+    ImportErasure,
 }
 
 /// Every kind, for the round-trip check.
@@ -29,6 +34,7 @@ pub const NOTICE_KINDS: &[NoticeKind] = &[
     NoticeKind::RootReach,
     NoticeKind::Recovery,
     NoticeKind::Settlement,
+    NoticeKind::ImportErasure,
 ];
 
 impl NoticeKind {
@@ -41,6 +47,7 @@ impl NoticeKind {
             NoticeKind::RootReach => "root_reach",
             NoticeKind::Recovery => "recovery",
             NoticeKind::Settlement => "settlement",
+            NoticeKind::ImportErasure => "import_erasure",
         }
     }
 
@@ -59,10 +66,19 @@ impl NoticeKind {
 
     /// Whether doctor raises the notice's act as `critical` (d20, d24):
     /// all but a reach under `sole_admin`, which the act's own mark and
-    /// doctor's `admin.act_sole_admin` already name.
+    /// doctor's `admin.act_sole_admin` already name, and an import's erasure
+    /// notice, which names no admin act and has a doctor line of its own.
     #[must_use]
     pub fn critical(self) -> bool {
-        !matches!(self, NoticeKind::RootReach)
+        !matches!(self, NoticeKind::RootReach | NoticeKind::ImportErasure)
+    }
+
+    /// Whether a person clears the notice only by an act on what it names,
+    /// never by a dismissal: an import's erasure notice, which the target's
+    /// erasure or a person's Keep clears (ADR-0084 d13; decision 8).
+    #[must_use]
+    pub fn cleared_by_act(self) -> bool {
+        matches!(self, NoticeKind::ImportErasure)
     }
 }
 
