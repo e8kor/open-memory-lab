@@ -3450,8 +3450,10 @@ fn apply_fold(
                 .release_pointers
                 .get(&workspace_id)
                 .is_some_and(|p| p.release_id == release_id)
+                && let Some(ended) = state.release_pointers.remove(&workspace_id)
+                && let Some(fix_id) = ended.fix_id
             {
-                state.release_pointers.remove(&workspace_id);
+                settle_ended_repoint(state, fix_id, release_id, at);
             }
         }
         MetadataFold::ReleaseAcknowledged {
@@ -3479,6 +3481,16 @@ fn apply_fold(
                     "release {} is not a release of workspace {}",
                     pointer.release_id, pointer.workspace_id
                 )));
+            }
+            if let (Some(old), Some(new)) = (
+                state
+                    .release_pointers
+                    .get(&pointer.workspace_id)
+                    .and_then(|p| p.fix_id),
+                pointer.fix_id,
+            ) && old != new
+            {
+                settle_ended_repoint(state, old, new, at);
             }
             state.release_pointers.insert(pointer.workspace_id, pointer);
         }
@@ -9195,5 +9207,20 @@ impl crate::ports::ObjectStore for MemObjects {
                 .map(|(_, bytes)| bytes.len() as u64)
                 .sum())
         })
+    }
+}
+
+/// Settles `superseded`, naming `by`, the unconfirmed `release_repoint` fix
+/// whose re-point an act ended: a later re-point, or a withdrawal of the
+/// release it pointed at (ADR-0089 A6; review finding write-4).
+fn settle_ended_repoint(state: &mut TenantState, fix_id: Uuid, by: Uuid, at: &EventTime) {
+    if let Some(f) = state
+        .fixes
+        .get_mut(&fix_id)
+        .filter(|f| f.state == crate::types::FixState::Unconfirmed)
+    {
+        f.state = crate::types::FixState::Superseded;
+        f.superseded_by = Some(by);
+        f.settled_at = Some(at.clone());
     }
 }

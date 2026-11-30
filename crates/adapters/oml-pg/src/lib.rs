@@ -6405,6 +6405,7 @@ async fn apply_fold(
             releases::fold_withdrawn(
                 tx,
                 tenant_id,
+                seq,
                 at,
                 release_id,
                 releases::Actor {
@@ -6432,7 +6433,7 @@ async fn apply_fold(
             .await?;
         }
         MetadataFold::ReleasePointerSet(pointer) => {
-            releases::fold_pointer_set(tx, tenant_id, &pointer).await?;
+            releases::fold_pointer_set(tx, tenant_id, seq, &pointer).await?;
         }
         MetadataFold::ReleasePointerCleared {
             workspace_id,
