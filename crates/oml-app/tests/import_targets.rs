@@ -1234,3 +1234,42 @@ async fn a_store_failure_during_a_keep_is_answered_as_the_stores() {
         "{refused:?}"
     );
 }
+
+/// A release member demoted since the cut is left out of the copy, as the
+/// release's export leaves it out (`export_release_rows` skips a demoted
+/// member), so the copy refuses nothing and the two paths land the same
+/// rows (ADR-0084 d14, C1; review finding imports-4, disputed: the copy
+/// never sends a `derives_from` the copier cannot read).
+#[tokio::test]
+async fn a_copy_of_a_release_leaves_out_a_member_demoted_since_the_cut_as_its_export_does() {
+    let r = rig().await;
+    let member = r
+        .team_fact("deploy-day", "Deploys go out on Tuesdays.")
+        .await;
+    r.release_team().await;
+    let ops = ops(&r).await;
+    r.app
+        .admin_fix(
+            oml_app::types::Bearer::Session(&ops),
+            &oml_app::app::FixRequest {
+                act: oml_app::types::FixAct::Demote,
+                target: member,
+                reason: "ticket 90: a wrong day".to_owned(),
+                body: None,
+                title: None,
+            },
+        )
+        .await
+        .expect("demoted");
+    r.app
+        .create_workspace(r.admin(), &name("copy"), Some(by_name("team")), None)
+        .await
+        .expect("copy");
+    let record = match r.copy("team", Some("1.0.0"), "copy").await {
+        Ok(ImportAnswer::Imported(record)) => record,
+        other => panic!("expected a copy, got {other:?}"),
+    };
+    assert!(record.refusals.is_empty(), "no LineageUnknown: {record:?}");
+    assert_eq!(record.counts.get("new"), None, "{record:?}");
+    assert_eq!(record.position, 0, "nothing written");
+}
