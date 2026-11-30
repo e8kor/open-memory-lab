@@ -30,12 +30,16 @@ mod releases;
 pub use release_fixes::RELEASE_READ_REASON_MAX_BYTES;
 pub use release_notes::{BindingCounts, ConsumerKey, Consumers, NotedItem, ReleaseNotes, Restored};
 pub use releases::ReleaseView;
+mod gates;
+mod impact;
 mod rescan;
 mod revocation;
 mod rotation;
 mod search;
 mod signup;
 mod sparse;
+mod test_runs;
+pub use gates::{BlockingGate, GateListView, ReviewGates};
 mod uploads;
 mod usage;
 mod widen;
@@ -369,6 +373,10 @@ pub struct App<J, S, C, I, Sc> {
     /// fallback and refused `release.none_published`, by workspace: the
     /// doctor's binding lines (ADR-0085 d12, D2; decision 3).
     binding_reads: std::sync::Mutex<BTreeMap<Uuid, bindings::BindingReads>>,
+    /// Per tenant, the test runs this process refused before any case ran:
+    /// `(scope, rate, cap)`, the doctor's `gate.run_scope_insufficient` and
+    /// `test_run.refused` lines (ADR-0086 d2; decision 15).
+    run_refusals: std::sync::Mutex<BTreeMap<Uuid, (u64, u64, u64)>>,
 }
 
 /// The authenticated key and what its effective access is computed from,
@@ -409,6 +417,10 @@ pub struct Caller {
     /// email digest: an acceptance records the provider subject and the
     /// session's age from them (ADR-0097 d7).
     session: Option<(EventTime, Sha256Hash)>,
+    /// A test run's read (ADR-0086 d2, d5): the release node and the
+    /// release or candidate the run reads there, in place of the key's
+    /// binding; `None` on every other caller.
+    run_release: Option<(Uuid, Uuid)>,
 }
 
 impl Caller {
@@ -429,6 +441,7 @@ impl Caller {
                 gate_read: std::sync::Mutex::new(None),
                 previous_value: false,
                 session: None,
+                run_release: None,
             };
         };
         let permission_epoch = access.permission_epoch();
@@ -459,6 +472,30 @@ impl Caller {
             gate_read: std::sync::Mutex::new(None),
             previous_value: false,
             session: None,
+            run_release: None,
+        }
+    }
+
+    /// This caller as a test run reads (ADR-0086 d2): `against` in place of
+    /// the key's binding, under the same grants, denials and public reach,
+    /// so access still bounds it. `release` is the release node and the
+    /// release or candidate a release or candidate run reads; `None` reads
+    /// the tip.
+    pub(crate) fn for_run(&self, release: Option<(Uuid, Uuid)>) -> Caller {
+        let mut key = self.key.clone();
+        key.binding.binding = oml_domain::binding::Binding::Tip;
+        Caller {
+            key,
+            grants: self.grants.clone(),
+            denials: self.denials.clone(),
+            reach: self.reach.clone(),
+            public: self.public.clone(),
+            permission_epoch: self.permission_epoch,
+            own_keys: self.own_keys.clone(),
+            gate_read: std::sync::Mutex::new(None),
+            previous_value: self.previous_value,
+            session: None,
+            run_release: release,
         }
     }
 
@@ -480,7 +517,7 @@ impl Caller {
     /// never another key's held item (ADR-0085 d6).
     #[must_use]
     pub fn serves_others_held(&self) -> bool {
-        !self.key.binding.binding.release_bound()
+        !self.key.binding.binding.release_bound() && self.run_release.is_none()
     }
 
     /// Refuses an act that is not a memory read or write to a caller that
@@ -1396,10 +1433,13 @@ fn kind_fields(
             Ok((Some(KindFields::Document { title: Some(title) }), Some(key)))
         }
         MemoryKind::Test => {
-            let Some(KindFields::Test { .. }) = sent else {
+            let Some(KindFields::Test { shape }) = sent else {
                 return Err(refuse("/test", "a test case carries test {shape}"));
             };
             ck::check_test_key(claim_key.unwrap_or_default()).map_err(field)?;
+            // The body is the shape's JSON object (ADR-0086 d1; lane D's
+            // reading of 2026-11-30).
+            oml_domain::test_case::parse_case(*shape, body).map_err(field)?;
             Ok((sent.cloned(), claim_key.map(str::to_owned)))
         }
         _ => Ok((None, None)),
@@ -2163,6 +2203,7 @@ where
             imports_busy: busy::BusyGate::new(busy::IMPORTS_AT_ONCE),
             exports_busy: busy::BusyGate::new(busy::EXPORTS_AT_ONCE),
             binding_reads: std::sync::Mutex::new(BTreeMap::new()),
+            run_refusals: std::sync::Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -5747,7 +5788,7 @@ where
             stale_versions,
             approved_by_kind,
             path: served_path(&caller, &ancestry),
-            policy: review_policy(),
+            policy: self.review_policy_of(tenant_id, node).await?,
             federation,
             pending_transitions,
             brief,
@@ -6953,7 +6994,7 @@ where
         Ok(WorkspaceStatusView {
             workspace_id,
             status: node.status,
-            policy: review_policy(),
+            policy: self.review_policy_of(key.tenant_id, workspace_id).await?,
             pending,
         })
     }
@@ -10632,10 +10673,20 @@ where
         req: &GuardrailRequest,
     ) -> Result<GuardrailSet, AppError> {
         let caller = self.authenticate_bearer(bearer.into()).await?;
+        self.guardrails_as(&caller, req).await
+    }
+
+    /// [`Self::guardrails`] for a caller already resolved: a test run's
+    /// guardrail case reads the set through it (ADR-0086 d2, d4).
+    pub(crate) async fn guardrails_as(
+        &self,
+        caller: &Caller,
+        req: &GuardrailRequest,
+    ) -> Result<GuardrailSet, AppError> {
         let key = &caller.key;
         require_admissible(key, Role::Reader, "guardrails")?;
         let scope_node = self.target_workspace(key, req.workspace.as_ref()).await?;
-        self.require_access(&caller, scope_node, Role::Reader, "guardrails")
+        self.require_access(caller, scope_node, Role::Reader, "guardrails")
             .await?;
         let tenant_id = key.tenant_id;
         let guardrail_scope = key.guardrail_scope;
@@ -10649,7 +10700,7 @@ where
             .await?
             .unwrap_or_default();
         let ids: Vec<Uuid> = chain.iter().map(|w| w.workspace_id).collect();
-        let scope_path = served_path(&caller, &chain);
+        let scope_path = served_path(caller, &chain);
         let bound = match guardrail_scope {
             GuardrailScope::Workspace => ids.len().min(1),
             GuardrailScope::Ancestors => ids.len(),
@@ -10659,7 +10710,7 @@ where
             let depth = u32::try_from(ids.len() - 1 - i).unwrap_or(u32::MAX);
             let reads = caller.effective(&ids[i..]).contains(&Role::Reader);
             if reads || !caller.denied(&ids[i..]) {
-                nodes.insert(ids[i], (depth, reads, served_path(&caller, &chain[i..])));
+                nodes.insert(ids[i], (depth, reads, served_path(caller, &chain[i..])));
             }
         }
         let listed: Vec<Uuid> = nodes.keys().copied().collect();
@@ -10667,7 +10718,7 @@ where
         // workspace with no published release serves its promoted
         // guardrails marked (decision 3 of 2026-11-29).
         let binding = self
-            .served_binding(&caller, &scope_reach(&listed), ReadKind::GuardrailSet)
+            .served_binding(caller, &scope_reach(&listed), ReadKind::GuardrailSet)
             .await?;
         // The chain's nodes inside an in-progress subtree, where every
         // reader is served every author's held guardrail (ADR-0080 d10,
@@ -10691,7 +10742,7 @@ where
         // A released workspace serves its members, not its tips (ADR-0085
         // d6; amends ADR-0037 d5).
         let released = self
-            .release_rows(&caller, &binding, &[MemoryKind::Guardrail])
+            .release_rows(caller, &binding, &[MemoryKind::Guardrail])
             .await?;
         let rows: Vec<MemoryRecord> = rows
             .into_iter()

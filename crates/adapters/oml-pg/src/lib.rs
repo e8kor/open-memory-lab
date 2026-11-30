@@ -10,6 +10,7 @@
 //! Every query is the sqlx runtime API — no compile-time checked macros, so
 //! no `DATABASE_URL` at build (workspace-plan.md).
 
+mod gates;
 pub mod recall_meter;
 mod releases;
 pub mod telemetry;
@@ -6251,8 +6252,8 @@ async fn apply_fold(
             .map_err(backend)?;
         }
         MetadataFold::ReleaseProposed(boxed) => {
-            let (record, members) = &*boxed;
-            releases::fold_proposed(tx, tenant_id, seq, at, record, members).await?;
+            let (record, members, gates) = &*boxed;
+            releases::fold_proposed(tx, tenant_id, seq, at, record, members, gates).await?;
         }
         MetadataFold::ReleaseRatified {
             release_id,
@@ -6260,6 +6261,7 @@ async fn apply_fold(
             publisher_key_id,
             publisher_person,
             ends_repoint,
+            gates,
         } => {
             releases::fold_ratified(
                 tx,
@@ -6270,6 +6272,7 @@ async fn apply_fold(
                 releases::Published {
                     label: &label,
                     ends_repoint,
+                    gates: &gates,
                 },
                 releases::Actor {
                     key_id: publisher_key_id,
@@ -6325,6 +6328,26 @@ async fn apply_fold(
         }
         MetadataFold::ReleaseReinstated { release_id } => {
             releases::fold_reinstated(tx, tenant_id, release_id).await?;
+        }
+        MetadataFold::TestRunRecorded(boxed) => {
+            let (run, gate) = &*boxed;
+            gates::fold_test_run(tx, tenant_id, seq, at, run, gate.as_ref()).await?;
+        }
+        MetadataFold::ImpactReported(boxed) => {
+            let (report, gate) = &*boxed;
+            gates::fold_impact(tx, tenant_id, seq, at, report, gate.as_ref()).await?;
+        }
+        MetadataFold::GateOverridden { release_id, record } => {
+            gates::fold_overridden(tx, tenant_id, seq, at, release_id, &record).await?;
+        }
+        MetadataFold::GatesProposed(proposal) => {
+            gates::fold_gates_proposed(tx, tenant_id, seq, at, &proposal).await?;
+        }
+        MetadataFold::GatesSet {
+            proposal_id,
+            ratifier_key_id,
+        } => {
+            gates::fold_gates_set(tx, tenant_id, seq, at, proposal_id, ratifier_key_id).await?;
         }
         MetadataFold::TransitionRatified {
             transition_id,
@@ -7114,6 +7137,11 @@ async fn meter_plan(
         | MetadataFold::ReleasePointerSet(_)
         | MetadataFold::ReleasePointerCleared { .. }
         | MetadataFold::ReleaseReinstated { .. }
+        | MetadataFold::TestRunRecorded(_)
+        | MetadataFold::ImpactReported(_)
+        | MetadataFold::GateOverridden { .. }
+        | MetadataFold::GatesProposed(_)
+        | MetadataFold::GatesSet { .. }
         | MetadataFold::ClaimEdgeProposed(_)
         | MetadataFold::ClaimEdgeRatified { .. }
         | MetadataFold::BriefEdgeProposed(_)
@@ -12578,6 +12606,42 @@ impl JournalStore for PgStore {
         release_id: Uuid,
     ) -> Result<Vec<oml_app::domain::release::GateRecord>, StoreError> {
         self.pg_release_gates(tenant_id, release_id).await
+    }
+
+    async fn test_run(
+        &self,
+        tenant_id: Uuid,
+        run_id: Uuid,
+    ) -> Result<Option<oml_app::types::TestRunRecord>, StoreError> {
+        self.pg_test_run(tenant_id, run_id).await
+    }
+
+    async fn test_runs_since(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        since: &EventTime,
+    ) -> Result<u32, StoreError> {
+        self.pg_test_runs_since(tenant_id, workspace_id, since)
+            .await
+    }
+
+    async fn impact_report(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        scope_digest: &str,
+    ) -> Result<Option<oml_app::types::ImpactRecord>, StoreError> {
+        self.pg_impact_report(tenant_id, release_id, scope_digest)
+            .await
+    }
+
+    async fn gate_lists(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+    ) -> Result<Vec<oml_app::types::GateListProposal>, StoreError> {
+        self.pg_gate_lists(tenant_id, workspace_id).await
     }
 
     async fn pending_transitions(

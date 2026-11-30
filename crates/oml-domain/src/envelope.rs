@@ -267,6 +267,27 @@ pub mod event_types {
     /// release again (ADR-0089 d8; lane A's reading of 2026-11-30):
     /// `{release_id, workspace_id, fix_id}`.
     pub const WORKSPACE_RELEASE_REINSTATED: &str = "workspace.release_reinstated";
+    /// A key ran a workspace's test suite (ADR-0086 d2, d3): `{run_id,
+    /// workspace_id, against, release_id, target_digest, scope_digest,
+    /// server_version, gate, cases: [{claim_key, version, outcome}]}`, never
+    /// a query, a hit, a tool input or a decision's text.
+    pub const WORKSPACE_TEST_RUN: &str = "workspace.test_run";
+    /// A key computed an impact report on a candidate (ADR-0087 d7):
+    /// `{release_id, workspace_id, manifest_digest, report_digest,
+    /// scope_digest, blocking, gate}`, with no claim text.
+    pub const WORKSPACE_IMPACT_REPORT: &str = "workspace.impact_report";
+    /// A ratifier overrode one failing case of gate 3 or one blocking
+    /// finding of gate 4 (ADR-0086 d6): `{release_id, workspace_id, gate,
+    /// case | finding, reason, manifest_digest}`.
+    pub const WORKSPACE_GATE_OVERRIDE: &str = "workspace.gate_override";
+    /// One person's reviewer key proposed a workspace's gate list (ADR-0086
+    /// d6; decision 15 of 2026-11-29): `{proposal_id, workspace_id, gates,
+    /// proposed_by_key_id}`.
+    pub const WORKSPACE_GATES_PROPOSED: &str = "workspace.gates_proposed";
+    /// Another person's reviewer key ratified it and the list took effect
+    /// (d6): `{proposal_id, workspace_id, gates, proposed_by_key_id,
+    /// ratified_by_key_id}`.
+    pub const WORKSPACE_GATES_SET: &str = "workspace.gates_set";
     /// An admin key read the tenant's recall events: how many, how many
     /// carried query text, and the page's bounds (ADR-0054 d2, as amended).
     pub const TELEMETRY_EVENTS_READ: &str = "telemetry.events_read";

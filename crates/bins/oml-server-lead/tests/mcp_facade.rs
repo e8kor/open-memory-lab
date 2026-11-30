@@ -2459,7 +2459,7 @@ async fn oml_workspace_without_an_argument_describes_the_default_workspace() {
                 "remember", "learn", "attach", "supersede", "propose_brief",
             ],
             "permission_epoch": view["permission_epoch"],
-            "policy": {"k": 1, "required_roles": ["reviewer"]},
+            "policy": {"k": 1, "required_roles": ["reviewer"], "gates": ["scan", "tests", "impact"], "gates_default": true},
             "pending_transitions": [],
             "brief": view["brief"],
         })
@@ -4010,7 +4010,7 @@ async fn oml_workspace_serves_the_policy_the_live_proposals_and_the_brief_as_cla
     let node = &result["structuredContent"];
     assert_eq!(
         node["policy"],
-        json!({"k": 1, "required_roles": ["reviewer"]}),
+        json!({"k": 1, "required_roles": ["reviewer"], "gates": ["scan", "tests", "impact"], "gates_default": true}),
         "{result}"
     );
     assert_eq!(

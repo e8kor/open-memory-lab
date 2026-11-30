@@ -67,9 +67,55 @@ The label is `MAJOR.MINOR.PATCH` and rises above the workspace's latest publishe
 candidate that drops a skill, drops or weakens a guardrail, or removes a document since the latest
 published release lists those items as `breaking`, and its label must raise the major number. A
 refused publish (`label_invalid`, `label_taken`, `label_not_major`) leaves the candidate proposed
-and the label unused. The publish records the release's gates: the scan and review gates are
-enforced, and the tests and impact gates read `not_built` until those features ship
-([ADR-0086](../adr/ADR-0086-a-workspaces-tests-are-reviewed-claims-the-server-runs-under-the-callers-key-and-a-release-is-published-only-through-ordered-gates.md)).
+and the label unused. A publish also needs the release's gates cleared for the candidate, as the
+next section says.
+
+## Pass the gates
+
+A release passes ordered gates, each recorded against the candidate's manifest digest
+([ADR-0086](../adr/ADR-0086-a-workspaces-tests-are-reviewed-claims-the-server-runs-under-the-callers-key-and-a-release-is-published-only-through-ordered-gates.md) d6). The cut runs gate 1, a re-scan of every member under the server's current
+rules, and gate 2, review, which the manifest guarantees. Gates 3 and 4 run on the candidate
+before the publish:
+
+```sh
+oml workspaces test payments --against candidate:<candidate-id>
+oml workspaces impact payments --candidate <candidate-id>
+```
+
+The test run evaluates every approved `test` case of the subtree on the server, under the calling
+key's own reads, and records the tests gate: `passed`, or `failed` naming each failing case. A
+CI service key runs it the same way. A run under a key that cannot read every workspace of the
+subtree is refused `gate.run_scope_insufficient`; a run against the tip or a published release is
+advisory and records no gate. A workspace runs at most 30 suites an hour, and a suite holds at
+most 200 cases.
+
+The impact report shows, over the workspaces the calling key reads, what the candidate changes for
+the workspaces that receive it: skills, guardrails and steering added, changed or retired; skill
+names newly shadowed; guardrail cases whose decision changes; breaking items; and near-copies in
+other workspaces ([ADR-0087](../adr/ADR-0087-an-impact-report-shows-under-the-callers-own-reads-what-a-candidate-release-changes-for-the-workspaces-that-receive-it.md)). A report by a person who may publish the candidate records the
+impact gate, `failed` while a shadowed name, a changed guardrail decision or a breaking item is
+not acknowledged. A publish with no report recorded computes one under the publisher's key.
+
+A person who may publish the candidate, never the one who cut it, overrides one failing case or
+one blocking finding at a time, with a reason stored in clear:
+
+```sh
+oml workspaces release override payments <candidate-id> --gate tests --case test/refund-steps --reason "fixed in the next cut"
+oml workspaces release override payments <candidate-id> --gate impact --finding <finding-id> --reason "the team keeps its own deploy"
+```
+
+The publish is refused `gates` until each gate the workspace applies is passed or overridden in
+full. A workspace applies the scan, tests (where a suite exists) and impact gates by default; one
+person proposes another list and a second person ratifies it:
+
+```sh
+oml workspaces gates propose payments --gate scan --gate impact
+oml workspaces gates ratify payments <proposal-id>
+```
+
+`GET /v2/review/gates` lists the gates waiting on candidates a person's key would publish, and
+the gate lists it would ratify. A release published before the gates were built keeps its tests
+and impact records as `not_built`.
 
 ## Withdraw it
 

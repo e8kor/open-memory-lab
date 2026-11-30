@@ -48,8 +48,9 @@ class ReleaseView:
             ADR-0089 d7); null otherwise. Since v0.9.0.
         members (list[ReleaseViewMembersItem]):
         degraded (list[UUID]):
-        gates (ReleaseViewGates): ADR-0086 d6's gates; tests and impact read not_built until they are built (decision 1
-            of 2026-11-29).
+        gates (ReleaseViewGates): ADR-0086 d6's gates, each passed, failed, overridden, off, not_built (a release
+            published before the gates were built, decision 1 of 2026-11-29) or pending; records holds each recorded gate
+            with what it rests on, its open items and its overrides.
         notes (ReleaseNotes | Unset): A release's notes, generated on read against the newest release of its node
             published before it, each item with its line diff against that baseline, which is the change set (ADR-0085 d10,
             d11, O6). Never names a reviewer (ADR-0077 d2). Served by the release reads. Since v0.9.0.

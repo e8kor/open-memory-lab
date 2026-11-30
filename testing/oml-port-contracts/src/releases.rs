@@ -111,7 +111,7 @@ impl Tree {
                 store,
                 oml_app::domain::event_types::WORKSPACE_RELEASE_PROPOSED,
                 json!({ "release_id": release_id.to_string() }),
-                MetadataFold::ReleaseProposed(Box::new((record, members))),
+                MetadataFold::ReleaseProposed(Box::new((record, members, Vec::new()))),
                 None,
             )
             .await
@@ -147,6 +147,7 @@ impl Tree {
                     publisher_key_id: Uuid::from_u128(0xB0),
                     publisher_person: None,
                     ends_repoint,
+                    gates: Vec::new(),
                 },
                 None,
             )
@@ -577,6 +578,268 @@ async fn latest<S: JournalStore>(store: &S, tenant_id: Uuid, w: Uuid) -> Option<
         .map(|r| r.release_id)
 }
 
+/// Gate records upsert one per gate, a gate run's record and the run read
+/// back together, an override replaces only a gate that is recorded, an
+/// impact report caches per read scope, and a gate list is pending until
+/// one ratification (migrations 0082, 0084; ADR-0086 d3, d6; ADR-0087 d3).
+pub async fn gate_records_runs_reports_and_gate_lists_read_back<S: JournalStore>(store: S) {
+    use oml_app::domain::release::{Gate, GateList, GateOutcome, GateOverride, GateRecord};
+    use oml_app::domain::test_case::Outcome;
+    use oml_app::types::{CaseOutcome, GateListProposal, ImpactRecord, TestRunRecord};
+    let mut t = tree(&store, 0x6A7E).await;
+    let (tenant_id, team) = (t.tenant_id, t.team);
+    let members = vec![member(team, "a", 1)];
+    let digest = manifest_digest(&members);
+    let record = candidate(tenant_id, team, 1, &members);
+    let release_id = record.release_id;
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::WORKSPACE_RELEASE_PROPOSED,
+            json!({}),
+            MetadataFold::ReleaseProposed(Box::new((
+                record,
+                members,
+                vec![
+                    GateRecord::plain(Gate::Scan, &digest, GateOutcome::Passed),
+                    GateRecord::plain(Gate::Review, &digest, GateOutcome::Passed),
+                ],
+            ))),
+            None,
+        )
+        .await
+        .expect("a proposal");
+    let at = EventTime::parse("2026-11-30T00:00:00.000000Z").expect("time");
+    let run_id = Uuid::from_u128(0x7E57);
+    let mut tests = GateRecord::plain(Gate::Tests, &digest, GateOutcome::Failed);
+    tests.detail = json!({ "run_id": run_id, "scope_digest": "sha256:00", "failing": ["test/a"] });
+    let run = TestRunRecord {
+        run_id,
+        tenant_id,
+        workspace_id: team,
+        key_id: Uuid::from_u128(0xC1),
+        user_root: None,
+        against: format!("candidate:{release_id}"),
+        release_id: Some(release_id),
+        target_digest: digest.clone(),
+        scope_digest: "sha256:00".to_owned(),
+        server_version: "0.9.0".to_owned(),
+        gate: true,
+        cases: vec![CaseOutcome {
+            claim_key: "test/a".to_owned(),
+            artifact_id: Uuid::from_u128(0xCA5E),
+            version: 1,
+            outcome: Outcome::Fail,
+        }],
+        results: json!({ "cases": [] }),
+        created_at: at.clone(),
+    };
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::WORKSPACE_TEST_RUN,
+            json!({}),
+            MetadataFold::TestRunRecorded(Box::new((
+                run.clone(),
+                Some((release_id, tests.clone())),
+            ))),
+            None,
+        )
+        .await
+        .expect("a gate run");
+    let read = store
+        .test_run(tenant_id, run_id)
+        .await
+        .expect("read")
+        .expect("the run");
+    assert_eq!(read.cases, run.cases);
+    assert!(read.gate);
+    assert_eq!(
+        store
+            .test_runs_since(
+                tenant_id,
+                team,
+                &EventTime::parse("2000-01-01T00:00:00.000000Z").expect("time")
+            )
+            .await
+            .expect("count"),
+        1
+    );
+    let gates = store
+        .release_gates(tenant_id, release_id)
+        .await
+        .expect("gates");
+    let names: Vec<(&str, &str)> = gates
+        .iter()
+        .map(|g| (g.gate.as_str(), g.outcome.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            ("scan", "passed"),
+            ("review", "passed"),
+            ("tests", "failed")
+        ]
+    );
+    assert_eq!(gates[2].failing(), vec!["test/a".to_owned()]);
+    let mut overridden = tests.clone();
+    overridden.overrides.push(GateOverride {
+        item: "test/a".to_owned(),
+        reason: "known".to_owned(),
+        key_id: Uuid::from_u128(0xB0),
+        at: at.as_str().to_owned(),
+    });
+    overridden.outcome = overridden.settled_outcome();
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::WORKSPACE_GATE_OVERRIDE,
+            json!({}),
+            MetadataFold::GateOverridden {
+                release_id,
+                record: overridden.clone(),
+            },
+            None,
+        )
+        .await
+        .expect("an override");
+    let tests_now = store
+        .release_gates(tenant_id, release_id)
+        .await
+        .expect("gates")
+        .into_iter()
+        .find(|g| g.gate == Gate::Tests)
+        .expect("tests");
+    assert_eq!(tests_now.outcome, GateOutcome::Overridden);
+    assert_eq!(tests_now.overrides, overridden.overrides);
+    let impact = GateRecord::plain(Gate::Impact, &digest, GateOutcome::Failed);
+    assert!(
+        t.rig
+            .commit(
+                &store,
+                oml_app::domain::event_types::WORKSPACE_GATE_OVERRIDE,
+                json!({}),
+                MetadataFold::GateOverridden {
+                    release_id,
+                    record: impact.clone(),
+                },
+                None,
+            )
+            .await
+            .is_err(),
+        "an override of a gate with no record writes nothing"
+    );
+    let report = |body: &str| ImpactRecord {
+        tenant_id,
+        release_id,
+        workspace_id: team,
+        manifest_digest: digest.clone(),
+        scope_digest: "sha256:11".to_owned(),
+        key_id: Uuid::from_u128(0xB0),
+        report: json!({ "body": body }),
+        report_digest: format!("sha256:{body}"),
+        computed_at: at.clone(),
+    };
+    for body in ["first", "second"] {
+        t.rig
+            .commit(
+                &store,
+                oml_app::domain::event_types::WORKSPACE_IMPACT_REPORT,
+                json!({}),
+                MetadataFold::ImpactReported(Box::new((
+                    report(body),
+                    Some(GateRecord::plain(
+                        Gate::Impact,
+                        &digest,
+                        GateOutcome::Passed,
+                    )),
+                ))),
+                None,
+            )
+            .await
+            .expect("a report");
+    }
+    let cached = store
+        .impact_report(tenant_id, release_id, "sha256:11")
+        .await
+        .expect("read")
+        .expect("cached");
+    assert_eq!(
+        cached.report,
+        json!({ "body": "second" }),
+        "a later report replaces it"
+    );
+    assert!(
+        store
+            .impact_report(tenant_id, release_id, "sha256:22")
+            .await
+            .expect("read")
+            .is_none(),
+        "another read scope has its own"
+    );
+    let proposal = GateListProposal {
+        proposal_id: Uuid::from_u128(0x6A7E_1157),
+        tenant_id,
+        workspace_id: team,
+        gates: GateList::from_names(&["impact".to_owned()]).expect("a list"),
+        ratified: false,
+        proposer_key_id: Uuid::from_u128(0xA1),
+        proposer_person: None,
+        ratifier_key_id: None,
+        proposed_at: at.clone(),
+        ratified_at: None,
+    };
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::WORKSPACE_GATES_PROPOSED,
+            json!({}),
+            MetadataFold::GatesProposed(proposal.clone()),
+            None,
+        )
+        .await
+        .expect("a proposal");
+    let lists = store
+        .gate_lists(tenant_id, Some(team))
+        .await
+        .expect("lists");
+    assert_eq!(lists.len(), 1);
+    assert!(!lists[0].ratified);
+    assert_eq!(lists[0].gates.names(), vec!["impact"]);
+    let set = MetadataFold::GatesSet {
+        proposal_id: proposal.proposal_id,
+        ratifier_key_id: Uuid::from_u128(0xB0),
+    };
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::WORKSPACE_GATES_SET,
+            json!({}),
+            set,
+            None,
+        )
+        .await
+        .expect("a ratification");
+    let lists = store.gate_lists(tenant_id, None).await.expect("lists");
+    assert!(lists[0].ratified && lists[0].ratifier_key_id == Some(Uuid::from_u128(0xB0)));
+    assert!(
+        t.rig
+            .commit(
+                &store,
+                oml_app::domain::event_types::WORKSPACE_GATES_SET,
+                json!({}),
+                MetadataFold::GatesSet {
+                    proposal_id: proposal.proposal_id,
+                    ratifier_key_id: Uuid::from_u128(0xB1),
+                },
+                None,
+            )
+            .await
+            .is_err(),
+        "a proposal is ratified once"
+    );
+}
+
 /// Every release port law, each over a fresh store from `make`.
 pub async fn run_release_suite<S, F, Fut>(make: F)
 where
@@ -589,4 +852,8 @@ where
     Box::pin(latest_resolves_over_ancestors_skips_withdrawn_and_follows_a_re_point(make().await))
         .await;
     Box::pin(a_re_point_clears_by_its_own_fix_and_a_publish_supersedes_it(make().await)).await;
+    Box::pin(gate_records_runs_reports_and_gate_lists_read_back(
+        make().await,
+    ))
+    .await;
 }

@@ -1144,8 +1144,10 @@ async fn the_workspace_pages_reads_cost_the_same_at_6_and_48_workspaces() {
             tip.store_calls(),
         ));
     }
-    assert_eq!(seen[0], (10, 14, 12, 4), "the reads at 6 workspaces");
-    assert_eq!(seen[1], (10, 14, 54, 4), "the reads at 48 workspaces");
+    // The node read gained one store call on 2026-11-30: the gate list in
+    // the review policy object (ADR-0086 d6; #420).
+    assert_eq!(seen[0], (11, 14, 12, 4), "the reads at 6 workspaces");
+    assert_eq!(seen[1], (11, 14, 54, 4), "the reads at 48 workspaces");
 }
 
 // ---------------------------------------------------------------------------
@@ -1460,10 +1462,12 @@ async fn the_v085_finished_frames_reads_cost_their_measured_store_calls() {
     // Measured 2026-11-25: the node 10, as before the round; the brief's
     // edges 4; the offers 37, the operation's own cost, which the status
     // section spends only on a shared workspace's page; the review fixes
-    // 2; the investigations 2.
-    assert_eq!(node.store_calls(), 10, "{}", node.line);
+    // 2; the investigations 2. On 2026-11-30 the node and the offers each
+    // gained one, the gate list read for the review policy object
+    // (ADR-0086 d6; #420).
+    assert_eq!(node.store_calls(), 11, "{}", node.line);
     assert_eq!(brief.store_calls(), 4, "{}", brief.line);
-    assert_eq!(offers.store_calls(), 37, "{}", offers.line);
+    assert_eq!(offers.store_calls(), 38, "{}", offers.line);
     assert_eq!(fixes.store_calls(), 2, "{}", fixes.line);
     assert_eq!(investigations.store_calls(), 2, "{}", investigations.line);
 }

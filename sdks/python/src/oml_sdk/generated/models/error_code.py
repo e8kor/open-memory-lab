@@ -40,6 +40,7 @@ class ErrorCode(StrEnum):
     EXPORT_NOT_READY = "export.not_ready"
     EXPORT_TOO_LARGE = "export.too_large"
     GATE_OVERRIDE_NOT_RATIFIER = "gate.override_not_ratifier"
+    GATE_RUN_SCOPE_INSUFFICIENT = "gate.run_scope_insufficient"
     IDEMPOTENCY_DIGEST_MISMATCH = "idempotency.digest_mismatch"
     IDEMPOTENCY_IN_PROGRESS = "idempotency.in_progress"
     IMPORT_BUNDLE_OLDER = "import.bundle_older"

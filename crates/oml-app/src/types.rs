@@ -5106,6 +5106,33 @@ pub enum AppError {
     /// proposer's person (`gate.override_not_ratifier`; ADR-0086 d6).
     #[error("only a person who may ratify the release overrides its gates")]
     GateOverrideNotRatifier,
+    /// A gate run whose read scope does not cover every node of the release
+    /// subtree (`gate.run_scope_insufficient`; ADR-0086 d2). Nothing ran
+    /// and nothing is journalled. No uncovered node is named: the caller
+    /// cannot read them.
+    /// A second gate-list proposal while one is pending on the workspace
+    /// (`proposal.pending`, naming the live one; ADR-0086 d6).
+    #[error("a gate-list proposal is already pending on this workspace")]
+    GateListPending { proposal_id: Uuid },
+    #[error("this key's read scope does not cover the release's subtree, so its run is no gate")]
+    GateRunScopeInsufficient { workspace_id: Uuid },
+    /// A workspace past its test runs this hour (`limit.rate`,
+    /// `details.quota: test_runs_per_hour`; decision 15 of 2026-11-29).
+    #[error("the workspace ran {limit} test runs in the last hour, its limit")]
+    TestRunsRate { limit: u32, retry_after_secs: u64 },
+    /// A suite past its case cap (`limit.quota`, `details.quota:
+    /// cases_per_suite`; decision 15). No case ran.
+    #[error("the suite holds {used} test cases, over its limit of {limit}")]
+    TestSuiteOverCap { limit: usize, used: usize },
+    /// A publish whose candidate has a gate the workspace's list applies
+    /// that is not cleared for its digest (`workspace.release_refused`,
+    /// `details.reason: gates`; ADR-0086 d6 gate 5), naming each gate and
+    /// the items still open on it.
+    #[error("the release is refused: gates")]
+    GatesNotCleared {
+        workspace_id: Uuid,
+        gates: Vec<(&'static str, &'static str, Vec<String>)>,
+    },
     /// A field of an admin investigation or fix request that is refused,
     /// as `request.validation` naming the field (ADR-0089 d3, d10).
     #[error("{field}: {message}")]
@@ -6133,4 +6160,100 @@ pub struct ImportedWrite {
     pub source_version: u64,
     pub outcome: String,
     pub provenance: Value,
+}
+
+/// One case of a test run as the journal keeps it (ADR-0086 d3): the
+/// claim key, the version run and its outcome, never a query, a hit, a
+/// tool input or a decision's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaseOutcome {
+    pub claim_key: String,
+    pub artifact_id: Uuid,
+    pub version: u32,
+    pub outcome: oml_domain::test_case::Outcome,
+}
+
+impl CaseOutcome {
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({
+            "claim_key": self.claim_key,
+            "artifact_id": self.artifact_id,
+            "version": self.version,
+            "outcome": self.outcome.as_str(),
+        })
+    }
+}
+
+/// A test run (ADR-0086 d2, d3, d5; migration 0082): what it read
+/// against, the digests it ran under, whether it is a gate run, each
+/// case's outcome, and the full result served to the caller and kept 90
+/// days (decision 15 of 2026-11-29).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestRunRecord {
+    pub run_id: Uuid,
+    pub tenant_id: Uuid,
+    pub workspace_id: Uuid,
+    /// The key that ran it, and the account its run is metered on.
+    pub key_id: Uuid,
+    pub user_root: Option<Uuid>,
+    /// `tip`, `release:<label>` or `candidate:<id>`.
+    pub against: String,
+    pub release_id: Option<Uuid>,
+    /// The manifest digest of the release or candidate; for `tip`, the
+    /// digest of the subtree's promoted tips as a cut would compute it.
+    pub target_digest: String,
+    pub scope_digest: String,
+    pub server_version: String,
+    /// A run against a candidate whose scope covered its subtree (d5);
+    /// every other run is advisory.
+    pub gate: bool,
+    pub cases: Vec<CaseOutcome>,
+    /// The full result: each case with its detail. Dropped after 90 days.
+    pub results: Value,
+    pub created_at: EventTime,
+}
+
+impl TestRunRecord {
+    /// The failing cases' claim keys.
+    #[must_use]
+    pub fn failing(&self) -> Vec<String> {
+        self.cases
+            .iter()
+            .filter(|c| c.outcome == oml_domain::test_case::Outcome::Fail)
+            .map(|c| c.claim_key.clone())
+            .collect()
+    }
+}
+
+/// A cached impact report (ADR-0087 d3, d7; migration 0084): one per
+/// candidate digest and read scope.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImpactRecord {
+    pub tenant_id: Uuid,
+    pub release_id: Uuid,
+    pub workspace_id: Uuid,
+    pub manifest_digest: String,
+    pub scope_digest: String,
+    pub key_id: Uuid,
+    pub report: Value,
+    pub report_digest: String,
+    pub computed_at: EventTime,
+}
+
+/// A proposal of a workspace's gate list (ADR-0086 d6; decision 15 of
+/// 2026-11-29; migration 0084): pending until another person's reviewer
+/// key ratifies it; the newest ratified one is the list in force.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateListProposal {
+    pub proposal_id: Uuid,
+    pub tenant_id: Uuid,
+    pub workspace_id: Uuid,
+    pub gates: oml_domain::release::GateList,
+    pub ratified: bool,
+    pub proposer_key_id: Uuid,
+    pub proposer_person: Option<Name>,
+    pub ratifier_key_id: Option<Uuid>,
+    pub proposed_at: EventTime,
+    pub ratified_at: Option<EventTime>,
 }

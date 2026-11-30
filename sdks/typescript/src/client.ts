@@ -44,6 +44,12 @@ export type Release = Schemas["Release"];
 export type ReleaseView = Schemas["ReleaseView"];
 export type KeyBinding = Schemas["KeyBinding"];
 export type Consumers = Schemas["Consumers"];
+export type TestRun = Schemas["TestRun"];
+export type ImpactReport = Schemas["ImpactReport"];
+export type GateList = Schemas["GateList"];
+export type GateListProposal = Schemas["GateListProposal"];
+export type ReviewGates = Schemas["ReviewGates"];
+export type GateOverrideResult = Schemas["GateOverrideResult"];
 export type Restored = {
   items: { workspace_id: string; claim_key: string; action: "superseded" | "retired" | "skipped"; artifact_id: string | null }[];
 };
@@ -663,6 +669,109 @@ export class OmlClient {
       }),
     );
     return answer.data as Restored;
+  }
+
+  /**
+   * Run the workspace's test suite on the server under this key, against `tip` (the default),
+   * `release:<label>` or `candidate:<id>`; a candidate run is a gate run (ADR-0086 d2, d5).
+   */
+  async runTests(workspace: string, against?: string): Promise<TestRun> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/test-runs", {
+        params: { path: { workspace } },
+        body: against !== undefined ? { against } : {},
+        signal,
+      }),
+    );
+    return answer.data as TestRun;
+  }
+
+  /** One test run of the workspace with its full result, within its 90 days (ADR-0086 d3). */
+  async testRun(workspace: string, run: string): Promise<TestRun> {
+    const answer = await this.#send((signal) =>
+      this.#api.GET("/v2/workspaces/{workspace}/test-runs/{run}", {
+        params: { path: { workspace, run } },
+        signal,
+      }),
+    );
+    return answer.data as TestRun;
+  }
+
+  /**
+   * What candidate `candidate` changes for the workspaces that receive it, over the workspaces this
+   * key reads (ADR-0087 d1).
+   */
+  async impact(workspace: string, candidate: string): Promise<ImpactReport> {
+    const answer = await this.#send((signal) =>
+      this.#api.GET("/v2/workspaces/{workspace}/impact", {
+        params: { path: { workspace }, query: { candidate, baseline: "latest" } },
+        signal,
+      }),
+    );
+    return answer.data as ImpactReport;
+  }
+
+  /** The gates the workspace's review policy applies, and any pending proposal (ADR-0086 d6). */
+  async gateList(workspace: string): Promise<GateList> {
+    const answer = await this.#send((signal) =>
+      this.#api.GET("/v2/workspaces/{workspace}/gates", {
+        params: { path: { workspace } },
+        signal,
+      }),
+    );
+    return answer.data as GateList;
+  }
+
+  /** Propose the gates the workspace applies, of scan, tests and impact; another person ratifies. */
+  async proposeGates(
+    workspace: string,
+    gates: ("scan" | "tests" | "impact")[],
+  ): Promise<GateListProposal> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/gates", {
+        params: { path: { workspace } },
+        body: { gates },
+        signal,
+      }),
+    );
+    return answer.data as GateListProposal;
+  }
+
+  /** Ratify another person's pending gate list (ADR-0086 d6). */
+  async ratifyGates(workspace: string, proposal: string): Promise<GateListProposal> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/gates/{proposal}/ratify", {
+        params: { path: { workspace, proposal } },
+        signal,
+      }),
+    );
+    return answer.data as GateListProposal;
+  }
+
+  /** The gates waiting on candidates this person's key would publish, and the lists it would ratify. */
+  async reviewGates(): Promise<ReviewGates> {
+    const answer = await this.#send((signal) => this.#api.GET("/v2/review/gates", { signal }));
+    return answer.data as ReviewGates;
+  }
+
+  /**
+   * Override one failing case (`tests`) or one blocking finding (`impact`) of a candidate with a
+   * reason; a person who may publish it, never the one who cut it (ADR-0086 d6).
+   */
+  async overrideGate(
+    workspace: string,
+    release: string,
+    gate: "tests" | "impact",
+    input: { reason: string; case?: string; finding?: string },
+  ): Promise<GateOverrideResult> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/releases/{release}/gates/{gate}/override", {
+        params: { path: { workspace, release, gate } },
+        body: input,
+        signal,
+      }),
+    );
+    return answer.data as GateOverrideResult;
   }
 
   /**

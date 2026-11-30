@@ -213,3 +213,54 @@ Each reading follows from decision 1; the operator may reverse any of them.
   and while gates 3 and 4 are `not_built` it could only switch off gate 1, and no gate ever blocks
   a candidate for the To do group to list. The recommendation is to build the three with #419 and
   #421.
+
+## Readings lane D takes to build #419 and #420 (2026-11-30) [lane reading, for the operator]
+
+The v0.9.0 lane D builds d1 to d7 with ADR-0087 (#419, #421) and the rest of #420, as decision 1
+and A7 of 2026-11-30 say. Each reading below is where the text above is silent; the operator may
+reverse any of them. Releases published before this build keep their `not_built` records (decision
+1).
+
+- **A case's body is a JSON object of its shape's fields** (d1's table): `recall` `{query, kinds?,
+  expected, within, absent?}`, `within` 1 to 50 and at least one expected or absent key;
+  `guardrail` `{tool, input, cwd?, expect}`, `expect` `allow`, `ask` or `deny`; `skill` `{skill,
+  shadows?}`, `shadows` naming workspaces; `document` `{document}`, a `doc/` key. A body of any
+  other shape is refused at submit, `request.validation` naming the field under `/body`.
+- **What a run reads.** `against: release:<label>` names a published or withdrawn release of the
+  node; `candidate:<id>` a release still `proposed` there, which an agent key never reads
+  (ADR-0085 D3). Inside the release subtree the run reads the release's members; elsewhere it reads
+  the tip, never another key's held item. A `tip` run reads as a `tip` key does, held items inside
+  an in-progress subtree included, and is advisory. The suite is the promoted `test` cases among
+  what the run reads, in the nodes the key reads.
+- **A gate run is any key's candidate run whose read scope covers the subtree**, a CI service
+  key's included (d7). One whose scope does not is refused whole, `gate.run_scope_insufficient`,
+  rather than run as advisory. The run records gate 3 for the candidate's digest, `passed` when
+  every case passes, else `failed` listing the failing claim keys. A later gate run replaces the
+  record and keeps the overrides already given. "None regresses against the latest release" adds
+  nothing to "every case passes", so no regression set is computed.
+- **Gate 4 at the publish.** When no report computed under a ratifier's key is recorded for the
+  digest, the publish computes one under the publisher's key, itself a ratifier's, and records it
+  in the same act when nothing blocks; anything blocking refuses the publish, `gates`, and a
+  ratifier reads the report and overrides each finding first. A breaking item in ADR-0085 d10's
+  sense blocks as ADR-0087 d7 says, although the proposal confirmed it (A1 of 2026-11-30): the
+  proposer confirms it, a ratifier acknowledges it.
+- **The gate list** is the newest ratified proposal of the node, in a table of its own (migration
+  0084), with d6's default until one is ratified. An empty list is admitted: review and publish
+  alone. A gate the list leaves out, and gate 3 on a candidate with no suite, is recorded `off`
+  with its reason; gate 1 off skips the re-scan at the proposal. The workspace read serves the list
+  in the review policy object as `gates` and `gates_default`.
+- **Gate outcomes** add `failed`, `overridden` (every failing item waived) and `off` to `passed`
+  and `not_built`; a record keeps ids and digests only in `detail`. An override names one open
+  item; any other is `request.validation` naming `case` or `finding`. The reason is at most 1,024
+  bytes, as the route's contract says.
+- **The meter and the retention.** A run counts once on its account's `test_runs` meter,
+  `account_activity.test_runs`, in the run's own commit, for a key with a user root, as recalls are
+  counted; the usage reads, the ledger and the console do not show it yet. A run's row is dropped
+  by the next run's commit in its tenant once 90 days old, and no read serves one older.
+- **The caps** are counted per workspace for runs and per suite for cases, as decision 15 says,
+  each refused before any case runs; the doctor counts this process's refusals.
+- **A guardrail case** decides over the guardrail set served at its workspace with each rule's
+  signed `effect` (d4); the plugin's built-in cache rule is checked against no server path. A
+  skill case's `shadows` names the last segment of each place the offered skill shadows. A
+  document's `doc/` links are its markdown link targets under `doc/`, resolved among the run's
+  documents.

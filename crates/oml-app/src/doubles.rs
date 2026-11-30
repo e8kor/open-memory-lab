@@ -420,6 +420,14 @@ struct TenantState {
     release_pointers: BTreeMap<Uuid, oml_domain::release::LatestPointer>,
     /// Each release's gate records, in the order recorded (migration 0083).
     release_gates: BTreeMap<Uuid, Vec<oml_domain::release::GateRecord>>,
+    /// Test runs by id (migration 0082).
+    test_runs: BTreeMap<Uuid, crate::types::TestRunRecord>,
+    /// Each account's test runs by UTC day (`account_activity.test_runs`).
+    test_run_meter: BTreeMap<(Uuid, String), u64>,
+    /// Cached impact reports by release and read-scope digest (0084).
+    impact_reports: BTreeMap<(Uuid, String), crate::types::ImpactRecord>,
+    /// Gate-list proposals in the order proposed (0084).
+    gate_lists: Vec<crate::types::GateListProposal>,
     outbox: Vec<OutboxRow>,
     idempotency: BTreeMap<(Uuid, Uuid, String), IdempotencyRecord>,
     /// The scopes an act claimed and has not settled or released, each with
@@ -1560,9 +1568,10 @@ fn release_proposed_fold(
     state: &mut TenantState,
     seq: u64,
     at: &EventTime,
-    (mut record, mut members): (
+    (mut record, mut members, gates): (
         oml_domain::release::ReleaseRecord,
         Vec<oml_domain::release::ReleaseMember>,
+        Vec<oml_domain::release::GateRecord>,
     ),
 ) -> Result<(), StoreError> {
     use oml_domain::release::ReleaseState;
@@ -1592,32 +1601,20 @@ fn release_proposed_fold(
     }
     record.proposed_seq = seq;
     record.proposed_at = at.clone();
-    state.release_gates.insert(
-        record.release_id,
-        gate_records(
-            &record.manifest_digest,
-            &oml_domain::release::PROPOSAL_GATES,
-        ),
-    );
+    state.release_gates.insert(record.release_id, gates);
     oml_domain::release::sort_members(&mut members);
     state.releases.insert(record.release_id, (record, members));
     Ok(())
 }
 
-/// The gate records a fold writes (ADR-0086 d6; decision 1 of 2026-11-29).
-fn gate_records(
-    digest: &str,
-    gates: &[(oml_domain::release::Gate, oml_domain::release::GateOutcome)],
-) -> Vec<oml_domain::release::GateRecord> {
-    gates
-        .iter()
-        .map(|(gate, outcome)| oml_domain::release::GateRecord {
-            gate: *gate,
-            manifest_digest: digest.to_owned(),
-            outcome: *outcome,
-            server_version: env!("CARGO_PKG_VERSION").to_owned(),
-        })
-        .collect()
+/// Upserts `record` among a release's gate records: a gate is recorded
+/// once, and a later record replaces it in place (ADR-0086 d6).
+fn upsert_gate(state: &mut TenantState, release_id: Uuid, record: oml_domain::release::GateRecord) {
+    let gates = state.release_gates.entry(release_id).or_default();
+    match gates.iter_mut().find(|g| g.gate == record.gate) {
+        Some(slot) => *slot = record,
+        None => gates.push(record),
+    }
 }
 
 fn propose_transition_fold(
@@ -3230,6 +3227,7 @@ fn apply_fold(
             publisher_key_id,
             publisher_person,
             ends_repoint,
+            gates,
         } => {
             use oml_domain::release::ReleaseState;
             let (row, _) = release_row(state, release_id, ReleaseState::Proposed)?;
@@ -3242,18 +3240,15 @@ fn apply_fold(
                 )));
             }
             let (row, _) = state.releases.get_mut(&release_id).expect("checked");
-            let digest = row.manifest_digest.clone();
             row.state = ReleaseState::Published;
             row.label = Some(label);
             row.publisher_key_id = Some(publisher_key_id);
             row.publisher_person = publisher_person;
             row.published_at = Some(at.clone());
             row.published_seq = Some(seq);
-            state
-                .release_gates
-                .entry(release_id)
-                .or_default()
-                .extend(gate_records(&digest, &oml_domain::release::PUBLISH_GATES));
+            for g in gates {
+                upsert_gate(state, release_id, g);
+            }
             let ended = state.release_pointers.remove(&workspace_id);
             if ended.and_then(|p| p.fix_id) != ends_repoint {
                 return Err(StoreError::Backend(format!(
@@ -3270,6 +3265,88 @@ fn apply_fold(
                 f.superseded_by = Some(release_id);
                 f.settled_at = Some(at.clone());
             }
+        }
+        MetadataFold::TestRunRecorded(boxed) => {
+            let (run, gate) = *boxed;
+            if state.test_runs.contains_key(&run.run_id) {
+                return Err(StoreError::Backend(format!(
+                    "test run {} is held already",
+                    run.run_id
+                )));
+            }
+            if let Some(root) = run.user_root {
+                *state
+                    .test_run_meter
+                    .entry((root, oml_domain::usage::day_of(at).to_owned()))
+                    .or_default() += 1;
+            }
+            let cutoff = at.unix_micros()
+                - oml_domain::test_case::RESULT_RETENTION_DAYS * 86_400 * 1_000_000;
+            state
+                .test_runs
+                .retain(|_, r| r.created_at.unix_micros() >= cutoff);
+            let mut run = run;
+            run.created_at = at.clone();
+            if let Some((release_id, record)) = gate {
+                upsert_gate(state, release_id, record);
+            }
+            state.test_runs.insert(run.run_id, run);
+        }
+        MetadataFold::ImpactReported(boxed) => {
+            let (report, gate) = *boxed;
+            let release_id = report.release_id;
+            let mut report = report;
+            report.computed_at = at.clone();
+            state
+                .impact_reports
+                .insert((release_id, report.scope_digest.clone()), report);
+            if let Some(record) = gate {
+                upsert_gate(state, release_id, record);
+            }
+        }
+        MetadataFold::GateOverridden { release_id, record } => {
+            let held = state
+                .release_gates
+                .get(&release_id)
+                .is_some_and(|g| g.iter().any(|g| g.gate == record.gate));
+            if !held {
+                return Err(StoreError::Backend(format!(
+                    "release {release_id} holds no {} gate to override",
+                    record.gate.as_str()
+                )));
+            }
+            upsert_gate(state, release_id, record);
+        }
+        MetadataFold::GatesProposed(mut proposal) => {
+            if state
+                .gate_lists
+                .iter()
+                .any(|p| p.proposal_id == proposal.proposal_id)
+            {
+                return Err(StoreError::Backend(format!(
+                    "gate-list proposal {} is held already",
+                    proposal.proposal_id
+                )));
+            }
+            proposal.proposed_at = at.clone();
+            state.gate_lists.push(proposal);
+        }
+        MetadataFold::GatesSet {
+            proposal_id,
+            ratifier_key_id,
+        } => {
+            let Some(p) = state
+                .gate_lists
+                .iter_mut()
+                .find(|p| p.proposal_id == proposal_id && !p.ratified)
+            else {
+                return Err(StoreError::Backend(format!(
+                    "gate-list proposal {proposal_id} is not pending"
+                )));
+            };
+            p.ratified = true;
+            p.ratifier_key_id = Some(ratifier_key_id);
+            p.ratified_at = Some(at.clone());
         }
         MetadataFold::ReleaseWithdrawn {
             release_id,
@@ -6928,11 +7005,78 @@ impl JournalStore for MemStore {
             return Ok(Vec::new());
         };
         let state = tenant.lock().expect("tenant lock");
-        Ok(state
+        let mut gates = state
             .release_gates
             .get(&release_id)
             .cloned()
-            .unwrap_or_default())
+            .unwrap_or_default();
+        gates.sort_by_key(|g| g.gate);
+        Ok(gates)
+    }
+
+    async fn test_run(
+        &self,
+        tenant_id: Uuid,
+        run_id: Uuid,
+    ) -> Result<Option<crate::types::TestRunRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state.test_runs.get(&run_id).cloned())
+    }
+
+    async fn test_runs_since(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        since: &EventTime,
+    ) -> Result<u32, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(0);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let n = state
+            .test_runs
+            .values()
+            .filter(|r| {
+                r.workspace_id == workspace_id && r.created_at.unix_micros() >= since.unix_micros()
+            })
+            .count();
+        Ok(u32::try_from(n).unwrap_or(u32::MAX))
+    }
+
+    async fn impact_report(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        scope_digest: &str,
+    ) -> Result<Option<crate::types::ImpactRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state
+            .impact_reports
+            .get(&(release_id, scope_digest.to_owned()))
+            .cloned())
+    }
+
+    async fn gate_lists(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+    ) -> Result<Vec<crate::types::GateListProposal>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state
+            .gate_lists
+            .iter()
+            .filter(|p| workspace_id.is_none_or(|w| p.workspace_id == w))
+            .cloned()
+            .collect())
     }
 
     async fn release_pointer(

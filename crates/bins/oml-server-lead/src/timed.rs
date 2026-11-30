@@ -648,6 +648,49 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn test_run(
+        &self,
+        tenant_id: Uuid,
+        run_id: Uuid,
+    ) -> impl Future<Output = Result<Option<oml_app::types::TestRunRecord>, StoreError>> + Send
+    {
+        timed("test_run", self.inner.test_run(tenant_id, run_id))
+    }
+
+    fn test_runs_since(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        since: &EventTime,
+    ) -> impl Future<Output = Result<u32, StoreError>> + Send {
+        timed(
+            "test_runs_since",
+            self.inner.test_runs_since(tenant_id, workspace_id, since),
+        )
+    }
+
+    fn impact_report(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        scope_digest: &str,
+    ) -> impl Future<Output = Result<Option<oml_app::types::ImpactRecord>, StoreError>> + Send {
+        timed(
+            "impact_report",
+            self.inner
+                .impact_report(tenant_id, release_id, scope_digest),
+        )
+    }
+
+    fn gate_lists(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+    ) -> impl Future<Output = Result<Vec<oml_app::types::GateListProposal>, StoreError>> + Send
+    {
+        timed("gate_lists", self.inner.gate_lists(tenant_id, workspace_id))
+    }
+
     fn release_pointer(
         &self,
         tenant_id: Uuid,

@@ -1339,7 +1339,7 @@ paths:
       tags: [workspaces]
       operationId: overrideReleaseGate
       summary: A ratifier waives one case or finding of gate 3 or 4 (ADR-0086 d6).
-      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that may publish the release; the proposer''s own key, a key of the proposer''s person, and agent, admin and service keys are gate.override_not_ratifier. scan and review have no override and publish is the person''s act: request.validation, details.field gate. Until ADR-0086''s test runs and ADR-0087''s impact report are built, tests and impact are recorded not_built and no override waives them, so every override is refused request.validation, details.field gate (decision 1 of 2026-11-29). Journals nothing while refused. Since v0.9.0.'
+      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that may publish the release; the proposer''s own key, a key of the proposer''s person, and agent, admin and service keys are gate.override_not_ratifier. scan and review have no override and publish is the person''s act: request.validation, details.field gate. tests takes case, the claim key of one failing case of the gate run recorded for the candidate''s digest; impact takes finding, the id of one blocking finding of the report recorded under a ratifier''s key; anything else, a gate not recorded, recorded not_built or off, and an item that is not open are request.validation naming the field. The reason is required, stored in clear and scanned. A candidate no longer proposed is workspace.release_refused, details.reason state. Journals workspace.gate_override. Since v0.9.0.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
@@ -1361,13 +1361,13 @@ paths:
                 finding: { type: string, description: The one finding an impact override waives. }
       responses:
         '200':
-          description: The override, once gates 3 and 4 are built.
+          description: The gate's record with the override.
           headers:
             X-Request-Id: { $ref: '#/components/headers/XRequestId' }
             X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: '#/components/schemas/GateOverrideResult' }
         default: { $ref: '#/components/responses/Error' }
   /v2/workspaces/{workspace}/consumers:
     get:
@@ -1434,6 +1434,154 @@ paths:
                         claim_key: { type: string }
                         action: { type: string, enum: [superseded, retired, skipped] }
                         artifact_id: { type: [string, 'null'], format: uuid, description: The held write; null when skipped. }
+        default: { $ref: '#/components/responses/Error' }
+  /v2/workspaces/{workspace}/test-runs:
+    post:
+      tags: [workspaces]
+      operationId: runTests
+      summary: Run the workspace's test suite on the server under the caller's key (ADR-0086 d2, d3, d5).
+      description: 'Requires: a key that reads the workspace. Runs every promoted test case of the subtree the key reads, under the key''s own access and never wider, with against (tip, the default; release:<label>; candidate:<id>, which an agent key never reads) in place of its binding. Each read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account''s test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is refused gate.run_scope_insufficient when the key does not read every workspace of the release subtree. Past 30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case''s outcome, never a query, a hit or a tool input. Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                against: { type: string, description: 'tip, release:<label> or candidate:<id>; tip when absent.' }
+      responses:
+        '201':
+          description: The run with its full result.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestRun' }
+        default: { $ref: '#/components/responses/Error' }
+  /v2/workspaces/{workspace}/test-runs/{run}:
+    get:
+      tags: [workspaces]
+      operationId: getTestRun
+      summary: One test run of the workspace with its full result, kept 90 days (ADR-0086 d3).
+      description: 'Requires: a key that reads the workspace. A run past its 90 days, or one of another workspace, is access.not_found. Journals nothing. Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+        - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The run.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestRun' }
+        default: { $ref: '#/components/responses/Error' }
+  /v2/workspaces/{workspace}/impact:
+    get:
+      tags: [workspaces]
+      operationId: getImpactReport
+      summary: What a candidate release changes for the workspaces that receive it, under the caller's own reads (ADR-0087).
+      description: 'Requires: a person''s or a service key that reads the workspace; an agent key never reads a candidate (access.not_found). The report covers only the workspaces this key reads and never mentions others, not even as a count (d1). It is cached per candidate digest and read scope; computed afresh, it is journalled workspace.impact_report with its digests and no claim text, and computed under a key that may publish the candidate it records gate 4 for the digest. A candidate no longer proposed is workspace.release_refused, details.reason state. Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+        - { name: candidate, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: baseline, in: query, required: false, schema: { type: string, enum: [latest] } }
+      responses:
+        '200':
+          description: The report.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImpactReport' }
+        default: { $ref: '#/components/responses/Error' }
+  /v2/workspaces/{workspace}/gates:
+    get:
+      tags: [workspaces]
+      operationId: getGateList
+      summary: The gates the workspace's review policy applies, and any pending proposal (ADR-0086 d6).
+      description: 'Requires: a key that reads the workspace. gates names which of scan, tests and impact apply; review and publish always do. default is true until a ratified proposal sets the list: then scan, tests (where a suite exists) and impact apply. Journals nothing. Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+      responses:
+        '200':
+          description: The list.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GateList' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [workspaces]
+      operationId: proposeGates
+      summary: Propose the workspace's gate list; another person ratifies it (ADR-0086 d6; decision 15 of 2026-11-29).
+      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that counts as a person; an admin, agent or service key is access.verb_ceiling. gates names scan, tests and impact, each at most once; any other word is request.validation, details.field gates. A second proposal while one is pending is proposal.pending, details.proposal_id. Journals workspace.gates_proposed; the list in force is unchanged until ratified. Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [gates]
+              properties:
+                gates: { type: array, items: { type: string, enum: [scan, tests, impact] } }
+      responses:
+        '201':
+          description: The pending proposal.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GateListProposal' }
+        default: { $ref: '#/components/responses/Error' }
+  /v2/workspaces/{workspace}/gates/{proposal}/ratify:
+    post:
+      tags: [workspaces]
+      operationId: ratifyGates
+      summary: Ratify another person's pending gate list; it takes effect (ADR-0086 d6).
+      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that counts as a person and is not the proposer''s (review.ratifier_is_proposer). A proposal already ratified, or one the workspace does not hold, is access.not_found. Journals workspace.gates_set. Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+        - { name: proposal, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The ratified proposal.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GateListProposal' }
         default: { $ref: '#/components/responses/Error' }
   /v2/workspaces/{workspace}/transitions:
     post:
@@ -4597,6 +4745,26 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
 
+  /v2/review/gates:
+    get:
+      tags: [review]
+      operationId: reviewGates
+      summary: The Gate overrides group, the tests and impact gates pending or failing on candidates this person's key would publish, and the gate lists it would ratify (ADR-0083 d11; ADR-0086 d6).
+      description: 'Requires: a person''s key; any other key is served empty lists. A candidate the key cut, or one cut by a key of its person, is never listed. Journals nothing. Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+      responses:
+        '200':
+          description: The group.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewGates' }
+        default: { $ref: '#/components/responses/Error' }
   /v2/review/fixes:
     get:
       tags: [review]
@@ -5668,9 +5836,9 @@ components:
               items: { type: string, format: uuid }
             gates:
               type: object
-              description: ADR-0086 d6's gates; tests and impact read not_built until they are built (decision 1 of 2026-11-29).
+              description: 'ADR-0086 d6''s gates, each passed, failed, overridden, off, not_built (a release published before the gates were built, decision 1 of 2026-11-29) or pending; records holds each recorded gate with what it rests on, its open items and its overrides.'
               additionalProperties: false
-              required: [scan, review, tests, impact, publish, server_version]
+              required: [scan, review, tests, impact, publish, server_version, records]
               properties:
                 scan: { type: string }
                 review: { type: string }
@@ -5678,6 +5846,148 @@ components:
                 impact: { type: string }
                 publish: { type: string }
                 server_version: { type: string }
+                records:
+                  type: array
+                  items: { $ref: '#/components/schemas/GateRecord' }
+    GateOverride:
+      type: object
+      additionalProperties: false
+      required: [item, reason, key_id, at]
+      properties:
+        item: { type: string, description: The case's claim key or the finding's id. }
+        reason: { type: string }
+        key_id: { type: string, format: uuid }
+        at: { type: string }
+    GateRecord:
+      type: object
+      additionalProperties: false
+      required: [gate, outcome, manifest_digest, detail, open, overrides]
+      properties:
+        gate: { type: string, enum: [scan, review, tests, impact, publish] }
+        outcome: { type: string, enum: [passed, failed, overridden, off, not_built] }
+        manifest_digest: { type: string }
+        detail: { description: 'Ids and digests only: the run, the report, the failing cases or blocking findings, or why the gate is off.' }
+        open: { type: array, items: { type: string } }
+        overrides: { type: array, items: { $ref: '#/components/schemas/GateOverride' } }
+    GateOverrideResult:
+      type: object
+      additionalProperties: false
+      required: [release_id, gate, outcome, manifest_digest, open, overrides]
+      properties:
+        release_id: { type: string, format: uuid }
+        gate: { type: string, enum: [tests, impact] }
+        outcome: { type: string, enum: [failed, overridden] }
+        manifest_digest: { type: string }
+        open: { type: array, items: { type: string } }
+        overrides: { type: array, items: { $ref: '#/components/schemas/GateOverride' } }
+    TestRun:
+      type: object
+      additionalProperties: false
+      description: A test run with its full result (ADR-0086 d2, d3, d5). Since v0.9.0.
+      required: [run_id, workspace_id, against, release_id, target_digest, scope_digest, server_version, gate, advisory, created_at, cases, passed, failed]
+      properties:
+        run_id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        against: { type: string }
+        release_id: { type: [string, 'null'], format: uuid }
+        target_digest: { type: string }
+        scope_digest: { type: string }
+        server_version: { type: string }
+        gate: { type: boolean }
+        advisory: { type: boolean }
+        created_at: { type: string }
+        passed: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+        cases:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [claim_key, artifact_id, version, workspace_id, shape, outcome, detail]
+            properties:
+              claim_key: { type: string }
+              artifact_id: { type: string, format: uuid }
+              version: { type: integer, minimum: 1 }
+              workspace_id: { type: string, format: uuid }
+              shape: { type: [string, 'null'], enum: [recall, guardrail, skill, document, null] }
+              outcome: { type: string, enum: [pass, fail] }
+              detail: { description: 'What the case saw: the claim keys served, the decision, the shadows, the unresolved links, or why it failed.' }
+    ImpactReport:
+      type: object
+      description: 'An impact report (ADR-0087 d1-d7) under the caller''s own reads: the header with the key, the read-scope digest and the coverage sentence; each receiving scope''s diff; the keys by binding with the public reach apart; the tests gate''s record; the findings, each blocking or advisory, and the blocking ids an impact override names. Since v0.9.0.'
+      required: [release_id, workspace_id, manifest_digest, header, receiving, findings, blocking, report_digest, computed_at]
+      properties:
+        release_id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        manifest_digest: { type: string }
+        baseline: { type: [object, 'null'] }
+        header:
+          type: object
+          required: [key_id, scope_digest, coverage]
+          properties:
+            key_id: { type: string, format: uuid }
+            scope_digest: { type: string }
+            coverage: { type: string }
+        receiving: { type: array, items: { type: object } }
+        consumers: { type: object }
+        guardrail_coverage: { type: string }
+        tests: { type: [object, 'null'] }
+        findings:
+          type: array
+          items:
+            type: object
+            required: [id, kind, workspace_id, blocking, detail]
+            properties:
+              id: { type: string }
+              kind: { type: string, enum: [shadowed, guardrail_case, breaking, near_copy, document_collision] }
+              workspace_id: { type: string, format: uuid }
+              blocking: { type: boolean }
+              detail: {}
+        blocking: { type: array, items: { type: string } }
+        report_digest: { type: string }
+        computed_at: { type: string }
+    GateListProposal:
+      type: object
+      additionalProperties: false
+      required: [proposal_id, workspace_id, gates, state, proposed_at, ratified_at]
+      properties:
+        proposal_id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        gates: { type: array, items: { type: string, enum: [scan, tests, impact] } }
+        state: { type: string, enum: [pending, ratified] }
+        proposed_at: { type: string }
+        ratified_at: { type: [string, 'null'] }
+    GateList:
+      type: object
+      additionalProperties: false
+      required: [workspace_id, gates, default, pending]
+      properties:
+        workspace_id: { type: string, format: uuid }
+        gates: { type: array, items: { type: string, enum: [scan, tests, impact] } }
+        default: { type: boolean }
+        pending:
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/GateListProposal' }
+    ReviewGates:
+      type: object
+      additionalProperties: false
+      required: [items, proposals]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [release_id, workspace_id, manifest_digest, gate, state, open]
+            properties:
+              release_id: { type: string, format: uuid }
+              workspace_id: { type: string, format: uuid }
+              manifest_digest: { type: string }
+              gate: { type: string, enum: [tests, impact] }
+              state: { type: string, enum: [pending, failed] }
+              open: { type: array, items: { type: string } }
+        proposals: { type: array, items: { $ref: '#/components/schemas/GateListProposal' } }
     BindingCounts:
       type: object
       additionalProperties: false
@@ -5729,8 +6039,8 @@ components:
             release_id: { type: string, format: uuid }
             label: { type: [string, 'null'] }
         last_cut: { type: [string, 'null'], format: uuid, description: 'The last cut before this one, whatever its state.' }
-        tests: { type: string, description: not_built until ADR-0086's test runs are built. }
-        impact: { type: string, description: not_built until ADR-0087's impact report is built. }
+        tests: { type: string, description: The tests gate's outcome for this release (ADR-0086 d6). }
+        impact: { type: string, description: The impact gate's outcome for this release (ADR-0086 d6). }
         items:
           type: array
           items:
@@ -5760,6 +6070,7 @@ components:
         - admin.read_requires_person
         - admin.fix_requires_person
         - gate.override_not_ratifier
+        - gate.run_scope_insufficient
         - admin.fix_target_not_promoted
         - admin.fix_held_by_scan
         - admin.fix_superseded
@@ -7013,6 +7324,8 @@ components:
       properties:
         k: { type: integer }
         required_roles: { type: array, items: { type: string } }
+        gates: { type: array, items: { type: string, enum: [scan, tests, impact] }, description: 'The release gates the workspace applies beside review and publish (ADR-0086 d6), on a workspace read. Since v0.9.0.' }
+        gates_default: { type: boolean, description: 'True until a ratified proposal sets the list. Since v0.9.0.' }
 
     Brief:
       type: object

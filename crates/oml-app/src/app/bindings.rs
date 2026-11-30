@@ -403,6 +403,34 @@ where
         let key = caller.key();
         let binding = &key.binding.binding;
         let mut served = ServedBinding::default();
+        // A release or candidate test run reads that release in its
+        // subtree and the tip elsewhere, whatever the key's binding
+        // (ADR-0086 d2, d5).
+        if let Some((node, release_id)) = caller.run_release {
+            for (workspace, reach) in workspaces {
+                if *reach == Reach::Federated {
+                    served.skipped.insert(*workspace);
+                    continue;
+                }
+                let inside = self
+                    .journal
+                    .workspace_ancestry(key.tenant_id, *workspace)
+                    .await?
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|w| w.workspace_id == node);
+                if inside {
+                    served.released.push((
+                        *workspace,
+                        NamedRelease {
+                            release_id,
+                            withdrawn: false,
+                        },
+                    ));
+                }
+            }
+            return Ok(served);
+        }
         // A tip key reads its scope and the public nodes as before; only a
         // federated source resolves for it (O3), which the federation
         // planner asks for apart.

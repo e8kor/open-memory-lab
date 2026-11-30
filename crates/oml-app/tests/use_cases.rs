@@ -12607,7 +12607,12 @@ async fn the_status_read_lists_the_live_transition_and_the_policy_in_force() {
     assert_eq!(view.status, WorkspaceStatus::Development);
     assert_eq!(
         view.policy,
-        json!({ "k": 1, "required_roles": ["reviewer"] })
+        json!({
+            "k": 1,
+            "required_roles": ["reviewer"],
+            "gates": ["scan", "tests", "impact"],
+            "gates_default": true,
+        })
     );
     assert_eq!(view.pending, vec![seen_by_another(&first)]);
 
@@ -14703,7 +14708,12 @@ async fn the_workspace_read_serves_the_policy_in_force_and_the_nodes_live_propos
         .expect("the status read");
     assert_eq!(
         info.policy,
-        json!({ "k": 1, "required_roles": ["reviewer"] })
+        json!({
+            "k": 1,
+            "required_roles": ["reviewer"],
+            "gates": ["scan", "tests", "impact"],
+            "gates_default": true,
+        })
     );
     assert_eq!(info.policy, status.policy);
     assert_eq!(info.pending_transitions, vec![seen_by_another(&proposal)]);
@@ -16850,7 +16860,14 @@ async fn a_test_case_needs_its_shape_and_a_test_key() {
     let shape = Some(oml_app::types::KindFields::Test {
         shape: oml_app::domain::claim_kinds::TestShape::Recall,
     });
-    let case = |idem: &str| kind_req(idem, MemoryKind::Test, "query: runbook", crew);
+    let case = |idem: &str| {
+        kind_req(
+            idem,
+            MemoryKind::Test,
+            r#"{"query":"runbook","expected":["doc/runbook"],"within":3}"#,
+            crew,
+        )
+    };
     let err = app
         .submit_memory(
             &writer.value,
@@ -16927,7 +16944,12 @@ async fn an_agent_reviewer_key_is_refused_on_a_skill_and_approves_a_document_and
             shape: oml_app::domain::claim_kinds::TestShape::Document,
         }),
         claim_key: Some("test/runbook-parses".to_owned()),
-        ..kind_req("a3", MemoryKind::Test, "key: doc/runbook", crew)
+        ..kind_req(
+            "a3",
+            MemoryKind::Test,
+            r#"{"document":"doc/runbook"}"#,
+            crew,
+        )
     })
     .await;
     for id in [document, case] {
