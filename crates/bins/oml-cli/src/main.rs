@@ -9026,11 +9026,15 @@ fn binding_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
         return Vec::new();
     };
     let (Some(pins), Some(rails), Some(one)) = (
-        report.get("binding_withdrawn_pins").and_then(Value::as_array),
+        report
+            .get("binding_withdrawn_pins")
+            .and_then(Value::as_array),
         report
             .get("binding_guardrail_fallbacks")
             .and_then(Value::as_array),
-        report.get("binding_one_person_keys").and_then(Value::as_array),
+        report
+            .get("binding_one_person_keys")
+            .and_then(Value::as_array),
     ) else {
         return Vec::new();
     };

@@ -44,8 +44,8 @@ pub use gates::{BlockingGate, GateListView, ReviewGates};
 mod uploads;
 mod usage;
 mod widen;
-pub use bindings::BindingNames;
 pub use auth::{Callback, CallbackRefusal, ContestGrant, WEB_SESSION_TTL_SECS};
+pub use bindings::BindingNames;
 pub use exports::{ExportCounts, ExportRequest, Exported};
 pub use federation::WideKey;
 pub use fixes::{

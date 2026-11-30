@@ -2589,7 +2589,11 @@ where
                     }
                     if list.applies(oml_domain::release::Gate::Impact, suite)
                         && self
-                            .impact_stale(tenant_id, &release, of(oml_domain::release::Gate::Impact))
+                            .impact_stale(
+                                tenant_id,
+                                &release,
+                                of(oml_domain::release::Gate::Impact),
+                            )
                             .await?
                     {
                         stats.proposals_impact_stale += 1;

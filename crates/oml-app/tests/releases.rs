@@ -2115,7 +2115,9 @@ impl Rig {
             .expect("squad");
         skill_at(self, "s1", "squad", "deploy").await;
         let first = self.cut(&self.alice).await;
-        self.publish(&self.bob, first, "1.0.0").await.expect("1.0.0");
+        self.publish(&self.bob, first, "1.0.0")
+            .await
+            .expect("1.0.0");
         skill_at(self, "s2", "team", "deploy").await;
         self.cut(&self.alice).await
     }
@@ -2167,8 +2169,12 @@ async fn a_narrower_ratifiers_report_never_clears_a_recorded_blocking_finding() 
 #[tokio::test]
 async fn a_test_runs_result_is_served_in_full_to_its_own_key_alone() {
     let r = rig().await;
-    r.fact("refund-runbook", "team", "the refund runbook lists each refund step")
-        .await;
+    r.fact(
+        "refund-runbook",
+        "team",
+        "the refund runbook lists each refund step",
+    )
+    .await;
     r.case(
         "finds-runbook",
         "team",
@@ -2369,7 +2375,13 @@ async fn a_suite_over_two_hundred_cases_is_refused_before_any_case_runs() {
     }
     let err = r.run(&r.bob, "team", "tip").await.unwrap_err();
     assert!(
-        matches!(err, AppError::TestSuiteOverCap { limit: 200, used: 201 }),
+        matches!(
+            err,
+            AppError::TestSuiteOverCap {
+                limit: 200,
+                used: 201
+            }
+        ),
         "{err:?}"
     );
 }

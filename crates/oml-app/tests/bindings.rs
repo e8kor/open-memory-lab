@@ -1349,7 +1349,11 @@ async fn a_latest_key_is_never_offered_another_authors_held_skill_below_its_scop
     );
     assert_eq!(
         r.app
-            .skill(key.value.as_str(), Some(&by_name("proj")), &read(Some("lab")))
+            .skill(
+                key.value.as_str(),
+                Some(&by_name("proj")),
+                &read(Some("lab"))
+            )
             .await
             .expect("the resource read"),
         None,
@@ -1469,9 +1473,15 @@ async fn a_childs_own_release_is_never_mixed_with_its_ancestors_release() {
     publish_at(&r, "shared-child", "1.0.0").await;
     let key = latest_reader(&r, "shared").await;
     let hits = r
-        .recalled(key.value.as_str(), &recall("child runbook pager", Some("shared")))
+        .recalled(
+            key.value.as_str(),
+            &recall("child runbook pager", Some("shared")),
+        )
         .await;
-    assert!(hits.contains(&new), "the child's own release serves the new version");
+    assert!(
+        hits.contains(&new),
+        "the child's own release serves the new version"
+    );
     assert!(
         !hits.contains(&old),
         "the ancestor's member of the same claim is not served beside it"
@@ -1511,7 +1521,10 @@ async fn a_child_pin_is_never_mixed_with_a_newer_ancestor_release() {
     .await
     .expect("a pinned key");
     let hits = r
-        .recalled(key.value.as_str(), &recall("child runbook pager", Some("shared")))
+        .recalled(
+            key.value.as_str(),
+            &recall("child runbook pager", Some("shared")),
+        )
         .await;
     assert!(hits.contains(&old), "the pinned label's member");
     assert!(
@@ -1531,14 +1544,24 @@ async fn a_latest_key_is_offered_the_member_skill_not_the_newer_tip() {
         .await
         .expect("approve");
     publish_at(&r, "shared", "1.0.0").await;
-    let v2 = revised(&r, "deploy-v2", v1, "Run the deploy script twice.", Some("deploy")).await;
+    let v2 = revised(
+        &r,
+        "deploy-v2",
+        v1,
+        "Run the deploy script twice.",
+        Some("deploy"),
+    )
+    .await;
     let key = latest_reader(&r, "shared").await;
     let offered = offered_at(&r, &key, "shared").await;
     assert!(
         offered.iter().any(|(_, id)| *id == v1),
         "the member skill is offered: {offered:?}"
     );
-    assert!(offered.iter().all(|(_, id)| *id != v2), "the newer tip is not");
+    assert!(
+        offered.iter().all(|(_, id)| *id != v2),
+        "the newer tip is not"
+    );
     let (command, _) = offered.into_iter().find(|(_, id)| *id == v1).expect("v1");
     let prompt = r
         .app
@@ -1591,7 +1614,10 @@ async fn a_latest_keys_recall_and_listing_agree_at_an_instant() {
         .iter()
         .map(|i| i.memory.memory_id)
         .collect();
-    assert_eq!(recalled, listed, "recall and the listing agree at an instant");
+    assert_eq!(
+        recalled, listed,
+        "recall and the listing agree at an instant"
+    );
 }
 
 /// An admin adding a child pin to a release cut after the ancestor's
@@ -1624,9 +1650,7 @@ async fn admin_adding_a_child_pin_to_a_newer_release_is_refused_admin_widens() {
         .set_key_binding(
             r.admin(),
             Reference::Id(key.key_id),
-            Binding::Pin(
-                [(shared, "1.0.0".to_owned()), (child, "3.0.0".to_owned())].into(),
-            ),
+            Binding::Pin([(shared, "1.0.0".to_owned()), (child, "3.0.0".to_owned())].into()),
             Some("pin the child"),
         )
         .await

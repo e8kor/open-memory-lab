@@ -11,7 +11,8 @@ use uuid::Uuid;
 use oml_domain::admin_act::AdminActKind;
 use oml_domain::binding::{
     Binding, BindingActor, BindingRefusal, Direction, KeyBinding, NamedRelease, Reach, ReadKind,
-    Resolution, WorkspaceFacts, change_check_over, default_binding, moved_pins, resolve, tip_issuance,
+    Resolution, WorkspaceFacts, change_check_over, default_binding, moved_pins, resolve,
+    tip_issuance,
 };
 use oml_domain::name::{NamedKind, Reference};
 use oml_domain::release::ReleaseState;
@@ -134,7 +135,11 @@ where
     /// Whether `node` lies inside an in-progress root or at an ancestor of
     /// one: the audience of ADR-0080 d16, where d7 admits an agent key at
     /// `tip` outside a user root.
-    pub(crate) async fn in_progress_audience(&self, tenant_id: Uuid, node: Uuid) -> Result<bool, AppError> {
+    pub(crate) async fn in_progress_audience(
+        &self,
+        tenant_id: Uuid,
+        node: Uuid,
+    ) -> Result<bool, AppError> {
         let ancestry = self
             .journal
             .workspace_ancestry(tenant_id, node)
@@ -209,14 +214,10 @@ where
         from: &Binding,
         binding: &Binding,
     ) -> Result<(), AppError> {
-        let held = |workspace: &Uuid, label: &str| {
-            matches!(from, Binding::Pin(old) if old.get(workspace).map(String::as_str) == Some(label))
-        };
+        let held = |workspace: &Uuid, label: &str| matches!(from, Binding::Pin(old) if old.get(workspace).map(String::as_str) == Some(label));
         if let Binding::Pin(pins) = binding {
             for (workspace, label) in pins {
-                let named = self
-                    .published_release(tenant_id, *workspace, label)
-                    .await?;
+                let named = self.published_release(tenant_id, *workspace, label).await?;
                 if named.is_none_or(|n| n.withdrawn && !held(workspace, label)) {
                     return Err(AppError::Binding {
                         reason: "pin_unpublished",
@@ -679,7 +680,8 @@ where
             if !read.insert(release.release_id) {
                 continue;
             }
-            let from = |m: &MemoryRecord| resolved.get(&m.workspace_id) == Some(&release.release_id);
+            let from =
+                |m: &MemoryRecord| resolved.get(&m.workspace_id) == Some(&release.release_id);
             let ids: Vec<Uuid> = self
                 .journal
                 .release_members(tenant_id, release.release_id)
@@ -844,7 +846,6 @@ where
         }
         self.binding_names(admin.tenant_id).await
     }
-
 }
 
 /// The refusal of a binding change, by the domain's reason.
