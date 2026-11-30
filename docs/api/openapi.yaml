@@ -1398,7 +1398,7 @@ paths:
       tags: [workspaces]
       operationId: restoreRelease
       summary: Write, as the caller's own held writes, what returns the workspace's subtree to a published release (ADR-0085 d11).
-      description: 'Requires: a person''s key (used_by person) that is not an admin''s and reads the workspace, and what a supersession needs for each write (a key without the reviewer role supersedes only its own claims, access.author_only). For the published or withdrawn release whose label is to, writes a held supersession back to the release''s text for every member whose claim''s promoted tip now differs, and a held retirement for every promoted claim key of the subtree the release did not have; each is reviewed and cut like any change, and nothing served changes. A supersession re-sends the release version's kind, guardrail severity and rule, kind fields, title, format, anchor and valid time with its text. A claim whose tip is not promoted (reason not_promoted), whose release version is erased (erased), and a key of a vocabulary kind, which is never retired (vocabulary), are skipped and named. Every write commits in one transaction after the head read that precedes its reads: one refused write, a frozen workspace or one the key may not write, refuses the restore and writes none (the reading of 2026-12-01). Each write is idempotent on the release and the version it supersedes (decision 13 of 2026-11-29). Since v0.9.0.'
+      description: 'Requires: a person''s key (used_by person) that is not an admin''s and reads the workspace, and what a supersession needs for each write (a key without the reviewer role supersedes only its own claims, access.author_only). For the published or withdrawn release whose label is to, writes a held supersession back to the release''s text for every member whose claim''s promoted tip now differs, and a held retirement for every promoted claim key of the subtree the release did not have; each is reviewed and cut like any change, and nothing served changes. A supersession re-sends the release version''s kind, guardrail severity and rule, kind fields, title, format, anchor and valid time with its text. A claim whose tip is not promoted (reason not_promoted), whose release version is erased (erased), and a key of a vocabulary kind, which is never retired (vocabulary), are skipped and named. Every write commits in one transaction after the head read that precedes its reads: one refused write, a frozen workspace or one the key may not write, refuses the restore and writes none (the reading of 2026-12-01). Each write is idempotent on the release and the version it supersedes (decision 13 of 2026-11-29). Since v0.9.0.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
@@ -1438,7 +1438,7 @@ paths:
                         claim_key: { type: string }
                         action: { type: string, enum: [superseded, retired, skipped] }
                         artifact_id: { type: [string, 'null'], format: uuid, description: The held write; null when skipped. }
-                        reason: { type: [string, 'null'], enum: [not_promoted, erased, vocabulary, null], description: Why a key was skipped; null for a write. }
+                        reason: { type: [string, 'null'], description: 'Why a key was skipped, not_promoted, erased or vocabulary; null for a write.' }
         default: { $ref: '#/components/responses/Error' }
   /v2/workspaces/{workspace}/test-runs:
     post:

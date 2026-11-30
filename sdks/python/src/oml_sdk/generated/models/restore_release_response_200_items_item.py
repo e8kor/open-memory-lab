@@ -21,12 +21,14 @@ class RestoreReleaseResponse200ItemsItem:
         claim_key (str):
         action (RestoreReleaseResponse200ItemsItemAction):
         artifact_id (None | UUID): The held write; null when skipped.
+        reason (None | str): Why a key was skipped, not_promoted, erased or vocabulary; null for a write.
     """
 
     workspace_id: UUID
     claim_key: str
     action: RestoreReleaseResponse200ItemsItemAction
     artifact_id: None | UUID
+    reason: None | str
 
     def to_dict(self) -> dict[str, Any]:
         workspace_id = str(self.workspace_id)
@@ -41,6 +43,9 @@ class RestoreReleaseResponse200ItemsItem:
         else:
             artifact_id = self.artifact_id
 
+        reason: None | str
+        reason = self.reason
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -49,6 +54,7 @@ class RestoreReleaseResponse200ItemsItem:
                 "claim_key": claim_key,
                 "action": action,
                 "artifact_id": artifact_id,
+                "reason": reason,
             }
         )
 
@@ -78,11 +84,19 @@ class RestoreReleaseResponse200ItemsItem:
 
         artifact_id = _parse_artifact_id(d.pop("artifact_id"))
 
+        def _parse_reason(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        reason = _parse_reason(d.pop("reason"))
+
         restore_release_response_200_items_item = cls(
             workspace_id=workspace_id,
             claim_key=claim_key,
             action=action,
             artifact_id=artifact_id,
+            reason=reason,
         )
 
         return restore_release_response_200_items_item

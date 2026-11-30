@@ -19,6 +19,7 @@ def _get_kwargs(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
     if not isinstance(x_request_id, Unset):
@@ -29,6 +30,9 @@ def _get_kwargs(
 
     if not isinstance(traceparent, Unset):
         headers["traceparent"] = traceparent
+
+    if not isinstance(idempotency_key, Unset):
+        headers["Idempotency-Key"] = idempotency_key
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -84,6 +88,7 @@ def sync_detailed(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[ErrorEnvelope | ReleaseView]:
     """A person other than the proposer's publishes the candidate and binds its semantic-version label
     (ADR-0085 d4, D3).
@@ -108,6 +113,7 @@ def sync_detailed(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
         body (RatifyReleaseBody):
 
     Raises:
@@ -125,6 +131,7 @@ def sync_detailed(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     )
 
     response = client.get_httpx_client().request(
@@ -143,6 +150,7 @@ def sync(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> ErrorEnvelope | ReleaseView | None:
     """A person other than the proposer's publishes the candidate and binds its semantic-version label
     (ADR-0085 d4, D3).
@@ -167,6 +175,7 @@ def sync(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
         body (RatifyReleaseBody):
 
     Raises:
@@ -185,6 +194,7 @@ def sync(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     ).parsed
 
 
@@ -197,6 +207,7 @@ async def asyncio_detailed(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[ErrorEnvelope | ReleaseView]:
     """A person other than the proposer's publishes the candidate and binds its semantic-version label
     (ADR-0085 d4, D3).
@@ -221,6 +232,7 @@ async def asyncio_detailed(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
         body (RatifyReleaseBody):
 
     Raises:
@@ -238,6 +250,7 @@ async def asyncio_detailed(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -254,6 +267,7 @@ async def asyncio(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> ErrorEnvelope | ReleaseView | None:
     """A person other than the proposer's publishes the candidate and binds its semantic-version label
     (ADR-0085 d4, D3).
@@ -278,6 +292,7 @@ async def asyncio(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
         body (RatifyReleaseBody):
 
     Raises:
@@ -297,5 +312,6 @@ async def asyncio(
             x_request_id=x_request_id,
             x_correlation_id=x_correlation_id,
             traceparent=traceparent,
+            idempotency_key=idempotency_key,
         )
     ).parsed

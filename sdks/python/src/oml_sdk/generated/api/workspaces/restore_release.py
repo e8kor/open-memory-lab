@@ -18,6 +18,7 @@ def _get_kwargs(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
     if not isinstance(x_request_id, Unset):
@@ -28,6 +29,9 @@ def _get_kwargs(
 
     if not isinstance(traceparent, Unset):
         headers["traceparent"] = traceparent
+
+    if not isinstance(idempotency_key, Unset):
+        headers["Idempotency-Key"] = idempotency_key
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -76,6 +80,7 @@ def sync_detailed(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[ErrorEnvelope | RestoreReleaseResponse200]:
     """Write, as the caller's own held writes, what returns the workspace's subtree to a published release
     (ADR-0085 d11).
@@ -85,9 +90,14 @@ def sync_detailed(
     access.author_only). For the published or withdrawn release whose label is to, writes a held
     supersession back to the release's text for every member whose claim's promoted tip now differs, and
     a held retirement for every promoted claim key of the subtree the release did not have; each is
-    reviewed and cut like any change, and nothing served changes. A claim whose tip is not promoted is
-    skipped and named. Each write is idempotent on the release and the version it supersedes (decision
-    13 of 2026-11-29). Since v0.9.0.
+    reviewed and cut like any change, and nothing served changes. A supersession re-sends the release
+    version's kind, guardrail severity and rule, kind fields, title, format, anchor and valid time with
+    its text. A claim whose tip is not promoted (reason not_promoted), whose release version is erased
+    (erased), and a key of a vocabulary kind, which is never retired (vocabulary), are skipped and
+    named. Every write commits in one transaction after the head read that precedes its reads: one
+    refused write, a frozen workspace or one the key may not write, refuses the restore and writes none
+    (the reading of 2026-12-01). Each write is idempotent on the release and the version it supersedes
+    (decision 13 of 2026-11-29). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -99,6 +109,7 @@ def sync_detailed(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
         body (RestoreReleaseBody):
 
     Raises:
@@ -115,6 +126,7 @@ def sync_detailed(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     )
 
     response = client.get_httpx_client().request(
@@ -132,6 +144,7 @@ def sync(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> ErrorEnvelope | RestoreReleaseResponse200 | None:
     """Write, as the caller's own held writes, what returns the workspace's subtree to a published release
     (ADR-0085 d11).
@@ -141,9 +154,14 @@ def sync(
     access.author_only). For the published or withdrawn release whose label is to, writes a held
     supersession back to the release's text for every member whose claim's promoted tip now differs, and
     a held retirement for every promoted claim key of the subtree the release did not have; each is
-    reviewed and cut like any change, and nothing served changes. A claim whose tip is not promoted is
-    skipped and named. Each write is idempotent on the release and the version it supersedes (decision
-    13 of 2026-11-29). Since v0.9.0.
+    reviewed and cut like any change, and nothing served changes. A supersession re-sends the release
+    version's kind, guardrail severity and rule, kind fields, title, format, anchor and valid time with
+    its text. A claim whose tip is not promoted (reason not_promoted), whose release version is erased
+    (erased), and a key of a vocabulary kind, which is never retired (vocabulary), are skipped and
+    named. Every write commits in one transaction after the head read that precedes its reads: one
+    refused write, a frozen workspace or one the key may not write, refuses the restore and writes none
+    (the reading of 2026-12-01). Each write is idempotent on the release and the version it supersedes
+    (decision 13 of 2026-11-29). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -155,6 +173,7 @@ def sync(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
         body (RestoreReleaseBody):
 
     Raises:
@@ -172,6 +191,7 @@ def sync(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     ).parsed
 
 
@@ -183,6 +203,7 @@ async def asyncio_detailed(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[ErrorEnvelope | RestoreReleaseResponse200]:
     """Write, as the caller's own held writes, what returns the workspace's subtree to a published release
     (ADR-0085 d11).
@@ -192,9 +213,14 @@ async def asyncio_detailed(
     access.author_only). For the published or withdrawn release whose label is to, writes a held
     supersession back to the release's text for every member whose claim's promoted tip now differs, and
     a held retirement for every promoted claim key of the subtree the release did not have; each is
-    reviewed and cut like any change, and nothing served changes. A claim whose tip is not promoted is
-    skipped and named. Each write is idempotent on the release and the version it supersedes (decision
-    13 of 2026-11-29). Since v0.9.0.
+    reviewed and cut like any change, and nothing served changes. A supersession re-sends the release
+    version's kind, guardrail severity and rule, kind fields, title, format, anchor and valid time with
+    its text. A claim whose tip is not promoted (reason not_promoted), whose release version is erased
+    (erased), and a key of a vocabulary kind, which is never retired (vocabulary), are skipped and
+    named. Every write commits in one transaction after the head read that precedes its reads: one
+    refused write, a frozen workspace or one the key may not write, refuses the restore and writes none
+    (the reading of 2026-12-01). Each write is idempotent on the release and the version it supersedes
+    (decision 13 of 2026-11-29). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -206,6 +232,7 @@ async def asyncio_detailed(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
         body (RestoreReleaseBody):
 
     Raises:
@@ -222,6 +249,7 @@ async def asyncio_detailed(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -237,6 +265,7 @@ async def asyncio(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> ErrorEnvelope | RestoreReleaseResponse200 | None:
     """Write, as the caller's own held writes, what returns the workspace's subtree to a published release
     (ADR-0085 d11).
@@ -246,9 +275,14 @@ async def asyncio(
     access.author_only). For the published or withdrawn release whose label is to, writes a held
     supersession back to the release's text for every member whose claim's promoted tip now differs, and
     a held retirement for every promoted claim key of the subtree the release did not have; each is
-    reviewed and cut like any change, and nothing served changes. A claim whose tip is not promoted is
-    skipped and named. Each write is idempotent on the release and the version it supersedes (decision
-    13 of 2026-11-29). Since v0.9.0.
+    reviewed and cut like any change, and nothing served changes. A supersession re-sends the release
+    version's kind, guardrail severity and rule, kind fields, title, format, anchor and valid time with
+    its text. A claim whose tip is not promoted (reason not_promoted), whose release version is erased
+    (erased), and a key of a vocabulary kind, which is never retired (vocabulary), are skipped and
+    named. Every write commits in one transaction after the head read that precedes its reads: one
+    refused write, a frozen workspace or one the key may not write, refuses the restore and writes none
+    (the reading of 2026-12-01). Each write is idempotent on the release and the version it supersedes
+    (decision 13 of 2026-11-29). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -260,6 +294,7 @@ async def asyncio(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
         body (RestoreReleaseBody):
 
     Raises:
@@ -278,5 +313,6 @@ async def asyncio(
             x_request_id=x_request_id,
             x_correlation_id=x_correlation_id,
             traceparent=traceparent,
+            idempotency_key=idempotency_key,
         )
     ).parsed
