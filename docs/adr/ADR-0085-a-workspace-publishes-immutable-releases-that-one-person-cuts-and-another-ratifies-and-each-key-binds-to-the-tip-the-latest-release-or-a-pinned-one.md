@@ -826,3 +826,40 @@ moves were made by the triage of 2026-11-27. Both were put to the operator again
   the integration branch, under an issue of their own. *Rejected:* reopening #427, which closed
   with its other half delivered; leaving the helpers to a later release, which ships routes the
   SDKs do not wrap; pulling any of the eleven roadmap issues back into v0.9.0.
+
+## The operator's decisions of 2026-11-30 (v0.9.0 lane A)
+
+The v0.9.0 build's lane A (PR #545) asked five questions on what d10, d12 and d13 leave open, and
+the operator answered them on 2026-11-30. This record holds A1, A2, A4 and A5; A3 is in
+[ADR-0089](ADR-0089-an-admin-fixes-a-production-workspace-at-once-by-a-marked-break-glass-act-that-a-person-confirms-or-reverts-afterwards.md),
+with the readings lane A takes to build it. Each is **decided by the operator, 2026-11-30**. Where a
+sentence above contradicts one, it stays as written, marked, and the decision below governs.
+
+- **A1 — Proposing a release confirms its breaking items (amends d10's "Confirming breaking
+  items"; decided by the operator, 2026-11-30).** The cut computes the breaking items against the
+  latest published release, signs the list in `workspace.release_proposed` and shows it in the
+  proposal's answer. The proposal is the proposer's confirmation: there is no `confirm_breaking`
+  field and no separate act. D3's `label_not_major` at publish reads the signed list. *Rejected:*
+  a `confirm_breaking` field the proposer must repeat, which adds a step that confirms nothing the
+  signed list does not.
+- **A2 — The admin release read is a journalled `memory.admin_read` with a reason, and needs no
+  investigation (amends d13; ADR-0089 d10; decided by the operator, 2026-11-30).** d13's admin
+  view (`GET /v2/admin/releases`, `GET /v2/admin/releases/{id or label}`) journals each answer as
+  the existing `memory.admin_read` event, naming the releases it served (`release_ids`) and the
+  admin's required reason, stored in clear and scanned as a fix's reason is. It needs no open
+  investigation, because it reads manifests, digests, gate records and overlays, never claim
+  text; ADR-0089 d10's investigation still governs every read of claim text. *Rejected:* a new
+  event type, which duplicates the admin-read record; requiring an investigation, which d10 ties
+  to claim text.
+- **A4 — `GET /v2/review/releases` and `GET /v2/review/withdrawals` are built with #417's To do
+  groups (decided by the operator, 2026-11-30).** The routes serve ADR-0083 d11's groups Releases
+  to ratify and Withdrawal alerts and are built beside them, not with the release write side.
+- **A5 — Lane A's other readings are accepted (decided by the operator, 2026-11-30).**
+  - Gate 1's refusal reason is `scan` (`workspace.release_refused`).
+  - A candidate, and a refused one, is readable by person and service keys only (D3); an agent key
+    reads published and withdrawn releases.
+  - A release response names no person: it carries key ids and the states, never the proposer's,
+    publisher's or withdrawer's person.
+  - `same_user_only` reads the tip approval's `same_user`: a member whose served version was
+    approved `same_user` is refused at the cut.
+  - An empty cut, a subtree with no promoted tip, is allowed; it publishes an empty manifest.
