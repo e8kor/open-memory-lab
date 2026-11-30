@@ -978,3 +978,25 @@ This record holds C2 and C4 of lane C's report on PR #553, each **decided by the
   (A4; decision 14 of 2026-11-29; decided by the operator, 2026-11-30).** The Approved, not in a
   release group reads them there, with no route of its own. *Rejected:* a third review route for
   one group.
+
+## Readings of the review fix round, 2026-12-01 (lane F1), proposed for the operator
+
+- **A binding change is classed per node by what is served before and after (d7, B3).** An
+  added pin entry on a node whose nearest pinned ancestor already pins it replaces that pin there;
+  it narrows when the release it names was cut no later than the one the node read before (the
+  ancestor's pinned release, or else the node's latest), and widens otherwise, or when the two
+  cannot be compared. An admin's widening is refused `admin_widens`. *Rejected:* every added entry
+  narrowing, which lets an admin widen a key as an at-once narrowing act.
+- **A pin names a published label; a withdrawn one is kept, never newly pinned (D3, d6, O7).** A
+  pin a key already holds keeps its withdrawn label, served with each item marked
+  `withdrawn: true`; issuance, a person's change and an O7 move to a withdrawn label are refused
+  `pin_unpublished`.
+- **Nested releases never mix (d6, B3).** A member is served only in a workspace its own release
+  resolved to: a child's own release or pin governs the child, and an ancestor's members there are
+  not served beside it.
+- **At an instant a released workspace serves nothing (ADR-0059 d15, d18).** Recall at `as_of`
+  serves a release-bound key nothing from a released workspace, as the listing already did (B2).
+- **The doctor names keys on d12's lines.** `binding.pin_withdrawn` names each key pinned to a
+  withdrawn release, `binding.guardrail_fallback` each key and workspace decision 3 served, apart
+  from D2's `binding.fallback`, and `binding.one_person_key` each `one_person` key still at `tip`,
+  as one to narrow once the tenant has a second person; `oml_key_bindings{binding}` is registered.
