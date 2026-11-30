@@ -7982,3 +7982,54 @@ async fn issue_agent_accepts_reader_and_grants_reader_alone() {
     assert_eq!(seen[0].body["grants"], json!([grant(&wa, "reader")]));
     lab.stop().await;
 }
+
+/// `oml review approve --attest-not-source-author` sends the attestation
+/// an approval of an imported version requires, on one item and on each
+/// `--ids` chunk (ADR-0084 d4; decision 9 of 2026-11-29; review finding
+/// docs-2).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_approve_sends_the_attestation_when_asked() {
+    let Some(lab) = Lab::start().await else {
+        return;
+    };
+    let wa = lab.workspace("imports");
+    let reviewer = lab.issue(
+        "imports-reviewer-1",
+        &[
+            "--role",
+            "reviewer",
+            "--used-by",
+            "person",
+            "--principal",
+            "imports/reviewer-1",
+            "--grant",
+            &format!("{wa}:reviewer"),
+        ],
+    )["value"]
+        .as_str()
+        .expect("reviewer value")
+        .to_owned();
+    lab.take_requests();
+    let _ = lab.json(
+        Some(&reviewer),
+        &["review", "approve", "--attest-not-source-author"],
+    );
+    let sent = lab.take_requests();
+    assert_eq!(
+        sent[0].body,
+        json!({ "verdict": "approve", "attests_not_source_author": true }),
+        "{sent:?}"
+    );
+    let id = "00000000-0000-4000-8000-000000000001";
+    let _ = lab.json(
+        Some(&reviewer),
+        &["review", "approve", "--ids", id, "--attest-not-source-author"],
+    );
+    let sent = lab.take_requests();
+    assert_eq!(
+        sent[0].body,
+        json!({ "verdict": "approve", "artifact_ids": [id], "attests_not_source_author": true }),
+        "{sent:?}"
+    );
+    lab.stop().await;
+}
