@@ -6653,6 +6653,13 @@ pub fn memory_json(served: &ServedMemory, include_text: bool) -> Value {
     {
         obj.insert("binding_fallback".to_owned(), json!("tip"));
     }
+    // A `reviewer_tip` key read as latest once its issuer lapsed, marked on
+    // the item (ADR-0085 R4 of 2026-12-01).
+    if served.reviewer_tip_lapsed
+        && let Some(obj) = value.as_object_mut()
+    {
+        obj.insert("reviewer_tip_lapsed".to_owned(), json!(true));
+    }
     // A pinned release since withdrawn, marked on the item (ADR-0085 d6).
     if served.release_withdrawn
         && let Some(obj) = value.as_object_mut()
@@ -6740,7 +6747,7 @@ pub(crate) fn guardrail_set_json(set: &GuardrailSet) -> Value {
                 "confirmed": f.confirmed,
                 "reverted": f.reverted,
             })),
-        }), g.binding_fallback, g.release_withdrawn)).collect::<Vec<_>>(),
+        }), (g.binding_fallback, g.release_withdrawn, g.reviewer_tip_lapsed))).collect::<Vec<_>>(),
         "own_held": set.own_held.iter().map(|h| json!({
             "claim_key": h.claim_key,
             "version": h.version,
@@ -6786,22 +6793,31 @@ pub(crate) fn served_skill_json(s: &oml_app::types::ServedSkill) -> Value {
             "uri": s.uri,
             "unreviewed": s.unreviewed,
         }),
-        s.binding_fallback,
-        s.release_withdrawn,
+        (
+            s.binding_fallback,
+            s.release_withdrawn,
+            s.reviewer_tip_lapsed,
+        ),
     )
 }
 
 /// `binding_fallback: "tip"` on an item a release-bound key is served from a
-/// workspace with no published release, and `withdrawn: true` on one served
-/// from a pinned release since withdrawn; each absent otherwise (ADR-0085
-/// d6, D2).
-fn marked_fallback(mut item: Value, fallback: bool, withdrawn: bool) -> Value {
+/// workspace with no published release, `withdrawn: true` on one served
+/// from a pinned release since withdrawn, and `reviewer_tip_lapsed: true`
+/// on one served to a `reviewer_tip` key read as latest; each absent
+/// otherwise (ADR-0085 d6, D2, R4). `marks` is (fallback, withdrawn,
+/// lapsed).
+fn marked_fallback(mut item: Value, marks: (bool, bool, bool)) -> Value {
+    let (fallback, withdrawn, lapsed) = marks;
     if let Some(obj) = item.as_object_mut() {
         if fallback {
             obj.insert("binding_fallback".to_owned(), json!("tip"));
         }
         if withdrawn {
             obj.insert("withdrawn".to_owned(), json!(true));
+        }
+        if lapsed {
+            obj.insert("reviewer_tip_lapsed".to_owned(), json!(true));
         }
     }
     item
@@ -7084,6 +7100,19 @@ fn relevance(value: f32) -> f64 {
 mod tests {
     use super::*;
     use oml_app::domain::access::Grant;
+
+    /// A `reviewer_tip` key read as latest once its issuer lapsed is served
+    /// each item marked `reviewer_tip_lapsed: true`, beside the other marks,
+    /// and an item served otherwise carries none of them (ADR-0085 R4).
+    #[test]
+    fn a_lapsed_reviewer_tip_keys_items_are_marked_reviewer_tip_lapsed() {
+        let marked = super::marked_fallback(json!({"artifact_id": "a"}), (false, false, true));
+        assert_eq!(marked["reviewer_tip_lapsed"], json!(true));
+        assert!(marked.get("binding_fallback").is_none());
+        let plain = super::marked_fallback(json!({"artifact_id": "a"}), (false, false, false));
+        assert!(plain.get("reviewer_tip_lapsed").is_none());
+        assert!(plain.get("withdrawn").is_none());
+    }
 
     /// openapi.yaml `WhoamiGrant`: a grant as `whoami` serves it carries
     /// its id, node, role and epoch and never its per-grant deny masks,

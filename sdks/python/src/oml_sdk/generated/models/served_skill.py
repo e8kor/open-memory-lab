@@ -38,6 +38,9 @@ class ServedSkill:
             published release, at the promoted tip; absent otherwise (ADR-0085 D2; decision 3 of 2026-11-29). Since v0.9.0.
         withdrawn (bool | Unset): Served to a pinned key from a release since withdrawn, which keeps being served;
             absent otherwise (ADR-0085 d6). Since v0.9.0.
+        reviewer_tip_lapsed (bool | Unset): Served to an agent key issued at tip marked reviewer_tip whose issuer's
+            person is no longer an admin person nor a reviewer of its workspace, or is disabled, so it reads as latest;
+            absent otherwise (ADR-0085 R4 of 2026-12-01). Since v0.9.0.
     """
 
     artifact_id: str
@@ -54,6 +57,7 @@ class ServedSkill:
     unreviewed: bool
     binding_fallback: ServedSkillBindingFallback | Unset = UNSET
     withdrawn: bool | Unset = UNSET
+    reviewer_tip_lapsed: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.approver import Approver
@@ -96,6 +100,8 @@ class ServedSkill:
 
         withdrawn = self.withdrawn
 
+        reviewer_tip_lapsed = self.reviewer_tip_lapsed
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -118,6 +124,8 @@ class ServedSkill:
             field_dict["binding_fallback"] = binding_fallback
         if withdrawn is not UNSET:
             field_dict["withdrawn"] = withdrawn
+        if reviewer_tip_lapsed is not UNSET:
+            field_dict["reviewer_tip_lapsed"] = reviewer_tip_lapsed
 
         return field_dict
 
@@ -185,6 +193,8 @@ class ServedSkill:
 
         withdrawn = d.pop("withdrawn", UNSET)
 
+        reviewer_tip_lapsed = d.pop("reviewer_tip_lapsed", UNSET)
+
         served_skill = cls(
             artifact_id=artifact_id,
             claim_key=claim_key,
@@ -200,6 +210,7 @@ class ServedSkill:
             unreviewed=unreviewed,
             binding_fallback=binding_fallback,
             withdrawn=withdrawn,
+            reviewer_tip_lapsed=reviewer_tip_lapsed,
         )
 
         return served_skill

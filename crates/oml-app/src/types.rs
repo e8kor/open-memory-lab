@@ -2316,6 +2316,10 @@ pub struct ServedMemory {
     /// release, at the promoted tip: answered `binding_fallback: "tip"` on
     /// the item (ADR-0085 D2; decision 3 of 2026-11-29).
     pub binding_fallback: bool,
+    /// Served to a `reviewer_tip` key that reads as `latest` because its
+    /// issuer's person no longer qualifies: `reviewer_tip_lapsed: true`
+    /// on the item (ADR-0085 R4 of 2026-12-01).
+    pub reviewer_tip_lapsed: bool,
     /// Served to a pinned key from a release since withdrawn: answered
     /// `withdrawn: true` on the item (ADR-0085 d6).
     pub release_withdrawn: bool,
@@ -3413,6 +3417,10 @@ pub struct ServedGuardrail {
     /// release, at the promoted tip: `binding_fallback: "tip"` (decision 3
     /// of 2026-11-29).
     pub binding_fallback: bool,
+    /// Served to a `reviewer_tip` key that reads as `latest` because its
+    /// issuer's person no longer qualifies: `reviewer_tip_lapsed: true`
+    /// on the item (ADR-0085 R4 of 2026-12-01).
+    pub reviewer_tip_lapsed: bool,
     /// Served to a pinned key from a release since withdrawn: answered
     /// `withdrawn: true` on the item (ADR-0085 d6).
     pub release_withdrawn: bool,
@@ -3496,6 +3504,10 @@ pub struct ServedSkill {
     /// Served to a release-bound key from a workspace with no published
     /// release, at the promoted tip (ADR-0085 D2).
     pub binding_fallback: bool,
+    /// Served to a `reviewer_tip` key that reads as `latest` because its
+    /// issuer's person no longer qualifies: `reviewer_tip_lapsed: true`
+    /// on the item (ADR-0085 R4 of 2026-12-01).
+    pub reviewer_tip_lapsed: bool,
     /// Served to a pinned key from a release since withdrawn: answered
     /// `withdrawn: true` on the item (ADR-0085 d6).
     pub release_withdrawn: bool,

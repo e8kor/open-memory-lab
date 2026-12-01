@@ -774,6 +774,9 @@ async fn a_latest_key_never_reads_a_held_item_in_an_in_progress_ancestor() {
 async fn an_admin_issues_an_agent_key_at_tip_where_other_persons_hold_user_roots_marked_reviewer_tip()
  {
     let r = rig().await;
+    // The admin key counts as alice, the admin person, so the key it issues
+    // keeps reading at tip while she qualifies (R4 of 2026-12-01).
+    counted::admin_counts(&r.app, r.admin()).await;
     let names = r.app.binding_names(r.boot.tenant_id).await.expect("names");
     assert!(names.persons >= 2, "alice and rhea each hold a user root");
     let key = bound_key(
@@ -1054,8 +1057,57 @@ async fn refused_none_published(r: &Rig, key: &IssuedKey) {
 async fn a_reviewer_tip_key_reads_as_latest_once_its_issuer_loses_admin() {
     let r = rig_over(MemStore::new().keeping_sole_admin()).await;
     let (key, _, alice) = issued_by_ops(&r, false).await;
+    publish_at(&r, "shared", "1.0.0").await;
+    let late = r
+        .approved(
+            "late",
+            "the shared glossary late entry names a term",
+            "shared",
+            MemoryKind::Memory,
+        )
+        .await;
+    let query = recall("glossary late entry", Some("shared"));
+    assert!(
+        r.recalled(key.value.as_str(), &query).await.contains(&late),
+        "the tip while ops is an admin person"
+    );
     unflag(&r, &alice, "ops").await;
-    refused_none_published(&r, &key).await;
+    // The key reads the release from the next request, every item marked.
+    let result = r
+        .app
+        .recall(key.value.as_str(), &query)
+        .await
+        .expect("the release");
+    let ids: Vec<Uuid> = result
+        .hits
+        .iter()
+        .map(|h| h.served.memory.memory_id)
+        .collect();
+    assert!(!ids.contains(&late), "the release, not the tip: {ids:?}");
+    assert!(ids.contains(&r.approved), "{ids:?}");
+    assert!(result.hits.iter().all(|h| h.served.reviewer_tip_lapsed));
+    let page = r
+        .app
+        .list_memories(key.value.as_str(), &list(Some("shared")))
+        .await
+        .expect("listing");
+    assert!(page.items.iter().all(|m| m.memory.memory_id != late));
+    assert!(page.items.iter().all(|m| m.reviewer_tip_lapsed));
+    // The doctor names the key on R4's line, not as a key reading at tip.
+    let names = r.app.binding_names(r.boot.tenant_id).await.expect("names");
+    assert_eq!(names.reviewer_tip_lapsed, vec![key.key_id]);
+    assert!(!names.reviewer_tip_keys.contains(&key.key_id));
+    let stats = r.app.fix_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(stats.reviewer_tip_lapsed, 1);
+    // The stored binding keeps `tip` and its mark: narrowing ends it.
+    let record = r
+        .store
+        .key(r.boot.tenant_id, key.key_id)
+        .await
+        .expect("a read")
+        .expect("the key");
+    assert_eq!(record.binding.binding, Binding::Tip);
+    assert!(record.binding.reviewer_tip);
 }
 
 /// An issuer who loses admin but still reviews the key's workspace keeps

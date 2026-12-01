@@ -2046,6 +2046,16 @@ pub trait JournalStore: Retriever + Send + Sync {
         }
     }
 
+    /// Whether an allowlist entry naming `user` is disabled (ADR-0068 d8):
+    /// a disabled person stands as neither an admin person nor a reviewer
+    /// where ADR-0085 R1 and R4 read a person. `false` for a name no entry
+    /// holds.
+    fn person_disabled(
+        &self,
+        tenant_id: Uuid,
+        user: &Name,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
     /// Whether the tenant never had two live admin persons, and its admin
     /// persons with the acceptance of each flag, in one read (ADR-0097 d10,
     /// d11).
@@ -3626,6 +3636,11 @@ pub trait RequestObserver: Send + Sync {
     /// A release-bound read refused `release.none_published`
     /// (`oml_binding_refused_total`; ADR-0085 D2).
     fn binding_refused(&self) {}
+
+    /// A person's key served a workspace's tip under R1(a) of 2026-12-01,
+    /// marked `binding_fallback: tip`, which is no D2 fallback
+    /// (`oml_binding_reviewer_tip_total`; finding r2-new-5).
+    fn binding_reviewer_tip(&self) {}
 
     /// A release-bound read's members and admin-fix overlay were read in
     /// `seconds` (`oml_release_read_join_seconds`; ADR-0085 d12).

@@ -6307,6 +6307,17 @@ impl JournalStore for MemStore {
             .collect())
     }
 
+    async fn person_disabled(&self, tenant_id: Uuid, user: &Name) -> Result<bool, StoreError> {
+        let Some(state) = self.tenant_existing(tenant_id) else {
+            return Ok(false);
+        };
+        let state = state.lock().expect("tenant lock");
+        Ok(state
+            .web_entries
+            .values()
+            .any(|e| &e.user == user && e.disabled_at.is_some()))
+    }
+
     async fn admin_standing(
         &self,
         tenant_id: Uuid,

@@ -9243,6 +9243,37 @@ fn binding_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             ));
         }
     }
+    // R4 of 2026-12-01: a reviewer_tip key whose issuer's person no longer
+    // qualifies reads as latest; a server before the field reports none.
+    if let Some(lapsed) = report
+        .get("binding_reviewer_tip_lapsed_keys")
+        .and_then(Value::as_array)
+    {
+        let marked = count("binding_reviewer_tip_lapsed_key_count");
+        lines.push(if marked == 0 {
+            "binding.reviewer_tip_lapsed: 0".to_owned()
+        } else {
+            format!(
+                "warn binding.reviewer_tip_lapsed: {marked} agent key(s) issued at tip by an admin or a reviewer read as latest, because that person is no longer an admin person or a reviewer of the key's workspace, or is disabled; their reads of a protected or frozen workspace with approved content and no release are refused release.none_published. A person who qualifies issues a new key, or an admin narrows each with oml keys bind <key> latest"
+            )
+        });
+        for k in lapsed {
+            lines.push(format!(
+                "warn binding.reviewer_tip_lapsed: key {}",
+                k.as_str().unwrap_or("?")
+            ));
+        }
+    }
+    // R1(a)'s reads, an info line apart from D2's binding.fallback
+    // (finding r2-new-5); a server before the field reports none.
+    if let Some(read) = report
+        .get("binding_reviewer_tip_read_keys")
+        .and_then(Value::as_u64)
+    {
+        lines.push(format!(
+            "binding.reviewer_tip_reads: {read} person key(s) read a workspace's tip since the lead started, marked binding_fallback, because their person is an admin person or reviews it (R1 of 2026-12-01)"
+        ));
+    }
     lines.push(format!(
         "binding.tenant_persons: {persons} (decision 4's one-person path applies at 1; otherwise an admin or a reviewer of the workspace issues a tip agent key, marked reviewer_tip)"
     ));
@@ -10390,7 +10421,11 @@ mod tests {
             .find(|l| l.starts_with("binding.reviewer_tip_reads: 2 "))
             .unwrap_or_else(|| panic!("{lines:?}"));
         assert!(!line.contains("publish"), "{line}");
-        assert!(lines.iter().all(|l| !l.starts_with("warn binding.reviewer_tip_reads")));
+        assert!(
+            lines
+                .iter()
+                .all(|l| !l.starts_with("warn binding.reviewer_tip_reads"))
+        );
     }
 
     #[test]
