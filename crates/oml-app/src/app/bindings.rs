@@ -39,6 +39,10 @@ pub struct ServedBinding {
     pub skipped: BTreeSet<Uuid>,
     /// Workspaces served from a release, with it.
     pub released: Vec<(Uuid, NamedRelease)>,
+    /// The key is a `reviewer_tip` key read as `latest` because its
+    /// issuer's person no longer qualifies: every item is marked
+    /// `reviewer_tip_lapsed` (ADR-0085 R4 of 2026-12-01).
+    pub lapsed: bool,
 }
 
 impl ServedBinding {
@@ -57,8 +61,13 @@ impl ServedBinding {
 /// lines (ADR-0085 d12, D2).
 #[derive(Debug, Clone, Default)]
 pub struct BindingReads {
-    /// Keys served at least one item marked `binding_fallback`.
+    /// Keys served at least one item marked `binding_fallback` because a
+    /// workspace they read has no published release (D2).
     pub fallback_keys: BTreeSet<Uuid>,
+    /// Person's keys served a workspace's tip, marked `binding_fallback`,
+    /// because their person is an admin person or reviews it (R1(a) of
+    /// 2026-12-01), apart from `fallback_keys` (finding r2-new-5).
+    pub reviewer_tip_read_keys: BTreeSet<Uuid>,
     /// Refusals `release.none_published`, by workspace.
     pub refused: std::collections::BTreeMap<Uuid, u64>,
     /// Keys served a guardrail set from a `protected` or `frozen`
@@ -82,8 +91,12 @@ pub struct BindingNames {
     pub one_person_keys: Vec<Uuid>,
     /// Live keys an admin or a reviewer of their workspace issued at `tip`
     /// marked `reviewer_tip`, still at `tip`, `binding.reviewer_tip_key`
-    /// (R1(b) of 2026-12-01).
+    /// (R1(b) of 2026-12-01); a key whose issuer lapsed is not among them.
     pub reviewer_tip_keys: Vec<Uuid>,
+    /// Live keys marked `reviewer_tip`, still at `tip`, whose issuer's
+    /// person no longer qualifies, so they read as `latest`,
+    /// `binding.reviewer_tip_lapsed` (R4 of 2026-12-01).
+    pub reviewer_tip_lapsed: Vec<Uuid>,
     /// The tenant's persons, its user roots (B4 of 2026-11-30).
     pub persons: u64,
 }
@@ -530,7 +543,10 @@ where
     ) -> Result<ServedBinding, AppError> {
         let key = caller.key();
         let binding = &key.binding.binding;
-        let mut served = ServedBinding::default();
+        let mut served = ServedBinding {
+            lapsed: caller.binding_lapsed(),
+            ..ServedBinding::default()
+        };
         // A release or candidate test run reads that release in its
         // subtree and the tip elsewhere, whatever the key's binding
         // (ADR-0086 d2, d5).
@@ -575,6 +591,10 @@ where
             BTreeSet::new()
         };
         let mut refused: Option<Uuid> = None;
+        // The workspaces served the tip under R1(a), counted apart from
+        // D2's fallbacks (finding r2-new-5).
+        let mut r1_tip = false;
+        let mut d2_fallback: BTreeSet<Uuid> = BTreeSet::new();
         for (workspace, reach) in workspaces {
             let Some(record) = self.journal.workspace(tenant_id, *workspace).await? else {
                 continue;
@@ -586,7 +606,8 @@ where
                 reach: *reach,
                 release: self.named_release(caller, &record, *reach).await?,
             };
-            let resolution = if reviewer_tip.contains(workspace) && !facts.universe {
+            let r1 = reviewer_tip.contains(workspace) && !facts.universe;
+            let resolution = if r1 {
                 Resolution::Fallback
             } else {
                 resolve(binding, &facts, read)
@@ -594,7 +615,12 @@ where
             match resolution {
                 Resolution::Tip => {}
                 Resolution::Release(r) => served.released.push((*workspace, r)),
+                Resolution::Fallback if r1 => {
+                    r1_tip = true;
+                    served.fallback.insert(*workspace);
+                }
                 Resolution::Fallback => {
+                    d2_fallback.insert(*workspace);
                     served.fallback.insert(*workspace);
                 }
                 Resolution::Skip => {
@@ -621,14 +647,26 @@ where
                 binding: binding.kind(),
             });
         }
-        if !served.fallback.is_empty() {
+        if r1_tip {
+            // R1(a)'s read is no fallback: its own count and info line,
+            // never D2's warning (finding r2-new-5).
+            self.observer.binding_reviewer_tip();
+            self.binding_reads
+                .lock()
+                .expect("binding reads")
+                .entry(tenant_id)
+                .or_default()
+                .reviewer_tip_read_keys
+                .insert(key.key_id);
+        }
+        if !d2_fallback.is_empty() {
             self.observer.binding_fallback();
             let mut reads = self.binding_reads.lock().expect("binding reads");
             let reads = reads.entry(tenant_id).or_default();
             // A guardrail set served at the tip is decision 3's own line,
             // named by key and workspace; every other fallback is D2's.
             if read == ReadKind::GuardrailSet {
-                for workspace in &served.fallback {
+                for workspace in &d2_fallback {
                     reads.guardrail_fallbacks.insert((key.key_id, *workspace));
                 }
             } else {
@@ -640,39 +678,63 @@ where
 
     /// The workspaces of `workspaces`, outside a federated source's reach,
     /// whose tip `key`'s person reads whatever their releases (R1 of
-    /// 2026-12-01): every one when that person is an admin person, else
-    /// each on which a live person's key of theirs holds reviewer
-    /// effective access, on it or an ancestor. A key that counts as no
-    /// person reads none this way, and so does a key not used by a person
-    /// unless `any_use` (an issuer's own key, R1(b)).
+    /// 2026-12-01), as [`Self::person_tip_nodes`] reads that person. A key
+    /// that counts as no person reads none this way, and so does a key not
+    /// used by a person unless `any_use` (an issuer's own key, R1(b)).
     pub(crate) async fn reviewer_tip_reads(
         &self,
         key: &KeyRecord,
         workspaces: &[(Uuid, Reach)],
         any_use: bool,
     ) -> Result<BTreeSet<Uuid>, AppError> {
-        let mut out = BTreeSet::new();
         if !any_use && key.used_by != UsedBy::Person {
-            return Ok(out);
+            return Ok(BTreeSet::new());
         }
         let Some(person) = self.counted_person_of(key).await? else {
-            return Ok(out);
+            return Ok(BTreeSet::new());
         };
-        let tenant_id = key.tenant_id;
-        let nodes = workspaces
+        let nodes: Vec<Uuid> = workspaces
             .iter()
             .filter(|(_, reach)| *reach != Reach::Federated)
-            .map(|(w, _)| *w);
-        if self.admin_persons(tenant_id).await?.contains(&person) {
-            out.extend(nodes);
+            .map(|(w, _)| *w)
+            .collect();
+        self.person_tip_nodes(key.tenant_id, &person, &nodes).await
+    }
+
+    /// The nodes of `nodes` whose tip `person` reads under R1 of 2026-12-01,
+    /// read now: every one when the person is a live admin person, else
+    /// each on which a live person's key of theirs, neither revoked,
+    /// expired nor suspended, holds reviewer effective access, on it or an
+    /// ancestor; none for a disabled person, who stands as neither (R1(a),
+    /// R1(b) and R4; findings r2-new-3 and r2-new-7).
+    pub(crate) async fn person_tip_nodes(
+        &self,
+        tenant_id: Uuid,
+        person: &oml_domain::name::Name,
+        nodes: &[Uuid],
+    ) -> Result<BTreeSet<Uuid>, AppError> {
+        let mut out = BTreeSet::new();
+        if nodes.is_empty() || self.journal.person_disabled(tenant_id, person).await? {
+            return Ok(out);
+        }
+        let admin = self
+            .journal
+            .admin_standing(tenant_id)
+            .await?
+            .persons
+            .iter()
+            .any(|p| &p.user == person && !p.disabled);
+        if admin {
+            out.extend(nodes.iter().copied());
             return Ok(out);
         }
         let now = self.clock.now();
         let mut reviewers = Vec::new();
         for r in self.journal.web_person_reviewers(tenant_id).await? {
             if r.key.revoked_at.is_none()
+                && r.key.suspended.is_none()
                 && !r.key.expired_at(&now)
-                && self.counted_person_of(&r.key).await?.as_ref() == Some(&person)
+                && self.counted_person_of(&r.key).await?.as_ref() == Some(person)
             {
                 reviewers.push(r);
             }
@@ -683,7 +745,7 @@ where
         for node in nodes {
             let ids: Vec<Uuid> = self
                 .journal
-                .workspace_ancestry(tenant_id, node)
+                .workspace_ancestry(tenant_id, *node)
                 .await?
                 .unwrap_or_default()
                 .iter()
@@ -693,10 +755,29 @@ where
                 .iter()
                 .any(|r| effective_roles(&r.grants, &r.denials, &ids).contains(&Role::Reviewer))
             {
-                out.insert(node);
+                out.insert(*node);
             }
         }
         Ok(out)
+    }
+
+    /// Whether `key`, marked `reviewer_tip` and at `tip`, reads as `latest`
+    /// because its issuer's person no longer qualifies (R4 of 2026-12-01):
+    /// that person, `issuer_person`, is neither a live admin person nor
+    /// holds reviewer on the key's default workspace or an ancestor, or is
+    /// disabled. An issuer that counted as no person, or a key with no
+    /// default workspace, never qualifies. `false` for every other key.
+    pub(crate) async fn reviewer_tip_lapsed(&self, key: &KeyRecord) -> Result<bool, AppError> {
+        if !key.binding.reviewer_tip || key.binding.binding != Binding::Tip {
+            return Ok(false);
+        }
+        let (Some(person), Some(node)) = (&key.issuer_person, key.default_workspace) else {
+            return Ok(true);
+        };
+        Ok(!self
+            .person_tip_nodes(key.tenant_id, person, &[node])
+            .await?
+            .contains(&node))
     }
 
     /// `search.sources` with each skipped workspace named `none_published`
@@ -932,11 +1013,15 @@ where
             .filter(|k| k.binding.one_person)
             .map(|k| k.key_id)
             .collect();
-        out.reviewer_tip_keys = tip_agents
-            .iter()
-            .filter(|k| k.binding.reviewer_tip)
-            .map(|k| k.key_id)
-            .collect();
+        // R4 of 2026-12-01: a key whose issuer's person no longer
+        // qualifies reads as latest, named on its own line.
+        for key in tip_agents.iter().filter(|k| k.binding.reviewer_tip) {
+            if self.reviewer_tip_lapsed(key).await? {
+                out.reviewer_tip_lapsed.push(key.key_id);
+            } else {
+                out.reviewer_tip_keys.push(key.key_id);
+            }
+        }
         Ok(out)
     }
 
@@ -975,10 +1060,12 @@ impl crate::types::RecallResult {
         for served in &mut self.steering {
             served.binding_fallback = bound.falls_back(served.memory.workspace_id);
             served.release_withdrawn = bound.withdrawn(served.memory.workspace_id);
+            served.reviewer_tip_lapsed = bound.lapsed;
         }
         for hit in &mut self.hits {
             hit.served.binding_fallback = bound.falls_back(hit.served.memory.workspace_id);
             hit.served.release_withdrawn = bound.withdrawn(hit.served.memory.workspace_id);
+            hit.served.reviewer_tip_lapsed = bound.lapsed;
         }
         self
     }

@@ -126,6 +126,9 @@ class Memory:
             published release, at the promoted tip; absent otherwise (ADR-0085 D2; decision 3 of 2026-11-29). Since v0.9.0.
         withdrawn (bool | Unset): Served to a pinned key from a release since withdrawn, which keeps being served;
             absent otherwise (ADR-0085 d6). Since v0.9.0.
+        reviewer_tip_lapsed (bool | Unset): Served to an agent key issued at tip marked reviewer_tip whose issuer's
+            person is no longer an admin person nor a reviewer of its workspace, or is disabled, so it reads as latest;
+            absent otherwise (ADR-0085 R4 of 2026-12-01). Since v0.9.0.
         text (str | Unset): The claim's text, decrypted on the serving path only; v0.3.0 named it body (ADR-0039 d7).
             Absent from a recall item sent with include_text false, and from a listing item unless include_text is true
             (ADR-0070 d5). A skill hit's text is its description, never its body (ADR-0092 d3).
@@ -192,6 +195,7 @@ class Memory:
     replaces_valid_until: str | Unset = UNSET
     binding_fallback: MemoryBindingFallback | Unset = UNSET
     withdrawn: bool | Unset = UNSET
+    reviewer_tip_lapsed: bool | Unset = UNSET
     text: str | Unset = UNSET
     needs_person: bool | Unset = UNSET
     name: str | Unset = UNSET
@@ -401,6 +405,8 @@ class Memory:
 
         withdrawn = self.withdrawn
 
+        reviewer_tip_lapsed = self.reviewer_tip_lapsed
+
         text = self.text
 
         needs_person = self.needs_person
@@ -505,6 +511,8 @@ class Memory:
             field_dict["binding_fallback"] = binding_fallback
         if withdrawn is not UNSET:
             field_dict["withdrawn"] = withdrawn
+        if reviewer_tip_lapsed is not UNSET:
+            field_dict["reviewer_tip_lapsed"] = reviewer_tip_lapsed
         if text is not UNSET:
             field_dict["text"] = text
         if needs_person is not UNSET:
@@ -866,6 +874,8 @@ class Memory:
 
         withdrawn = d.pop("withdrawn", UNSET)
 
+        reviewer_tip_lapsed = d.pop("reviewer_tip_lapsed", UNSET)
+
         text = d.pop("text", UNSET)
 
         needs_person = d.pop("needs_person", UNSET)
@@ -940,6 +950,7 @@ class Memory:
             replaces_valid_until=replaces_valid_until,
             binding_fallback=binding_fallback,
             withdrawn=withdrawn,
+            reviewer_tip_lapsed=reviewer_tip_lapsed,
             text=text,
             needs_person=needs_person,
             name=name,

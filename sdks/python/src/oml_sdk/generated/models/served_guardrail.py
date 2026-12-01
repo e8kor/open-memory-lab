@@ -58,6 +58,9 @@ class ServedGuardrail:
             v0.9.0.
         withdrawn (bool | Unset): Served to a pinned key from a release since withdrawn, which keeps being served;
             absent otherwise (ADR-0085 d6). Since v0.9.0.
+        reviewer_tip_lapsed (bool | Unset): Served to an agent key issued at tip marked reviewer_tip whose issuer's
+            person is no longer an admin person nor a reviewer of its workspace, or is disabled, so it reads as latest;
+            absent otherwise (ADR-0085 R4 of 2026-12-01). Since v0.9.0.
         admin_fix (None | ServedGuardrailAdminFixType0 | Unset): The mark of a guardrail an admin fix serves, whether a
             person confirmed or reverted the fix, never which admin; null for one a verdict promoted (ADR-0089 d7). Since
             v0.8.4.
@@ -85,6 +88,7 @@ class ServedGuardrail:
     conflict: list[str]
     binding_fallback: ServedGuardrailBindingFallback | Unset = UNSET
     withdrawn: bool | Unset = UNSET
+    reviewer_tip_lapsed: bool | Unset = UNSET
     admin_fix: None | ServedGuardrailAdminFixType0 | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
@@ -144,6 +148,8 @@ class ServedGuardrail:
 
         withdrawn = self.withdrawn
 
+        reviewer_tip_lapsed = self.reviewer_tip_lapsed
+
         admin_fix: dict[str, Any] | None | Unset
         if isinstance(self.admin_fix, Unset):
             admin_fix = UNSET
@@ -177,6 +183,8 @@ class ServedGuardrail:
             field_dict["binding_fallback"] = binding_fallback
         if withdrawn is not UNSET:
             field_dict["withdrawn"] = withdrawn
+        if reviewer_tip_lapsed is not UNSET:
+            field_dict["reviewer_tip_lapsed"] = reviewer_tip_lapsed
         if admin_fix is not UNSET:
             field_dict["admin_fix"] = admin_fix
 
@@ -298,6 +306,8 @@ class ServedGuardrail:
 
         withdrawn = d.pop("withdrawn", UNSET)
 
+        reviewer_tip_lapsed = d.pop("reviewer_tip_lapsed", UNSET)
+
         def _parse_admin_fix(
             data: object,
         ) -> None | ServedGuardrailAdminFixType0 | Unset:
@@ -335,6 +345,7 @@ class ServedGuardrail:
             conflict=conflict,
             binding_fallback=binding_fallback,
             withdrawn=withdrawn,
+            reviewer_tip_lapsed=reviewer_tip_lapsed,
             admin_fix=admin_fix,
         )
 

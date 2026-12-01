@@ -87,7 +87,9 @@ class RescanReport:
         key_links_pending (int | Unset): Live keys whose link to a person waits on that person's acceptance (ADR-0085
             d16).
         binding_fallback_keys (int | Unset): Latest or pinned keys this process served the promoted tip, marked
-            binding_fallback, since it started: doctor's binding.fallback (ADR-0085 d12). Since v0.9.0.
+            binding_fallback, because a workspace they read has no published release, since it started: doctor's
+            binding.fallback (ADR-0085 d12). A read R1 grants counts in binding_reviewer_tip_read_keys instead. Since
+            v0.9.0.
         gate_impact_stale (int | Unset): Candidates the impact gate applies to whose report is missing for their digest
             or older than the newest approval in the node's subtree: doctor's gate.impact_stale (ADR-0087 Consequences).
             Since v0.9.0.
@@ -109,6 +111,14 @@ class RescanReport:
             v0.9.0.
         binding_reviewer_tip_keys (list[UUID] | Unset): Each such key; empty to a maintenance key (ADR-0085 R1 of
             2026-12-01). Since v0.9.0.
+        binding_reviewer_tip_lapsed_key_count (int | Unset): Live keys marked reviewer_tip and still at tip whose
+            issuer's person no longer qualifies, so they read as latest: doctor's binding.reviewer_tip_lapsed (ADR-0085 R4
+            of 2026-12-01). Since v0.9.0.
+        binding_reviewer_tip_lapsed_keys (list[UUID] | Unset): Each such key; empty to a maintenance key (ADR-0085 R4 of
+            2026-12-01). Since v0.9.0.
+        binding_reviewer_tip_read_keys (int | Unset): Person's keys this process served a workspace's tip because their
+            person is an admin person or reviews it, marked binding_fallback, since it started; counted apart from
+            binding_fallback_keys: doctor's binding.reviewer_tip_reads (ADR-0085 R1 of 2026-12-01). Since v0.9.0.
         tenant_persons (int | Unset): The tenant's persons, its user roots (B4 of 2026-11-30): a one_person key is one
             to narrow once it passes one. Since v0.9.0.
         binding_tip_agent_keys (int | Unset): Live agent and service keys at tip outside a user root whose scope lies
@@ -206,6 +216,9 @@ class RescanReport:
     binding_one_person_keys: list[UUID] | Unset = UNSET
     binding_reviewer_tip_key_count: int | Unset = UNSET
     binding_reviewer_tip_keys: list[UUID] | Unset = UNSET
+    binding_reviewer_tip_lapsed_key_count: int | Unset = UNSET
+    binding_reviewer_tip_lapsed_keys: list[UUID] | Unset = UNSET
+    binding_reviewer_tip_read_keys: int | Unset = UNSET
     tenant_persons: int | Unset = UNSET
     binding_tip_agent_keys: int | Unset = UNSET
     release_none_published_refusals: int | Unset = UNSET
@@ -360,6 +373,25 @@ class RescanReport:
                 )
                 binding_reviewer_tip_keys.append(binding_reviewer_tip_keys_item)
 
+        binding_reviewer_tip_lapsed_key_count = (
+            self.binding_reviewer_tip_lapsed_key_count
+        )
+
+        binding_reviewer_tip_lapsed_keys: list[str] | Unset = UNSET
+        if not isinstance(self.binding_reviewer_tip_lapsed_keys, Unset):
+            binding_reviewer_tip_lapsed_keys = []
+            for (
+                binding_reviewer_tip_lapsed_keys_item_data
+            ) in self.binding_reviewer_tip_lapsed_keys:
+                binding_reviewer_tip_lapsed_keys_item = str(
+                    binding_reviewer_tip_lapsed_keys_item_data
+                )
+                binding_reviewer_tip_lapsed_keys.append(
+                    binding_reviewer_tip_lapsed_keys_item
+                )
+
+        binding_reviewer_tip_read_keys = self.binding_reviewer_tip_read_keys
+
         tenant_persons = self.tenant_persons
 
         binding_tip_agent_keys = self.binding_tip_agent_keys
@@ -498,6 +530,18 @@ class RescanReport:
             )
         if binding_reviewer_tip_keys is not UNSET:
             field_dict["binding_reviewer_tip_keys"] = binding_reviewer_tip_keys
+        if binding_reviewer_tip_lapsed_key_count is not UNSET:
+            field_dict["binding_reviewer_tip_lapsed_key_count"] = (
+                binding_reviewer_tip_lapsed_key_count
+            )
+        if binding_reviewer_tip_lapsed_keys is not UNSET:
+            field_dict["binding_reviewer_tip_lapsed_keys"] = (
+                binding_reviewer_tip_lapsed_keys
+            )
+        if binding_reviewer_tip_read_keys is not UNSET:
+            field_dict["binding_reviewer_tip_read_keys"] = (
+                binding_reviewer_tip_read_keys
+            )
         if tenant_persons is not UNSET:
             field_dict["tenant_persons"] = tenant_persons
         if binding_tip_agent_keys is not UNSET:
@@ -755,6 +799,29 @@ class RescanReport:
 
                 binding_reviewer_tip_keys.append(binding_reviewer_tip_keys_item)
 
+        binding_reviewer_tip_lapsed_key_count = d.pop(
+            "binding_reviewer_tip_lapsed_key_count", UNSET
+        )
+
+        _binding_reviewer_tip_lapsed_keys = d.pop(
+            "binding_reviewer_tip_lapsed_keys", UNSET
+        )
+        binding_reviewer_tip_lapsed_keys: list[UUID] | Unset = UNSET
+        if _binding_reviewer_tip_lapsed_keys is not UNSET:
+            binding_reviewer_tip_lapsed_keys = []
+            for (
+                binding_reviewer_tip_lapsed_keys_item_data
+            ) in _binding_reviewer_tip_lapsed_keys:
+                binding_reviewer_tip_lapsed_keys_item = UUID(
+                    binding_reviewer_tip_lapsed_keys_item_data
+                )
+
+                binding_reviewer_tip_lapsed_keys.append(
+                    binding_reviewer_tip_lapsed_keys_item
+                )
+
+        binding_reviewer_tip_read_keys = d.pop("binding_reviewer_tip_read_keys", UNSET)
+
         tenant_persons = d.pop("tenant_persons", UNSET)
 
         binding_tip_agent_keys = d.pop("binding_tip_agent_keys", UNSET)
@@ -862,6 +929,9 @@ class RescanReport:
             binding_one_person_keys=binding_one_person_keys,
             binding_reviewer_tip_key_count=binding_reviewer_tip_key_count,
             binding_reviewer_tip_keys=binding_reviewer_tip_keys,
+            binding_reviewer_tip_lapsed_key_count=binding_reviewer_tip_lapsed_key_count,
+            binding_reviewer_tip_lapsed_keys=binding_reviewer_tip_lapsed_keys,
+            binding_reviewer_tip_read_keys=binding_reviewer_tip_read_keys,
             tenant_persons=tenant_persons,
             binding_tip_agent_keys=binding_tip_agent_keys,
             release_none_published_refusals=release_none_published_refusals,

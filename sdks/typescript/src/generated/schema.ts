@@ -3601,6 +3601,11 @@ export interface components {
              * @enum {boolean}
              */
             withdrawn?: true;
+            /**
+             * @description Served to an agent key issued at tip marked reviewer_tip whose issuer's person is no longer an admin person nor a reviewer of its workspace, or is disabled, so it reads as latest; absent otherwise (ADR-0085 R4 of 2026-12-01). Since v0.9.0.
+             * @enum {boolean}
+             */
+            reviewer_tip_lapsed?: true;
             /** @description The claim's text, decrypted on the serving path only; v0.3.0 named it body (ADR-0039 d7). Absent from a recall item sent with include_text false, and from a listing item unless include_text is true (ADR-0070 d5). A skill hit's text is its description, never its body (ADR-0092 d3). */
             text?: string;
             /** @description On a catalog entry, and on a held instruction hit: only a person's verdict promotes the version (ADR-0080 d16; ADR-0092 d3, d6). */
@@ -5019,6 +5024,11 @@ export interface components {
              * @enum {boolean}
              */
             withdrawn?: true;
+            /**
+             * @description Served to an agent key issued at tip marked reviewer_tip whose issuer's person is no longer an admin person nor a reviewer of its workspace, or is disabled, so it reads as latest; absent otherwise (ADR-0085 R4 of 2026-12-01). Since v0.9.0.
+             * @enum {boolean}
+             */
+            reviewer_tip_lapsed?: true;
             /** @description GET /v1/memories/{artifact_id} serves the body. */
             artifact_id: string;
             /** @description skill/<name>. */
@@ -5054,6 +5064,11 @@ export interface components {
              * @enum {boolean}
              */
             withdrawn?: true;
+            /**
+             * @description Served to an agent key issued at tip marked reviewer_tip whose issuer's person is no longer an admin person nor a reviewer of its workspace, or is disabled, so it reads as latest; absent otherwise (ADR-0085 R4 of 2026-12-01). Since v0.9.0.
+             * @enum {boolean}
+             */
+            reviewer_tip_lapsed?: true;
             artifact_id: string;
             claim_key: string;
             version: number;
@@ -5675,7 +5690,7 @@ export interface components {
             fixes_reverted?: number;
             /** @description Live keys whose link to a person waits on that person's acceptance (ADR-0085 d16). */
             key_links_pending?: number;
-            /** @description Latest or pinned keys this process served the promoted tip, marked binding_fallback, since it started: doctor's binding.fallback (ADR-0085 d12). Since v0.9.0. */
+            /** @description Latest or pinned keys this process served the promoted tip, marked binding_fallback, because a workspace they read has no published release, since it started: doctor's binding.fallback (ADR-0085 d12). A read R1 grants counts in binding_reviewer_tip_read_keys instead. Since v0.9.0. */
             binding_fallback_keys?: number;
             /** @description Candidates the impact gate applies to whose report is missing for their digest or older than the newest approval in the node's subtree: doctor's gate.impact_stale (ADR-0087 Consequences). Since v0.9.0. */
             gate_impact_stale?: number;
@@ -5706,6 +5721,12 @@ export interface components {
             binding_reviewer_tip_key_count?: number;
             /** @description Each such key; empty to a maintenance key (ADR-0085 R1 of 2026-12-01). Since v0.9.0. */
             binding_reviewer_tip_keys?: string[];
+            /** @description Live keys marked reviewer_tip and still at tip whose issuer's person no longer qualifies, so they read as latest: doctor's binding.reviewer_tip_lapsed (ADR-0085 R4 of 2026-12-01). Since v0.9.0. */
+            binding_reviewer_tip_lapsed_key_count?: number;
+            /** @description Each such key; empty to a maintenance key (ADR-0085 R4 of 2026-12-01). Since v0.9.0. */
+            binding_reviewer_tip_lapsed_keys?: string[];
+            /** @description Person's keys this process served a workspace's tip because their person is an admin person or reviews it, marked binding_fallback, since it started; counted apart from binding_fallback_keys: doctor's binding.reviewer_tip_reads (ADR-0085 R1 of 2026-12-01). Since v0.9.0. */
+            binding_reviewer_tip_read_keys?: number;
             /** @description The tenant's persons, its user roots (B4 of 2026-11-30): a one_person key is one to narrow once it passes one. Since v0.9.0. */
             tenant_persons?: number;
             /** @description Live agent and service keys at tip outside a user root whose scope lies outside every in-progress workspace: doctor's binding.tip_agent_key (ADR-0085 d7, d12; decision 4 of 2026-11-29). Since v0.9.0. */

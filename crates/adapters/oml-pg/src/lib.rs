@@ -11774,6 +11774,22 @@ impl JournalStore for PgStore {
             .await
     }
 
+    async fn person_disabled(&self, tenant_id: Uuid, user: &Name) -> Result<bool, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let disabled: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM web_emails \
+              WHERE tenant_id = $1 AND user_name = $2 AND disabled_at IS NOT NULL)",
+        )
+        .bind(tenant_id)
+        .bind(user.as_str())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(disabled)
+    }
+
     async fn admin_standing(
         &self,
         tenant_id: Uuid,

@@ -260,13 +260,7 @@ where
             .into_iter()
             .find(|p| p.proposal_id == proposal_id && p.pending())
             .ok_or(AppError::NotFound)?;
-        if proposal.proposer_key_id == caller.key.key_id
-            || proposal.proposer_person.as_ref() == Some(&person)
-        {
-            return Err(AppError::RatifierSamePerson {
-                issued_the_proposer: false,
-            });
-        }
+        self.refuse_proposer(&caller, &proposal, &person).await?;
         let event = self.seal(
             prev.as_ref(),
             tenant_id,
@@ -367,15 +361,46 @@ where
         let proposal = self
             .pending_gate_list(tenant_id, workspace_id, proposal_id)
             .await?;
-        if proposal.proposer_key_id == caller.key.key_id
-            || proposal.proposer_person.as_ref() == Some(&person)
+        self.refuse_proposer(&caller, &proposal, &person).await?;
+        self.end_gate_list(&caller, prev.as_ref(), proposal, ProposalEnd::Rejected)
+            .await
+    }
+
+    /// Refuses a ratifier or rejecter of `proposal` that is the proposer:
+    /// its key or a key of the proposer's person (ADR-0097 d17), or a key
+    /// of its principal, read off the proposing key as `override_gate`
+    /// reads it, as the ladder refuses it (ADR-0009 d3; ADR-0010 R2;
+    /// finding r2-new-6). Each answers `review.ratifier_is_proposer`.
+    async fn refuse_proposer(
+        &self,
+        caller: &super::Caller,
+        proposal: &GateListProposal,
+        person: &Name,
+    ) -> Result<(), AppError> {
+        let key = &caller.key;
+        if proposal.proposer_key_id == key.key_id
+            || proposal.proposer_person.as_ref() == Some(person)
         {
             return Err(AppError::RatifierSamePerson {
                 issued_the_proposer: false,
             });
         }
-        self.end_gate_list(&caller, prev.as_ref(), proposal, ProposalEnd::Rejected)
-            .await
+        let proposer_principal = self
+            .journal
+            .key(key.tenant_id, proposal.proposer_key_id)
+            .await?
+            .map(|k| k.principal);
+        if let Some(principal) = &proposer_principal
+            && oml_domain::ladder::ratifier_is_proposer(
+                proposal.proposer_key_id,
+                principal,
+                key.key_id,
+                &key.principal,
+            )
+        {
+            return Err(AppError::RatifierIsProposer);
+        }
+        Ok(())
     }
 
     /// The node's pending gate-list proposal `proposal_id`, absent when it

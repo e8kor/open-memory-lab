@@ -8,7 +8,7 @@ answers: what a workspace release is, when its manifest is fixed and what it may
 # ADR-0085 — A workspace publishes immutable releases that one person cuts and another ratifies, and each key binds to the tip, the latest release or a pinned one
 
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its three questions decided at their
-recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's build (B1 to B5: the contract suites under O3, the store-side member filter, the nearest pin, the person count, public reach and federated statistics; the decisions of 2026-11-30 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's second report (B6 to B10: a bound key's history export, the fixture keys, members in BM25's statistics, the recall's release, an edit fix in the degraded count) and lane A's second report (A8: the notes document at publish is follow-up #551); at the end of this record · amended 2026-11-30 by the operator's answers to lane C's report (C2: the console's release routes for a linked key; C4: the unreleased rows inside the releases review list; at the end of this record) · amended 2026-12-01 by the operator (lane F1's readings, and F1 to F7: the v0.9.0 review's fix-round readings decided; at the end of this record) · amended 2026-12-01 by the operator after the re-review (R1: an admin's or a workspace reviewer's keys read its tip, and such a person issues an agent key at `tip` there, marked; at the end of this record)
+recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's build (B1 to B5: the contract suites under O3, the store-side member filter, the nearest pin, the person count, public reach and federated statistics; the decisions of 2026-11-30 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's second report (B6 to B10: a bound key's history export, the fixture keys, members in BM25's statistics, the recall's release, an edit fix in the degraded count) and lane A's second report (A8: the notes document at publish is follow-up #551); at the end of this record · amended 2026-11-30 by the operator's answers to lane C's report (C2: the console's release routes for a linked key; C4: the unreleased rows inside the releases review list; at the end of this record) · amended 2026-12-01 by the operator (lane F1's readings, and F1 to F7: the v0.9.0 review's fix-round readings decided; at the end of this record) · amended 2026-12-01 by the operator after the re-review (R1: an admin's or a workspace reviewer's keys read its tip, and such a person issues an agent key at `tip` there, marked; at the end of this record) · amended 2026-12-01 by the operator in fix round 3 (R4: a `reviewer_tip` key reads as `latest` once its issuer's person no longer qualifies; at the end of this record)
 
 **Release:** not scheduled; the first record of the workspace lifecycle
 ([review](https://github.com/e8kor/open-memory-lab/blob/main/design/workspace-lifecycle.md)), before
@@ -1116,3 +1116,51 @@ R1 on 2026-12-01; it is **decided by the operator, 2026-12-01**.
   - *Rejected:* counting persons by their reviewer keys rather than their user roots, which still
     refuses the one admin who reviews alone; `tip` for every agent key an admin issues, unmarked,
     which drops d7's staging default and its doctor line.
+
+## The operator's decision of 2026-12-01 in fix round 3
+
+The re-review of fix round 2 (finding r2-new-7) found that R1(b)'s mark stays on a key for its life
+whatever later happens to its issuer, so an agent key an admin issued at `tip` keeps reading the
+unreleased tip after that admin is disabled or loses the flag. The operator decided R4 on
+2026-12-01; it is **decided by the operator, 2026-12-01**. It differs from the re-review's
+recommendation, which kept the mark for life as `one_person` is kept.
+
+- **R4 — A `reviewer_tip` key reads as `latest` once its issuer's person no longer qualifies
+  (amends R1(b); decided by the operator, 2026-12-01).** An agent or service key marked
+  `reviewer_tip` and still at `tip` reads through `latest` while the person its issuer counted as
+  at issuance (`issuer_person`) is neither an admin person nor holds reviewer on the key's default
+  workspace or an ancestor, as R1's readings (2) read a person. A disabled person qualifies
+  through neither, and neither does a removed admin person. The check runs on every read, from that
+  person's standing read when the key authenticates, which no stored snapshot replaces. Every item
+  served to such a key is marked `reviewer_tip_lapsed: true`, beside `binding_fallback` and
+  `withdrawn`, and the doctor's `binding.reviewer_tip_lapsed` warns naming each such key; such a
+  key leaves `binding.reviewer_tip_key`, since it no longer reads at `tip`. The stored binding
+  stays `tip` with its mark: the key reads at `tip` again if its issuer's person qualifies again,
+  and an admin narrows it with `oml keys bind <key> latest` to end it.
+  - **Cost.** Agents can lose tip access without warning when their issuer loses standing: a key
+    reading a protected workspace with approved content and no published release is refused
+    `release.none_published` from the next read, and one whose workspace has a release reads the
+    release, which may be older than the tip it read until then. The doctor line names the key,
+    and nothing warns the key's holder before the read.
+  - *Rejected:* the mark for life, the re-review's recommendation, which keeps the unreleased tip
+    flowing to agents after the person whose standing let it through has lost that standing; and
+    revoking the key, which ends reads that `latest` still serves.
+- **The build's readings, decided by the operator, 2026-12-01.** The operator accepted all four on
+  2026-12-01; each is **decided by the operator, 2026-12-01**.
+  - (1) An issuer that counted as no person at issuance (`issuer_person` empty, a key issued before
+    v0.8.6 or by an admin key with no person) never qualifies, so its `reviewer_tip` key reads as
+    `latest`; ADR-0097 links every admin key to a person, so only such keys meet it.
+  - (2) "Removed" is read as an admin person's removal, which takes the person out of the admin
+    persons. A non-admin person's allowlist entry removed leaves their keys untouched (ADR-0045 d2),
+    so a reviewer key they still hold keeps them qualifying until it is revoked or denied there.
+    *Rejected:* treating a person with no allowlist entry as removed, which would also disqualify
+    every person whose user root came from a key issued with `--user` and never had an entry.
+  - (3) R1(a)'s reads and R1(b)'s issuance read a person the same way (finding r2-new-3): a
+    disabled admin person is no admin person there, and a disabled person's reviewer key qualifies
+    them nowhere; a suspended reviewer key counts as no reviewer key, as a revoked or expired one.
+  - (4) R1(a)'s reads are counted apart from D2's fallbacks (finding r2-new-5): such a read is
+    marked `binding_fallback: tip` on its items as R1 says, but counts in
+    `oml_binding_reviewer_tip_total` and the doctor's info line `binding.reviewer_tip_reads`, and
+    never in `oml_binding_fallback_total` or the warning `binding.fallback`, whose advice to publish
+    a release or narrow the key does not apply to a read R1 grants.
+

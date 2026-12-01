@@ -2470,6 +2470,7 @@ mod tests {
             body_bytes: 8,
             binding_fallback: false,
             release_withdrawn: false,
+            reviewer_tip_lapsed: false,
         }
     }
 
@@ -2579,6 +2580,7 @@ mod tests {
                 fix: mark,
                 binding_fallback: false,
                 release_withdrawn: false,
+                reviewer_tip_lapsed: false,
             }],
             own_held: Vec::new(),
             served_ids: Vec::new(),

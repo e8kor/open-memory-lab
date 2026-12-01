@@ -774,6 +774,9 @@ async fn a_latest_key_never_reads_a_held_item_in_an_in_progress_ancestor() {
 async fn an_admin_issues_an_agent_key_at_tip_where_other_persons_hold_user_roots_marked_reviewer_tip()
  {
     let r = rig().await;
+    // The admin key counts as alice, the admin person, so the key it issues
+    // keeps reading at tip while she qualifies (R4 of 2026-12-01).
+    counted::admin_counts(&r.app, r.admin()).await;
     let names = r.app.binding_names(r.boot.tenant_id).await.expect("names");
     assert!(names.persons >= 2, "alice and rhea each hold a user root");
     let key = bound_key(
@@ -922,6 +925,255 @@ async fn a_reviewers_or_an_admins_person_key_at_latest_reads_the_tip_marked_and_
         .await
         .expect("alice accepts the link");
     reads_tip(&alice, "glossary late entry", late).await;
+}
+
+/// R1(a)'s read of the tip is not a D2 fallback: a reviewer's person key at
+/// `latest` reading `shared`, which has a published release, is served the
+/// tip marked, and the doctor's `binding.fallback` does not count it, so it
+/// never asks for a release that exists (ADR-0085 R1(a), d12; finding
+/// r2-new-5).
+#[tokio::test]
+async fn an_r1_tip_read_is_not_counted_as_a_binding_fallback() {
+    let r = rig().await;
+    publish_at(&r, "shared", "1.0.0").await;
+    let rhea = bound_key(
+        &r,
+        "rhea",
+        UsedBy::Person,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Latest),
+    )
+    .await
+    .expect("rhea's key at latest");
+    counted::link_to(&r.app, r.admin(), rhea.key_id, "rhea").await;
+    let result = r
+        .app
+        .recall(rhea.value.as_str(), &recall("glossary", Some("shared")))
+        .await
+        .expect("the tip");
+    assert!(!result.hits.is_empty());
+    assert!(result.hits.iter().all(|h| h.served.binding_fallback));
+    let reads = r.app.binding_reads(r.boot.tenant_id);
+    assert!(reads.fallback_keys.is_empty(), "{reads:?}");
+    let stats = r.app.fix_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(stats.binding_fallback_keys, 0);
+}
+
+/// A tenant kept `sole_admin` so a second admin person's acts take effect
+/// at once, with `ops` a second admin person; when `reviews`, `ops` also
+/// holds reviewer on `shared` through a person's reviewer key. `ops` issues
+/// an agent key at `tip` on `shared` from their admin session, marked
+/// `reviewer_tip` (R1(b) of 2026-12-01). Answers the key, `ops`'s reviewer
+/// key when `reviews`, and alice's admin session.
+async fn issued_by_ops(r: &Rig, reviews: bool) -> (IssuedKey, Option<IssuedKey>, Caller) {
+    counted::entry_of(&r.app, r.admin(), "ops", true).await;
+    let review = if reviews {
+        Some(
+            r.key(
+                Role::Reviewer,
+                "ops",
+                vec![
+                    grant("shared", Role::Reviewer),
+                    grant("shared", Role::Reader),
+                ],
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+    let ops = r.admin_session("ops").await;
+    let req = IssueKeyRequest {
+        used_by: Some(UsedBy::Agent),
+        binding: Some(Binding::Tip),
+        ..key_req(Role::Reader, "ada", vec![grant("shared", Role::Reader)])
+    };
+    let key = r
+        .app
+        .issue_key_with_reason(
+            Bearer::Session(&ops),
+            &req,
+            Some("an agent reads the shared tip"),
+        )
+        .await
+        .expect("ops issues it at tip");
+    let record = r
+        .store
+        .key(r.boot.tenant_id, key.key_id)
+        .await
+        .expect("a read")
+        .expect("the key");
+    assert!(record.binding.reviewer_tip, "marked reviewer_tip");
+    assert_eq!(record.issuer_person.as_ref().map(Name::as_str), Some("ops"));
+    let hits = r
+        .recalled(key.value.as_str(), &recall("glossary", Some("shared")))
+        .await;
+    assert!(hits.contains(&r.approved), "the tip while ops qualifies");
+    (key, review, r.admin_session("alice").await)
+}
+
+/// alice takes `user`'s admin flag off, an act against an admin that takes
+/// effect at once (ADR-0097 d8).
+async fn unflag(r: &Rig, alice: &Caller, user: &str) {
+    r.app
+        .allow_web_email_with_reason(
+            Bearer::Session(alice),
+            &WebEmailRequest {
+                email: Email::parse(&format!("{user}@example.com")).expect("an email"),
+                user: name(user),
+                admin: false,
+            },
+            true,
+            Some("no longer an admin"),
+        )
+        .await
+        .expect("un-flagged");
+}
+
+/// The key's read of `shared`, which has approved content and no release:
+/// refused `release.none_published` once the key reads as `latest`.
+async fn refused_none_published(r: &Rig, key: &IssuedKey) {
+    let err = r
+        .app
+        .recall(key.value.as_str(), &recall("glossary", Some("shared")))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::NonePublished {
+                binding: "latest",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+/// A `reviewer_tip` key reads as `latest` once its issuer's person is no
+/// longer an admin person and holds no reviewer on its workspace (R4 of
+/// 2026-12-01; finding r2-new-7).
+#[tokio::test]
+async fn a_reviewer_tip_key_reads_as_latest_once_its_issuer_loses_admin() {
+    let r = rig_over(MemStore::new().keeping_sole_admin()).await;
+    let (key, _, alice) = issued_by_ops(&r, false).await;
+    publish_at(&r, "shared", "1.0.0").await;
+    let late = r
+        .approved(
+            "late",
+            "the shared glossary late entry names a term",
+            "shared",
+            MemoryKind::Memory,
+        )
+        .await;
+    let query = recall("glossary late entry", Some("shared"));
+    assert!(
+        r.recalled(key.value.as_str(), &query).await.contains(&late),
+        "the tip while ops is an admin person"
+    );
+    unflag(&r, &alice, "ops").await;
+    // The key reads the release from the next request, every item marked.
+    let result = r
+        .app
+        .recall(key.value.as_str(), &query)
+        .await
+        .expect("the release");
+    let ids: Vec<Uuid> = result
+        .hits
+        .iter()
+        .map(|h| h.served.memory.memory_id)
+        .collect();
+    assert!(!ids.contains(&late), "the release, not the tip: {ids:?}");
+    assert!(ids.contains(&r.approved), "{ids:?}");
+    assert!(result.hits.iter().all(|h| h.served.reviewer_tip_lapsed));
+    let page = r
+        .app
+        .list_memories(key.value.as_str(), &list(Some("shared")))
+        .await
+        .expect("listing");
+    assert!(page.items.iter().all(|m| m.memory.memory_id != late));
+    assert!(page.items.iter().all(|m| m.reviewer_tip_lapsed));
+    // The doctor names the key on R4's line, not as a key reading at tip.
+    let names = r.app.binding_names(r.boot.tenant_id).await.expect("names");
+    assert_eq!(names.reviewer_tip_lapsed, vec![key.key_id]);
+    assert!(!names.reviewer_tip_keys.contains(&key.key_id));
+    let stats = r.app.fix_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(stats.reviewer_tip_lapsed, 1);
+    // The stored binding keeps `tip` and its mark: narrowing ends it.
+    let record = r
+        .store
+        .key(r.boot.tenant_id, key.key_id)
+        .await
+        .expect("a read")
+        .expect("the key");
+    assert_eq!(record.binding.binding, Binding::Tip);
+    assert!(record.binding.reviewer_tip);
+}
+
+/// An issuer who loses admin but still reviews the key's workspace keeps
+/// it at `tip`; once that reviewer grant is denied too, it reads as
+/// `latest` (R4 of 2026-12-01).
+#[tokio::test]
+async fn a_reviewer_tip_key_reads_as_latest_once_its_issuer_loses_reviewer() {
+    let r = rig_over(MemStore::new().keeping_sole_admin()).await;
+    let (key, review, alice) = issued_by_ops(&r, true).await;
+    unflag(&r, &alice, "ops").await;
+    let hits = r
+        .recalled(key.value.as_str(), &recall("glossary", Some("shared")))
+        .await;
+    assert!(hits.contains(&r.approved), "ops still reviews shared");
+    r.app
+        .deny_key(
+            Bearer::Session(&alice),
+            Reference::Id(review.expect("ops reviews").key_id),
+            by_name("shared"),
+        )
+        .await
+        .expect("ops is denied shared");
+    refused_none_published(&r, &key).await;
+}
+
+/// A disabled issuer qualifies through neither path, even while their
+/// reviewer key still holds reviewer on the key's workspace (R4 of
+/// 2026-12-01).
+#[tokio::test]
+async fn a_reviewer_tip_key_reads_as_latest_once_its_issuer_is_disabled() {
+    let r = rig_over(MemStore::new().keeping_sole_admin()).await;
+    let (key, _, alice) = issued_by_ops(&r, true).await;
+    r.app
+        .disable_web_user_with_reason(&alice, &name("ops"), Some("ops left"))
+        .await
+        .expect("ops is disabled");
+    refused_none_published(&r, &key).await;
+}
+
+/// A disabled admin person's own linked key at `latest` no longer reads the
+/// unreleased tip as R1(a) lets an admin person: it is refused as D2 says
+/// (ADR-0085 R1(a), R4; ADR-0097 d8, d24; finding r2-new-3).
+#[tokio::test]
+async fn a_disabled_admin_persons_linked_latest_key_no_longer_reads_the_tip() {
+    let r = rig_over(MemStore::new().keeping_sole_admin()).await;
+    counted::entry_of(&r.app, r.admin(), "ops", true).await;
+    let own = bound_key(
+        &r,
+        "ops",
+        UsedBy::Person,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Latest),
+    )
+    .await
+    .expect("ops's key at latest");
+    counted::link_to(&r.app, r.admin(), own.key_id, "ops").await;
+    let hits = r
+        .recalled(own.value.as_str(), &recall("glossary", Some("shared")))
+        .await;
+    assert!(hits.contains(&r.approved), "an admin person reads the tip");
+    let alice = r.admin_session("alice").await;
+    r.app
+        .disable_web_user_with_reason(&alice, &name("ops"), Some("ops left"))
+        .await
+        .expect("ops is disabled");
+    refused_none_published(&r, &own).await;
 }
 
 #[tokio::test]

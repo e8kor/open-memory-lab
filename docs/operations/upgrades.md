@@ -128,14 +128,22 @@ workspace's promoted tip whatever its binding, each item marked `binding_fallbac
 `oml doctor`'s `binding.tenant_persons` line says how many persons the server counts.
 
 `oml doctor`'s `binding.tip_agent_key` names an agent or service key at `tip` outside every
-in-progress workspace once a scope node of it has a published release (ADR-0085 d7, F3). Right after
-the upgrade it names none: the keys 0081 left at `tip` appear one workspace at a time, as their
-people publish releases. The line names a key once one of its scope nodes has a published release,
-not once every one has: before narrowing a key it names to `latest` with `oml keys bind <key>
-latest`, check that each protected or frozen workspace it reads, through its default workspace or
-any grant, has a published release, since narrowing refuses its reads in any that has none.
-`binding.reviewer_tip_key` names each key marked `reviewer_tip` and still at `tip`, with the same
-check before narrowing it.
+in-progress workspace once narrowing it is safe (ADR-0085 d7, F3 as amended 2026-12-01): a node it
+reads has a published release, and so does every protected or frozen workspace it reads with
+approved content, through its default workspace or any grant, its own release or an ancestor's.
+Right after the upgrade it names none: the keys 0081 left at `tip` appear as their people publish
+releases in every such workspace they read. A key it names can be narrowed to `latest` with
+`oml keys bind <key> latest`, and its reads are not refused `release.none_published` anywhere.
+`binding.reviewer_tip_key` names each key marked `reviewer_tip` and still reading at `tip`; narrow
+one only once the same holds for it, which `binding.tip_agent_key` then reports.
+
+A `reviewer_tip` key reads through `latest` from the request after its issuer's person stops
+qualifying: no longer an admin person, no longer holding reviewer on the key's workspace or an
+ancestor, or disabled (ADR-0085 R4 of 2026-12-01). Each item it is served is marked
+`reviewer_tip_lapsed: true`, and `binding.reviewer_tip_lapsed` names the key. Its reads in a
+protected workspace with approved content and no release are refused `release.none_published`
+from that request on, with no warning to the agent. Before disabling or un-flagging an admin, or
+revoking a reviewer's grant, check `binding.reviewer_tip_key` for keys that person issued.
 
 ### A tenant with one person
 

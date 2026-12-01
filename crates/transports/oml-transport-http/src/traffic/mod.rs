@@ -100,6 +100,9 @@ struct Observed {
     /// seconds (ADR-0085 d12).
     binding_fallbacks: u64,
     binding_refusals: u64,
+    /// Person's keys' tip reads under R1(a), apart from D2's fallbacks
+    /// (ADR-0085 R1 of 2026-12-01; finding r2-new-5).
+    binding_reviewer_tips: u64,
     release_joins: Vec<f64>,
     curation: Option<&'static str>,
     /// An admin fix's act and whether it loosens a guardrail (ADR-0089 d6).
@@ -347,6 +350,10 @@ impl RequestObserver for ScopeObserver {
 
     fn binding_refused(&self) {
         in_scope(|scope| scope.update(|o, _| o.binding_refusals += 1));
+    }
+
+    fn binding_reviewer_tip(&self) {
+        in_scope(|scope| scope.update(|o, _| o.binding_reviewer_tips += 1));
     }
 
     fn release_read_join(&self, seconds: f64) {
@@ -779,6 +786,7 @@ pub(crate) async fn layer(
     traffic.metrics.binding_reads(
         observed.binding_fallbacks,
         observed.binding_refusals,
+        observed.binding_reviewer_tips,
         &observed.release_joins,
     );
     if let Some(act) = observed.curation {

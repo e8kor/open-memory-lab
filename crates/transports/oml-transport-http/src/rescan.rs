@@ -111,6 +111,12 @@ fn report_json(
             "release_none_published_refusals".to_owned(),
             json!(fixes.none_published_refusals),
         );
+        // Doctor's `binding.reviewer_tip_reads`, R1(a)'s reads apart from
+        // D2's fallbacks (ADR-0085 R1; finding r2-new-5).
+        obj.insert(
+            "binding_reviewer_tip_read_keys".to_owned(),
+            json!(fixes.reviewer_tip_read_keys),
+        );
         // Doctor's `binding.tip_agent_key` (ADR-0085 d7, d12).
         obj.insert(
             "binding_tip_agent_keys".to_owned(),
@@ -298,6 +304,10 @@ where
                     "binding_reviewer_tip_keys".to_owned(),
                     json!(names.reviewer_tip_keys),
                 );
+                obj.insert(
+                    "binding_reviewer_tip_lapsed_keys".to_owned(),
+                    json!(names.reviewer_tip_lapsed),
+                );
                 obj.insert("tenant_persons".to_owned(), json!(names.persons));
                 obj.insert(
                     "binding_withdrawn_pin_keys".to_owned(),
@@ -314,6 +324,10 @@ where
                 obj.insert(
                     "binding_reviewer_tip_key_count".to_owned(),
                     json!(fixes.reviewer_tip_keys),
+                );
+                obj.insert(
+                    "binding_reviewer_tip_lapsed_key_count".to_owned(),
+                    json!(fixes.reviewer_tip_lapsed),
                 );
             }
             // Doctor's `notice.mail_unconfigured` and

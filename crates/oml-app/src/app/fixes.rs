@@ -2294,8 +2294,17 @@ pub struct FixStats {
     /// (`binding.one_person_key`; decision 4 of 2026-11-29).
     pub one_person_keys: u64,
     /// Live keys marked `reviewer_tip` still at `tip`
-    /// (`binding.reviewer_tip_key`; R1(b) of 2026-12-01).
+    /// (`binding.reviewer_tip_key`; R1(b) of 2026-12-01), a key whose
+    /// issuer lapsed left out.
     pub reviewer_tip_keys: u64,
+    /// Live keys marked `reviewer_tip` still at `tip` whose issuer's person
+    /// no longer qualifies, so they read as `latest`
+    /// (`binding.reviewer_tip_lapsed`; R4 of 2026-12-01).
+    pub reviewer_tip_lapsed: u64,
+    /// Person's keys this process served a workspace's tip under R1(a)
+    /// since it started (`binding.reviewer_tip_reads`, an info line;
+    /// finding r2-new-5), apart from `binding_fallback_keys`.
+    pub reviewer_tip_read_keys: u64,
     /// The tenant's live reading keys by binding: `oml_key_bindings{binding}`
     /// (ADR-0085 d12).
     pub keys_tip: u64,
@@ -2559,6 +2568,7 @@ where
         stats.emails_pending = self.journal.web_pending_emails(tenant_id).await?.len() as u64;
         let reads = self.binding_reads(tenant_id);
         stats.binding_fallback_keys = reads.fallback_keys.len() as u64;
+        stats.reviewer_tip_read_keys = reads.reviewer_tip_read_keys.len() as u64;
         stats.none_published_refusals = reads.refused.values().sum();
         let names = self.binding_names(tenant_id).await?;
         stats.withdrawn_pin_keys = names
@@ -2570,6 +2580,7 @@ where
         stats.guardrail_fallbacks = names.guardrail_fallbacks.len() as u64;
         stats.one_person_keys = names.one_person_keys.len() as u64;
         stats.reviewer_tip_keys = names.reviewer_tip_keys.len() as u64;
+        stats.reviewer_tip_lapsed = names.reviewer_tip_lapsed.len() as u64;
         for key in self.journal.live_reading_keys(tenant_id).await? {
             match key.binding.binding {
                 oml_domain::binding::Binding::Tip => stats.keys_tip += 1,

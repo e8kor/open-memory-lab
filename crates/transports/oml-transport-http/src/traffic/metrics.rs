@@ -228,6 +228,9 @@ pub struct Metrics {
     /// D2).
     binding_fallbacks: Counter,
     binding_refusals: Counter,
+    /// Person's keys' tip reads under R1(a), no D2 fallback (ADR-0085 R1
+    /// of 2026-12-01; finding r2-new-5).
+    binding_reviewer_tips: Counter,
     release_read_join: Histogram,
     handler_panics: Counter,
     idempotency_unsettled: Counter,
@@ -409,6 +412,7 @@ impl Default for Metrics {
         let federated_hits = Counter::default();
         let binding_fallbacks = Counter::default();
         let binding_refusals = Counter::default();
+        let binding_reviewer_tips = Counter::default();
         let release_read_join = histogram();
         let handler_panics = Counter::default();
         let idempotency_unsettled = Counter::default();
@@ -530,6 +534,11 @@ impl Default for Metrics {
             "oml_binding_refused",
             "release-bound reads refused release.none_published (ADR-0085 D2)",
             binding_refusals.clone(),
+        );
+        registry.register(
+            "oml_binding_reviewer_tip",
+            "person's key reads served a workspace's tip because their person is an admin person or reviews it, marked binding_fallback: tip; no fallback (ADR-0085 R1)",
+            binding_reviewer_tips.clone(),
         );
         registry.register(
             "oml_release_read_join_seconds",
@@ -747,6 +756,7 @@ impl Default for Metrics {
             federated_hits,
             binding_fallbacks,
             binding_refusals,
+            binding_reviewer_tips,
             release_read_join,
             handler_panics,
             idempotency_unsettled,
@@ -959,14 +969,23 @@ impl Metrics {
         self.federated_hits.inc_by(n);
     }
 
-    /// Release-bound reads (ADR-0085 d12, D2): fallbacks, refusals and the
-    /// members' read.
-    pub(crate) fn binding_reads(&self, fallbacks: u64, refusals: u64, joins: &[f64]) {
+    /// Release-bound reads (ADR-0085 d12, D2): fallbacks, refusals, R1(a)'s
+    /// tip reads and the members' read.
+    pub(crate) fn binding_reads(
+        &self,
+        fallbacks: u64,
+        refusals: u64,
+        reviewer_tips: u64,
+        joins: &[f64],
+    ) {
         if fallbacks > 0 {
             self.binding_fallbacks.inc_by(fallbacks);
         }
         if refusals > 0 {
             self.binding_refusals.inc_by(refusals);
+        }
+        if reviewer_tips > 0 {
+            self.binding_reviewer_tips.inc_by(reviewer_tips);
         }
         for seconds in joins {
             self.release_read_join.observe(*seconds);

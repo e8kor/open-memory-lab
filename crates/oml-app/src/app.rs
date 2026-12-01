@@ -428,6 +428,11 @@ pub struct Caller {
     /// release or candidate the run reads there, in place of the key's
     /// binding; `None` on every other caller.
     run_release: Option<(Uuid, Uuid)>,
+    /// The key is marked `reviewer_tip` and its issuer's person no longer
+    /// qualifies, so this caller reads through `latest` in place of its
+    /// stored `tip`, every item it is served marked (ADR-0085 R4 of
+    /// 2026-12-01).
+    binding_lapsed: bool,
 }
 
 impl Caller {
@@ -449,6 +454,7 @@ impl Caller {
                 previous_value: false,
                 session: None,
                 run_release: None,
+                binding_lapsed: false,
             };
         };
         let permission_epoch = access.permission_epoch();
@@ -480,6 +486,7 @@ impl Caller {
             previous_value: false,
             session: None,
             run_release: None,
+            binding_lapsed: false,
         }
     }
 
@@ -503,6 +510,7 @@ impl Caller {
             previous_value: self.previous_value,
             session: None,
             run_release: release,
+            binding_lapsed: false,
         }
     }
 
@@ -516,6 +524,14 @@ impl Caller {
     #[must_use]
     pub fn key(&self) -> &KeyRecord {
         &self.key
+    }
+
+    /// Whether the key reads through `latest` because it is marked
+    /// `reviewer_tip` and its issuer's person no longer qualifies: every
+    /// item it is served is marked `reviewer_tip_lapsed` (ADR-0085 R4).
+    #[must_use]
+    pub fn binding_lapsed(&self) -> bool {
+        self.binding_lapsed
     }
 
     /// Whether the key is served other keys' held items where ADR-0030 d3
@@ -656,6 +672,7 @@ fn served_skill(
         body_bytes: row.body_bytes,
         binding_fallback: false,
         release_withdrawn: false,
+        reviewer_tip_lapsed: false,
     })
 }
 
@@ -2495,10 +2512,19 @@ where
         self.authenticate_bearer(bearer).await
     }
 
-    /// The caller `key` acts as: its grants and denials, read now.
+    /// The caller `key` acts as: its grants and denials, read now; a
+    /// `reviewer_tip` key whose issuer's person no longer qualifies reads
+    /// through `latest`, its standing read now on every request (ADR-0085
+    /// R4 of 2026-12-01).
     async fn caller_of(&self, key: KeyRecord) -> Result<Caller, AppError> {
         let access = self.access_of(&key).await?;
-        Ok(Caller::of(key, access))
+        let lapsed = self.reviewer_tip_lapsed(&key).await?;
+        let mut caller = Caller::of(key, access);
+        if lapsed {
+            caller.key.binding.binding = oml_domain::binding::Binding::Latest;
+            caller.binding_lapsed = true;
+        }
+        Ok(caller)
     }
 
     /// The live key the value names and its access as stored, `None` for a
@@ -3075,6 +3101,7 @@ where
             scan_findings: None,
             binding_fallback: false,
             release_withdrawn: false,
+            reviewer_tip_lapsed: false,
             import_provenance: None,
         })
     }
@@ -7980,6 +8007,7 @@ where
                 let mut item = self.served(&caller, m).await?;
                 item.binding_fallback = listing_bound.falls_back(item.memory.workspace_id);
                 item.release_withdrawn = listing_bound.withdrawn(item.memory.workspace_id);
+                item.reviewer_tip_lapsed = listing_bound.lapsed;
                 items.push(item);
             }
         }
@@ -11314,6 +11342,7 @@ where
                 fix: m.approval.as_ref().and_then(|a| a.fix),
                 binding_fallback: binding.falls_back(m.workspace_id),
                 release_withdrawn: binding.withdrawn(m.workspace_id),
+                reviewer_tip_lapsed: binding.lapsed,
                 promoted_at: m.promoted_at,
                 conflict,
             })
@@ -11672,6 +11701,7 @@ where
             .map(|mut s| {
                 s.binding_fallback = scope.binding.falls_back(s.workspace_id);
                 s.release_withdrawn = scope.binding.withdrawn(s.workspace_id);
+                s.reviewer_tip_lapsed = scope.binding.lapsed;
                 s
             })
             .take(SKILL_PAGE.saturating_add(1))
@@ -11750,6 +11780,7 @@ where
         }
         skill.binding_fallback = scope.binding.falls_back(skill.workspace_id);
         skill.release_withdrawn = scope.binding.withdrawn(skill.workspace_id);
+        skill.reviewer_tip_lapsed = scope.binding.lapsed;
         // The set was read without bodies; the one served is read here
         // (ADR-0080 d11). A row gone since, or one whose state, tip or
         // version moved between the two reads, is not served: the header
@@ -12194,6 +12225,7 @@ where
             let mut served = self.served(&caller, memory).await?;
             served.binding_fallback = fallback;
             served.release_withdrawn = withdrawn;
+            served.reviewer_tip_lapsed = caller.binding_lapsed();
             Ok(served)
         } else {
             Err(AppError::NotFound)

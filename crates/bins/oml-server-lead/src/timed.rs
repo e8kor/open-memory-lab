@@ -1118,6 +1118,17 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn person_disabled(
+        &self,
+        tenant_id: Uuid,
+        user: &Name,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        timed(
+            "person_disabled",
+            self.inner.person_disabled(tenant_id, user),
+        )
+    }
+
     fn admin_standing(
         &self,
         tenant_id: Uuid,

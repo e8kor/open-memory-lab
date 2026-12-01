@@ -1639,6 +1639,80 @@ async fn a_restores_staged_supersession_labels_the_tip_it_replaced() {
     );
 }
 
+/// What an observer was told of curator acts (ADR-0030 d5, d9).
+#[derive(Default)]
+struct Curations(std::sync::Mutex<Vec<&'static str>>);
+
+impl oml_app::ports::RequestObserver for Curations {
+    fn credential(&self, _key: Option<&oml_app::types::KeyRecord>, _connection: Option<Uuid>) {}
+
+    fn workspace(&self, _workspace_id: Uuid) {}
+
+    fn curation(&self, act: &'static str) {
+        self.0.lock().expect("unpoisoned").push(act);
+    }
+}
+
+/// A restore counts no curator act on `oml_curator_acts_total`: a person's
+/// restore writes as that person, and a curator key, an agent's key (ADR-0030
+/// d8), is refused the restore before any write, so the curator branch the
+/// restore shares with a supersession sent alone is never reached from it
+/// (ADR-0085 F1; ADR-0030 d5, d9; the re-review's note on restore_once).
+#[tokio::test]
+async fn a_restore_counts_no_curator_act_and_a_curator_key_is_refused_it() {
+    use oml_app::domain::in_progress::KeyProfile;
+    let r = rig().await;
+    let dave = dave(&r).await;
+    let a = r.approved("a", "team", MemoryKind::Memory).await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    changed(&r, "a2", a, "a changed text").await;
+    let cora = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &IssueKeyRequest {
+                profile: Some(KeyProfile::Curator),
+                ..key_req(
+                    Role::Reviewer,
+                    UsedBy::Agent,
+                    "cora",
+                    vec![
+                        grant("team", Role::Reader),
+                        grant("team", Role::Submitter),
+                        grant("team", Role::Reviewer),
+                    ],
+                )
+            },
+            Some("a curator"),
+        )
+        .await
+        .expect("cora");
+    let told = std::sync::Arc::new(Curations::default());
+    let watched = App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    )
+    .with_observer(told.clone());
+    let err = watched
+        .restore_release(cora.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::VerbCeiling { .. }), "{err:?}");
+    let done = watched
+        .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("a person's restore");
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert!(
+        told.0.lock().expect("unpoisoned").is_empty(),
+        "no curator act is counted"
+    );
+}
+
 #[tokio::test]
 async fn a_test_run_writes_no_recall_event_and_moves_no_meter() {
     let r = rig().await;
@@ -1938,6 +2012,50 @@ async fn candidate_runs_by_a_key_that_may_not_ratify_are_advisory_and_leave_a_se
         .await
         .expect("a ratifier's gate run");
     assert!(ratifier.gate, "bob may ratify alice's candidate");
+}
+
+/// A run's class is read again after the chain head from the key's access
+/// as it stands then, not from the access read when the run began: a
+/// ratifier denied the node between the two reads records no gate 3 and
+/// counts as advisory (ADR-0086 R2 of 2026-12-01; ADR-0070 d8; finding
+/// r2-new-1).
+#[tokio::test]
+async fn a_candidate_run_whose_ratifier_is_denied_before_its_head_read_records_no_gate() {
+    let r = rig().await;
+    r.fact(
+        "refund-runbook",
+        "team",
+        "the refund runbook lists each refund step",
+    )
+    .await;
+    r.case(
+        "finds-runbook",
+        "team",
+        "recall",
+        r#"{"query":"refund runbook","expected":["refund-runbook"],"within":3}"#,
+    )
+    .await;
+    let id = r.cut(&r.alice).await;
+    let racing = r.racing();
+    let admin = r.admin().to_owned();
+    let bob = r.bob.key_id;
+    r.store.before_next_head_read(async move {
+        racing
+            .deny_key(admin.as_str(), Reference::Id(bob), by_name("team"))
+            .await
+            .expect("bob is denied the node between the run's reads");
+    });
+    let run = r
+        .run(&r.bob, "team", &format!("candidate:{id}"))
+        .await
+        .expect("the run commits");
+    assert!(!run.gate, "bob may no longer ratify: the run is advisory");
+    let view = r
+        .app
+        .read_release(r.alice.value.as_str(), by_name("team"), &id.to_string())
+        .await
+        .expect("read");
+    assert_eq!(view.gates["tests"], "pending", "no gate 3 is recorded");
 }
 
 // ---- #420 with #419 and #421: gates 3 and 4 run (ADR-0086 d6; ADR-0087
@@ -3576,6 +3694,48 @@ async fn a_key_of_the_proposing_principal_is_refused_a_ladder_rejection() {
         .unwrap_err();
     assert!(matches!(err, AppError::RatifierIsProposer), "{err:?}");
     assert_eq!(r.journalled("workspace.transition_rejected").await, 0);
+}
+
+/// A key of the proposing principal is refused a gate list's ratification
+/// and its rejection, whichever person it counts as, as the ladder refuses
+/// it (ADR-0009 d3; ADR-0010 R2; ADR-0086 d6, F1-1; finding r2-new-6).
+#[tokio::test]
+async fn a_key_of_the_proposing_principal_is_refused_a_gate_list_ratification_and_rejection() {
+    let r = rig().await;
+    let p = r
+        .app
+        .propose_gates(r.alice.value.as_str(), by_name("team"), &[])
+        .await
+        .expect("alice proposes a gate list");
+    let namesake = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reviewer,
+                UsedBy::Person,
+                "alice",
+                vec![grant("team", Role::Reviewer), grant("team", Role::Reader)],
+            ),
+            Some("a reviewer key under alice's principal"),
+        )
+        .await
+        .expect("issued");
+    counted::link_to(&r.app, r.admin(), namesake.key_id, "zed").await;
+    let err = r
+        .app
+        .ratify_gates(namesake.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::RatifierIsProposer), "{err:?}");
+    let err = r
+        .app
+        .reject_gates(namesake.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::RatifierIsProposer), "{err:?}");
+    assert_eq!(r.journalled("workspace.gates_set").await, 0);
+    assert_eq!(r.journalled("workspace.gates_rejected").await, 0);
 }
 
 /// A ladder move ratified between a rejection's head read and its own is

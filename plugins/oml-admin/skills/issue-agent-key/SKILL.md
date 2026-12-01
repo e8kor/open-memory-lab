@@ -69,8 +69,11 @@ follows from that.
       recommend `--binding tip` and say the key is marked `reviewer_tip` (or `one_person` where
       the tenant has one person), that `oml doctor` names it as `binding.reviewer_tip_key`, and
       that it reads approved claims no release published, so the operator's own approvals reach
-      the agent directly. `oml doctor`'s `binding.tenant_persons` line gives the person count the
-      server reads.
+      the agent directly. Say too that a `reviewer_tip` key reads as `latest` from the moment the
+      person who issued it is no longer an admin person or a reviewer of the workspace, or is
+      disabled, with no warning to the agent, and that `oml doctor` then names it as
+      `binding.reviewer_tip_lapsed`. `oml doctor`'s `binding.tenant_persons` line gives the person
+      count the server reads.
     - **why** the key is issued, one sentence, for example `the nightly digest agent for
       metals-crew`. It goes in `--reason`, is scanned and journalled with the issuance, and a
       second admin person reads it before confirming. Outside a tenant that has only ever had one
