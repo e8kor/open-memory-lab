@@ -433,12 +433,12 @@ pub struct Caller {
     /// stored `tip`, every item it is served marked (ADR-0085 R4 of
     /// 2026-12-01).
     binding_lapsed: bool,
-    /// The binding this caller reads through: the key's stored one, or
-    /// `latest` where [`Self::binding_lapsed`] holds, or the tip for a test
-    /// run. `key` keeps the stored binding and its marks, so a second
-    /// resolution of the same key reads the lapse again rather than losing
-    /// it (finding r3-new-1).
-    binding: oml_domain::binding::Binding,
+    /// Whether this caller reads through the tip whatever the key's
+    /// binding: a test run's (ADR-0086 d2). `key` keeps the stored binding
+    /// and its marks, and [`Self::binding`] reads through `latest` where
+    /// [`Self::binding_lapsed`] holds, so a second resolution of the same
+    /// key reads the lapse again rather than losing it (finding r3-new-1).
+    run_at_tip: bool,
     /// Whether this request's R1(a) tip read is counted already: a recall
     /// resolves its hits and its skill offer apart, and counts one read
     /// (ADR-0085 R4 reading (4); finding r3-new-3).
@@ -453,7 +453,7 @@ impl Caller {
     fn of(key: KeyRecord, access: Option<KeyAccess>) -> Self {
         let Some(access) = access else {
             return Caller {
-                binding: key.binding.binding.clone(),
+                run_at_tip: false,
                 reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
                 key,
                 grants: Vec::new(),
@@ -491,7 +491,7 @@ impl Caller {
             grants,
             reach,
             public,
-            binding: key.binding.binding.clone(),
+            run_at_tip: false,
             reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
             key,
             denials: access.denials.into_iter().map(|d| d.denial).collect(),
@@ -512,7 +512,7 @@ impl Caller {
     pub(crate) fn for_run(&self, release: Option<(Uuid, Uuid)>) -> Caller {
         Caller {
             key: self.key.clone(),
-            binding: oml_domain::binding::Binding::Tip,
+            run_at_tip: true,
             reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
             grants: self.grants.clone(),
             denials: self.denials.clone(),
@@ -553,7 +553,15 @@ impl Caller {
     /// for a test run (ADR-0086 d2).
     #[must_use]
     pub fn binding(&self) -> &oml_domain::binding::Binding {
-        &self.binding
+        static TIP: oml_domain::binding::Binding = oml_domain::binding::Binding::Tip;
+        static LATEST: oml_domain::binding::Binding = oml_domain::binding::Binding::Latest;
+        if self.run_at_tip {
+            &TIP
+        } else if self.binding_lapsed {
+            &LATEST
+        } else {
+            &self.key.binding.binding
+        }
     }
 
     /// Whether this is the request's first R1(a) tip read, which alone is
@@ -570,7 +578,7 @@ impl Caller {
     /// never another key's held item (ADR-0085 d6).
     #[must_use]
     pub fn serves_others_held(&self) -> bool {
-        !self.binding.release_bound() && self.run_release.is_none()
+        !self.binding().release_bound() && self.run_release.is_none()
     }
 
     /// Refuses an act that is not a memory read or write to a caller that
@@ -2563,10 +2571,9 @@ where
     /// caller is, reads the lapse from its stored `tip` each time and
     /// never loses it (ADR-0085 R4 of 2026-12-01; finding r3-new-1).
     async fn read_lapse(&self, caller: &mut Caller) -> Result<(), AppError> {
-        caller.binding_lapsed = self.reviewer_tip_lapsed(&caller.key).await?;
-        if caller.binding_lapsed {
-            caller.binding = oml_domain::binding::Binding::Latest;
-        }
+        // Boxed: every verb's future holds the caller's resolution, and
+        // the standing read inline overflowed a test thread's stack.
+        caller.binding_lapsed = Box::pin(self.reviewer_tip_lapsed(&caller.key)).await?;
         Ok(())
     }
 
