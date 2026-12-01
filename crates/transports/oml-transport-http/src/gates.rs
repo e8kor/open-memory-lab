@@ -305,6 +305,11 @@ where
         )
     }
 
+    /// A withdrawal or a rejection, under the request's `Idempotency-Key`
+    /// when one is sent, as the ladder's pair and the release acts claim
+    /// it, so a resend answers the recorded end rather than
+    /// `access.not_found` (ADR-0070 d3 layer 4, d5; review finding
+    /// server-new-3); without one, at once.
     async fn end_gates(
         st: &Self,
         workspace: &str,
@@ -313,23 +318,35 @@ where
         reject: bool,
     ) -> Result<Response, ApiError> {
         st.require_writes_open()?;
-        let acting = acting(headers, None)?;
+        acting(headers, None)?;
         let node = reference("workspace", workspace)?;
         let proposal_id = id("proposal", proposal)?;
-        let p = retry_chain(|| async {
-            if reject {
-                st.app
-                    .reject_gates(acting.bearer(), node.clone(), proposal_id)
-                    .await
-            } else {
-                st.app
-                    .withdraw_gates(acting.bearer(), node.clone(), proposal_id)
-                    .await
-            }
+        let (act, route) = if reject {
+            ("workspace.gates_reject", "reject")
+        } else {
+            ("workspace.gates_withdraw", "withdraw")
+        };
+        let digest = crate::console::act_digest(
+            &format!("{workspace}/gates/{route}"),
+            &Bytes::from(proposal_id.to_string()),
+        );
+        crate::releases::keyed_act(st, headers, act, &digest, move |st, acting| async move {
+            retry_chain(|| async {
+                if reject {
+                    st.app
+                        .reject_gates(acting.bearer(), node.clone(), proposal_id)
+                        .await
+                } else {
+                    st.app
+                        .withdraw_gates(acting.bearer(), node.clone(), proposal_id)
+                        .await
+                }
+            })
+            .await
+            .map(|p| proposal_json(&p))
+            .map_err(|e| map_app_error(e, ErrorContext::Write))
         })
         .await
-        .map_err(|e| map_app_error(e, ErrorContext::Write))?;
-        Ok(json_response(StatusCode::OK, &proposal_json(&p)))
     }
 
     /// `GET /v2/review/gates`, operation `reviewGates`: the Gate overrides

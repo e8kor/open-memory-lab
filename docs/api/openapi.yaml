@@ -1593,13 +1593,14 @@ paths:
       tags: [workspaces]
       operationId: withdrawGates
       summary: Withdraw a pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
-      description: 'Requires: the proposing key, or any key that counts as the proposer''s person and reads the workspace; any other key is access.author_only. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_withdrawn; the next proposal on the workspace is admitted. Since v0.9.0.'
+      description: 'Requires: the proposing key, or any key that counts as the proposer''s person and reads the workspace; any other key is access.author_only. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_withdrawn; the next proposal on the workspace is admitted. A resend under the same Idempotency-Key answers the recorded withdrawal with Idempotency-Replay: true (ADR-0070 d5; since the fix round of 2026-12-01). Since v0.9.0.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
         - { $ref: '#/components/parameters/Traceparent' }
         - { $ref: '#/components/parameters/WorkspaceId' }
         - { name: proposal, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/ReleaseActIdempotencyKey' }
       responses:
         '200':
           description: The withdrawn proposal.
@@ -1615,13 +1616,14 @@ paths:
       tags: [workspaces]
       operationId: rejectGates
       summary: Reject another person's pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
-      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer''s (review.ratifier_is_proposer otherwise); an admin, agent or service key is access.verb_ceiling. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected. Since v0.9.0.'
+      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer''s (review.ratifier_is_proposer otherwise); an admin, agent or service key is access.verb_ceiling. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected. A resend under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d5; since the fix round of 2026-12-01). Since v0.9.0.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
         - { $ref: '#/components/parameters/Traceparent' }
         - { $ref: '#/components/parameters/WorkspaceId' }
         - { name: proposal, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/ReleaseActIdempotencyKey' }
       responses:
         '200':
           description: The rejected proposal.
@@ -5557,7 +5559,7 @@ components:
       required: false
       schema: { type: string, maxLength: 256 }
       description: >-
-        Optional on a release act. When sent, the act claims it before it acts, as a cut claims
+        Optional on a release act and on ending a gate-list proposal. When sent, the act claims it before it acts, as a cut claims
         its key: a second send under the same key and request replays the first answer with
         Idempotency-Replay true, and the same key on another request is
         idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once.

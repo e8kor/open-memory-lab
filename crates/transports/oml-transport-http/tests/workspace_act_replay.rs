@@ -962,7 +962,7 @@ async fn a_release_withdrawal_sent_twice_under_one_key_withdraws_once_by_its_lab
 
 /// A gate-list withdrawal sent twice under one `Idempotency-Key` answers
 /// alike, the second a replay, and ends the proposal once; the same key on
-/// a rejection of another proposal is refused by name (ADR-0070 d3 layer
+/// the withdrawal of another proposal is refused by name (ADR-0070 d3 layer
 /// 4, d5; ADR-0086 F1-1; review finding server-new-3).
 #[tokio::test]
 async fn a_gate_list_withdrawal_sent_twice_under_one_key_answers_alike() {
@@ -996,8 +996,8 @@ async fn a_gate_list_withdrawal_sent_twice_under_one_key_answers_alike() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{next}");
     let next_id = next["proposal_id"].as_str().expect("an id").to_owned();
-    let reject = format!("/v2/workspaces/{}/gates/{next_id}/reject", w.proj);
-    let (status, _, refused) = send(&w.router, &reject, &w.ann, "w-1", None).await;
+    let other = format!("/v2/workspaces/{}/gates/{next_id}/withdraw", w.proj);
+    let (status, _, refused) = send(&w.router, &other, &w.ann, "w-1", None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["error"]["code"], "idempotency.digest_mismatch");
 }

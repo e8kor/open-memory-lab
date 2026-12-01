@@ -149,7 +149,7 @@ fn view_json(v: &ReleaseView) -> Value {
 /// once and the second answers the first's response; without one, at once
 /// (ADR-0070 d3 layer 4, d5; review finding console-5). `digest` names the
 /// act and its body.
-async fn keyed_act<J, S, C, I, Sc, F, Fut>(
+pub(crate) async fn keyed_act<J, S, C, I, Sc, F, Fut>(
     st: &ApiState<J, S, C, I, Sc>,
     headers: &HeaderMap,
     act: &'static str,
