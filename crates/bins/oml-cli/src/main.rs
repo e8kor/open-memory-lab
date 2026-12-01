@@ -10343,6 +10343,56 @@ mod tests {
         );
     }
 
+    /// R4 of 2026-12-01: each `reviewer_tip` key whose issuer no longer
+    /// qualifies reads as latest, and the doctor names it.
+    #[test]
+    fn the_binding_doctor_names_each_reviewer_tip_key_whose_issuer_lapsed() {
+        let report = serde_json::json!({
+            "binding_withdrawn_pins": [],
+            "binding_guardrail_fallbacks": [],
+            "binding_one_person_keys": [],
+            "binding_reviewer_tip_keys": [],
+            "binding_reviewer_tip_key_count": 0,
+            "binding_reviewer_tip_lapsed_keys": ["0b6c1f6e-0000-4000-8000-000000000002"],
+            "binding_reviewer_tip_lapsed_key_count": 1,
+            "tenant_persons": 2,
+        });
+        let lines = super::binding_doctor(Some(&Ok(report)));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("warn binding.reviewer_tip_lapsed: 1 agent key(s)")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(
+                &"warn binding.reviewer_tip_lapsed: key 0b6c1f6e-0000-4000-8000-000000000002"
+                    .to_owned()
+            ),
+            "{lines:?}"
+        );
+    }
+
+    /// R1(a)'s reads are counted apart from D2's fallbacks, on an info
+    /// line that asks for no release (finding r2-new-5).
+    #[test]
+    fn the_doctor_counts_reviewer_tip_reads_on_an_info_line_apart_from_binding_fallback() {
+        let report = serde_json::json!({
+            "binding_withdrawn_pins": [],
+            "binding_guardrail_fallbacks": [],
+            "binding_one_person_keys": [],
+            "binding_reviewer_tip_read_keys": 2,
+            "tenant_persons": 2,
+        });
+        let lines = super::binding_doctor(Some(&Ok(report)));
+        let line = lines
+            .iter()
+            .find(|l| l.starts_with("binding.reviewer_tip_reads: 2 "))
+            .unwrap_or_else(|| panic!("{lines:?}"));
+        assert!(!line.contains("publish"), "{line}");
+        assert!(lines.iter().all(|l| !l.starts_with("warn binding.reviewer_tip_reads")));
+    }
+
     #[test]
     fn doctor_names_document_versions_with_no_passages() {
         let settings = serde_json::json!({"postings": {
