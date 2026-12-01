@@ -2470,13 +2470,15 @@ pub trait JournalStore: Retriever + Send + Sync {
         run_id: Uuid,
     ) -> impl Future<Output = Result<Option<crate::types::TestRunRecord>, StoreError>> + Send;
 
-    /// How many test runs `workspace_id` recorded at or after `since`
-    /// (decision 15's hourly cap).
+    /// How many gate runs, or advisory runs when `gate` is false,
+    /// `workspace_id` recorded at or after `since` (decision 15's hourly
+    /// caps, counted apart since F1-2 of 2026-12-01).
     fn test_runs_since(
         &self,
         tenant_id: Uuid,
         workspace_id: Uuid,
         since: &EventTime,
+        gate: bool,
     ) -> impl Future<Output = Result<u32, StoreError>> + Send;
 
     /// The cached impact report of `release_id` for `scope_digest`, if any

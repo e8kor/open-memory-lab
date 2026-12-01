@@ -9343,7 +9343,7 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
         (
             "test_runs_capped",
             "test_run.refused",
-            "test run(s) refused since this server started by the 30 runs an hour per workspace or the 200 cases per suite",
+            "test run(s) refused since this server started by the 30 gate runs or 30 advisory runs an hour per workspace, or the 200 cases per suite",
         ),
         (
             "operator_settlements_due",

@@ -170,7 +170,8 @@ where
     /// event, no rank, no `recalls` meter; the run counts once on the
     /// account's `test_runs` meter and journals `workspace.test_run` with
     /// ids and outcomes alone. Refused before any case runs: a workspace
-    /// past [`RUNS_PER_HOUR_MAX`] runs this hour (`limit.rate`), a suite
+    /// past [`RUNS_PER_HOUR_MAX`] gate runs, or as many advisory runs, this
+    /// hour, the two counted apart (`limit.rate`, `details.runs`), a suite
     /// over [`CASES_PER_SUITE_MAX`] cases (`limit.quota`), and a run
     /// against a candidate whose read scope does not cover every node of
     /// its subtree (`gate.run_scope_insufficient`). A candidate run is a
@@ -218,6 +219,35 @@ where
         e
     }
 
+    /// Whether the workspace's pool for this run, gate runs or advisory
+    /// runs, has room this hour: each holds [`RUNS_PER_HOUR_MAX`], counted
+    /// apart, so advisory runs never refuse a gate run (decision 15 as
+    /// F1-2 of 2026-12-01 amends it; finding gates-10).
+    async fn runs_admitted(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        hour_ago: &EventTime,
+        gate: bool,
+    ) -> Result<(), AppError> {
+        if self
+            .journal
+            .test_runs_since(tenant_id, workspace_id, hour_ago, gate)
+            .await?
+            >= RUNS_PER_HOUR_MAX
+        {
+            return Err(self.refusal(
+                tenant_id,
+                AppError::TestRunsRate {
+                    limit: RUNS_PER_HOUR_MAX,
+                    retry_after_secs: 60,
+                    runs: if gate { "gate" } else { "advisory" },
+                },
+            ));
+        }
+        Ok(())
+    }
+
     async fn run_tests_counted(
         &self,
         bearer: Bearer<'_>,
@@ -236,20 +266,9 @@ where
         let now = self.clock.now();
         let hour_ago = EventTime::from_unix_micros(now.unix_micros() - 3_600_000_000)
             .unwrap_or_else(|| now.clone());
-        if self
-            .journal
-            .test_runs_since(tenant_id, workspace_id, &hour_ago)
-            .await?
-            >= RUNS_PER_HOUR_MAX
-        {
-            return Err(self.refusal(
-                tenant_id,
-                AppError::TestRunsRate {
-                    limit: RUNS_PER_HOUR_MAX,
-                    retry_after_secs: 60,
-                },
-            ));
-        }
+        let gate = target.against.gate();
+        self.runs_admitted(tenant_id, workspace_id, &hour_ago, gate)
+            .await?;
         let subtree: Vec<Uuid> = self
             .journal
             .workspace_subtree(tenant_id, workspace_id)
@@ -258,7 +277,6 @@ where
             .map(|w| w.workspace_id)
             .collect();
         let readable = self.nodes_with(&caller, workspace_id, Role::Reader).await?;
-        let gate = target.against.gate();
         if gate && subtree.iter().any(|n| !readable.contains(n)) {
             return Err(self.refusal(
                 tenant_id,
@@ -358,20 +376,8 @@ where
         // The hour's runs counted again after the head: a run committed in
         // between moves the head and fails this commit, so two concurrent
         // runs never both pass the cap (decision 15; gates-10).
-        if self
-            .journal
-            .test_runs_since(tenant_id, workspace_id, &hour_ago)
-            .await?
-            >= RUNS_PER_HOUR_MAX
-        {
-            return Err(self.refusal(
-                tenant_id,
-                AppError::TestRunsRate {
-                    limit: RUNS_PER_HOUR_MAX,
-                    retry_after_secs: 60,
-                },
-            ));
-        }
+        self.runs_admitted(tenant_id, workspace_id, &hour_ago, gate)
+            .await?;
         let gate_record = match &target.release {
             Some(r) if gate => {
                 let current = self

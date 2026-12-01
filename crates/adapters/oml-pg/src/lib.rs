@@ -12864,8 +12864,9 @@ impl JournalStore for PgStore {
         tenant_id: Uuid,
         workspace_id: Uuid,
         since: &EventTime,
+        gate: bool,
     ) -> Result<u32, StoreError> {
-        self.pg_test_runs_since(tenant_id, workspace_id, since)
+        self.pg_test_runs_since(tenant_id, workspace_id, since, gate)
             .await
     }
 

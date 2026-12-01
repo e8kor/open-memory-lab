@@ -7252,6 +7252,7 @@ impl JournalStore for MemStore {
         tenant_id: Uuid,
         workspace_id: Uuid,
         since: &EventTime,
+        gate: bool,
     ) -> Result<u32, StoreError> {
         let Some(tenant) = self.tenant_existing(tenant_id) else {
             return Ok(0);
@@ -7261,7 +7262,9 @@ impl JournalStore for MemStore {
             .test_runs
             .values()
             .filter(|r| {
-                r.workspace_id == workspace_id && r.created_at.unix_micros() >= since.unix_micros()
+                r.workspace_id == workspace_id
+                    && r.gate == gate
+                    && r.created_at.unix_micros() >= since.unix_micros()
             })
             .count();
         Ok(u32::try_from(n).unwrap_or(u32::MAX))

@@ -1276,13 +1276,14 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
         AppError::TestRunsRate {
             limit,
             retry_after_secs,
+            runs,
         } => ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "limit.rate",
-            "A workspace runs at most 30 test suites an hour, gate and advisory runs together (ADR-0086 decision 15).",
-            format!("this workspace ran {limit} test runs in the last hour, its limit"),
+            "A workspace runs at most 30 gate runs and 30 advisory runs an hour, the two counted apart (ADR-0086 decision 15, F1-2).",
+            format!("this workspace ran {limit} {runs} test runs in the last hour, its limit"),
         )
-        .with_details(json!({ "quota": "test_runs_per_hour", "limit": limit }))
+        .with_details(json!({ "quota": "test_runs_per_hour", "limit": limit, "runs": runs }))
         .retry_after(retry_after_secs),
         AppError::TestSuiteOverCap { limit, used } => ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,

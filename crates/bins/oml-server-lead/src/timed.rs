@@ -697,10 +697,12 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         tenant_id: Uuid,
         workspace_id: Uuid,
         since: &EventTime,
+        gate: bool,
     ) -> impl Future<Output = Result<u32, StoreError>> + Send {
         timed(
             "test_runs_since",
-            self.inner.test_runs_since(tenant_id, workspace_id, since),
+            self.inner
+                .test_runs_since(tenant_id, workspace_id, since, gate),
         )
     }
 

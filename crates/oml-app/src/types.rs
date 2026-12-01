@@ -5187,7 +5187,12 @@ pub enum AppError {
     /// A workspace past its test runs this hour (`limit.rate`,
     /// `details.quota: test_runs_per_hour`; decision 15 of 2026-11-29).
     #[error("the workspace ran {limit} test runs in the last hour, its limit")]
-    TestRunsRate { limit: u32, retry_after_secs: u64 },
+    TestRunsRate {
+        limit: u32,
+        retry_after_secs: u64,
+        /// The pool refused: `gate` or `advisory` (F1-2 of 2026-12-01).
+        runs: &'static str,
+    },
     /// A suite past its case cap (`limit.quota`, `details.quota:
     /// cases_per_suite`; decision 15). No case ran.
     #[error("the suite holds {used} test cases, over its limit of {limit}")]

@@ -315,16 +315,19 @@ impl PgStore {
         tenant_id: Uuid,
         workspace_id: Uuid,
         since: &EventTime,
+        gate: bool,
     ) -> Result<u32, StoreError> {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
         let n: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM test_runs \
-              WHERE tenant_id = $1 AND workspace_id = $2 AND created_at >= $3::timestamptz",
+              WHERE tenant_id = $1 AND workspace_id = $2 AND created_at >= $3::timestamptz \
+                AND gate = $4",
         )
         .bind(tenant_id)
         .bind(workspace_id)
         .bind(since.as_str())
+        .bind(gate)
         .fetch_one(&mut *tx)
         .await
         .map_err(backend)?;

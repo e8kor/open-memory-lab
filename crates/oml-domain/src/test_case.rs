@@ -18,8 +18,9 @@ use crate::name::Name;
 /// cases of one release subtree (decision 15 of 2026-11-29; unmeasured).
 pub const CASES_PER_SUITE_MAX: usize = 200;
 
-/// At most this many runs per hour per workspace, gate and advisory runs
-/// together (decision 15; unmeasured).
+/// At most this many gate runs, and as many advisory runs, per hour per
+/// workspace, the two counted apart (decision 15 as F1-2 of 2026-12-01
+/// amends it; unmeasured).
 pub const RUNS_PER_HOUR_MAX: u32 = 30;
 
 /// A run's full result is kept this many days, then dropped; the journal
