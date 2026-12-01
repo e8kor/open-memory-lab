@@ -17,7 +17,9 @@ overrides group built with #419 and #421; at the end of this record) · amended 
 operator (D1 to D9: lane D's readings for #419 and #420 decided; at the end of this record) ·
 amended 2026-12-01 by the operator (lane F1's readings decided; F1-1: a pending gate-list proposal
 or ladder move is withdrawn or rejected; F1-2: gate runs counted apart from advisory runs, amending
-decision 15; at the end of this record)
+decision 15; at the end of this record) · amended 2026-12-01 by the operator after the re-review (R2: only a service
+key's and a ratifier's candidate runs count in the gate pool; R3: the merge lane's three readings;
+at the end of this record)
 
 **Release:** not scheduled; after ADR-0085
 
@@ -144,7 +146,8 @@ release is held to, so it is reviewed content) and R3 (a run reads only what its
   per suite and runs per hour is set at the build, unmeasured until then. *(Set 2026-11-29 by the
   operator, decision 15 at the end of this record: 200 cases per suite, 30 runs per hour per
   workspace, both unmeasured. Amended 2026-12-01 by the operator, F1-2: 30 gate runs and 30
-  advisory runs per hour per workspace, counted apart.)*
+  advisory runs per hour per workspace, counted apart; R2 of the same day: a candidate run counts
+  as a gate run only for a service key or a person who may ratify the candidate.)*
 - The operator's answers of 2026-11-14, each the recommendation: the ratifier overrides a failing
   test or a blocking finding with a reason (d6), through the route d6 names; test cases are
   reviewed claims (d1).
@@ -360,3 +363,30 @@ PR #558; the operator answered both the same day, and both are built with this s
   `details.runs`, `gate` or `advisory`. *Rejected:* a per-key share of the advisory pool, which a
   holder of several keys multiplies and which needs a key count per workspace the cap does not
   otherwise read.
+
+## The operator's decisions of 2026-12-01 after the re-review (fix round 2)
+
+The re-review of fix round 1 found that F1-2's gate pool still counted every candidate run, so a
+reader person could use up the gate hour (finding server-new-1), and lane M (PR #560) left three
+readings to the operator. The operator decided them on 2026-12-01; each is **decided by the
+operator, 2026-12-01**.
+
+- **R2 — Only a service key's and a ratifier's candidate runs are gate runs (amends d5, F1-2 and
+  decision 15; finding server-new-1).** A run `against: candidate:<id>` counts in the gate pool,
+  and records gate 3 for the candidate's digest, only when its key is used by a service, or is a
+  person's reviewer key that may ratify that candidate (d6: reviewer effective access on the node,
+  neither the proposer's key nor a key of the proposer's person). Every other key's candidate run
+  is advisory: it reads the candidate as before, records `gate: false` and no gate 3, and counts in
+  the advisory pool. The classification is read again after the chain head, so a grant revoked
+  meanwhile leaves the run advisory. A gate run still needs the read of the whole subtree
+  (`gate.run_scope_insufficient`); an advisory candidate run reads what its key reads. *Rejected:*
+  a per-key share of the gate pool, which a holder of several keys multiplies.
+- **R3 — The merge lane's three readings are accepted (F1-1; PR #560).**
+  - No doctor line names a pending gate-list proposal or ladder move however old: either act now
+    ends it, and the review list shows it.
+  - An agent's ladder move, whose key counts as no person (ADR-0095 d5), is withdrawn by that key
+    alone.
+  - Migration 0089's `ended_by_key_id` columns carry no foreign key to `api_keys`. A key row is
+    never deleted (a revocation keeps it), the journal event that ended the proposal names the key,
+    and the row is derived from that event (ADR-0090 d18), so the column adds no check a foreign
+    key would make. `gate_lists.proposer_key_id` carries none either.

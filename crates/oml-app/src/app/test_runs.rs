@@ -248,6 +248,18 @@ where
         Ok(())
     }
 
+    /// Whether a run of `target` is a gate run (ADR-0086 d5 as R2 of
+    /// 2026-12-01 amends it): a candidate run by a service key, or by a
+    /// person's reviewer key that may ratify the candidate (d6). Any other
+    /// run is advisory: it records no gate 3 and counts in the advisory
+    /// pool.
+    async fn gate_run(&self, caller: &Caller, target: &RunTarget) -> Result<bool, AppError> {
+        let Some(release) = target.release.as_ref().filter(|_| target.against.gate()) else {
+            return Ok(false);
+        };
+        Ok(caller.key.used_by == UsedBy::Service || self.may_ratify(caller, release).await?)
+    }
+
     async fn run_tests_counted(
         &self,
         bearer: Bearer<'_>,
@@ -266,7 +278,10 @@ where
         let now = self.clock.now();
         let hour_ago = EventTime::from_unix_micros(now.unix_micros() - 3_600_000_000)
             .unwrap_or_else(|| now.clone());
-        let gate = target.against.gate();
+        // A candidate run is a gate run only for a service key or a person
+        // who may ratify the candidate; any other key's is advisory and
+        // counts in the advisory pool (ADR-0086 R2 of 2026-12-01).
+        let mut gate = self.gate_run(&caller, &target).await?;
         self.runs_admitted(tenant_id, workspace_id, &hour_ago, gate)
             .await?;
         let subtree: Vec<Uuid> = self
@@ -373,6 +388,12 @@ where
         // The head before the candidate is read again, so a publish or a
         // second gate record between the two fails the commit (#539).
         let prev = self.head_event(tenant_id).await?;
+        // The run's class read again after the head: a grant revoked or a
+        // proposal changed meanwhile leaves the run advisory (R2).
+        if gate && !self.gate_run(&caller, &target).await? {
+            gate = false;
+            record.gate = false;
+        }
         // The hour's runs counted again after the head: a run committed in
         // between moves the head and fails this commit, so two concurrent
         // runs never both pass the cap (decision 15; gates-10).

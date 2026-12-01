@@ -48,8 +48,9 @@ class KeyIssued:
         binding (KeyBinding | Unset): What a key reads through (ADR-0085 d6): tip, the promoted tip as before releases;
             latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published
             label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a
-            key an admin issued at tip while its tenant had one person, the server's mark and never a caller's (decision 4
-            of 2026-11-29). Since v0.9.0.
+            key an admin issued at tip while its tenant had one person (decision 4 of 2026-11-29), and reviewer_tip a key an
+            admin or a reviewer of its workspace issued at tip (R1 of 2026-12-01): the server's marks and never a caller's.
+            Since v0.9.0.
         principal (str | Unset):
         crew_id (None | str | Unset): The key's crew record, as key.issued journals it; null when none was named
             (ADR-0026 d8).

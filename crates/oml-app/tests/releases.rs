@@ -1554,6 +1554,91 @@ impl oml_app::telemetry::Telemetry for Offered {
     }
 }
 
+/// Records every item the app offers the telemetry port.
+#[derive(Default)]
+struct Recorded(std::sync::Mutex<Vec<oml_app::telemetry::TelemetryItem>>);
+
+impl oml_app::telemetry::Telemetry for Recorded {
+    fn offer(&self, item: oml_app::telemetry::TelemetryItem) {
+        self.0.lock().expect("items").push(item);
+    }
+
+    fn flush(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async {})
+    }
+
+    fn served(
+        &self,
+        _: Uuid,
+        _: Uuid,
+        _: Uuid,
+    ) -> oml_app::telemetry::TelemetryFuture<'_, Option<oml_app::telemetry::ServedRecall>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn explicit_labels_today(
+        &self,
+        _: Uuid,
+        _: Uuid,
+    ) -> oml_app::telemetry::TelemetryFuture<'_, u64> {
+        Box::pin(async { Ok(0) })
+    }
+
+    fn events(
+        &self,
+        _: Uuid,
+        _: Option<(oml_app::domain::EventTime, Uuid)>,
+        _: u32,
+    ) -> oml_app::telemetry::TelemetryFuture<'_, Vec<oml_app::telemetry::StoredEvent>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn labelled_queries(
+        &self,
+        _: Uuid,
+    ) -> oml_app::telemetry::TelemetryFuture<'_, Vec<oml_app::telemetry::LabelledQuery>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+/// A restore's staged supersession labels the tip it replaced
+/// `superseded` once its chain commits, as a supersession sent alone does
+/// (ADR-0054 d5; ADR-0085 F1; the re-review's note on restore_once).
+#[tokio::test]
+async fn a_restores_staged_supersession_labels_the_tip_it_replaced() {
+    let r = rig().await;
+    let dave = dave(&r).await;
+    let a = r.approved("a", "team", MemoryKind::Memory).await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    let tip = changed(&r, "a2", a, "a changed text").await;
+    let recorded = std::sync::Arc::new(Recorded::default());
+    let watched = App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    )
+    .with_telemetry(recorded.clone());
+    let done = watched
+        .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("a restore");
+    assert_eq!(done.len(), 1, "{done:?}");
+    let items = recorded.0.lock().expect("items");
+    assert!(
+        items.iter().any(|i| matches!(
+            i,
+            oml_app::telemetry::TelemetryItem::Act(act)
+                if act.artifact_id == tip
+                    && act.key_id == dave.key_id
+                    && act.label == oml_app::telemetry::Label::Superseded
+        )),
+        "{items:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_test_run_writes_no_recall_event_and_moves_no_meter() {
     let r = rig().await;
@@ -1778,6 +1863,81 @@ async fn thirty_gate_runs_an_hour_refuse_the_next_gate_run_and_leave_advisory_ru
     r.run(&r.bob, "team", "tip")
         .await
         .expect("an advisory run in its own pool");
+}
+
+/// Thirty candidate runs in the hour by a person's reader key, which may
+/// not ratify the candidate, are advisory: each records no gate, they use
+/// the advisory pool up, and a service key's gate run is still admitted and
+/// records gate 3; the proposer's own candidate run is advisory too
+/// (ADR-0086 R2 of 2026-12-01; review finding server-new-1).
+#[tokio::test]
+async fn candidate_runs_by_a_key_that_may_not_ratify_are_advisory_and_leave_a_service_keys_gate_run_admitted()
+ {
+    let r = rig().await;
+    let id = r.cut(&r.alice).await;
+    let against = format!("candidate:{id}");
+    let pat = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reader,
+                UsedBy::Person,
+                "pat",
+                vec![grant("team", Role::Reader)],
+            ),
+            Some("a reader person"),
+        )
+        .await
+        .expect("pat");
+    counted::link_to(&r.app, r.admin(), pat.key_id, "pat").await;
+    let ci = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reader,
+                UsedBy::Service,
+                "ci",
+                vec![grant("team", Role::Reader)],
+            ),
+            Some("the CI key"),
+        )
+        .await
+        .expect("ci");
+    let own = r
+        .run(&r.alice, "team", &against)
+        .await
+        .expect("the proposer's candidate run");
+    assert!(!own.gate, "the proposer may not ratify: advisory");
+    for _ in 1..oml_app::domain::test_case::RUNS_PER_HOUR_MAX {
+        let run = r
+            .run(&pat, "team", &against)
+            .await
+            .expect("an advisory candidate run");
+        assert!(!run.gate, "a reader person may not ratify: advisory");
+    }
+    let err = r.run(&pat, "team", &against).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::TestRunsRate {
+                runs: "advisory",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    let run = r
+        .run(&ci, "team", &against)
+        .await
+        .expect("the service key's gate run is counted in its own pool");
+    assert!(run.gate, "a service key's candidate run is a gate run");
+    let ratifier = r
+        .run(&r.bob, "team", &against)
+        .await
+        .expect("a ratifier's gate run");
+    assert!(ratifier.gate, "bob may ratify alice's candidate");
 }
 
 // ---- #420 with #419 and #421: gates 3 and 4 run (ADR-0086 d6; ADR-0087
@@ -3375,6 +3535,47 @@ async fn a_pending_ladder_move_is_withdrawn_by_its_proposers_person_and_rejected
         )
         .await
         .expect("a third proposal is admitted");
+}
+
+/// A key of the proposing principal is refused a rejection, as it is a
+/// ratification, even where it counts as another person: the ladder's two
+/// identities compare principals too (ADR-0009 d3; ADR-0010 R2; ADR-0086
+/// F1-1; the re-review's note on reject_transition).
+#[tokio::test]
+async fn a_key_of_the_proposing_principal_is_refused_a_ladder_rejection() {
+    use oml_app::domain::WorkspaceStatus;
+    let r = rig().await;
+    let t = r
+        .app
+        .propose_transition(
+            r.alice.value.as_str(),
+            by_name("team"),
+            WorkspaceStatus::Protected,
+        )
+        .await
+        .expect("alice proposes protected");
+    let namesake = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reviewer,
+                UsedBy::Person,
+                "alice",
+                vec![grant("team", Role::Reviewer), grant("team", Role::Reader)],
+            ),
+            Some("a reviewer key under alice's principal"),
+        )
+        .await
+        .expect("issued");
+    counted::link_to(&r.app, r.admin(), namesake.key_id, "zed").await;
+    let err = r
+        .app
+        .reject_transition(namesake.value.as_str(), by_name("team"), t.transition_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::RatifierIsProposer), "{err:?}");
+    assert_eq!(r.journalled("workspace.transition_rejected").await, 0);
 }
 
 /// A ladder move ratified between a rejection's head read and its own is

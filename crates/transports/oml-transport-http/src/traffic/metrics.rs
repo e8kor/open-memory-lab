@@ -248,6 +248,7 @@ pub struct Metrics {
     upload_unswept: Gauge,
     upload_staging_stale: Gauge,
     upload_sweep_failures: Counter,
+    fix_sweep_failures: Counter,
     upload_store_unavailable: Family<ReasonLabels, Gauge>,
     import_refusals: Family<CodeLabels, Counter>,
     export_refusals: Family<CodeLabels, Counter>,
@@ -427,6 +428,7 @@ impl Default for Metrics {
         let upload_unswept = Gauge::default();
         let upload_staging_stale = Gauge::default();
         let upload_sweep_failures = Counter::default();
+        let fix_sweep_failures = Counter::default();
         let upload_store_unavailable = Family::<ReasonLabels, Gauge>::default();
         let import_refusals = Family::<CodeLabels, Counter>::default();
         let export_refusals = Family::<CodeLabels, Counter>::default();
@@ -626,6 +628,11 @@ impl Default for Metrics {
             upload_sweep_failures.clone(),
         );
         registry.register(
+            "oml_fix_sweep_failures",
+            "accounts whose fix and binding gauges failed to read at a sweep since start; that sweep's gauges leave each one out",
+            fix_sweep_failures.clone(),
+        );
+        registry.register(
             "oml_upload_store_unavailable",
             "1 while the object store at storage.url cannot be opened, by the closed kind of its failure",
             upload_store_unavailable.clone(),
@@ -768,6 +775,7 @@ impl Default for Metrics {
             upload_unswept,
             upload_staging_stale,
             upload_sweep_failures,
+            fix_sweep_failures,
             upload_store_unavailable,
             exports,
             admin_reads,
@@ -999,6 +1007,12 @@ impl Metrics {
             .set(i64::try_from(unconfirmed).unwrap_or(i64::MAX));
         self.admin_fix_oldest_unconfirmed
             .set(i64::try_from(oldest_seconds).unwrap_or(i64::MAX));
+    }
+
+    /// Tenants whose fix and binding gauges failed to read at one sweep
+    /// (finding server-new-2): the lead logs each under `fix_sweep_failed`.
+    pub fn fix_sweep_failed(&self, tenants: u64) {
+        self.fix_sweep_failures.inc_by(tenants);
     }
 
     /// The deployment's live reading keys by binding, at one sweep

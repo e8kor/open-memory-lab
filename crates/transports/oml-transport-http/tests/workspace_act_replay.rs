@@ -959,3 +959,45 @@ async fn a_release_withdrawal_sent_twice_under_one_key_withdraws_once_by_its_lab
     assert!(replayed(&headers), "the second send replays");
     assert_eq!(again, first);
 }
+
+/// A gate-list withdrawal sent twice under one `Idempotency-Key` answers
+/// alike, the second a replay, and ends the proposal once; the same key on
+/// the withdrawal of another proposal is refused by name (ADR-0070 d3 layer
+/// 4, d5; ADR-0086 F1-1; review finding server-new-3).
+#[tokio::test]
+async fn a_gate_list_withdrawal_sent_twice_under_one_key_answers_alike() {
+    let w = world().await;
+    let propose = format!("/v2/workspaces/{}/gates", w.proj);
+    let (status, _, proposal) = send(
+        &w.router,
+        &propose,
+        &w.ann,
+        "g-1",
+        Some(json!({"gates": []})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{proposal}");
+    let id = proposal["proposal_id"].as_str().expect("an id").to_owned();
+    let withdraw = format!("/v2/workspaces/{}/gates/{id}/withdraw", w.proj);
+    let (status, headers, first) = send(&w.router, &withdraw, &w.ann, "w-1", None).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert!(!replayed(&headers));
+    let (status, headers, again) = send(&w.router, &withdraw, &w.ann, "w-1", None).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert!(replayed(&headers), "the resubmission is a replay");
+    assert_eq!(again, first);
+    let (status, _, next) = send(
+        &w.router,
+        &propose,
+        &w.ann,
+        "g-2",
+        Some(json!({"gates": []})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{next}");
+    let next_id = next["proposal_id"].as_str().expect("an id").to_owned();
+    let other = format!("/v2/workspaces/{}/gates/{next_id}/withdraw", w.proj);
+    let (status, _, refused) = send(&w.router, &other, &w.ann, "w-1", None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"]["code"], "idempotency.digest_mismatch");
+}

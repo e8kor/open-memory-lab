@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use oml_domain::WorkspaceStatus::{Development, Frozen, Protected};
 use oml_domain::binding::{
     Binding, BindingActor, BindingRefusal, Direction, KeyBinding, NamedRelease, Reach, ReadKind,
-    Resolution, WorkspaceFacts, change_check, default_binding, direction, resolve, tip_issuance,
+    Resolution, TipMark, WorkspaceFacts, change_check, default_binding, direction, resolve,
+    tip_issuance,
 };
 use oml_domain::model::UsedBy;
 use serde_json::json;
@@ -43,6 +44,12 @@ fn a_binding_reads_back_as_it_was_written() {
         KeyBinding {
             binding: Binding::Tip,
             one_person: true,
+            reviewer_tip: false,
+        },
+        KeyBinding {
+            binding: Binding::Tip,
+            one_person: false,
+            reviewer_tip: true,
         },
     ] {
         assert_eq!(KeyBinding::from_json(&binding.to_json()), Ok(binding));
@@ -324,10 +331,26 @@ fn a_pin_resolves_on_the_nearest_pinned_ancestor_and_otherwise_as_latest() {
 
 #[test]
 fn an_agent_key_at_tip_outside_a_user_root_is_admitted_in_progress_or_in_a_one_person_tenant() {
-    assert_eq!(tip_issuance(true, 3), Some(false));
-    assert_eq!(tip_issuance(false, 1), Some(true), "marked one_person");
-    assert_eq!(tip_issuance(false, 2), None);
-    assert_eq!(tip_issuance(false, 0), None);
+    assert_eq!(tip_issuance(true, 3, false), Some(TipMark::Unmarked));
+    assert_eq!(
+        tip_issuance(false, 1, false),
+        Some(TipMark::OnePerson),
+        "marked one_person"
+    );
+    assert_eq!(tip_issuance(false, 2, false), None);
+    assert_eq!(tip_issuance(false, 0, false), None);
+}
+
+/// R1(b) of 2026-12-01: an admin, or a person who reviews the key's
+/// workspace, issues it at `tip` whatever the person count, marked
+/// `reviewer_tip`; decision 4's one-person path and d7's in-progress
+/// audience keep their own marks.
+#[test]
+fn an_admin_or_a_reviewer_of_the_workspace_issues_an_agent_key_at_tip_marked_reviewer_tip() {
+    assert_eq!(tip_issuance(false, 2, true), Some(TipMark::ReviewerTip));
+    assert_eq!(tip_issuance(false, 0, true), Some(TipMark::ReviewerTip));
+    assert_eq!(tip_issuance(false, 1, true), Some(TipMark::OnePerson));
+    assert_eq!(tip_issuance(true, 2, true), Some(TipMark::Unmarked));
 }
 
 #[test]

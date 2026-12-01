@@ -71,6 +71,10 @@ pub struct KeyBinding {
     /// Issued at `tip` by an admin while the tenant had one person
     /// (decision 4 of 2026-11-29). The mark stays on the key for its life.
     pub one_person: bool,
+    /// Issued at `tip` outside every in-progress audience by an admin, or
+    /// by a person who reviews the key's workspace, whatever the person
+    /// count (R1(b) of 2026-12-01). The mark stays on the key for its life.
+    pub reviewer_tip: bool,
 }
 
 impl Default for KeyBinding {
@@ -79,6 +83,7 @@ impl Default for KeyBinding {
         KeyBinding {
             binding: Binding::Tip,
             one_person: false,
+            reviewer_tip: false,
         }
     }
 }
@@ -88,6 +93,7 @@ impl From<Binding> for KeyBinding {
         KeyBinding {
             binding,
             one_person: false,
+            reviewer_tip: false,
         }
     }
 }
@@ -115,7 +121,7 @@ impl BindingParseError {
 impl KeyBinding {
     /// The stored and journalled JSON form: `{"kind":"tip"}`,
     /// `{"kind":"latest"}` or `{"kind":"pin","pins":{"<id>":"<label>"}}`,
-    /// with `"one_person":true` when marked.
+    /// with `"one_person":true` or `"reviewer_tip":true` when marked.
     #[must_use]
     pub fn to_json(&self) -> Value {
         let mut out = Map::new();
@@ -130,12 +136,15 @@ impl KeyBinding {
         if self.one_person {
             out.insert("one_person".into(), json!(true));
         }
+        if self.reviewer_tip {
+            out.insert("reviewer_tip".into(), json!(true));
+        }
         Value::Object(out)
     }
 
     /// Parses the JSON form [`Self::to_json`] writes. A request never sets
-    /// `one_person`: the application marks it, so a caller's value is
-    /// ignored there.
+    /// `one_person` or `reviewer_tip`: the application marks them, so a
+    /// caller's value is ignored there.
     ///
     /// # Errors
     /// [`BindingParseError`] when the value is not a binding.
@@ -169,9 +178,14 @@ impl KeyBinding {
             .get("one_person")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let reviewer_tip = obj
+            .get("reviewer_tip")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         Ok(KeyBinding {
             binding,
             one_person,
+            reviewer_tip,
         })
     }
 }
@@ -506,17 +520,48 @@ pub fn resolve(binding: &Binding, facts: &WorkspaceFacts, read: ReadKind) -> Res
     }
 }
 
+/// The mark an agent or service key issued at `tip` outside a user root
+/// carries (d7; decision 4; R1(b) of 2026-12-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TipMark {
+    /// Inside or above an in-progress root, d7's audience.
+    Unmarked,
+    /// While the tenant has exactly one person (decision 4).
+    OnePerson,
+    /// By an admin, or a person who reviews the key's workspace (R1(b)).
+    ReviewerTip,
+}
+
 /// Whether issuing an agent or service key at `tip` outside a user root is
-/// admitted (d7; decision 4): inside or above an in-progress root, or while
-/// the tenant has exactly one person, which marks the key `one_person`.
-/// `None` refuses it.
+/// admitted, and its mark (d7; decision 4; R1(b) of 2026-12-01): inside or
+/// above an in-progress root, unmarked; else while the tenant has exactly
+/// one person, `one_person`; else when the issuer is an admin or a person
+/// who reviews the key's workspace, `reviewer_tip`. `None` refuses it.
 #[must_use]
-pub fn tip_issuance(in_progress_audience: bool, tenant_persons: u64) -> Option<bool> {
+pub fn tip_issuance(
+    in_progress_audience: bool,
+    tenant_persons: u64,
+    issuer_reviews: bool,
+) -> Option<TipMark> {
     if in_progress_audience {
-        Some(false)
+        Some(TipMark::Unmarked)
     } else if tenant_persons == 1 {
-        Some(true)
+        Some(TipMark::OnePerson)
+    } else if issuer_reviews {
+        Some(TipMark::ReviewerTip)
     } else {
         None
+    }
+}
+
+impl KeyBinding {
+    /// `binding` with the issuance's `mark`.
+    #[must_use]
+    pub fn marked(binding: Binding, mark: TipMark) -> Self {
+        KeyBinding {
+            binding,
+            one_person: mark == TipMark::OnePerson,
+            reviewer_tip: mark == TipMark::ReviewerTip,
+        }
     }
 }

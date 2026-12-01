@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use serde_json::json;
 use uuid::Uuid;
 
+use oml_domain::access::effective_roles;
 use oml_domain::admin_act::AdminActKind;
 use oml_domain::binding::{
     Binding, BindingActor, BindingRefusal, Direction, KeyBinding, NamedRelease, Reach, ReadKind,
@@ -79,6 +80,10 @@ pub struct BindingNames {
     /// Live keys an admin issued at `tip` marked `one_person`, still at
     /// `tip`, `binding.one_person_key`.
     pub one_person_keys: Vec<Uuid>,
+    /// Live keys an admin or a reviewer of their workspace issued at `tip`
+    /// marked `reviewer_tip`, still at `tip`, `binding.reviewer_tip_key`
+    /// (R1(b) of 2026-12-01).
+    pub reviewer_tip_keys: Vec<Uuid>,
     /// The tenant's persons, its user roots (B4 of 2026-11-30).
     pub persons: u64,
 }
@@ -244,15 +249,18 @@ where
         Ok(())
     }
 
-    /// The binding an issuance gives its key (d7; decision 4): the one it
-    /// sends, or the default by `used_by` and the user root. An agent or
-    /// service key at `tip` outside a user root is admitted inside or above
-    /// an in-progress root, or, marked `one_person`, while the tenant has
-    /// one person; any other is refused `request.validation`,
-    /// `details.reason: tip_outside_in_progress`.
+    /// The binding an issuance gives its key (d7; decision 4; R1(b) of
+    /// 2026-12-01): the one it sends, or the default by `used_by` and the
+    /// user root. An agent or service key at `tip` outside a user root is
+    /// admitted inside or above an in-progress root; marked `one_person`,
+    /// while the tenant has one person; and marked `reviewer_tip`, when its
+    /// issuer is an admin or a person who reviews the key's workspace. Any
+    /// other is refused `request.validation`, `details.reason:
+    /// tip_outside_in_progress`.
     pub(super) async fn issued_binding(
         &self,
         tenant_id: Uuid,
+        issuer: &KeyRecord,
         req: &IssueKeyRequest,
         user_key: bool,
         scope: Option<Uuid>,
@@ -269,14 +277,21 @@ where
                 None => false,
             };
             let persons = self.tenant_persons(tenant_id).await?;
-            return match tip_issuance(audience, persons) {
-                Some(one_person) => Ok(KeyBinding {
-                    binding: Binding::Tip,
-                    one_person,
-                }),
+            let issuer_reviews = match scope {
+                Some(node) if !audience && persons != 1 => {
+                    issuer.role == Role::Admin
+                        || !self
+                            .reviewer_tip_reads(issuer, &[(node, Reach::Scope)], true)
+                            .await?
+                            .is_empty()
+                }
+                _ => false,
+            };
+            return match tip_issuance(audience, persons, issuer_reviews) {
+                Some(mark) => Ok(KeyBinding::marked(Binding::Tip, mark)),
                 None => Err(AppError::Binding {
                     reason: "tip_outside_in_progress",
-                    message: "an agent or service key is issued at tip outside a user root only inside or above an in-progress workspace, or while the tenant has one person".to_owned(),
+                    message: "an agent or service key is issued at tip outside a user root only inside or above an in-progress workspace, while the tenant has one person, or by an admin or a person who reviews its workspace".to_owned(),
                 }),
             };
         }
@@ -450,6 +465,7 @@ where
         let binding = KeyBinding {
             binding: to,
             one_person: target.binding.one_person,
+            reviewer_tip: target.binding.reviewer_tip,
         };
         let payload = json!({
             "key_id": key_id.to_string(),
@@ -551,6 +567,13 @@ where
         }
         let tenant_id = key.tenant_id;
         let universe = self.universe(tenant_id).await?;
+        // R1(a) of 2026-12-01: a release-bound person's key whose person is
+        // an admin person or reviews the workspace reads its tip, marked.
+        let reviewer_tip = if binding.release_bound() {
+            self.reviewer_tip_reads(key, workspaces, false).await?
+        } else {
+            BTreeSet::new()
+        };
         let mut refused: Option<Uuid> = None;
         for (workspace, reach) in workspaces {
             let Some(record) = self.journal.workspace(tenant_id, *workspace).await? else {
@@ -563,7 +586,12 @@ where
                 reach: *reach,
                 release: self.named_release(caller, &record, *reach).await?,
             };
-            match resolve(binding, &facts, read) {
+            let resolution = if reviewer_tip.contains(workspace) && !facts.universe {
+                Resolution::Fallback
+            } else {
+                resolve(binding, &facts, read)
+            };
+            match resolution {
                 Resolution::Tip => {}
                 Resolution::Release(r) => served.released.push((*workspace, r)),
                 Resolution::Fallback => {
@@ -608,6 +636,67 @@ where
             }
         }
         Ok(served)
+    }
+
+    /// The workspaces of `workspaces`, outside a federated source's reach,
+    /// whose tip `key`'s person reads whatever their releases (R1 of
+    /// 2026-12-01): every one when that person is an admin person, else
+    /// each on which a live person's key of theirs holds reviewer
+    /// effective access, on it or an ancestor. A key that counts as no
+    /// person reads none this way, and so does a key not used by a person
+    /// unless `any_use` (an issuer's own key, R1(b)).
+    pub(crate) async fn reviewer_tip_reads(
+        &self,
+        key: &KeyRecord,
+        workspaces: &[(Uuid, Reach)],
+        any_use: bool,
+    ) -> Result<BTreeSet<Uuid>, AppError> {
+        let mut out = BTreeSet::new();
+        if !any_use && key.used_by != UsedBy::Person {
+            return Ok(out);
+        }
+        let Some(person) = self.counted_person_of(key).await? else {
+            return Ok(out);
+        };
+        let tenant_id = key.tenant_id;
+        let nodes = workspaces
+            .iter()
+            .filter(|(_, reach)| *reach != Reach::Federated)
+            .map(|(w, _)| *w);
+        if self.admin_persons(tenant_id).await?.contains(&person) {
+            out.extend(nodes);
+            return Ok(out);
+        }
+        let now = self.clock.now();
+        let mut reviewers = Vec::new();
+        for r in self.journal.web_person_reviewers(tenant_id).await? {
+            if r.key.revoked_at.is_none()
+                && !r.key.expired_at(&now)
+                && self.counted_person_of(&r.key).await?.as_ref() == Some(&person)
+            {
+                reviewers.push(r);
+            }
+        }
+        if reviewers.is_empty() {
+            return Ok(out);
+        }
+        for node in nodes {
+            let ids: Vec<Uuid> = self
+                .journal
+                .workspace_ancestry(tenant_id, node)
+                .await?
+                .unwrap_or_default()
+                .iter()
+                .map(|w| w.workspace_id)
+                .collect();
+            if reviewers
+                .iter()
+                .any(|r| effective_roles(&r.grants, &r.denials, &ids).contains(&Role::Reviewer))
+            {
+                out.insert(node);
+            }
+        }
+        Ok(out)
     }
 
     /// `search.sources` with each skipped workspace named `none_published`
@@ -818,26 +907,34 @@ where
             persons: self.tenant_persons(tenant_id).await?,
             ..BindingNames::default()
         };
+        // One read of the tenant's withdrawn releases resolves every pin,
+        // not one read per pin entry (finding server-new-2).
+        let withdrawn: BTreeSet<(Uuid, String)> = self
+            .journal
+            .releases(tenant_id, None, Some(ReleaseState::Withdrawn))
+            .await?
+            .into_iter()
+            .filter_map(|r| r.label.map(|label| (r.workspace_id, label)))
+            .collect();
         for key in self.journal.live_reading_keys(tenant_id).await? {
             if let Binding::Pin(pins) = &key.binding.binding {
                 for (workspace, label) in pins {
-                    if self
-                        .published_release(tenant_id, *workspace, label)
-                        .await?
-                        .is_some_and(|r| r.withdrawn)
-                    {
+                    if withdrawn.contains(&(*workspace, label.clone())) {
                         out.withdrawn_pins
                             .push((key.key_id, *workspace, label.clone()));
                     }
                 }
             }
         }
-        out.one_person_keys = self
-            .journal
-            .live_tip_agent_keys(tenant_id)
-            .await?
-            .into_iter()
+        let tip_agents = self.journal.live_tip_agent_keys(tenant_id).await?;
+        out.one_person_keys = tip_agents
+            .iter()
             .filter(|k| k.binding.one_person)
+            .map(|k| k.key_id)
+            .collect();
+        out.reviewer_tip_keys = tip_agents
+            .iter()
+            .filter(|k| k.binding.reviewer_tip)
             .map(|k| k.key_id)
             .collect();
         Ok(out)

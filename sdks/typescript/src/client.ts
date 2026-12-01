@@ -803,7 +803,7 @@ export class OmlClient {
    */
   setBinding(
     key: string,
-    binding: Omit<KeyBinding, "one_person">,
+    binding: Omit<KeyBinding, "one_person" | "reviewer_tip">,
     input: { reason?: string } = {},
     options: WriteOptions = {},
   ): Promise<Written<KeyBindingAnswer>> {

@@ -1445,7 +1445,7 @@ paths:
       tags: [workspaces]
       operationId: runTests
       summary: Run the workspace's test suite on the server under the caller's key (ADR-0086 d2, d3, d5).
-      description: 'Requires: a key that reads the workspace. Runs every promoted test case of the subtree the key reads, under the key''s own access and never wider, with against (tip, the default; release:<label>; candidate:<id>, which an agent key never reads) in place of its binding. A latest or pinned agent key runs against tip only inside or above an in-progress workspace; elsewhere it is request.validation, details.field against (ADR-0085 d7; since the review fix of 2026-12-01). Each read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account''s test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is refused gate.run_scope_insufficient when the key does not read every workspace of the release subtree. Past 30 gate runs, or 30 advisory runs, an hour on the workspace, the two counted apart, it is limit.rate, details.quota test_runs_per_hour, details.runs gate or advisory (F1-2 of 2026-12-01); a suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case''s outcome, never a query, a hit or a tool input. Since v0.9.0.'
+      description: 'Requires: a key that reads the workspace. Runs every promoted test case of the subtree the key reads, under the key''s own access and never wider, with against (tip, the default; release:<label>; candidate:<id>, which an agent key never reads) in place of its binding. A latest or pinned agent key runs against tip only inside or above an in-progress workspace; elsewhere it is request.validation, details.field against (ADR-0085 d7; since the review fix of 2026-12-01). Each read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account''s test_runs meter. A run against a candidate by a service key, or by a person''s reviewer key that may ratify the candidate, is a gate run and records gate 3 for its digest; it is refused gate.run_scope_insufficient when the key does not read every workspace of the release subtree. Any other key''s candidate run is advisory: it records gate false and no gate 3, and counts in the advisory pool (ADR-0086 R2 of 2026-12-01). Past 30 gate runs, or 30 advisory runs, an hour on the workspace, the two counted apart, it is limit.rate, details.quota test_runs_per_hour, details.runs gate or advisory (F1-2 of 2026-12-01); a suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case''s outcome, never a query, a hit or a tool input. Since v0.9.0.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
@@ -1593,13 +1593,14 @@ paths:
       tags: [workspaces]
       operationId: withdrawGates
       summary: Withdraw a pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
-      description: 'Requires: the proposing key, or any key that counts as the proposer''s person and reads the workspace; any other key is access.author_only. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_withdrawn; the next proposal on the workspace is admitted. Since v0.9.0.'
+      description: 'Requires: the proposing key, or any key that counts as the proposer''s person and reads the workspace; any other key is access.author_only. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_withdrawn; the next proposal on the workspace is admitted. A resend under the same Idempotency-Key answers the recorded withdrawal with Idempotency-Replay: true (ADR-0070 d5; since the fix round of 2026-12-01). Since v0.9.0.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
         - { $ref: '#/components/parameters/Traceparent' }
         - { $ref: '#/components/parameters/WorkspaceId' }
         - { name: proposal, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/ReleaseActIdempotencyKey' }
       responses:
         '200':
           description: The withdrawn proposal.
@@ -1615,13 +1616,14 @@ paths:
       tags: [workspaces]
       operationId: rejectGates
       summary: Reject another person's pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
-      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer''s (review.ratifier_is_proposer otherwise); an admin, agent or service key is access.verb_ceiling. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected. Since v0.9.0.'
+      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer''s (review.ratifier_is_proposer otherwise); an admin, agent or service key is access.verb_ceiling. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected. A resend under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d5; since the fix round of 2026-12-01). Since v0.9.0.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
         - { $ref: '#/components/parameters/Traceparent' }
         - { $ref: '#/components/parameters/WorkspaceId' }
         - { name: proposal, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/ReleaseActIdempotencyKey' }
       responses:
         '200':
           description: The rejected proposal.
@@ -1724,7 +1726,7 @@ paths:
       tags: [workspaces]
       operationId: rejectTransition
       summary: Reject another person's pending transition; the workspace keeps its status (ADR-0009 d3 as ADR-0086 F1-1 amends it).
-      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer''s, and other than the issuing admin''s where the proposing key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too); an admin, agent or service key is access.verb_ceiling before any lookup. A transition the workspace does not hold is access.not_found; one no longer pending is workspace.transition_refused, reason stale. The chain head is read first. Journals workspace.transition_rejected. A resubmission under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d3 layer 4). Since v0.9.0.'
+      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer''s, and other than the issuing admin''s where the proposing key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too), and not a key of the proposing principal, as for ratify (review.ratifier_is_proposer); an admin, agent or service key is access.verb_ceiling before any lookup. A transition the workspace does not hold is access.not_found; one no longer pending is workspace.transition_refused, reason stale. The chain head is read first. Journals workspace.transition_rejected. A resubmission under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d3 layer 4). Since v0.9.0.'
       parameters:
         - { $ref: '#/components/parameters/WorkspaceId' }
         - { name: transition_id, in: path, required: true, schema: { type: string } }
@@ -5557,7 +5559,7 @@ components:
       required: false
       schema: { type: string, maxLength: 256 }
       description: >-
-        Optional on a release act. When sent, the act claims it before it acts, as a cut claims
+        Optional on a release act and on ending a gate-list proposal. When sent, the act claims it before it acts, as a cut claims
         its key: a second send under the same key and request replays the first answer with
         Idempotency-Replay true, and the same key on another request is
         idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once.
@@ -7875,7 +7877,7 @@ components:
       additionalProperties: false
       required: [role, name]
       properties:
-        binding: { $ref: '#/components/schemas/KeyBinding', description: "Absent: tip for a key used by a person or issued in a user root, latest for every other agent or service key. An agent or service key at tip outside a user root is admitted only inside or above an in-progress workspace, or, marked one_person, while the tenant has one person; otherwise request.validation, details.field binding, details.reason tip_outside_in_progress (ADR-0085 d7; decision 4 of 2026-11-29). Since v0.9.0." }
+        binding: { $ref: '#/components/schemas/KeyBinding', description: "Absent: tip for a key used by a person or issued in a user root, latest for every other agent or service key. An agent or service key at tip outside a user root is admitted inside or above an in-progress workspace; marked one_person, while the tenant has one person; and marked reviewer_tip, when the issuer is an admin or a person who reviews the key's workspace, release or not; otherwise request.validation, details.field binding, details.reason tip_outside_in_progress (ADR-0085 d7; decision 4 of 2026-11-29; R1 of 2026-12-01). Since v0.9.0." }
         role: { $ref: '#/components/schemas/Role' }
         name: { $ref: '#/components/schemas/Name', description: "The key's name: unique in its namespace (409 name.taken), never changed, never released; distinct from principal and label (ADR-0026 d9)." }
         grants: { type: array, items: { $ref: '#/components/schemas/GrantRequest' }, description: "Taken exactly as sent, except that a user key other than a submitter key also gets a reader grant on the universe node alone (ADR-0025 d2; ADR-0044 d3; a submitter recalls nothing, ADR-0093 d2). The CLI's reader grant beside a contributor key's submitter grant is sent here like any other (ADR-0028 d2; ADR-0093 d6). A contributor key without a reader or a submitter grant is request.validation, details.field /grants, details.reason contributor_grants, and nothing is journalled; the server adds no grant (ADR-0093 d2)." }
@@ -7901,7 +7903,7 @@ components:
       type: object
       additionalProperties: false
       required: [kind]
-      description: "What a key reads through (ADR-0085 d6): tip, the promoted tip as before releases; latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a key an admin issued at tip while its tenant had one person, the server's mark and never a caller's (decision 4 of 2026-11-29). Since v0.9.0."
+      description: "What a key reads through (ADR-0085 d6): tip, the promoted tip as before releases; latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a key an admin issued at tip while its tenant had one person (decision 4 of 2026-11-29), and reviewer_tip a key an admin or a reviewer of its workspace issued at tip (R1 of 2026-12-01): the server's marks and never a caller's. Since v0.9.0."
       properties:
         kind: { type: string, enum: [tip, latest, pin] }
         pins:
@@ -7909,6 +7911,7 @@ components:
           description: "With pin: workspace id to published label."
           additionalProperties: { type: string }
         one_person: { type: boolean }
+        reviewer_tip: { type: boolean }
 
     KeyBindingRequest:
       type: object
@@ -8972,6 +8975,8 @@ components:
               workspace_id: { type: string, format: uuid }
         binding_one_person_key_count: { type: integer, minimum: 0, description: 'Live keys an admin issued at tip marked one_person and still at tip: doctor''s binding.one_person_key (decision 4 of 2026-11-29). Since v0.9.0.' }
         binding_one_person_keys: { type: array, items: { type: string, format: uuid }, description: 'Each such key; empty to a maintenance key (decision 4 of 2026-11-29). Since v0.9.0.' }
+        binding_reviewer_tip_key_count: { type: integer, minimum: 0, description: 'Live keys an admin or a reviewer of their workspace issued at tip, marked reviewer_tip and still at tip: doctor''s binding.reviewer_tip_key (ADR-0085 R1 of 2026-12-01). Since v0.9.0.' }
+        binding_reviewer_tip_keys: { type: array, items: { type: string, format: uuid }, description: 'Each such key; empty to a maintenance key (ADR-0085 R1 of 2026-12-01). Since v0.9.0.' }
         tenant_persons: { type: integer, minimum: 0, description: 'The tenant''s persons, its user roots (B4 of 2026-11-30): a one_person key is one to narrow once it passes one. Since v0.9.0.' }
         binding_tip_agent_keys: { type: integer, minimum: 0, description: 'Live agent and service keys at tip outside a user root whose scope lies outside every in-progress workspace: doctor''s binding.tip_agent_key (ADR-0085 d7, d12; decision 4 of 2026-11-29). Since v0.9.0.' }
         release_none_published_refusals: { type: integer, minimum: 0, description: 'Reads this process refused release.none_published since it started: doctor''s release.none_published (ADR-0085 D2). Since v0.9.0.' }

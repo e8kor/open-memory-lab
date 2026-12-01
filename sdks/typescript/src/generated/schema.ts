@@ -627,7 +627,7 @@ export interface paths {
         put?: never;
         /**
          * Run the workspace's test suite on the server under the caller's key (ADR-0086 d2, d3, d5).
-         * @description Requires: a key that reads the workspace. Runs every promoted test case of the subtree the key reads, under the key's own access and never wider, with against (tip, the default; release:<label>; candidate:<id>, which an agent key never reads) in place of its binding. A latest or pinned agent key runs against tip only inside or above an in-progress workspace; elsewhere it is request.validation, details.field against (ADR-0085 d7; since the review fix of 2026-12-01). Each read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is refused gate.run_scope_insufficient when the key does not read every workspace of the release subtree. Past 30 gate runs, or 30 advisory runs, an hour on the workspace, the two counted apart, it is limit.rate, details.quota test_runs_per_hour, details.runs gate or advisory (F1-2 of 2026-12-01); a suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's outcome, never a query, a hit or a tool input. Since v0.9.0.
+         * @description Requires: a key that reads the workspace. Runs every promoted test case of the subtree the key reads, under the key's own access and never wider, with against (tip, the default; release:<label>; candidate:<id>, which an agent key never reads) in place of its binding. A latest or pinned agent key runs against tip only inside or above an in-progress workspace; elsewhere it is request.validation, details.field against (ADR-0085 d7; since the review fix of 2026-12-01). Each read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's test_runs meter. A run against a candidate by a service key, or by a person's reviewer key that may ratify the candidate, is a gate run and records gate 3 for its digest; it is refused gate.run_scope_insufficient when the key does not read every workspace of the release subtree. Any other key's candidate run is advisory: it records gate false and no gate 3, and counts in the advisory pool (ADR-0086 R2 of 2026-12-01). Past 30 gate runs, or 30 advisory runs, an hour on the workspace, the two counted apart, it is limit.rate, details.quota test_runs_per_hour, details.runs gate or advisory (F1-2 of 2026-12-01); a suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's outcome, never a query, a hit or a tool input. Since v0.9.0.
          */
         post: operations["runTests"];
         delete?: never;
@@ -731,7 +731,7 @@ export interface paths {
         put?: never;
         /**
          * Withdraw a pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
-         * @description Requires: the proposing key, or any key that counts as the proposer's person and reads the workspace; any other key is access.author_only. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_withdrawn; the next proposal on the workspace is admitted. Since v0.9.0.
+         * @description Requires: the proposing key, or any key that counts as the proposer's person and reads the workspace; any other key is access.author_only. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_withdrawn; the next proposal on the workspace is admitted. A resend under the same Idempotency-Key answers the recorded withdrawal with Idempotency-Replay: true (ADR-0070 d5; since the fix round of 2026-12-01). Since v0.9.0.
          */
         post: operations["withdrawGates"];
         delete?: never;
@@ -751,7 +751,7 @@ export interface paths {
         put?: never;
         /**
          * Reject another person's pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
-         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer's (review.ratifier_is_proposer otherwise); an admin, agent or service key is access.verb_ceiling. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected. Since v0.9.0.
+         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer's (review.ratifier_is_proposer otherwise); an admin, agent or service key is access.verb_ceiling. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected. A resend under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d5; since the fix round of 2026-12-01). Since v0.9.0.
          */
         post: operations["rejectGates"];
         delete?: never;
@@ -831,7 +831,7 @@ export interface paths {
         put?: never;
         /**
          * Reject another person's pending transition; the workspace keeps its status (ADR-0009 d3 as ADR-0086 F1-1 amends it).
-         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer's, and other than the issuing admin's where the proposing key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too); an admin, agent or service key is access.verb_ceiling before any lookup. A transition the workspace does not hold is access.not_found; one no longer pending is workspace.transition_refused, reason stale. The chain head is read first. Journals workspace.transition_rejected. A resubmission under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d3 layer 4). Since v0.9.0.
+         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer's, and other than the issuing admin's where the proposing key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too), and not a key of the proposing principal, as for ratify (review.ratifier_is_proposer); an admin, agent or service key is access.verb_ceiling before any lookup. A transition the workspace does not hold is access.not_found; one no longer pending is workspace.transition_refused, reason stale. The chain head is read first. Journals workspace.transition_rejected. A resubmission under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d3 layer 4). Since v0.9.0.
          */
         post: operations["rejectTransition"];
         delete?: never;
@@ -4639,7 +4639,7 @@ export interface components {
             lifted?: boolean;
         };
         KeyIssueRequest: {
-            /** @description Absent: tip for a key used by a person or issued in a user root, latest for every other agent or service key. An agent or service key at tip outside a user root is admitted only inside or above an in-progress workspace, or, marked one_person, while the tenant has one person; otherwise request.validation, details.field binding, details.reason tip_outside_in_progress (ADR-0085 d7; decision 4 of 2026-11-29). Since v0.9.0. */
+            /** @description Absent: tip for a key used by a person or issued in a user root, latest for every other agent or service key. An agent or service key at tip outside a user root is admitted inside or above an in-progress workspace; marked one_person, while the tenant has one person; and marked reviewer_tip, when the issuer is an admin or a person who reviews the key's workspace, release or not; otherwise request.validation, details.field binding, details.reason tip_outside_in_progress (ADR-0085 d7; decision 4 of 2026-11-29; R1 of 2026-12-01). Since v0.9.0. */
             binding?: components["schemas"]["KeyBinding"];
             role: components["schemas"]["Role"];
             /** @description The key's name: unique in its namespace (409 name.taken), never changed, never released; distinct from principal and label (ADR-0026 d9). */
@@ -4689,7 +4689,7 @@ export interface components {
             /** @description Workspaces the issuance creates in the same act, each journalled as workspace.create before key.issued and granted to the key by its role's default grants over the subtree: a contributor reader and submitter, a submitter submitter, a reader reader, a reviewer reviewer. The creations, the key and its grants commit together or not at all. An admin key creates anywhere, a person's web session inside the own root; an operator key creates none (access.verb_ceiling). When the issuance waits on a second admin person nothing is created until the confirmation, which creates the workspaces, writes the grants and names the act in one commit; a name taken by then answers 409 name.taken, applies nothing, and the act waits until it is declined or expires. A pending key whose default would be a workspace the act creates is issued with no default. A creation below a user root counts on that account's workspaces meter. At most 16 per issuance, else request.validation with details.field /create_workspaces and details.reason too_many (ADR-0097 d30). Since v0.8.6. */
             create_workspaces?: components["schemas"]["NewWorkspaceRequest"][];
         };
-        /** @description What a key reads through (ADR-0085 d6): tip, the promoted tip as before releases; latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a key an admin issued at tip while its tenant had one person, the server's mark and never a caller's (decision 4 of 2026-11-29). Since v0.9.0. */
+        /** @description What a key reads through (ADR-0085 d6): tip, the promoted tip as before releases; latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a key an admin issued at tip while its tenant had one person (decision 4 of 2026-11-29), and reviewer_tip a key an admin or a reviewer of its workspace issued at tip (R1 of 2026-12-01): the server's marks and never a caller's. Since v0.9.0. */
         KeyBinding: {
             /** @enum {string} */
             kind: "tip" | "latest" | "pin";
@@ -4698,6 +4698,7 @@ export interface components {
                 [key: string]: string;
             };
             one_person?: boolean;
+            reviewer_tip?: boolean;
         };
         KeyBindingRequest: {
             binding: components["schemas"]["KeyBinding"];
@@ -5701,6 +5702,10 @@ export interface components {
             binding_one_person_key_count?: number;
             /** @description Each such key; empty to a maintenance key (decision 4 of 2026-11-29). Since v0.9.0. */
             binding_one_person_keys?: string[];
+            /** @description Live keys an admin or a reviewer of their workspace issued at tip, marked reviewer_tip and still at tip: doctor's binding.reviewer_tip_key (ADR-0085 R1 of 2026-12-01). Since v0.9.0. */
+            binding_reviewer_tip_key_count?: number;
+            /** @description Each such key; empty to a maintenance key (ADR-0085 R1 of 2026-12-01). Since v0.9.0. */
+            binding_reviewer_tip_keys?: string[];
             /** @description The tenant's persons, its user roots (B4 of 2026-11-30): a one_person key is one to narrow once it passes one. Since v0.9.0. */
             tenant_persons?: number;
             /** @description Live agent and service keys at tip outside a user root whose scope lies outside every in-progress workspace: doctor's binding.tip_agent_key (ADR-0085 d7, d12; decision 4 of 2026-11-29). Since v0.9.0. */
@@ -5883,7 +5888,7 @@ export interface components {
         XCorrelationId: string;
         /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
         Traceparent: string;
-        /** @description Optional on a release act. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
+        /** @description Optional on a release act and on ending a gate-list proposal. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
         ReleaseActIdempotencyKey: string;
         /** @description Claims an idempotency record (key_id, workspace, idem_key) before side effects. On the provider ring the workspace component is the RESOLVED target — the body's workspace, else the key's default_workspace (ADR-0039 d7); for supersede the workspace component is the fixed nil value (ADR-0025 d10), and the record is looked up after step 1 of the supersede rule and before step 2, so a committed supersession always replays, and claimed only after step 2 passes. The request digest is SHA-256 over the RFC 8785 JSON of {method, route, path_params, body} (docs/api/http-api.md, Idempotency). Replay of the same request returns the stored response with header Idempotency-Replay: true; the same key with a different request digest is refused (idempotency.digest_mismatch). A committed record is retained for at least 24 hours — the replay-window setting may only raise that floor — and after it expires the same key is processed as a fresh request (expiry-then-reprocess is documented behavior, not a defect). */
         IdempotencyKey: string;
@@ -7544,7 +7549,7 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
                 /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
                 traceparent?: components["parameters"]["Traceparent"];
-                /** @description Optional on a release act. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
+                /** @description Optional on a release act and on ending a gate-list proposal. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
                 "Idempotency-Key"?: components["parameters"]["ReleaseActIdempotencyKey"];
             };
             path: {
@@ -7593,7 +7598,7 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
                 /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
                 traceparent?: components["parameters"]["Traceparent"];
-                /** @description Optional on a release act. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
+                /** @description Optional on a release act and on ending a gate-list proposal. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
                 "Idempotency-Key"?: components["parameters"]["ReleaseActIdempotencyKey"];
             };
             path: {
@@ -7642,7 +7647,7 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
                 /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
                 traceparent?: components["parameters"]["Traceparent"];
-                /** @description Optional on a release act. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
+                /** @description Optional on a release act and on ending a gate-list proposal. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
                 "Idempotency-Key"?: components["parameters"]["ReleaseActIdempotencyKey"];
             };
             path: {
@@ -7755,7 +7760,7 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
                 /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
                 traceparent?: components["parameters"]["Traceparent"];
-                /** @description Optional on a release act. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
+                /** @description Optional on a release act and on ending a gate-list proposal. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
                 "Idempotency-Key"?: components["parameters"]["ReleaseActIdempotencyKey"];
             };
             path: {
@@ -8021,6 +8026,8 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
                 /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
                 traceparent?: components["parameters"]["Traceparent"];
+                /** @description Optional on a release act and on ending a gate-list proposal. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
+                "Idempotency-Key"?: components["parameters"]["ReleaseActIdempotencyKey"];
             };
             path: {
                 workspace: components["parameters"]["WorkspaceId"];
@@ -8054,6 +8061,8 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
                 /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
                 traceparent?: components["parameters"]["Traceparent"];
+                /** @description Optional on a release act and on ending a gate-list proposal. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
+                "Idempotency-Key"?: components["parameters"]["ReleaseActIdempotencyKey"];
             };
             path: {
                 workspace: components["parameters"]["WorkspaceId"];

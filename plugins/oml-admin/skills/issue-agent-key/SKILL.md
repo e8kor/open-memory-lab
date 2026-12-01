@@ -55,14 +55,22 @@ follows from that.
       person's own workspace, reads each workspace's newest published release, and a workspace
       that is `protected` or `frozen` with approved claims and no release refuses its reads with
       `release.none_published`; `tip` reads today's approved claims, as every key did before
-      releases, and the server admits it for an agent key only inside or above an in-progress
-      workspace, or while the tenant has one person; `pin` with one `--pin <workspace id>=<label>`
-      per workspace reads that published release there. Pass it only if the operator asked, and
-      say which applies before you run step 4. One exception: on a server with one person, which
-      can never publish a release because another person ratifies it, a `latest` agent key is
-      refused in every protected or frozen workspace with approved claims, so recommend
-      `--binding tip` there and say it is marked `one_person`. Ask the operator whether anyone
-      else reviews on the server; do not guess.
+      releases; `pin` with one `--pin <workspace id>=<label>` per workspace reads that published
+      release there. Pass it only if the operator asked, and say which applies before you run
+      step 4. The server admits an agent key at `tip` inside or above an in-progress workspace;
+      while the tenant has one person, marked `one_person`; and when the issuing admin key or a
+      person who reviews the workspace issues it, marked `reviewer_tip`. The admin key this skill
+      runs under always qualifies, so `--binding tip` is admitted on any workspace.
+      One case calls for a recommendation: when no release of the workspace exists and nobody can
+      publish one, a `latest` agent key is refused in a protected or frozen workspace with
+      approved claims. Publishing needs a second person who reviews the workspace; the persons
+      who merely signed up, each with their own workspace, do not count for that. Ask the
+      operator whether a second person reviews the workspace; do not guess. Where none does,
+      recommend `--binding tip` and say the key is marked `reviewer_tip` (or `one_person` where
+      the tenant has one person), that `oml doctor` names it as `binding.reviewer_tip_key`, and
+      that it reads approved claims no release published, so the operator's own approvals reach
+      the agent directly. `oml doctor`'s `binding.tenant_persons` line gives the person count the
+      server reads.
     - **why** the key is issued, one sentence, for example `the nightly digest agent for
       metals-crew`. It goes in `--reason`, is scanned and journalled with the issuance, and a
       second admin person reads it before confirming. Outside a tenant that has only ever had one
@@ -98,8 +106,9 @@ follows from that.
     names the key id, its grants and its default workspace. Exit `1` is the server refusing the issuance, with the reason and the rule
     it names, and nothing was issued; `name.taken` means a key of the tenant, live or revoked,
     already has that name, so ask for another; `request.validation` naming `binding` with
-    `tip_outside_in_progress` means the server admits no agent key at `tip` there, so offer
-    `latest` or a pin. Exit `2` is a local failure: a refusal such as an
+    `tip_outside_in_progress` means the issuing key is neither an admin key nor a person
+    who reviews the workspace, and the workspace is outside every in-progress workspace, so
+    offer `latest` or a pin. Exit `2` is a local failure: a refusal such as an
     existing file or no server configured, where nothing was issued, or one of the two cases at
     the end of this page. Report what the CLI printed and stop; never retry without `--out`.
 
