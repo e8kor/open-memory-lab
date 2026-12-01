@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-11-25
-answers: "how to upgrade an OML server: how migrations run, v0.8.6's migrations 0074, 0075 and 0076, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
+verified: 2026-12-01
+answers: "how to upgrade an OML server: how migrations run, v0.9.0's export default, federation read at each source's latest release, key bindings and the doctor's tip agent key line, what a tenant with one person must do, the attestation an imported version's approval needs, the import targets and the gates a publish passes, and what migrations 0080 to 0088 cost, v0.8.6's migrations 0074, 0075 and 0076, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
 ---
 
 # Upgrade OML
@@ -104,7 +104,9 @@ before.
 
 Count what a server loses before upgrading. `scripts/ops/read_only_counts.sh` reports
 `federation_sources_without_release` per tenant: the protected or frozen workspaces other than
-`universe` that hold an approved claim.
+`universe` that hold an approved claim, accept federated reads and lie in no in-progress subtree, in
+a tenant whose federation policy is enabled. A tenant with federation off reads 0. A tenant with one
+person never publishes, so its loss is for good: see below.
 
 ### Migration 0081: key bindings
 
@@ -113,7 +115,85 @@ it keeps reading the promoted tip (ADR-0085 d7). Adding the column with a consta
 rewrite a row. A new agent or service key outside a user root defaults to `latest`. Such a key is
 refused `release.none_published` in a protected or frozen workspace that holds approved content and
 has no published release. In an open workspace it is served the tip, and each item is marked
-`binding_fallback: "tip"`.
+`binding_fallback: "tip"`. Until such a workspace publishes a release, issue the key with
+`--binding tip` where d7 admits it: inside or above an in-progress workspace, or in a tenant with one
+person, where the key is marked `one_person` (decision 4).
+
+`oml doctor`'s `binding.tip_agent_key` names an agent or service key at `tip` outside every
+in-progress workspace once a scope node of it has a published release (ADR-0085 d7, F3). Right after
+the upgrade it names none: the keys 0081 left at `tip` appear one workspace at a time, as their
+people publish releases, and a key it names can be narrowed with `oml keys bind <key> latest`
+without refusing its reads. Narrowing a key before its protected or frozen workspaces have a
+release refuses its reads there.
+
+### A tenant with one person
+
+Publishing a release needs a second person: the proposer's own person cannot ratify, and no
+`sole_admin` relief applies (ADR-0085 D2, d4). A tenant with one person, a single-operator server
+such as one person's own, therefore never publishes. Two things follow for good, not until a
+release:
+
+- Under O3 every federated source of the tenant stays silent, named `none_published` in
+  `search.sources.skipped`; `universe` is still read at its promoted rows.
+- A new agent or service key issued outside a user root without `--binding` defaults to `latest`
+  and is refused `release.none_published` in every protected or frozen workspace with approved
+  content. Issue new agent keys with `--binding tip`. While the tenant has one person, counted by
+  its user roots, or as one while it has none and its admin record is `sole_admin` (ADR-0085 F4),
+  the key is admitted at `tip` on any workspace and marked `one_person`, and the doctor names it
+  once a release exists. The `oml-admin` plugin's key skill asks for `--binding tip` on such a tenant.
+
+Keys issued before the upgrade stay at `tip`; leave them there.
+
+### Approving an imported version needs the attestation
+
+Since v0.9.0 an approval of a version an import wrote carries `attests_not_source_author: true`, or
+is refused `request.validation` with `details.field: attests_not_source_author` and nothing
+journalled (ADR-0084 d4; decision 9 of 2026-11-29). This covers versions a v0.8.x import left held.
+On the command line pass `oml review approve --attest-not-source-author`, for one item or with
+`--ids`; a bulk approval without it skips each imported item. The SDKs take
+`approve(attests_not_source_author=True)`; the console's Judge page shows the checkbox. Upgrade the
+CLI and the SDKs with the server.
+
+### Imports land in any open or protected workspace
+
+An import into an existing workspace no longer needs it in progress: a `development` workspace, in
+progress or `standard`, or a `protected` one is a target, and a `frozen` one is refused
+`import.target_frozen` (409), which replaces `import.target_not_in_progress` (ADR-0084 D4). A script
+that matched the old code reads the new one. An import into a new name creates the workspace
+`standard`, no longer in progress (I16 superseded): a script that relied on the in-progress landing
+marks the workspace with `oml workspaces mode <workspace> in_progress` after the import. In a
+`protected` workspace, or one with a published or withdrawn release, an imported version is approved
+only by a person's reviewer key of a person other than the importer, else `review.person_required`
+with `details.reason: imported_needs_person`.
+
+### A publish passes its gates
+
+A publish needs the impact gate everywhere and the tests gate where the workspace has a suite: until
+each applied gate passed, or a ratifier overrode each failing case or blocking finding with a reason,
+a publish is refused `workspace.release_refused` with `details.reason: gates` (ADR-0086 d6, D9).
+Run `oml workspaces test` and read `oml workspaces impact` before publishing. No release was
+published before v0.9.0, so none carries a gate record.
+
+### Migrations 0080 to 0088
+
+Each runs in its own transaction, waits at most 5 s for a lock, and fails the start when a wait runs
+longer; the next start runs it again, and each is safe to rerun. None rewrites an existing row.
+
+| Migration | What it costs a live database |
+|---|---|
+| 0080 releases | Three new, empty tables; one CHECK replaced on `admin_fixes`, validated over its rows. |
+| 0081 key bindings | A column with a constant default on `api_keys` and a nullable one on `recall_events`, both catalog-only; the binding CHECK validated under `SHARE UPDATE EXCLUSIVE`. |
+| 0082 test runs | One new, empty table; a column with a constant default on `account_activity`, catalog-only. |
+| 0083 release gates | One new, empty table. |
+| 0084 impact reports and gate lists | Two new, empty tables; on `release_gates` one column and one CHECK replaced, validated over its rows. |
+| 0085 import erasure notices | One CHECK replaced on `notices`, validated over its rows. |
+| 0086 import copies | A column with a constant default on `imports`; `upload_id` made nullable; one CHECK validated over `imports`. |
+| 0087 import rollbacks | Two columns on `admin_fixes`; four CHECKs validated over `admin_fixes`. |
+| 0088 import ledger per source workspace | A column with a constant default on `imports` and `import_ledger`; `import_ledger`'s primary key rebuilt, one unique index over one row per target and source. |
+
+Four tables have CHECKs validated at the start: `admin_fixes`, `notices`, `imports` and
+`release_gates`, the last empty before the upgrade. Each holds rows a person's act wrote, so the
+scans are short; a busy `notices` table is the one to watch.
 
 ## Upgrading to v0.8.6
 

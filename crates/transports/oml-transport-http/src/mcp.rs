@@ -2469,6 +2469,7 @@ mod tests {
             unreviewed,
             body_bytes: 8,
             binding_fallback: false,
+            release_withdrawn: false,
         }
     }
 
@@ -2577,6 +2578,7 @@ mod tests {
                 conflict: Vec::new(),
                 fix: mark,
                 binding_fallback: false,
+                release_withdrawn: false,
             }],
             own_held: Vec::new(),
             served_ids: Vec::new(),

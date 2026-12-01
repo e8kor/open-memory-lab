@@ -748,6 +748,28 @@ export class OmlClient {
     return answer.data as GateListProposal;
   }
 
+  /** Withdraw a pending gate list the calling key's person proposed (ADR-0086 F1-1). */
+  async withdrawGates(workspace: string, proposal: string): Promise<GateListProposal> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/gates/{proposal}/withdraw", {
+        params: { path: { workspace, proposal } },
+        signal,
+      }),
+    );
+    return answer.data as GateListProposal;
+  }
+
+  /** Reject another person's pending gate list (ADR-0086 F1-1). */
+  async rejectGates(workspace: string, proposal: string): Promise<GateListProposal> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/gates/{proposal}/reject", {
+        params: { path: { workspace, proposal } },
+        signal,
+      }),
+    );
+    return answer.data as GateListProposal;
+  }
+
   /** The gates waiting on candidates this person's key would publish, and the lists it would ratify. */
   async reviewGates(): Promise<ReviewGates> {
     const answer = await this.#send((signal) => this.#api.GET("/v2/review/gates", { signal }));
@@ -814,10 +836,11 @@ export class OmlClient {
 
   /**
    * Approve the `serve_id` that `reviewNext` returned, or, omitted, the one item this key has
-   * claimed (ADR-0039 d10); the id is opaque and never built here.
+   * claimed (ADR-0039 d10); the id is opaque and never built here. An approval of a version an
+   * import wrote needs `attests_not_source_author: true` (ADR-0084 d4).
    */
   approve(
-    input: { serve_id?: string; reason?: string } = {},
+    input: { serve_id?: string; reason?: string; attests_not_source_author?: boolean } = {},
     options: WriteOptions = {},
   ): Promise<Written<VerdictResult>> {
     return this.#verdict("approve", input, options);
@@ -833,7 +856,7 @@ export class OmlClient {
 
   #verdict(
     verdict: "approve" | "reject",
-    input: { serve_id?: string; reason?: string },
+    input: { serve_id?: string; reason?: string; attests_not_source_author?: boolean },
     options: WriteOptions,
   ): Promise<Written<VerdictResult>> {
     return this.#write(options.idempotencyKey, (key, signal) =>
@@ -843,6 +866,9 @@ export class OmlClient {
           ...(input.serve_id !== undefined ? { serve_id: input.serve_id } : {}),
           verdict,
           ...(input.reason !== undefined ? { reason: input.reason } : {}),
+          ...(input.attests_not_source_author !== undefined
+            ? { attests_not_source_author: input.attests_not_source_author }
+            : {}),
         },
         signal,
       }),

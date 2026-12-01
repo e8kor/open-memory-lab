@@ -19,7 +19,7 @@ class GateListProposal:
         proposal_id (UUID):
         workspace_id (UUID):
         gates (list[GateListProposalGatesItem]):
-        state (GateListProposalState):
+        state (GateListProposalState): withdrawn and rejected since v0.9.0 (ADR-0086 F1-1).
         proposed_at (str):
         ratified_at (None | str):
     """

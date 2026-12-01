@@ -1631,10 +1631,14 @@ impl WorkspaceRecord {
 /// `workspace_transitions.state`). A proposal made stale by another's
 /// ratification stays `pending` as history; the status read, not the row,
 /// tells it apart (workspaces.md, the status read lists only live proposals).
+/// A pending one ends `withdrawn` by its proposer's person or `rejected` by
+/// another person (ADR-0086 F1-1 of 2026-12-01; ADR-0009 d3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransitionState {
     Pending,
     Ratified,
+    Withdrawn,
+    Rejected,
 }
 
 impl TransitionState {
@@ -1643,6 +1647,8 @@ impl TransitionState {
         match self {
             TransitionState::Pending => "pending",
             TransitionState::Ratified => "ratified",
+            TransitionState::Withdrawn => "withdrawn",
+            TransitionState::Rejected => "rejected",
         }
     }
 
@@ -1652,6 +1658,8 @@ impl TransitionState {
         match word {
             "pending" => Some(TransitionState::Pending),
             "ratified" => Some(TransitionState::Ratified),
+            "withdrawn" => Some(TransitionState::Withdrawn),
+            "rejected" => Some(TransitionState::Rejected),
             _ => None,
         }
     }
@@ -2308,6 +2316,9 @@ pub struct ServedMemory {
     /// release, at the promoted tip: answered `binding_fallback: "tip"` on
     /// the item (ADR-0085 D2; decision 3 of 2026-11-29).
     pub binding_fallback: bool,
+    /// Served to a pinned key from a release since withdrawn: answered
+    /// `withdrawn: true` on the item (ADR-0085 d6).
+    pub release_withdrawn: bool,
     /// A held version an import wrote: its `import_provenance`, the source
     /// verdict and author pseudonym a reviewer reads as evidence, on the
     /// held listing and the named read only (ADR-0084 d4; ADR-0083 d11;
@@ -3402,6 +3413,9 @@ pub struct ServedGuardrail {
     /// release, at the promoted tip: `binding_fallback: "tip"` (decision 3
     /// of 2026-11-29).
     pub binding_fallback: bool,
+    /// Served to a pinned key from a release since withdrawn: answered
+    /// `withdrawn: true` on the item (ADR-0085 d6).
+    pub release_withdrawn: bool,
 }
 
 /// One of the caller's own held guardrails in the scope node's chain,
@@ -3482,6 +3496,9 @@ pub struct ServedSkill {
     /// Served to a release-bound key from a workspace with no published
     /// release, at the promoted tip (ADR-0085 D2).
     pub binding_fallback: bool,
+    /// Served to a pinned key from a release since withdrawn: answered
+    /// `withdrawn: true` on the item (ADR-0085 d6).
+    pub release_withdrawn: bool,
 }
 
 /// One page of the skills offered at a scope node (ADR-0080 d11).
@@ -5178,7 +5195,12 @@ pub enum AppError {
     /// A workspace past its test runs this hour (`limit.rate`,
     /// `details.quota: test_runs_per_hour`; decision 15 of 2026-11-29).
     #[error("the workspace ran {limit} test runs in the last hour, its limit")]
-    TestRunsRate { limit: u32, retry_after_secs: u64 },
+    TestRunsRate {
+        limit: u32,
+        retry_after_secs: u64,
+        /// The pool refused: `gate` or `advisory` (F1-2 of 2026-12-01).
+        runs: &'static str,
+    },
     /// A suite past its case cap (`limit.quota`, `details.quota:
     /// cases_per_suite`; decision 15). No case ran.
     #[error("the suite holds {used} test cases, over its limit of {limit}")]
@@ -5213,6 +5235,11 @@ pub enum AppError {
     /// or not held (`memory.not_held`; ADR-0083 d13).
     #[error("{0}")]
     Withdraw(oml_domain::WithdrawRefusal),
+    /// A withdrawal of a pending gate list or ladder move by a key that is
+    /// neither the proposing key nor one of the proposer's person
+    /// (`access.author_only`; ADR-0086 F1-1 of 2026-12-01).
+    #[error("only the proposer's person withdraws a pending {act} (access.author_only)")]
+    ProposerOnly { act: &'static str },
     /// The target is not the current served tip, at supersede or at the
     /// ratifying verdict; `current_tip` only when the caller can read it
     /// (errors.md `submission.tip_conflict`; ADR-0025 d10, d16).
@@ -6120,6 +6147,10 @@ pub struct ImportRecord {
     pub upload_id: Option<Uuid>,
     pub source_server_id: String,
     pub source_tenant_id: String,
+    /// The source workspace's path, the manifest's first workspace; `""`
+    /// on a row from before v0.9.0 (ADR-0084 d8, d14; the fix-round
+    /// reading of 2026-12-01).
+    pub source_workspace: String,
     pub manifest_digest: String,
     pub signer_fingerprint: String,
     pub authenticated: bool,
@@ -6191,6 +6222,8 @@ pub struct ImportEnded {
     pub target_workspace_id: Uuid,
     pub source_server_id: String,
     pub source_tenant_id: String,
+    /// The ledger row's source workspace (ADR-0084 d8, d14).
+    pub source_workspace: String,
     pub counts: std::collections::BTreeMap<String, u64>,
     pub refusals: Vec<ImportRefusal>,
     pub ledger: ImportLedgerEntry,
@@ -6320,7 +6353,9 @@ pub struct ImpactRecord {
 
 /// A proposal of a workspace's gate list (ADR-0086 d6; decision 15 of
 /// 2026-11-29; migration 0084): pending until another person's reviewer
-/// key ratifies it; the newest ratified one is the list in force.
+/// key ratifies it; the newest ratified one is the list in force. A
+/// pending one ends unratified when its proposer's person withdraws it or
+/// another person rejects it (ADR-0086 F1-1 of 2026-12-01).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateListProposal {
     pub proposal_id: Uuid,
@@ -6333,4 +6368,56 @@ pub struct GateListProposal {
     pub ratifier_key_id: Option<Uuid>,
     pub proposed_at: EventTime,
     pub ratified_at: Option<EventTime>,
+    /// How it ended unratified, if it did (F1-1).
+    pub ended: Option<ProposalEnd>,
+    /// The key that withdrew or rejected it.
+    pub ended_by_key_id: Option<Uuid>,
+}
+
+impl GateListProposal {
+    /// Neither ratified nor ended: the one proposal its node holds live.
+    #[must_use]
+    pub fn pending(&self) -> bool {
+        !self.ratified && self.ended.is_none()
+    }
+
+    /// `pending`, `ratified`, `withdrawn` or `rejected`, as served.
+    #[must_use]
+    pub fn state(&self) -> &'static str {
+        match (self.ratified, self.ended) {
+            (true, _) => "ratified",
+            (false, Some(end)) => end.as_str(),
+            (false, None) => "pending",
+        }
+    }
+}
+
+/// How a pending proposal of a gate list or a ladder move ended without
+/// its ratification (ADR-0086 F1-1 of 2026-12-01; ADR-0009 d3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProposalEnd {
+    /// By its proposing key or a key of the proposer's person.
+    Withdrawn,
+    /// By another person's reviewer key on the node.
+    Rejected,
+}
+
+impl ProposalEnd {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProposalEnd::Withdrawn => "withdrawn",
+            ProposalEnd::Rejected => "rejected",
+        }
+    }
+
+    /// The end an exact word spells; `None` for any other string.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "withdrawn" => Some(ProposalEnd::Withdrawn),
+            "rejected" => Some(ProposalEnd::Rejected),
+            _ => None,
+        }
+    }
 }

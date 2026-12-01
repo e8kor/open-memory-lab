@@ -74,6 +74,20 @@ where
             message: r.reason.to_owned(),
         })?;
         let release = match &against {
+            // A release-bound agent key reads the tip only where d7 lets an
+            // agent key bind it, inside or above an in-progress root: a tip
+            // run elsewhere would read what its binding withholds (ADR-0085
+            // d7; ADR-0086 d2, as read 2026-12-01).
+            Against::Tip
+                if caller.key.used_by == UsedBy::Agent
+                    && caller.key.binding.binding.release_bound()
+                    && !self.in_progress_audience(tenant_id, workspace_id).await? =>
+            {
+                return Err(AppError::AdminField {
+                    field: "against",
+                    message: "agent_not_at_tip: a latest or pinned agent key runs against a release, never the tip, outside an in-progress workspace".to_owned(),
+                });
+            }
             Against::Tip => None,
             Against::Release(label) => Some(
                 self.journal
@@ -156,7 +170,8 @@ where
     /// event, no rank, no `recalls` meter; the run counts once on the
     /// account's `test_runs` meter and journals `workspace.test_run` with
     /// ids and outcomes alone. Refused before any case runs: a workspace
-    /// past [`RUNS_PER_HOUR_MAX`] runs this hour (`limit.rate`), a suite
+    /// past [`RUNS_PER_HOUR_MAX`] gate runs, or as many advisory runs, this
+    /// hour, the two counted apart (`limit.rate`, `details.runs`), a suite
     /// over [`CASES_PER_SUITE_MAX`] cases (`limit.quota`), and a run
     /// against a candidate whose read scope does not cover every node of
     /// its subtree (`gate.run_scope_insufficient`). A candidate run is a
@@ -204,6 +219,35 @@ where
         e
     }
 
+    /// Whether the workspace's pool for this run, gate runs or advisory
+    /// runs, has room this hour: each holds [`RUNS_PER_HOUR_MAX`], counted
+    /// apart, so advisory runs never refuse a gate run (decision 15 as
+    /// F1-2 of 2026-12-01 amends it; finding gates-10).
+    async fn runs_admitted(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        hour_ago: &EventTime,
+        gate: bool,
+    ) -> Result<(), AppError> {
+        if self
+            .journal
+            .test_runs_since(tenant_id, workspace_id, hour_ago, gate)
+            .await?
+            >= RUNS_PER_HOUR_MAX
+        {
+            return Err(self.refusal(
+                tenant_id,
+                AppError::TestRunsRate {
+                    limit: RUNS_PER_HOUR_MAX,
+                    retry_after_secs: 60,
+                    runs: if gate { "gate" } else { "advisory" },
+                },
+            ));
+        }
+        Ok(())
+    }
+
     async fn run_tests_counted(
         &self,
         bearer: Bearer<'_>,
@@ -222,20 +266,9 @@ where
         let now = self.clock.now();
         let hour_ago = EventTime::from_unix_micros(now.unix_micros() - 3_600_000_000)
             .unwrap_or_else(|| now.clone());
-        if self
-            .journal
-            .test_runs_since(tenant_id, workspace_id, &hour_ago)
-            .await?
-            >= RUNS_PER_HOUR_MAX
-        {
-            return Err(self.refusal(
-                tenant_id,
-                AppError::TestRunsRate {
-                    limit: RUNS_PER_HOUR_MAX,
-                    retry_after_secs: 60,
-                },
-            ));
-        }
+        let gate = target.against.gate();
+        self.runs_admitted(tenant_id, workspace_id, &hour_ago, gate)
+            .await?;
         let subtree: Vec<Uuid> = self
             .journal
             .workspace_subtree(tenant_id, workspace_id)
@@ -244,7 +277,6 @@ where
             .map(|w| w.workspace_id)
             .collect();
         let readable = self.nodes_with(&caller, workspace_id, Role::Reader).await?;
-        let gate = target.against.gate();
         if gate && subtree.iter().any(|n| !readable.contains(n)) {
             return Err(self.refusal(
                 tenant_id,
@@ -341,6 +373,11 @@ where
         // The head before the candidate is read again, so a publish or a
         // second gate record between the two fails the commit (#539).
         let prev = self.head_event(tenant_id).await?;
+        // The hour's runs counted again after the head: a run committed in
+        // between moves the head and fails this commit, so two concurrent
+        // runs never both pass the cap (decision 15; gates-10).
+        self.runs_admitted(tenant_id, workspace_id, &hour_ago, gate)
+            .await?;
         let gate_record = match &target.release {
             Some(r) if gate => {
                 let current = self
@@ -357,14 +394,12 @@ where
                         members: Vec::new(),
                     });
                 }
-                let overrides = self
+                let prior = self
                     .journal
                     .release_gates(tenant_id, r.release_id)
                     .await?
                     .into_iter()
-                    .find(|g| g.gate == Gate::Tests)
-                    .map(|g| g.overrides)
-                    .unwrap_or_default();
+                    .find(|g| g.gate == Gate::Tests);
                 let mut rec = GateRecord::plain(
                     Gate::Tests,
                     &r.manifest_digest,
@@ -375,7 +410,16 @@ where
                     "scope_digest": scope,
                     "failing": failing,
                 });
-                rec.overrides = overrides;
+                // A run under another key's reads keeps every case still
+                // open on the recorded gate (ADR-0086 d6; D3 of 2026-11-30).
+                rec.carry_open(prior.as_ref());
+                let open = rec.failing();
+                rec.overrides = prior
+                    .map(|g| g.overrides)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|o| open.contains(&o.item))
+                    .collect();
                 rec.outcome = rec.settled_outcome();
                 Some((r.release_id, rec))
             }
@@ -515,7 +559,7 @@ where
                 ))
             }
             TestCase::Skill { skill, shadows } => {
-                let (_, offer, rows) =
+                let (scope, offer, rows) =
                     match self.offered_skills(caller, Some(&workspace), false).await {
                         Ok(found) => found,
                         Err(AppError::Store(e)) => return Err(AppError::Store(e)),
@@ -523,16 +567,16 @@ where
                             return Ok((Outcome::Fail, json!({ "reason": refusal_word(&e) })));
                         }
                     };
-                let binding = self.skills_binding(caller, &offer).await?;
-                let released = self
-                    .release_rows(caller, &binding, &[MemoryKind::Skill])
-                    .await?;
+                let own = caller.own_key_ids();
                 let found = offer.offered.iter().find(|o| {
                     o.command == *skill
-                        && released.admits(
+                        && scope.released.admits(
                             o.candidate.node,
                             o.candidate.artifact_id,
-                            o.candidate.held,
+                            o.candidate.held
+                                && rows
+                                    .get(&o.candidate.artifact_id)
+                                    .is_some_and(|r| own.contains(&r.author_key_id)),
                         )
                 });
                 let Some(found) = found else {
@@ -584,8 +628,9 @@ where
         }
     }
 
-    /// `GET /v2/workspaces/{w}/test-runs/{id}` (d3): a run of the node with
-    /// its full result, to a key that reads the node, within its 90 days.
+    /// `GET /v2/workspaces/{w}/test-runs/{id}` (d3): a run of the node
+    /// within its 90 days, with its full result to the key that ran it, and
+    /// its case ids and outcomes alone to a ratifier of its release.
     ///
     /// # Errors
     /// A run the node does not hold, or past its 90 days (absent), the
@@ -606,12 +651,39 @@ where
             .await?;
         let now = self.clock.now().unix_micros();
         let kept = oml_domain::test_case::RESULT_RETENTION_DAYS * 86_400 * 1_000_000;
-        self.journal
+        let mut run = self
+            .journal
             .test_run(caller.key.tenant_id, run_id)
             .await?
             .filter(|r| r.workspace_id == workspace_id)
             .filter(|r| now - r.created_at.unix_micros() <= kept)
-            .ok_or(AppError::NotFound)
+            .ok_or(AppError::NotFound)?;
+        // The full result was computed under the running key's reads: it is
+        // that key's alone. A ratifier of the run's release reads its ids
+        // and outcomes, no detail; any other key reads nothing (d3, R3).
+        if caller.own_key_ids().contains(&run.key_id) {
+            return Ok(run);
+        }
+        let ratifier = match run.release_id {
+            Some(release_id) => match self
+                .journal
+                .release(caller.key.tenant_id, release_id)
+                .await?
+            {
+                Some(record) => self.may_ratify(&caller, &record).await?,
+                None => false,
+            },
+            None => false,
+        };
+        if !ratifier {
+            return Err(AppError::NotFound);
+        }
+        if let Some(cases) = run.results.get_mut("cases").and_then(Value::as_array_mut) {
+            for case in cases {
+                case["detail"] = Value::Null;
+            }
+        }
+        Ok(run)
     }
 }
 

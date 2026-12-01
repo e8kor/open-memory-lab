@@ -1076,6 +1076,8 @@ pub fn tail_visible(event_type: &str, subject: &TailSubject<'_>, caller: &TailCa
         | "workspace.reparent"
         | "workspace.status_proposed"
         | "workspace.status_transition"
+        | "workspace.transition_withdrawn"
+        | "workspace.transition_rejected"
         | "workspace.crew_updated"
         | "workspace.release_proposed"
         | "workspace.release_ratified"

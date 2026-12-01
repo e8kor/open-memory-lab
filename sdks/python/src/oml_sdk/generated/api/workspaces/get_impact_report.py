@@ -97,8 +97,10 @@ def sync_detailed(
     (access.not_found). The report covers only the workspaces this key reads and never mentions others,
     not even as a count (d1). It is cached per candidate digest and read scope; computed afresh, it is
     journalled workspace.impact_report with its digests and no claim text, and computed under a key that
-    may publish the candidate it records gate 4 for the digest. A candidate no longer proposed is
-    workspace.release_refused, details.reason state. Since v0.9.0.
+    may publish the candidate it records gate 4 for the digest, keeping every finding still open on the
+    recorded gate when computed under another read scope. A cached report's header names the reading
+    key. While the fork check has failed it is system.unavailable, as a write is. A candidate no longer
+    proposed is workspace.release_refused, details.reason state. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -154,8 +156,10 @@ def sync(
     (access.not_found). The report covers only the workspaces this key reads and never mentions others,
     not even as a count (d1). It is cached per candidate digest and read scope; computed afresh, it is
     journalled workspace.impact_report with its digests and no claim text, and computed under a key that
-    may publish the candidate it records gate 4 for the digest. A candidate no longer proposed is
-    workspace.release_refused, details.reason state. Since v0.9.0.
+    may publish the candidate it records gate 4 for the digest, keeping every finding still open on the
+    recorded gate when computed under another read scope. A cached report's header names the reading
+    key. While the fork check has failed it is system.unavailable, as a write is. A candidate no longer
+    proposed is workspace.release_refused, details.reason state. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -206,8 +210,10 @@ async def asyncio_detailed(
     (access.not_found). The report covers only the workspaces this key reads and never mentions others,
     not even as a count (d1). It is cached per candidate digest and read scope; computed afresh, it is
     journalled workspace.impact_report with its digests and no claim text, and computed under a key that
-    may publish the candidate it records gate 4 for the digest. A candidate no longer proposed is
-    workspace.release_refused, details.reason state. Since v0.9.0.
+    may publish the candidate it records gate 4 for the digest, keeping every finding still open on the
+    recorded gate when computed under another read scope. A cached report's header names the reading
+    key. While the fork check has failed it is system.unavailable, as a write is. A candidate no longer
+    proposed is workspace.release_refused, details.reason state. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -261,8 +267,10 @@ async def asyncio(
     (access.not_found). The report covers only the workspaces this key reads and never mentions others,
     not even as a count (d1). It is cached per candidate digest and read scope; computed afresh, it is
     journalled workspace.impact_report with its digests and no claim text, and computed under a key that
-    may publish the candidate it records gate 4 for the digest. A candidate no longer proposed is
-    workspace.release_refused, details.reason state. Since v0.9.0.
+    may publish the candidate it records gate 4 for the digest, keeping every finding still open on the
+    recorded gate when computed under another read scope. A cached report's header names the reading
+    key. While the fork check has failed it is system.unavailable, as a write is. A candidate no longer
+    proposed is workspace.release_refused, details.reason state. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved

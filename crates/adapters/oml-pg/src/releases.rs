@@ -357,10 +357,43 @@ pub(super) async fn fold_reinstated(
     Ok(())
 }
 
-/// `workspace.release_withdrawn` (d9).
+/// Settles `superseded`, naming `by`, the unconfirmed `release_repoint`
+/// fix whose re-point an act ended: a later re-point, or a withdrawal of
+/// the release it pointed at (ADR-0089 A6; review finding write-4).
+async fn settle_ended_repoint(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    fix_id: Uuid,
+    by: Uuid,
+    at: &EventTime,
+    seq: i64,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE admin_fixes SET state = 'superseded', superseded_by = $3, \
+                settled_at = $4::timestamptz, settled_seq = $5 \
+          WHERE tenant_id = $1 AND id = $2 AND state = 'unconfirmed'",
+    )
+    .bind(tenant_id)
+    .bind(fix_id)
+    .bind(by)
+    .bind(at.as_str())
+    .bind(seq)
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
+    Ok(())
+}
+
+/// `workspace.release_withdrawn` (d9). A re-point to the withdrawn release
+/// ends, and its unconfirmed fix is settled `superseded` naming it.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one withdrawal's fold, its actor and the commit's instant and seq"
+)]
 pub(super) async fn fold_withdrawn(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
+    seq: i64,
     at: &EventTime,
     release_id: Uuid,
     by: Actor<'_>,
@@ -385,12 +418,18 @@ pub(super) async fn fold_withdrawn(
     .execute(&mut **tx)
     .await
     .map_err(backend)?;
-    sqlx::query("DELETE FROM release_pointers WHERE tenant_id = $1 AND release_id = $2")
-        .bind(tenant_id)
-        .bind(release_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(backend)?;
+    let ended: Vec<Option<Uuid>> = sqlx::query_scalar(
+        "DELETE FROM release_pointers WHERE tenant_id = $1 AND release_id = $2 \
+         RETURNING fix_id",
+    )
+    .bind(tenant_id)
+    .bind(release_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(backend)?;
+    for fix_id in ended.into_iter().flatten() {
+        settle_ended_repoint(tx, tenant_id, fix_id, release_id, at, seq).await?;
+    }
     Ok(())
 }
 
@@ -426,10 +465,12 @@ pub(super) async fn fold_acknowledged(
     Ok(())
 }
 
-/// An admin's re-point of `latest` (d13).
+/// An admin's re-point of `latest` (d13). A re-point it replaces has its
+/// unconfirmed fix settled `superseded`, naming this one's fix.
 pub(super) async fn fold_pointer_set(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
+    seq: i64,
     pointer: &LatestPointer,
 ) -> Result<(), StoreError> {
     let (workspace_id, _, _) =
@@ -439,6 +480,20 @@ pub(super) async fn fold_pointer_set(
             "release {} is not a release of workspace {}",
             pointer.release_id, pointer.workspace_id
         )));
+    }
+    let replaced: Option<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT fix_id FROM release_pointers WHERE tenant_id = $1 AND workspace_id = $2 \
+         FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .bind(pointer.workspace_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(backend)?;
+    if let (Some(old), Some(new)) = (replaced.flatten(), pointer.fix_id)
+        && old != new
+    {
+        settle_ended_repoint(tx, tenant_id, old, new, &pointer.at, seq).await?;
     }
     sqlx::query(
         "INSERT INTO release_pointers (tenant_id, workspace_id, release_id, latest_by, fix_id, \

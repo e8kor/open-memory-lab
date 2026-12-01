@@ -3214,13 +3214,16 @@ impl<T: Transport> Client<T> {
 
     /// `POST .../releases/{release}/ratify`, `ratify` (publish), `withdraw`
     /// or `acknowledge` (ADR-0085 d4, d9, D3): `body` is `{label}` for a
-    /// publish, `{reason}` for a withdrawal and `{}` otherwise.
+    /// publish, `{reason}` for a withdrawal and `{}` otherwise. The act is
+    /// claimed under `idempotency_key`, so a form sent twice acts once
+    /// (ADR-0070 d5).
     ///
     /// # Errors
     /// The API's refusal, or no usable answer.
     pub async fn release_act(
         &self,
         call: &Call<'_>,
+        idempotency_key: &str,
         workspace: &str,
         release: &str,
         act: &str,
@@ -3235,7 +3238,7 @@ impl<T: Transport> Client<T> {
                 encode(release),
                 encode(act)
             ),
-            None,
+            Some(idempotency_key),
             Some(body),
         )
         .await
@@ -3297,6 +3300,7 @@ impl<T: Transport> Client<T> {
     pub async fn restore(
         &self,
         call: &Call<'_>,
+        idempotency_key: &str,
         workspace: &str,
         to: &str,
     ) -> Result<Value, Error> {
@@ -3304,7 +3308,7 @@ impl<T: Transport> Client<T> {
             Method::POST,
             Some(call),
             format!("/v2/workspaces/{}/restore", encode(workspace)),
-            None,
+            Some(idempotency_key),
             Some(&serde_json::json!({ "to": to })),
         )
         .await

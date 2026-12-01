@@ -893,3 +893,69 @@ async fn two_concurrent_removals_under_one_key_remove_once_and_answer_alike() {
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["error"]["code"], "idempotency.digest_mismatch");
 }
+
+/// A release withdrawal the console sends twice under one `Idempotency-Key`
+/// withdraws once and replays the first answer, and a published release is
+/// addressed by its label (ADR-0070 d5; ADR-0085 d9, D3; review findings
+/// console-5 and write-6).
+#[tokio::test]
+async fn a_release_withdrawal_sent_twice_under_one_key_withdraws_once_by_its_label() {
+    let w = world().await;
+    let app = app(&w.store);
+    let bob = app
+        .issue_key(
+            &w.admin,
+            &IssueKeyRequest {
+                profile: None,
+                role: Role::Reviewer,
+                name: name("bob-review"),
+                principal: "bob".to_owned(),
+                used_by: Some(UsedBy::Person),
+                default_workspace: None,
+                crew: None,
+                grants: [Role::Reviewer, Role::Reader]
+                    .map(|role| GrantRequest {
+                        node: w.proj.into(),
+                        role,
+                        deny: Vec::new(),
+                        covers: Covers::Subtree,
+                        create: false,
+                    })
+                    .to_vec(),
+                connect_code: false,
+                user: None,
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                person: None,
+                create_workspaces: Vec::new(),
+                binding: None,
+            },
+        )
+        .await
+        .expect("bob's key");
+    support::counts_as(&app, &w.admin, bob.key_id, "bobby").await;
+    let releases = format!("/v2/workspaces/{}/releases", w.proj);
+    let (status, _, cut) = send(&w.router, &releases, &w.ann, "cut-1", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CREATED, "{cut}");
+    let id = cut["release_id"].as_str().expect("an id").to_owned();
+    let (status, _, published) = send(
+        &w.router,
+        &format!("{releases}/{id}/ratify"),
+        &bob.value,
+        "pub-1",
+        Some(json!({"label": "1.0.0"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{published}");
+    let withdraw = format!("{releases}/1.0.0/withdraw");
+    let body = json!({"reason": "a bad rule"});
+    let (status, headers, first) =
+        send(&w.router, &withdraw, &w.ann, "wd-1", Some(body.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert!(!replayed(&headers));
+    let (status, headers, again) = send(&w.router, &withdraw, &w.ann, "wd-1", Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert!(replayed(&headers), "the second send replays");
+    assert_eq!(again, first);
+}

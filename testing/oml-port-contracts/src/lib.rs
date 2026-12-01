@@ -61,7 +61,7 @@ use oml_app::types::{
     RefreshFacts, RefreshOutcome, StateClause, SweepReport, TenantRow, TokenPair, TokenRecord,
     TransitionRecord, TransitionState, UnnamedRows, WorkspaceRecord,
 };
-use oml_app::types::{FindingVerdict, FoundBy, VersionFinding};
+use oml_app::types::{FindingVerdict, FoundBy, ProposalEnd, VersionFinding};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -4856,6 +4856,114 @@ pub async fn a_proposed_transition_is_pending_and_listed_by_its_workspace_in_pro
             .expect("pending"),
         Vec::<TransitionRecord>::new(),
         "another tenant lists none of this tenant's proposals"
+    );
+}
+
+/// A pending proposal ends `withdrawn` or `rejected` in its event's commit:
+/// it leaves the node's pending list, reads back with its state, keeps the
+/// node's status, and is neither ratified nor ended again
+/// ([`StoreError::TransitionStale`]) (ADR-0009 d3 as ADR-0086 F1-1 amends
+/// it).
+pub async fn an_ended_transition_leaves_the_pending_list_and_is_never_ratified_or_ended_again<
+    S: JournalStore,
+>(
+    store: &S,
+) {
+    let node = Uuid::from_u128(0xB510);
+    let (proposer, ratifier) = (Uuid::from_u128(0xD510), Uuid::from_u128(0xD511));
+    let mut rig = transition_ground(store, 51, node, (proposer, ratifier)).await;
+    let t = rig.tenant_id;
+    let mut withdrawn = pending_transition(
+        t,
+        Uuid::from_u128(0xE510),
+        node,
+        WorkspaceStatus::Development,
+        proposer,
+    );
+    let mut rejected = pending_transition(
+        t,
+        Uuid::from_u128(0xE511),
+        node,
+        WorkspaceStatus::Development,
+        proposer,
+    );
+    for p in [&mut withdrawn, &mut rejected] {
+        rig.propose_transition(store, p).await.expect("proposal");
+    }
+    let end = |transition_id, end, key_id| {
+        (
+            match end {
+                ProposalEnd::Withdrawn => event_types::WORKSPACE_TRANSITION_WITHDRAWN,
+                ProposalEnd::Rejected => event_types::WORKSPACE_TRANSITION_REJECTED,
+            },
+            json!({ "transition_id": Uuid::to_string(&transition_id) }),
+            MetadataFold::TransitionEnded {
+                transition_id,
+                end,
+                key_id,
+            },
+        )
+    };
+    for (p, how, key) in [
+        (&withdrawn, ProposalEnd::Withdrawn, proposer),
+        (&rejected, ProposalEnd::Rejected, ratifier),
+    ] {
+        let (event_type, payload, fold) = end(p.transition_id, how, key);
+        rig.commit(store, event_type, payload, fold, None)
+            .await
+            .expect("a pending proposal ends");
+    }
+    assert_eq!(
+        store.pending_transitions(t, node).await.expect("pending"),
+        Vec::<TransitionRecord>::new(),
+        "an ended proposal is no longer pending"
+    );
+    assert_eq!(
+        store
+            .transition(t, withdrawn.transition_id)
+            .await
+            .expect("read")
+            .map(|r| r.state),
+        Some(TransitionState::Withdrawn)
+    );
+    assert_eq!(
+        store
+            .transition(t, rejected.transition_id)
+            .await
+            .expect("read")
+            .map(|r| r.state),
+        Some(TransitionState::Rejected)
+    );
+    let (event_type, payload, fold) = end(withdrawn.transition_id, ProposalEnd::Rejected, ratifier);
+    assert!(
+        matches!(
+            rig.commit(store, event_type, payload, fold, None).await,
+            Err(StoreError::TransitionStale { .. })
+        ),
+        "an ended proposal ends once"
+    );
+    assert!(
+        matches!(
+            rig.ratify_transition(
+                store,
+                rejected.transition_id,
+                node,
+                WorkspaceStatus::Protected,
+                ratifier
+            )
+            .await,
+            Err(StoreError::TransitionStale { .. })
+        ),
+        "an ended proposal is never ratified"
+    );
+    assert_eq!(
+        store
+            .workspace(t, node)
+            .await
+            .expect("read")
+            .map(|w| w.status),
+        Some(WorkspaceStatus::Development),
+        "the node keeps its status"
     );
 }
 
@@ -11698,6 +11806,12 @@ where
     .await;
     Box::pin(
         ratifying_a_transition_moves_the_workspaces_status_in_the_same_commit_as_its_event(
+            &new_store().await,
+        ),
+    )
+    .await;
+    Box::pin(
+        an_ended_transition_leaves_the_pending_list_and_is_never_ratified_or_ended_again(
             &new_store().await,
         ),
     )

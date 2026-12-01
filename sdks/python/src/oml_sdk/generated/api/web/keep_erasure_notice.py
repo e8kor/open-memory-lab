@@ -90,13 +90,14 @@ def sync_detailed(
 ) -> Response[ErrorEnvelope | Notice]:
     """The person keeps an imported version whose source was erased, clearing its erasure notice.
 
-     Requires: a key that counts as a recipient of the import_erasure notice, a person holding reviewer
-    on the target workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix's
-    reason is and journalled with import.erasure_notice_kept, naming the notice and the target's
-    artifact id and version; the notice is cleared for every recipient. Any other notice, one that is
-    not the person's, or one already cleared answers access.not_found. The erasure of the version the
-    notice names clears it as well, with no act of its own (ADR-0084 d13; decision 8 of 2026-11-29).
-    Since v0.9.0.
+     Requires: a key used by a person (a session key or a person's own key; an agent's or a service's key
+    that counts as the person answers access.verb_ceiling, since a Keep is the person's own act) that
+    counts as a recipient of the import_erasure notice, a person holding reviewer on the target
+    workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix's reason is and
+    journalled with import.erasure_notice_kept, naming the notice and the target's artifact id and
+    version; the notice is cleared for every recipient. Any other notice, one that is not the person's,
+    or one already cleared answers access.not_found. The erasure of the version the notice names clears
+    it as well, with no act of its own (ADR-0084 d13; decision 8 of 2026-11-29). Since v0.9.0.
 
     Args:
         notice (UUID):
@@ -139,13 +140,14 @@ def sync(
 ) -> ErrorEnvelope | Notice | None:
     """The person keeps an imported version whose source was erased, clearing its erasure notice.
 
-     Requires: a key that counts as a recipient of the import_erasure notice, a person holding reviewer
-    on the target workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix's
-    reason is and journalled with import.erasure_notice_kept, naming the notice and the target's
-    artifact id and version; the notice is cleared for every recipient. Any other notice, one that is
-    not the person's, or one already cleared answers access.not_found. The erasure of the version the
-    notice names clears it as well, with no act of its own (ADR-0084 d13; decision 8 of 2026-11-29).
-    Since v0.9.0.
+     Requires: a key used by a person (a session key or a person's own key; an agent's or a service's key
+    that counts as the person answers access.verb_ceiling, since a Keep is the person's own act) that
+    counts as a recipient of the import_erasure notice, a person holding reviewer on the target
+    workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix's reason is and
+    journalled with import.erasure_notice_kept, naming the notice and the target's artifact id and
+    version; the notice is cleared for every recipient. Any other notice, one that is not the person's,
+    or one already cleared answers access.not_found. The erasure of the version the notice names clears
+    it as well, with no act of its own (ADR-0084 d13; decision 8 of 2026-11-29). Since v0.9.0.
 
     Args:
         notice (UUID):
@@ -183,13 +185,14 @@ async def asyncio_detailed(
 ) -> Response[ErrorEnvelope | Notice]:
     """The person keeps an imported version whose source was erased, clearing its erasure notice.
 
-     Requires: a key that counts as a recipient of the import_erasure notice, a person holding reviewer
-    on the target workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix's
-    reason is and journalled with import.erasure_notice_kept, naming the notice and the target's
-    artifact id and version; the notice is cleared for every recipient. Any other notice, one that is
-    not the person's, or one already cleared answers access.not_found. The erasure of the version the
-    notice names clears it as well, with no act of its own (ADR-0084 d13; decision 8 of 2026-11-29).
-    Since v0.9.0.
+     Requires: a key used by a person (a session key or a person's own key; an agent's or a service's key
+    that counts as the person answers access.verb_ceiling, since a Keep is the person's own act) that
+    counts as a recipient of the import_erasure notice, a person holding reviewer on the target
+    workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix's reason is and
+    journalled with import.erasure_notice_kept, naming the notice and the target's artifact id and
+    version; the notice is cleared for every recipient. Any other notice, one that is not the person's,
+    or one already cleared answers access.not_found. The erasure of the version the notice names clears
+    it as well, with no act of its own (ADR-0084 d13; decision 8 of 2026-11-29). Since v0.9.0.
 
     Args:
         notice (UUID):
@@ -230,13 +233,14 @@ async def asyncio(
 ) -> ErrorEnvelope | Notice | None:
     """The person keeps an imported version whose source was erased, clearing its erasure notice.
 
-     Requires: a key that counts as a recipient of the import_erasure notice, a person holding reviewer
-    on the target workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix's
-    reason is and journalled with import.erasure_notice_kept, naming the notice and the target's
-    artifact id and version; the notice is cleared for every recipient. Any other notice, one that is
-    not the person's, or one already cleared answers access.not_found. The erasure of the version the
-    notice names clears it as well, with no act of its own (ADR-0084 d13; decision 8 of 2026-11-29).
-    Since v0.9.0.
+     Requires: a key used by a person (a session key or a person's own key; an agent's or a service's key
+    that counts as the person answers access.verb_ceiling, since a Keep is the person's own act) that
+    counts as a recipient of the import_erasure notice, a person holding reviewer on the target
+    workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix's reason is and
+    journalled with import.erasure_notice_kept, naming the notice and the target's artifact id and
+    version; the notice is cleared for every recipient. Any other notice, one that is not the person's,
+    or one already cleared answers access.not_found. The erasure of the version the notice names clears
+    it as well, with no act of its own (ADR-0084 d13; decision 8 of 2026-11-29). Since v0.9.0.
 
     Args:
         notice (UUID):

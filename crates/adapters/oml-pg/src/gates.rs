@@ -7,7 +7,7 @@ use oml_app::domain::name::Name;
 use oml_app::domain::release::{GateList, GateRecord};
 use oml_app::domain::test_case::{Outcome, RESULT_RETENTION_DAYS};
 use oml_app::ports::StoreError;
-use oml_app::types::{CaseOutcome, GateListProposal, ImpactRecord, TestRunRecord};
+use oml_app::types::{CaseOutcome, GateListProposal, ImpactRecord, ProposalEnd, TestRunRecord};
 use serde_json::Value;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -218,12 +218,43 @@ pub(super) async fn fold_gates_set(
     let done = sqlx::query(
         "UPDATE gate_lists SET ratifier_key_id = $3, ratified_at = $4::timestamptz, \
                 ratified_seq = $5 \
-          WHERE tenant_id = $1 AND id = $2 AND ratifier_key_id IS NULL",
+          WHERE tenant_id = $1 AND id = $2 AND ratifier_key_id IS NULL AND ended IS NULL",
     )
     .bind(tenant_id)
     .bind(proposal_id)
     .bind(ratifier_key_id)
     .bind(at.as_str())
+    .bind(seq)
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
+    if done.rows_affected() != 1 {
+        return Err(StoreError::Backend(format!(
+            "gate-list proposal {proposal_id} is not pending"
+        )));
+    }
+    Ok(())
+}
+
+/// `workspace.gates_withdrawn` or `workspace.gates_rejected` (migration
+/// 0089; ADR-0086 F1-1): the pending proposal ends `end` by `key_id`; one
+/// no longer pending, or none, is refused.
+pub(super) async fn fold_gates_ended(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    seq: i64,
+    proposal_id: Uuid,
+    end: ProposalEnd,
+    key_id: Uuid,
+) -> Result<(), StoreError> {
+    let done = sqlx::query(
+        "UPDATE gate_lists SET ended = $3, ended_by_key_id = $4, ended_seq = $5 \
+          WHERE tenant_id = $1 AND id = $2 AND ratifier_key_id IS NULL AND ended IS NULL",
+    )
+    .bind(tenant_id)
+    .bind(proposal_id)
+    .bind(end.as_str())
+    .bind(key_id)
     .bind(seq)
     .execute(&mut **tx)
     .await
@@ -315,16 +346,19 @@ impl PgStore {
         tenant_id: Uuid,
         workspace_id: Uuid,
         since: &EventTime,
+        gate: bool,
     ) -> Result<u32, StoreError> {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
         let n: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM test_runs \
-              WHERE tenant_id = $1 AND workspace_id = $2 AND created_at >= $3::timestamptz",
+              WHERE tenant_id = $1 AND workspace_id = $2 AND created_at >= $3::timestamptz \
+                AND gate = $4",
         )
         .bind(tenant_id)
         .bind(workspace_id)
         .bind(since.as_str())
+        .bind(gate)
         .fetch_one(&mut *tx)
         .await
         .map_err(backend)?;
@@ -386,13 +420,15 @@ impl PgStore {
             Option<Uuid>,
             String,
             Option<String>,
+            Option<String>,
+            Option<Uuid>,
         );
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
         let rows: Vec<Row> = sqlx::query_as(&format!(
             "SELECT id, workspace_id, gates, proposer_key_id, proposer_person, ratifier_key_id, \
                     to_char(proposed_at AT TIME ZONE 'UTC', {TS}), \
-                    to_char(ratified_at AT TIME ZONE 'UTC', {TS}) \
+                    to_char(ratified_at AT TIME ZONE 'UTC', {TS}), ended, ended_by_key_id \
                FROM gate_lists \
               WHERE tenant_id = $1 AND ($2::uuid IS NULL OR workspace_id = $2) \
               ORDER BY proposed_seq"
@@ -405,7 +441,18 @@ impl PgStore {
         tx.commit().await.map_err(backend)?;
         rows.into_iter()
             .map(
-                |(id, workspace_id, gates, proposer_key_id, person, ratifier, at, ratified_at)| {
+                |(
+                    id,
+                    workspace_id,
+                    gates,
+                    proposer_key_id,
+                    person,
+                    ratifier,
+                    at,
+                    ratified_at,
+                    ended,
+                    ended_by_key_id,
+                )| {
                     Ok(GateListProposal {
                         proposal_id: id,
                         tenant_id,
@@ -420,6 +467,14 @@ impl PgStore {
                         ratifier_key_id: ratifier,
                         proposed_at: time(&at)?,
                         ratified_at: ratified_at.as_deref().map(time).transpose()?,
+                        ended: ended
+                            .map(|e| {
+                                ProposalEnd::parse(&e).ok_or_else(|| {
+                                    StoreError::Backend(format!("gate list ended {e:?}"))
+                                })
+                            })
+                            .transpose()?,
+                        ended_by_key_id,
                     })
                 },
             )

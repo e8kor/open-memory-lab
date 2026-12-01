@@ -3377,7 +3377,7 @@ fn claim_edge_from_row(row: &PgRow) -> Result<ClaimEdgeRecord, StoreError> {
 /// The columns an import's record reads, its position counted from the
 /// versions recorded (ADR-0084 d15).
 const IMPORT_COLUMNS: &str = "i.tenant_id, i.id, i.target_workspace_id, i.importer_key_id, \
-     i.upload_id, i.source_server_id, i.source_tenant_id, i.manifest_digest, \
+     i.upload_id, i.source_server_id, i.source_tenant_id, i.source_workspace, i.manifest_digest, \
      i.signer_fingerprint, i.authenticated, i.allow_older, i.state, i.counts, i.refusals, \
      to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
          AS created_at_signed, \
@@ -3400,6 +3400,7 @@ fn import_from_row(row: &PgRow) -> Result<oml_app::types::ImportRecord, StoreErr
         upload_id: row.try_get("upload_id").map_err(backend)?,
         source_server_id: row.try_get("source_server_id").map_err(backend)?,
         source_tenant_id: row.try_get("source_tenant_id").map_err(backend)?,
+        source_workspace: row.try_get("source_workspace").map_err(backend)?,
         manifest_digest: row.try_get("manifest_digest").map_err(backend)?,
         signer_fingerprint: row.try_get("signer_fingerprint").map_err(backend)?,
         authenticated: row.try_get("authenticated").map_err(backend)?,
@@ -4788,9 +4789,7 @@ async fn apply_fold(
             .await
             .map_err(backend)?;
             if kept.rows_affected() == 0 {
-                return Err(StoreError::Backend(format!(
-                    "notice {notice_id} is not an open import erasure notice"
-                )));
+                return Err(StoreError::NoticeNotOpen { notice_id });
             }
         }
         MetadataFold::RecoveryRequested(recovery) => {
@@ -5112,9 +5111,10 @@ async fn apply_fold(
             sqlx::query(
                 "INSERT INTO import_ledger (tenant_id, target_workspace_id, source_server_id, \
                         source_tenant_id, exported_at, release_label, release_manifest_digest, \
-                        signer_fingerprint, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, ($9)::timestamptz) \
-                 ON CONFLICT (tenant_id, target_workspace_id, source_server_id, source_tenant_id) \
+                        signer_fingerprint, updated_at, source_workspace) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, ($9)::timestamptz, $10) \
+                 ON CONFLICT (tenant_id, target_workspace_id, source_server_id, source_tenant_id, \
+                        source_workspace) \
                  DO UPDATE SET exported_at = GREATEST(import_ledger.exported_at, EXCLUDED.exported_at), \
                     release_label = EXCLUDED.release_label, \
                     release_manifest_digest = EXCLUDED.release_manifest_digest, \
@@ -5129,6 +5129,7 @@ async fn apply_fold(
             .bind(&ended.ledger.release_manifest_digest)
             .bind(&ended.ledger.signer_fingerprint)
             .bind(at.as_str())
+            .bind(&ended.source_workspace)
             .execute(&mut **tx)
             .await
             .map_err(backend)?;
@@ -6404,6 +6405,7 @@ async fn apply_fold(
             releases::fold_withdrawn(
                 tx,
                 tenant_id,
+                seq,
                 at,
                 release_id,
                 releases::Actor {
@@ -6431,7 +6433,7 @@ async fn apply_fold(
             .await?;
         }
         MetadataFold::ReleasePointerSet(pointer) => {
-            releases::fold_pointer_set(tx, tenant_id, &pointer).await?;
+            releases::fold_pointer_set(tx, tenant_id, seq, &pointer).await?;
         }
         MetadataFold::ReleasePointerCleared {
             workspace_id,
@@ -6461,6 +6463,20 @@ async fn apply_fold(
             ratifier_key_id,
         } => {
             gates::fold_gates_set(tx, tenant_id, seq, at, proposal_id, ratifier_key_id).await?;
+        }
+        MetadataFold::GatesEnded {
+            proposal_id,
+            end,
+            key_id,
+        } => {
+            gates::fold_gates_ended(tx, tenant_id, seq, proposal_id, end, key_id).await?;
+        }
+        MetadataFold::TransitionEnded {
+            transition_id,
+            end,
+            key_id,
+        } => {
+            end_transition(tx, tenant_id, seq, transition_id, end, key_id).await?;
         }
         MetadataFold::TransitionRatified {
             transition_id,
@@ -6498,6 +6514,62 @@ async fn apply_fold(
             ratify_brief_edge(tx, tenant_id, edge_id, ratifier_key_id, seq).await?;
         }
     }
+    Ok(())
+}
+
+/// `workspace.transition_withdrawn` or `workspace.transition_rejected`
+/// (migration 0089; ADR-0009 d3 as ADR-0086 F1-1 amends it): the pending
+/// row becomes `withdrawn` or `rejected` by `key_id`, the node's status
+/// unchanged. The row is locked and re-read under the chain lock, so one
+/// ratified or ended since the act read it is
+/// [`StoreError::TransitionStale`].
+async fn end_transition(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    seq: i64,
+    transition_id: Uuid,
+    end: oml_app::types::ProposalEnd,
+    key_id: Uuid,
+) -> Result<(), StoreError> {
+    let row: Option<(Uuid, String, String, String)> = sqlx::query_as(
+        "SELECT workspace_id, from_status, to_status, state FROM workspace_transitions \
+         WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .bind(transition_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(backend)?;
+    let Some((workspace_id, from, to, state)) = row else {
+        return Err(StoreError::Backend(format!(
+            "transition {transition_id} is not held by this tenant"
+        )));
+    };
+    if state != TransitionState::Pending.as_str() {
+        let status = |s: &str| {
+            WorkspaceStatus::parse(s).ok_or_else(|| {
+                StoreError::Backend(format!("transition {transition_id} has status {s:?}"))
+            })
+        };
+        return Err(StoreError::TransitionStale {
+            transition_id,
+            workspace_id,
+            from: status(&from)?,
+            to: status(&to)?,
+        });
+    }
+    sqlx::query(
+        "UPDATE workspace_transitions SET state = $3, ended_by_key_id = $4, ended_seq = $5 \
+         WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(transition_id)
+    .bind(end.as_str())
+    .bind(key_id)
+    .bind(seq)
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
     Ok(())
 }
 
@@ -7244,6 +7316,7 @@ async fn meter_plan(
         | MetadataFold::DeletionClosed { .. }
         | MetadataFold::TransitionProposed(_)
         | MetadataFold::TransitionRatified { .. }
+        | MetadataFold::TransitionEnded { .. }
         | MetadataFold::ReleaseProposed(_)
         | MetadataFold::ReleaseRatified { .. }
         | MetadataFold::ReleaseWithdrawn { .. }
@@ -7256,6 +7329,7 @@ async fn meter_plan(
         | MetadataFold::GateOverridden { .. }
         | MetadataFold::GatesProposed(_)
         | MetadataFold::GatesSet { .. }
+        | MetadataFold::GatesEnded { .. }
         | MetadataFold::ClaimEdgeProposed(_)
         | MetadataFold::ClaimEdgeRatified { .. }
         | MetadataFold::BriefEdgeProposed(_)
@@ -9600,22 +9674,28 @@ impl JournalStore for PgStore {
         target_workspace_id: Uuid,
         source_server_id: &str,
         source_tenant_id: &str,
+        source_workspace: &str,
     ) -> Result<oml_app::types::ImportTargetView, StoreError> {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
-        // What imports from this source into this target wrote.
+        // What imports from this source workspace into this target wrote,
+        // and those from before v0.9.0, which named none; `own` marks the
+        // workspace's own (the fix-round reading of 2026-12-01).
         let written = sqlx::query(
-            "SELECT v.memory_id, v.source_artifact_id, v.source_version, m.claim_key \
+            "SELECT v.memory_id, v.source_artifact_id, v.source_version, m.claim_key, \
+                    i.source_workspace = $5 AS own \
                FROM import_versions v \
                JOIN imports i ON i.tenant_id = v.tenant_id AND i.id = v.import_id \
                JOIN memories m ON m.tenant_id = v.tenant_id AND m.id = v.memory_id \
               WHERE v.tenant_id = $1 AND i.target_workspace_id = $2 \
-                AND i.source_server_id = $3 AND i.source_tenant_id = $4",
+                AND i.source_server_id = $3 AND i.source_tenant_id = $4 \
+                AND i.source_workspace IN ($5, '')",
         )
         .bind(tenant_id)
         .bind(target_workspace_id)
         .bind(source_server_id)
         .bind(source_tenant_id)
+        .bind(source_workspace)
         .fetch_all(&mut *tx)
         .await
         .map_err(backend)?;
@@ -9631,15 +9711,27 @@ impl JournalStore for PgStore {
         .fetch_all(&mut *tx)
         .await
         .map_err(backend)?;
+        // The workspace's own row, else the one from before v0.9.0, else
+        // another workspace's row for its pin alone.
         let ledger = sqlx::query(
-            "SELECT exported_at, release_label, release_manifest_digest, signer_fingerprint \
+            "SELECT CASE WHEN source_workspace IN ($5, '') THEN exported_at ELSE '' END \
+                        AS exported_at, \
+                    CASE WHEN source_workspace IN ($5, '') THEN release_label END \
+                        AS release_label, \
+                    CASE WHEN source_workspace IN ($5, '') THEN release_manifest_digest END \
+                        AS release_manifest_digest, \
+                    signer_fingerprint \
                FROM import_ledger WHERE tenant_id = $1 AND target_workspace_id = $2 \
-                AND source_server_id = $3 AND source_tenant_id = $4",
+                AND source_server_id = $3 AND source_tenant_id = $4 \
+              ORDER BY source_workspace = $5 DESC, source_workspace = '' DESC, \
+                    source_workspace \
+              LIMIT 1",
         )
         .bind(tenant_id)
         .bind(target_workspace_id)
         .bind(source_server_id)
         .bind(source_tenant_id)
+        .bind(source_workspace)
         .fetch_optional(&mut *tx)
         .await
         .map_err(backend)?;
@@ -9652,8 +9744,11 @@ impl JournalStore for PgStore {
             let source: String = row.try_get("source_artifact_id").map_err(backend)?;
             let version: i64 = row.try_get("source_version").map_err(backend)?;
             let claim_key: String = row.try_get("claim_key").map_err(backend)?;
+            let own: bool = row.try_get("own").map_err(backend)?;
             written_ids.insert(memory_id);
-            imported_keys.insert(claim_key);
+            if own {
+                imported_keys.insert(claim_key);
+            }
             view.imported
                 .push((source.clone(), u64::try_from(version).map_err(backend)?));
             view.carried.push((source, memory_id));
@@ -9723,9 +9818,11 @@ impl JournalStore for PgStore {
         // an empty exported_at bounds no later bundle's age.
         sqlx::query(
             "INSERT INTO import_ledger (tenant_id, target_workspace_id, source_server_id, \
-                    source_tenant_id, exported_at, signer_fingerprint, updated_at) \
-             VALUES ($1, $2, $3, $4, '', $5, ($6)::timestamptz) \
-             ON CONFLICT (tenant_id, target_workspace_id, source_server_id, source_tenant_id) \
+                    source_tenant_id, exported_at, signer_fingerprint, updated_at, \
+                    source_workspace) \
+             VALUES ($1, $2, $3, $4, '', $5, ($6)::timestamptz, $7) \
+             ON CONFLICT (tenant_id, target_workspace_id, source_server_id, source_tenant_id, \
+                    source_workspace) \
              DO NOTHING",
         )
         .bind(import.tenant_id)
@@ -9734,13 +9831,19 @@ impl JournalStore for PgStore {
         .bind(&import.source_tenant_id)
         .bind(&import.signer_fingerprint)
         .bind(at.as_str())
+        .bind(&import.source_workspace)
         .execute(&mut *tx)
         .await
         .map_err(backend)?;
+        // The source's pin, on any of its workspaces' rows: every row
+        // pinned the key its first import named (the fix-round reading of
+        // 2026-12-01).
         let pinned: String = sqlx::query_scalar(
             "SELECT signer_fingerprint FROM import_ledger \
               WHERE tenant_id = $1 AND target_workspace_id = $2 AND source_server_id = $3 \
-                AND source_tenant_id = $4",
+                AND source_tenant_id = $4 \
+              ORDER BY source_workspace = '' DESC, updated_at \
+              LIMIT 1",
         )
         .bind(import.tenant_id)
         .bind(import.target_workspace_id)
@@ -9756,9 +9859,10 @@ impl JournalStore for PgStore {
         sqlx::query(
             "INSERT INTO imports (tenant_id, id, target_workspace_id, importer_key_id, upload_id, \
                     source_server_id, source_tenant_id, manifest_digest, signer_fingerprint, \
-                    authenticated, allow_older, state, counts, refusals, created_at, copy) \
+                    authenticated, allow_older, state, counts, refusals, created_at, copy, \
+                    source_workspace) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
-                    ($15)::timestamptz, $5 IS NULL)",
+                    ($15)::timestamptz, $5 IS NULL, $16)",
         )
         .bind(import.tenant_id)
         .bind(import.import_id)
@@ -9775,6 +9879,7 @@ impl JournalStore for PgStore {
         .bind(json!(import.counts))
         .bind(serde_json::to_value(&import.refusals).map_err(backend)?)
         .bind(import.created_at.as_str())
+        .bind(&import.source_workspace)
         .execute(&mut *tx)
         .await
         .map_err(backend)?;
@@ -12831,8 +12936,9 @@ impl JournalStore for PgStore {
         tenant_id: Uuid,
         workspace_id: Uuid,
         since: &EventTime,
+        gate: bool,
     ) -> Result<u32, StoreError> {
-        self.pg_test_runs_since(tenant_id, workspace_id, since)
+        self.pg_test_runs_since(tenant_id, workspace_id, since, gate)
             .await
     }
 

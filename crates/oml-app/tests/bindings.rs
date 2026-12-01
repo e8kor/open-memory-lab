@@ -623,6 +623,27 @@ async fn the_guardrail_set_read_is_served_marked_rather_than_refused() {
         .find(|g| g.artifact_id == id)
         .expect("the promoted guardrail is served");
     assert!(served.binding_fallback);
+    // The doctor names the key and the workspace on decision 3's own line,
+    // apart from D2's open-workspace fallbacks (ADR-0085 d12).
+    let names = r
+        .app
+        .binding_names(r.boot.tenant_id)
+        .await
+        .expect("the names");
+    assert!(
+        names
+            .guardrail_fallbacks
+            .iter()
+            .any(|(k, _)| *k == key.key_id),
+        "{names:?}"
+    );
+    assert!(
+        !r.app
+            .binding_reads(r.boot.tenant_id)
+            .fallback_keys
+            .contains(&key.key_id),
+        "a guardrail-set fallback is not counted as D2's"
+    );
 }
 
 #[tokio::test]
@@ -1092,8 +1113,11 @@ async fn a_release_proposal_reaches_the_events_tail_naming_no_person() {
 }
 
 /// Doctor names a live agent key at `tip` outside every in-progress
-/// workspace, as a key issued before bindings reads, and counts no agent
-/// key at `latest` (ADR-0085 d7, d12; decision 4 of 2026-11-29).
+/// workspace once a scope node of it has a published release, as d7 says,
+/// so the keys migration 0081 left at `tip` are not named before a release
+/// makes narrowing them safe; it counts no agent key at `latest` (ADR-0085
+/// d7, d12; decision 4 of 2026-11-29; the fix-round reading F3 of
+/// 2026-12-01; review finding docs-4).
 #[tokio::test]
 async fn doctor_counts_the_agent_keys_at_tip_outside_every_in_progress_workspace() {
     let r = rig().await;
@@ -1115,13 +1139,24 @@ async fn doctor_counts_the_agent_keys_at_tip_outside_every_in_progress_workspace
     )
     .await
     .expect("issued");
+    let unreleased = r
+        .app
+        .fix_stats(r.boot.tenant_id)
+        .await
+        .expect("stats")
+        .tip_agent_keys;
+    assert_eq!(
+        unreleased, 0,
+        "no release of its scope yet: narrowing it would refuse its reads"
+    );
+    published(&r).await;
     let after = r
         .app
         .fix_stats(r.boot.tenant_id)
         .await
         .expect("stats")
         .tip_agent_keys;
-    assert_eq!(after, 1);
+    assert_eq!(after, 1, "its scope node has a published release");
 }
 
 /// A released in-progress workspace is a trusted source, read at its latest
@@ -1209,4 +1244,591 @@ async fn a_federated_read_of_a_released_in_progress_workspace_serves_its_latest_
     let hits = r.recalled(reader.value.as_str(), &req).await;
     assert_eq!(hits, vec![member], "the release's member alone");
     assert!(!hits.contains(&held) && !hits.contains(&later));
+}
+
+/// A skill `skill` on `node`, written by `by`: its id.
+async fn skill_by(r: &Rig, by: &IssuedKey, idem: &str, node: &str, skill: &str) -> Uuid {
+    r.app
+        .submit_memory(
+            by.value.as_str(),
+            &SubmitRequest {
+                claim_key: None,
+                kind_fields: Some(oml_app::types::KindFields::Skill {
+                    name: skill.to_owned(),
+                    description: "Probe the lab and report.".to_owned(),
+                }),
+                ..submit(idem, "Run the lab probe.", node, MemoryKind::Skill)
+            },
+        )
+        .await
+        .expect("a skill")
+        .receipt
+        .memory_id
+}
+
+/// The skill commands offered to `key` at `node`, each with its id.
+async fn offered_at(r: &Rig, key: &IssuedKey, node: &str) -> Vec<(String, Uuid)> {
+    r.app
+        .skills(
+            key.value.as_str(),
+            &oml_app::types::SkillRequest {
+                workspace: Some(by_name(node)),
+                include_own_held: false,
+                cursor: None,
+            },
+        )
+        .await
+        .expect("the skill read")
+        .skills
+        .into_iter()
+        .map(|s| (s.name, s.artifact_id))
+        .collect()
+}
+
+/// `proj`, open, with `lab` below it in progress, where lou wrote a held
+/// skill `probe`: the skill's id and the command and workspace name a tip
+/// key in the in-progress audience is offered it under at `proj`.
+async fn held_skill_below(r: &Rig) -> (Uuid, String) {
+    r.workspace("proj", "universe").await;
+    r.workspace("lab", "proj").await;
+    let lead = r
+        .key(
+            Role::Reviewer,
+            "lara",
+            vec![grant("lab", Role::Reviewer), grant("lab", Role::Reader)],
+        )
+        .await;
+    r.app
+        .set_workspace_mode(
+            lead.value.as_str(),
+            by_name("lab"),
+            WorkspaceMode::InProgress,
+        )
+        .await
+        .expect("in progress");
+    let lou = r
+        .key(
+            Role::Contributor,
+            "lou",
+            vec![grant("lab", Role::Reader), grant("lab", Role::Submitter)],
+        )
+        .await;
+    let held = skill_by(r, &lou, "lab-probe", "lab", "probe").await;
+    let tip = bound_key(
+        r,
+        "tia",
+        UsedBy::Agent,
+        vec![grant("proj", Role::Reader)],
+        Some(Binding::Tip),
+    )
+    .await
+    .expect("an agent key at tip above an in-progress root (d7)");
+    let offered = offered_at(r, &tip, "proj").await;
+    let (command, _) = offered
+        .into_iter()
+        .find(|(_, id)| *id == held)
+        .expect("a tip key above the in-progress root is offered the held skill (ADR-0080 d16)");
+    (held, command)
+}
+
+/// A `latest` key is never offered or served another author's held skill
+/// below its scope, on any surface: the skill set (MCP `prompts/list`),
+/// one skill by command (`prompts/get`) and by workspace and command
+/// (`resources/read`), and recall (ADR-0085 d6: only a `tip` key gets the
+/// in-progress view).
+#[tokio::test]
+async fn a_latest_key_is_never_offered_another_authors_held_skill_below_its_scope() {
+    let r = rig().await;
+    let (held, command) = held_skill_below(&r).await;
+    let key = latest_reader(&r, "proj").await;
+    assert!(
+        offered_at(&r, &key, "proj")
+            .await
+            .iter()
+            .all(|(_, id)| *id != held),
+        "the skill set"
+    );
+    let read = |workspace_name: Option<&str>| oml_app::types::SkillRead {
+        command: command.clone(),
+        workspace_name: workspace_name.map(ToOwned::to_owned),
+        include_own_held: false,
+    };
+    assert_eq!(
+        r.app
+            .skill(key.value.as_str(), Some(&by_name("proj")), &read(None))
+            .await
+            .expect("the prompt read"),
+        None,
+        "a prompt"
+    );
+    assert_eq!(
+        r.app
+            .skill(
+                key.value.as_str(),
+                Some(&by_name("proj")),
+                &read(Some("lab"))
+            )
+            .await
+            .expect("the resource read"),
+        None,
+        "a resource"
+    );
+    let hits = r
+        .app
+        .recall(
+            key.value.as_str(),
+            &RecallRequest {
+                include_unreviewed: None,
+                kinds: vec![MemoryKind::Skill],
+                ..recall("lab probe", Some("proj"))
+            },
+        )
+        .await
+        .expect("recall");
+    assert!(
+        hits.hits.iter().all(|h| h.served.memory.memory_id != held),
+        "recall"
+    );
+}
+
+/// `node` cut by rhea and published as `label` by a second person's
+/// reviewer key: the release's id and node.
+async fn publish_at(r: &Rig, node: &str, label: &str) -> (Uuid, Uuid) {
+    let pia = r
+        .key(
+            Role::Reviewer,
+            "pia",
+            vec![
+                grant("shared", Role::Reviewer),
+                grant("shared", Role::Reader),
+            ],
+        )
+        .await;
+    let record = r
+        .app
+        .propose_release(r.reviewer.value.as_str(), by_name(node))
+        .await
+        .expect("a candidate")
+        .record;
+    r.app
+        .publish_release(pia.value.as_str(), by_name(node), record.release_id, label)
+        .await
+        .expect("published");
+    (record.release_id, record.workspace_id)
+}
+
+/// `target` superseded by the writer with `body`, approved by rhea: the
+/// new version's id.
+async fn revised(r: &Rig, idem: &str, target: Uuid, body: &str, skill: Option<&str>) -> Uuid {
+    let id = r
+        .app
+        .supersede(
+            r.writer.value.as_str(),
+            &oml_app::types::SupersedeRequest {
+                idempotency_key: idem.to_owned(),
+                on_similar: Default::default(),
+                target_id: target,
+                body: body.to_owned(),
+                kind: None,
+                retirement: false,
+                derives_from: Vec::new(),
+                reason: None,
+                workspace: None,
+                refuse_vocabulary_target: false,
+                severity: None,
+                rule: None,
+                kind_fields: skill.map(|name| oml_app::types::KindFields::Skill {
+                    name: name.to_owned(),
+                    description: "Deploy the service and check it again.".to_owned(),
+                }),
+                valid_from: None,
+                valid_until: None,
+                anchor: None,
+                format: None,
+                title: None,
+                origin: None,
+                expected_version: 1,
+            },
+        )
+        .await
+        .expect("a successor")
+        .receipt
+        .memory_id;
+    r.app
+        .post_verdict(r.reviewer.value.as_str(), id, Verdict::Approve, None)
+        .await
+        .expect("approve");
+    id
+}
+
+/// A child's own newer release governs the child for a `latest` key: the
+/// ancestor's release member of a claim the child's release revised is
+/// never served beside it (ADR-0085 d6, B3).
+#[tokio::test]
+async fn a_childs_own_release_is_never_mixed_with_its_ancestors_release() {
+    let r = rig().await;
+    let old = r
+        .approved(
+            "child-fact",
+            "the child runbook names the old pager",
+            "shared-child",
+            MemoryKind::Memory,
+        )
+        .await;
+    publish_at(&r, "shared", "1.0.0").await;
+    let new = revised(
+        &r,
+        "child-fact-2",
+        old,
+        "the child runbook names the new pager",
+        None,
+    )
+    .await;
+    publish_at(&r, "shared-child", "1.0.0").await;
+    let key = latest_reader(&r, "shared").await;
+    let hits = r
+        .recalled(
+            key.value.as_str(),
+            &recall("child runbook pager", Some("shared")),
+        )
+        .await;
+    assert!(
+        hits.contains(&new),
+        "the child's own release serves the new version"
+    );
+    assert!(
+        !hits.contains(&old),
+        "the ancestor's member of the same claim is not served beside it"
+    );
+}
+
+/// A pin on a child governs the child: a newer ancestor release's members
+/// in the child are never served beside the pinned label (ADR-0085 d6, B3).
+#[tokio::test]
+async fn a_child_pin_is_never_mixed_with_a_newer_ancestor_release() {
+    let r = rig().await;
+    let old = r
+        .approved(
+            "child-pin-fact",
+            "the child runbook names the old pager",
+            "shared-child",
+            MemoryKind::Memory,
+        )
+        .await;
+    let (_, child) = publish_at(&r, "shared-child", "1.0.0").await;
+    let new = revised(
+        &r,
+        "child-pin-fact-2",
+        old,
+        "the child runbook names the new pager",
+        None,
+    )
+    .await;
+    publish_at(&r, "shared", "1.0.0").await;
+    let key = bound_key(
+        &r,
+        "pim",
+        UsedBy::Agent,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Pin([(child, "1.0.0".to_owned())].into())),
+    )
+    .await
+    .expect("a pinned key");
+    let hits = r
+        .recalled(
+            key.value.as_str(),
+            &recall("child runbook pager", Some("shared")),
+        )
+        .await;
+    assert!(hits.contains(&old), "the pinned label's member");
+    assert!(
+        !hits.contains(&new),
+        "the newer ancestor release's member is not served in the pinned child"
+    );
+}
+
+/// A `latest` key is offered the released member skill, not a newer tip
+/// promoted since the cut, on the skill set and a prompt (ADR-0085 d5, d6).
+#[tokio::test]
+async fn a_latest_key_is_offered_the_member_skill_not_the_newer_tip() {
+    let r = rig().await;
+    let v1 = skill_by(&r, &r.writer, "deploy-v1", "shared", "deploy").await;
+    r.app
+        .post_verdict(r.reviewer.value.as_str(), v1, Verdict::Approve, None)
+        .await
+        .expect("approve");
+    publish_at(&r, "shared", "1.0.0").await;
+    let v2 = revised(
+        &r,
+        "deploy-v2",
+        v1,
+        "Run the deploy script twice.",
+        Some("deploy"),
+    )
+    .await;
+    let key = latest_reader(&r, "shared").await;
+    let offered = offered_at(&r, &key, "shared").await;
+    assert!(
+        offered.iter().any(|(_, id)| *id == v1),
+        "the member skill is offered: {offered:?}"
+    );
+    assert!(
+        offered.iter().all(|(_, id)| *id != v2),
+        "the newer tip is not"
+    );
+    let (command, _) = offered.into_iter().find(|(_, id)| *id == v1).expect("v1");
+    let prompt = r
+        .app
+        .skill(
+            key.value.as_str(),
+            Some(&by_name("shared")),
+            &oml_app::types::SkillRead {
+                command,
+                workspace_name: None,
+                include_own_held: false,
+            },
+        )
+        .await
+        .expect("the prompt read")
+        .expect("the member skill as a prompt");
+    assert_eq!(prompt.skill.artifact_id, v1);
+}
+
+/// At an instant, a `latest` key's recall and listing agree: a released
+/// workspace serves nothing at an instant, on either path (ADR-0059 d15,
+/// d18; ADR-0085 d6).
+#[tokio::test]
+async fn a_latest_keys_recall_and_listing_agree_at_an_instant() {
+    let r = rig().await;
+    published(&r).await;
+    let key = latest_reader(&r, "shared").await;
+    r.clock.advance(60);
+    let at = oml_app::ports::Clock::now(&r.clock);
+    let recalled = r
+        .recalled(
+            key.value.as_str(),
+            &RecallRequest {
+                as_of: Some(at.clone()),
+                ..recall("glossary", Some("shared"))
+            },
+        )
+        .await;
+    let listed: Vec<Uuid> = r
+        .app
+        .list_memories(
+            key.value.as_str(),
+            &ListRequest {
+                as_of: Some(at),
+                ..list(Some("shared"))
+            },
+        )
+        .await
+        .expect("a listing")
+        .items
+        .iter()
+        .map(|i| i.memory.memory_id)
+        .collect();
+    assert_eq!(
+        recalled, listed,
+        "recall and the listing agree at an instant"
+    );
+}
+
+/// An admin adding a child pin to a release cut after the ancestor's
+/// pinned one widens what the key reads there, so it is refused
+/// `admin_widens`, never journalled as an at-once narrowing (ADR-0085 d7,
+/// B3; ADR-0097 d3).
+#[tokio::test]
+async fn admin_adding_a_child_pin_to_a_newer_release_is_refused_admin_widens() {
+    let r = rig().await;
+    let (_, shared) = publish_at(&r, "shared", "1.0.0").await;
+    r.approved(
+        "child-later",
+        "the child runbook names the later pager",
+        "shared-child",
+        MemoryKind::Memory,
+    )
+    .await;
+    let (_, child) = publish_at(&r, "shared-child", "3.0.0").await;
+    let key = bound_key(
+        &r,
+        "pim",
+        UsedBy::Agent,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Pin([(shared, "1.0.0".to_owned())].into())),
+    )
+    .await
+    .expect("a pinned key");
+    let refused = r
+        .app
+        .set_key_binding(
+            r.admin(),
+            Reference::Id(key.key_id),
+            Binding::Pin([(shared, "1.0.0".to_owned()), (child, "3.0.0".to_owned())].into()),
+            Some("pin the child"),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            AppError::Binding {
+                reason: "admin_widens",
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+}
+
+/// A pin names a published release: a withdrawn label is refused
+/// `pin_unpublished` at issuance and on a binding change (ADR-0085 D3, O7).
+#[tokio::test]
+async fn pinning_to_a_withdrawn_label_is_refused_pin_unpublished() {
+    let r = rig().await;
+    let (release, shared) = publish_at(&r, "shared", "1.0.0").await;
+    r.app
+        .withdraw_release(
+            r.reviewer.value.as_str(),
+            by_name("shared"),
+            release,
+            Some("a loosened rule"),
+        )
+        .await
+        .expect("withdrawn");
+    let refused = bound_key(
+        &r,
+        "pim",
+        UsedBy::Agent,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Pin([(shared, "1.0.0".to_owned())].into())),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            AppError::Binding {
+                reason: "pin_unpublished",
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+}
+
+/// A pin to a release since withdrawn keeps being served, each item
+/// marked withdrawn, on recall, the listing and get (ADR-0085 d6).
+#[tokio::test]
+async fn a_pin_to_a_withdrawn_release_is_served_marked_withdrawn() {
+    let r = rig().await;
+    let (release, shared) = publish_at(&r, "shared", "1.0.0").await;
+    let key = bound_key(
+        &r,
+        "pim",
+        UsedBy::Agent,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Pin([(shared, "1.0.0".to_owned())].into())),
+    )
+    .await
+    .expect("a pinned key");
+    r.app
+        .withdraw_release(
+            r.reviewer.value.as_str(),
+            by_name("shared"),
+            release,
+            Some("a loosened rule"),
+        )
+        .await
+        .expect("withdrawn");
+    let hits = r
+        .app
+        .recall(key.value.as_str(), &recall("glossary", Some("shared")))
+        .await
+        .expect("recall")
+        .hits;
+    assert_eq!(
+        hits.iter()
+            .map(|h| (h.served.memory.memory_id, h.served.release_withdrawn))
+            .collect::<Vec<_>>(),
+        vec![(r.approved, true)]
+    );
+    let page = r
+        .app
+        .list_memories(key.value.as_str(), &list(Some("shared")))
+        .await
+        .expect("a listing");
+    assert!(page.items.iter().all(|i| i.release_withdrawn));
+    assert!(!page.items.is_empty());
+    assert!(
+        r.app
+            .get_memory(key.value.as_str(), r.approved)
+            .await
+            .expect("get")
+            .release_withdrawn
+    );
+}
+
+/// A released descendant's skill is no recall hit at an ancestor scope: it
+/// is neither offered nor applicable there (ADR-0092 d3; ADR-0080 d11
+/// answer 5).
+#[tokio::test]
+async fn a_released_descendants_skill_is_no_recall_hit_at_its_ancestor() {
+    let r = rig().await;
+    let child = skill_by(&r, &r.writer, "child-probe", "shared-child", "probe").await;
+    r.app
+        .post_verdict(r.reviewer.value.as_str(), child, Verdict::Approve, None)
+        .await
+        .expect("approve");
+    publish_at(&r, "shared", "1.0.0").await;
+    let key = latest_reader(&r, "shared").await;
+    let hits = r
+        .recalled(
+            key.value.as_str(),
+            &RecallRequest {
+                kinds: vec![MemoryKind::Skill],
+                ..recall("lab probe", Some("shared"))
+            },
+        )
+        .await;
+    assert!(!hits.contains(&child), "{hits:?}");
+}
+
+/// The doctor names each key pinned to a withdrawn release, and counts
+/// the tenant's keys by binding (ADR-0085 d12).
+#[tokio::test]
+async fn the_doctor_names_a_key_pinned_to_a_withdrawn_release() {
+    let r = rig().await;
+    let (release, shared) = publish_at(&r, "shared", "1.0.0").await;
+    let key = bound_key(
+        &r,
+        "pim",
+        UsedBy::Agent,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Pin([(shared, "1.0.0".to_owned())].into())),
+    )
+    .await
+    .expect("a pinned key");
+    r.app
+        .withdraw_release(
+            r.reviewer.value.as_str(),
+            by_name("shared"),
+            release,
+            Some("a loosened rule"),
+        )
+        .await
+        .expect("withdrawn");
+    let names = r
+        .app
+        .binding_names(r.boot.tenant_id)
+        .await
+        .expect("the names");
+    assert_eq!(
+        names.withdrawn_pins,
+        vec![(key.key_id, shared, "1.0.0".to_owned())]
+    );
+    let stats = r.app.fix_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(stats.withdrawn_pin_keys, 1);
+    assert_eq!(stats.keys_pin, 1);
+    assert!(stats.keys_latest >= 1 || stats.keys_tip >= 1);
 }

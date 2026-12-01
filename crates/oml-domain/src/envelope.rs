@@ -292,6 +292,18 @@ pub mod event_types {
     /// (d6): `{proposal_id, workspace_id, gates, proposed_by_key_id,
     /// ratified_by_key_id}`.
     pub const WORKSPACE_GATES_SET: &str = "workspace.gates_set";
+    /// A pending gate-list proposal withdrawn by its proposer's person
+    /// (ADR-0086 F1-1 of 2026-12-01).
+    pub const WORKSPACE_GATES_WITHDRAWN: &str = "workspace.gates_withdrawn";
+    /// A pending gate-list proposal rejected by another person's reviewer
+    /// key (ADR-0086 F1-1).
+    pub const WORKSPACE_GATES_REJECTED: &str = "workspace.gates_rejected";
+    /// A pending ladder move withdrawn by its proposer's person (ADR-0009
+    /// d3 as ADR-0086 F1-1 amends it).
+    pub const WORKSPACE_TRANSITION_WITHDRAWN: &str = "workspace.transition_withdrawn";
+    /// A pending ladder move rejected by another person's reviewer key
+    /// (ADR-0009 d3 as ADR-0086 F1-1 amends it).
+    pub const WORKSPACE_TRANSITION_REJECTED: &str = "workspace.transition_rejected";
     /// An admin key read the tenant's recall events: how many, how many
     /// carried query text, and the page's bounds (ADR-0054 d2, as amended).
     pub const TELEMETRY_EVENTS_READ: &str = "telemetry.events_read";

@@ -49,8 +49,10 @@ from .generated.api.workspaces import (
     propose_release,
     ratify_gates,
     ratify_release,
+    reject_gates,
     restore_release,
     run_tests,
+    withdraw_gates,
     withdraw_release,
 )
 from .generated.client import Client
@@ -75,12 +77,12 @@ from .generated.models import (
     Memory,
     MemoryPage,
     MemorySummary,
+    Origin,
+    OriginKind,
     OverrideReleaseGateBody,
     OverrideReleaseGateGate,
     ProposeGatesBody,
     ProposeGatesBodyGatesItem,
-    Origin,
-    OriginKind,
     RatifyReleaseBody,
     RecallRequest,
     RecallRequestMatch,
@@ -865,6 +867,19 @@ class OmlClient:
             lambda: ratify_gates.sync_detailed(workspace, uuid.UUID(proposal), client=self._api)
         ).parsed
 
+    def withdraw_gates(self, workspace: str, proposal: str) -> GateListProposal:
+        """Withdraw a pending gate list the calling key's person proposed
+        (ADR-0086 F1-1)."""
+        return self._send(
+            lambda: withdraw_gates.sync_detailed(workspace, uuid.UUID(proposal), client=self._api)
+        ).parsed
+
+    def reject_gates(self, workspace: str, proposal: str) -> GateListProposal:
+        """Reject another person's pending gate list (ADR-0086 F1-1)."""
+        return self._send(
+            lambda: reject_gates.sync_detailed(workspace, uuid.UUID(proposal), client=self._api)
+        ).parsed
+
     def review_gates(self) -> ReviewGates:
         """The gates waiting on candidates this person's key would publish,
         and the gate lists it would ratify (ADR-0083 d11)."""
@@ -939,11 +954,19 @@ class OmlClient:
         *,
         reason: str | None = None,
         idempotency_key: str | None = None,
+        attests_not_source_author: bool | None = None,
     ) -> Written[VerdictResult]:
         """Approve the `serve_id` that `review_next` returned, or, omitted, the
         one item this key has claimed (ADR-0039 d10); the id is opaque and
-        never built here."""
-        return self._verdict(VerdictRequestVerdict.APPROVE, serve_id, reason, idempotency_key)
+        never built here. An approval of a version an import wrote needs
+        `attests_not_source_author=True` (ADR-0084 d4)."""
+        return self._verdict(
+            VerdictRequestVerdict.APPROVE,
+            serve_id,
+            reason,
+            idempotency_key,
+            attests_not_source_author,
+        )
 
     def reject(
         self,
@@ -962,8 +985,14 @@ class OmlClient:
         serve_id: str | None,
         reason: str | None,
         idempotency_key: str | None,
+        attests_not_source_author: bool | None = None,
     ) -> Written[VerdictResult]:
-        request = VerdictRequest(verdict=verdict, serve_id=_opt(serve_id), reason=_opt(reason))
+        request = VerdictRequest(
+            verdict=verdict,
+            serve_id=_opt(serve_id),
+            reason=_opt(reason),
+            attests_not_source_author=_opt(attests_not_source_author),
+        )
         return self._write(
             idempotency_key,
             lambda key: post_verdict.sync_detailed(

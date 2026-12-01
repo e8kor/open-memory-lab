@@ -656,16 +656,22 @@ pub async fn gate_records_runs_reports_and_gate_lists_read_back<S: JournalStore>
         .expect("the run");
     assert_eq!(read.cases, run.cases);
     assert!(read.gate);
+    let since = EventTime::parse("2000-01-01T00:00:00.000000Z").expect("time");
     assert_eq!(
         store
-            .test_runs_since(
-                tenant_id,
-                team,
-                &EventTime::parse("2000-01-01T00:00:00.000000Z").expect("time")
-            )
+            .test_runs_since(tenant_id, team, &since, true)
             .await
             .expect("count"),
-        1
+        1,
+        "the gate run counts in the gate pool"
+    );
+    assert_eq!(
+        store
+            .test_runs_since(tenant_id, team, &since, false)
+            .await
+            .expect("count"),
+        0,
+        "and not in the advisory pool (ADR-0086 F1-2)"
     );
     let gates = store
         .release_gates(tenant_id, release_id)
@@ -790,6 +796,8 @@ pub async fn gate_records_runs_reports_and_gate_lists_read_back<S: JournalStore>
         ratifier_key_id: None,
         proposed_at: at.clone(),
         ratified_at: None,
+        ended: None,
+        ended_by_key_id: None,
     };
     t.rig
         .commit(
@@ -840,6 +848,73 @@ pub async fn gate_records_runs_reports_and_gate_lists_read_back<S: JournalStore>
             .is_err(),
         "a proposal is ratified once"
     );
+    // F1-1: a pending proposal ends withdrawn, once, and is then neither
+    // ratified nor ended again; a ratified one is never ended.
+    let second = GateListProposal {
+        proposal_id: Uuid::from_u128(0x6A7E_1158),
+        ..proposal.clone()
+    };
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::WORKSPACE_GATES_PROPOSED,
+            json!({}),
+            MetadataFold::GatesProposed(second.clone()),
+            None,
+        )
+        .await
+        .expect("a second proposal");
+    let end = |proposal_id| MetadataFold::GatesEnded {
+        proposal_id,
+        end: oml_app::types::ProposalEnd::Withdrawn,
+        key_id: Uuid::from_u128(0xA1),
+    };
+    t.rig
+        .commit(
+            &store,
+            oml_app::domain::event_types::WORKSPACE_GATES_WITHDRAWN,
+            json!({}),
+            end(second.proposal_id),
+            None,
+        )
+        .await
+        .expect("a withdrawal");
+    let lists = store
+        .gate_lists(tenant_id, Some(team))
+        .await
+        .expect("lists");
+    let ended = lists
+        .iter()
+        .find(|p| p.proposal_id == second.proposal_id)
+        .expect("the ended row is kept");
+    assert_eq!(ended.ended, Some(oml_app::types::ProposalEnd::Withdrawn));
+    assert_eq!(ended.ended_by_key_id, Some(Uuid::from_u128(0xA1)));
+    assert!(!ended.pending() && !ended.ratified);
+    for (event_type, fold) in [
+        (
+            oml_app::domain::event_types::WORKSPACE_GATES_WITHDRAWN,
+            end(second.proposal_id),
+        ),
+        (
+            oml_app::domain::event_types::WORKSPACE_GATES_SET,
+            MetadataFold::GatesSet {
+                proposal_id: second.proposal_id,
+                ratifier_key_id: Uuid::from_u128(0xB0),
+            },
+        ),
+        (
+            oml_app::domain::event_types::WORKSPACE_GATES_WITHDRAWN,
+            end(proposal.proposal_id),
+        ),
+    ] {
+        assert!(
+            t.rig
+                .commit(&store, event_type, json!({}), fold, None)
+                .await
+                .is_err(),
+            "{event_type}: only a pending proposal ends or is ratified"
+        );
+    }
 }
 
 /// Every release port law, each over a fresh store from `make`.

@@ -14,7 +14,10 @@ and 4 recorded `not_built` while unbuilt; the retention, caps and gate list; the
 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator (A7: lane A's readings
 for #420 accepted, and the gate list, `workspace.gates_set`, the gates review list and the Gate
 overrides group built with #419 and #421; at the end of this record) · amended 2026-11-30 by the
-operator (D1 to D9: lane D's readings for #419 and #420 decided; at the end of this record)
+operator (D1 to D9: lane D's readings for #419 and #420 decided; at the end of this record) ·
+amended 2026-12-01 by the operator (lane F1's readings decided; F1-1: a pending gate-list proposal
+or ladder move is withdrawn or rejected; F1-2: gate runs counted apart from advisory runs, amending
+decision 15; at the end of this record)
 
 **Release:** not scheduled; after ADR-0085
 
@@ -140,7 +143,8 @@ release is held to, so it is reviewed content) and R3 (a run reads only what its
 - Each run costs one recall per `recall` case and one decision per `guardrail` case; a cap on cases
   per suite and runs per hour is set at the build, unmeasured until then. *(Set 2026-11-29 by the
   operator, decision 15 at the end of this record: 200 cases per suite, 30 runs per hour per
-  workspace, both unmeasured.)*
+  workspace, both unmeasured. Amended 2026-12-01 by the operator, F1-2: 30 gate runs and 30
+  advisory runs per hour per workspace, counted apart.)*
 - The operator's answers of 2026-11-14, each the recommendation: the ratifier overrides a failing
   test or a blocking finding with a reason (d6), through the route d6 names; test cases are
   reviewed claims (d1).
@@ -188,10 +192,15 @@ written, marked, and the decision below governs. Nothing here is built.
   - **Caps.** At most 200 `test` cases per suite, a suite being the promoted cases of one release
     subtree; and at most 30 runs per hour per workspace, gate and advisory runs together. A run
     over either cap is refused by name before any case runs. All three values are unmeasured, and
-    each gets a bottleneck row with the build.
+    each gets a bottleneck row with the build. *(Amended 2026-12-01 by the operator, F1-2 at the
+    end of this record: gate runs and advisory runs are counted apart, at most 30 of each per hour
+    per workspace.)*
   - **The gate list** lives in the workspace's review policy object (ADR-0012 d3), as d6 says.
     `workspace.gates_set` follows the propose-and-ratify pattern of a ladder move (ADR-0009 d3):
-    one person's reviewer key on the node proposes, another person's ratifies.
+    one person's reviewer key on the node proposes, another person's ratifies. *(Amended
+    2026-12-01 by the operator, F1-1 at the end of this record: the proposer's person withdraws a
+    pending proposal, and another person's reviewer key rejects it, on the gate list and the
+    ladder alike.)*
   - *Rejected:* no caps, which leaves a run-cost denial of service open to any key that may start a
     run; keeping full results for good, which keeps every case's query text and hits beyond the
     release page's use for them.
@@ -286,3 +295,68 @@ blocking finding.
   skill case's `shadows` names the last segment of each place the offered skill shadows. A
   document's `doc/` links are its markdown link targets under `doc/`, resolved among the run's
   documents.
+
+## Readings of the review fix round, 2026-12-01 (lane F1), decided by the operator, 2026-12-01
+
+Each reading below is where d2, d3 and d6 left the reviewed behaviour open. Each was built on PR
+#558 and marked for the operator, who accepted every one on 2026-12-01 (F1-3, findings gates-2,
+gates-4 and gates-1): each is **decided by the operator, 2026-12-01**.
+
+- **A run's result is the running key's (d3, R3).** A run's full result, the claim keys each
+  case served and the decisions, was computed under the running key's reads. `GET
+  .../test-runs/{run}` serves it whole to that key alone; a person's reviewer key that may ratify
+  the run's release reads each case's ids and outcome with `detail` null; any other key, an
+  agent's included, is `access.not_found`. *Rejected:* serving the full result to every reader of
+  the node, which hands an agent the claim keys of ancestors, sources and held rows its binding or
+  a denial withholds.
+- **A release-bound agent key runs no `tip` outside an in-progress audience (d2; ADR-0085 d7).**
+  d2 lets `against` override the binding, but ADR-0085 d7 binds an agent key to `tip` only inside
+  or above an in-progress root. A `latest` or pinned agent key's `against: tip` elsewhere is
+  `request.validation`, `details.field: against`. Service keys keep `tip`, since a CI key already
+  reads candidates (d7). *Rejected:* downgrading the run to the key's own binding, which records a
+  run as `tip` that did not read the tip.
+- **A recompute never lowers a recorded gate (d6; ADR-0087 d7; D3 of 2026-11-30).** A gate 3 or
+  gate 4 record computed under another read scope for the same manifest digest keeps every item
+  still open on the recorded one, until a ratifier overrides it; under the same scope the new
+  record replaces the old, overrides kept for the items still listed. *Rejected:* last writer
+  wins, which lets a ratifier with narrower reads wipe a blocking finding no one acknowledged.
+
+**The two questions, decided by the operator, 2026-12-01 (F1-1, F1-2).** Lane F1 asked them on
+PR #558; the operator answered both the same day, and both are built with this section.
+
+- **F1-1 — A pending gate-list proposal or ladder move is withdrawn by its proposer's person and
+  rejected by another person (d6, decision 15; ADR-0009 d3; finding gates-6).** One unratified
+  proposal held every later one on its node (`proposal.pending`), with no act to end it but the
+  ratification nobody wanted. Two acts now end a pending proposal, on the gate list and on the
+  ladder alike:
+  - **Withdraw**, `POST /v2/workspaces/{w}/gates/{proposal}/withdraw` and
+    `POST /v2/workspaces/{w}/transitions/{transition_id}/withdraw`: by the proposing key, or by any
+    key that counts as the proposer's person. A proposal whose key counts as no person, an agent's
+    ladder move (ADR-0095 d5), is withdrawn by its own key alone. Any other key is
+    `access.author_only`. Journalled `workspace.gates_withdrawn` or `workspace.transition_withdrawn`.
+  - **Reject**, `POST .../gates/{proposal}/reject` and `POST .../transitions/{transition_id}/reject`:
+    by a person's reviewer key on the node (used_by person, reviewer effective access) that counts
+    as a person other than the proposer's, and, where the proposing key counts as no person, other
+    than the person of the admin who issued it, as ratification reads it (ADR-0097 d17). The
+    proposer's own key or person is `review.ratifier_is_proposer`, under `sole_admin` too, since
+    that person withdraws instead; an admin, agent or service key is `access.verb_ceiling`.
+    Journalled `workspace.gates_rejected` or `workspace.transition_rejected`.
+  - Each act reads the chain head first, then the proposal, so an act committed in between fails
+    the commit and the retry reads it (ADR-0097 d2). A gate-list proposal no longer pending is
+    `access.not_found`, as for ratify; a ladder move no longer pending is
+    `workspace.transition_refused`, reason `stale`, as for ratify. The proposal keeps its row with
+    `state` `withdrawn` or `rejected` and the key that ended it; the list in force and the node's
+    status are unchanged, and the next proposal on the node is admitted. The CLI's `oml workspaces
+    gates withdraw|reject` and `oml workspaces status withdraw|reject`, and both SDKs, send them.
+  - *Rejected:* a new proposal superseding a pending one, which lets any reviewer erase another
+    person's proposal without a journalled reason of its own; an expiry, which ends a proposal on
+    a timer no person chose.
+- **F1-2 — Gate runs are counted apart from advisory runs (decision 15; finding gates-10).** The
+  30-an-hour cap was one count per workspace, so any reader key, an agent's included, could use
+  the hour up with advisory `tip` runs and leave CI's gate run refused `limit.rate` until the hour
+  passed. Gate runs (`against: candidate:<id>`, d5) and advisory runs now each have their own 30
+  per hour per workspace, so advisory runs never refuse a gate run. Each count is read again after
+  the chain head (finding gates-10, built on PR #558). `limit.rate` names the pool refused in
+  `details.runs`, `gate` or `advisory`. *Rejected:* a per-key share of the advisory pool, which a
+  holder of several keys multiplies and which needs a key count per workspace the cap does not
+  otherwise read.

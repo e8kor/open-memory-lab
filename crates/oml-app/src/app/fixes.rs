@@ -635,6 +635,11 @@ where
         };
         self.observer
             .admin_fix(fix.act.as_str(), fix.loosens_guardrail);
+        // An admin withdraws "as a fix under the same rule" (ADR-0085 d9),
+        // so it counts as a withdrawal too (d12; review finding write-5).
+        if fix.act == FixAct::ReleaseWithdraw {
+            self.observer.release_withdrawn(fix.loosens_guardrail);
+        }
         Ok(FixOutcome::Fixed {
             fix: Box::new(fix),
             act: act_record,
@@ -710,7 +715,7 @@ where
                 }
             };
             let member_id = self.ids.new_id();
-            let (member_links, fix) = if act == FixAct::Retire {
+            let taken = if act == FixAct::Retire {
                 self.rewrite_fix(
                     admin,
                     admin_person,
@@ -725,7 +730,7 @@ where
                     member_id,
                     reason,
                 )
-                .await?
+                .await
             } else {
                 self.demote_fix(
                     admin,
@@ -735,7 +740,22 @@ where
                     member_id,
                     reason,
                 )
-                .await?
+                .await
+            };
+            // A member the act cannot take is skipped and named with why,
+            // and the rest of the import is still rolled back: decision 7
+            // rejects refusing the whole rollback for one member (the
+            // fix-round reading of 2026-12-01). The store's failures and a
+            // moved head still refuse the act.
+            let (member_links, fix) = match taken {
+                Ok(taken) => taken,
+                Err(e) => match unrollable(&e) {
+                    Some(why) => {
+                        members.push(member("skipped", None, Some(why)));
+                        continue;
+                    }
+                    None => return Err(e),
+                },
             };
             let fix = FixRecord {
                 parent_id: Some(fix_id),
@@ -2263,6 +2283,21 @@ pub struct FixStats {
     /// Reads this process refused `release.none_published` since it
     /// started, summed over workspaces (ADR-0085 D2).
     pub none_published_refusals: u64,
+    /// Live keys pinned to a release since withdrawn
+    /// (`binding.pin_withdrawn`, ADR-0085 d12).
+    pub withdrawn_pin_keys: u64,
+    /// (key, workspace) pairs this process served a guardrail set at the
+    /// promoted tip, since it started (`binding.guardrail_fallback`;
+    /// decision 3 of 2026-11-29).
+    pub guardrail_fallbacks: u64,
+    /// Live keys marked `one_person` still at `tip`
+    /// (`binding.one_person_key`; decision 4 of 2026-11-29).
+    pub one_person_keys: u64,
+    /// The tenant's live reading keys by binding: `oml_key_bindings{binding}`
+    /// (ADR-0085 d12).
+    pub keys_tip: u64,
+    pub keys_latest: u64,
+    pub keys_pin: u64,
     /// Live agent and service keys at `tip` outside a user root whose
     /// scope lies outside every in-progress audience: keys issued before
     /// bindings, and keys an admin issued at `tip` while the tenant had one
@@ -2344,6 +2379,10 @@ pub struct FixStats {
     /// Candidates with a suite and no gate run for their digest
     /// (`gate.no_gate_run`, ADR-0086 Consequences).
     pub proposals_without_gate_run: u64,
+    /// Candidates the impact gate applies to whose report is missing for
+    /// their digest, or older than the newest approval in the receiving
+    /// scopes (`gate.impact_stale`, ADR-0087 Consequences).
+    pub proposals_impact_stale: u64,
     /// Candidates whose gate 3 or 4 is failing, not overridden in full
     /// (`gate.blocked`, ADR-0086 d6).
     pub proposals_gate_blocked: u64,
@@ -2366,6 +2405,70 @@ where
     I: IdGen,
     Sc: Scanner,
 {
+    /// Whether a candidate's recorded impact report is missing, or older
+    /// than the newest approval in its receiving scopes, the node and its
+    /// subtree (ADR-0087 Consequences): the scopes it judged have moved.
+    async fn impact_stale(
+        &self,
+        tenant_id: Uuid,
+        release: &oml_domain::release::ReleaseRecord,
+        gate: Option<&oml_domain::release::GateRecord>,
+    ) -> Result<bool, AppError> {
+        let Some(gate) = gate else {
+            return Ok(true);
+        };
+        let Some(scope) = gate.detail.get("scope_digest").and_then(|v| v.as_str()) else {
+            return Ok(true);
+        };
+        let Some(report) = self
+            .journal
+            .impact_report(tenant_id, release.release_id, scope)
+            .await?
+        else {
+            return Ok(true);
+        };
+        let nodes: Vec<Uuid> = self
+            .journal
+            .workspace_subtree(tenant_id, release.workspace_id)
+            .await?
+            .iter()
+            .map(|w| w.workspace_id)
+            .collect();
+        let newest = self
+            .journal
+            .export_versions(tenant_id, &nodes, &[])
+            .await?
+            .into_iter()
+            .filter_map(|m| m.promoted_at.map(|at| at.unix_micros()))
+            .max();
+        Ok(newest.is_some_and(|at| at > report.computed_at.unix_micros()))
+    }
+
+    /// Whether a scope node of `key`, its default workspace or else each
+    /// grant's node, has a published release (ADR-0085 d7).
+    async fn scope_released(&self, key: &KeyRecord) -> Result<bool, AppError> {
+        let nodes: Vec<Uuid> = match key.default_workspace {
+            Some(node) => vec![node],
+            None => self
+                .journal
+                .key_access(key.tenant_id, key.key_id)
+                .await?
+                .map(|a| a.grants.into_iter().map(|g| g.grant.node).collect())
+                .unwrap_or_default(),
+        };
+        for node in nodes {
+            if self
+                .journal
+                .latest_published(key.tenant_id, node)
+                .await?
+                .is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The tenant's fix counts for `oml doctor` and the fix gauges
     /// (ADR-0089 d15), with its links pending acceptance (ADR-0085 d16).
     /// Reads no claim text and journals nothing.
@@ -2387,8 +2490,29 @@ where
         let reads = self.binding_reads(tenant_id);
         stats.binding_fallback_keys = reads.fallback_keys.len() as u64;
         stats.none_published_refusals = reads.refused.values().sum();
+        let names = self.binding_names(tenant_id).await?;
+        stats.withdrawn_pin_keys = names
+            .withdrawn_pins
+            .iter()
+            .map(|(k, _, _)| *k)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len() as u64;
+        stats.guardrail_fallbacks = names.guardrail_fallbacks.len() as u64;
+        stats.one_person_keys = names.one_person_keys.len() as u64;
+        for key in self.journal.live_reading_keys(tenant_id).await? {
+            match key.binding.binding {
+                oml_domain::binding::Binding::Tip => stats.keys_tip += 1,
+                oml_domain::binding::Binding::Latest => stats.keys_latest += 1,
+                oml_domain::binding::Binding::Pin(_) => stats.keys_pin += 1,
+            }
+        }
+        // d7: a key on `tip` whose scope node is outside any in-progress
+        // root and has a published release. Before a release there,
+        // narrowing the key refuses its reads, so the keys migration 0081
+        // left at `tip` are not named at the upgrade (the fix-round reading
+        // F3 of 2026-12-01).
         for key in self.journal.live_tip_agent_keys(tenant_id).await? {
-            if !self.tip_audience(&key).await? {
+            if !self.tip_audience(&key).await? && self.scope_released(&key).await? {
                 stats.tip_agent_keys += 1;
             }
         }
@@ -2513,6 +2637,17 @@ where
                     {
                         stats.proposals_without_gate_run += 1;
                     }
+                    if list.applies(oml_domain::release::Gate::Impact, suite)
+                        && self
+                            .impact_stale(
+                                tenant_id,
+                                &release,
+                                of(oml_domain::release::Gate::Impact),
+                            )
+                            .await?
+                    {
+                        stats.proposals_impact_stale += 1;
+                    }
                     if [
                         oml_domain::release::Gate::Tests,
                         oml_domain::release::Gate::Impact,
@@ -2630,4 +2765,24 @@ struct FixVersion {
     /// Principals and key ids its lineage gains beyond its author's and
     /// the replaced version's.
     lineage: (Vec<String>, Vec<Uuid>),
+}
+
+/// Why an import rollback's member act refused one member, named on the
+/// member as its `state`: an imported retirement, which no demotion takes;
+/// a vocabulary claim, which is neither demoted nor retired; a frozen
+/// workspace; or another refusal of that member alone. `None` for a
+/// failure of the act itself, the store's or a moved head, which refuses
+/// the whole rollback.
+fn unrollable(e: &AppError) -> Option<&'static str> {
+    match e {
+        AppError::Store(_) => None,
+        AppError::DemoteKindUnsupported {
+            retirement: true, ..
+        } => Some("retirement"),
+        AppError::DemoteKindUnsupported { .. }
+        | AppError::TermRetirement
+        | AppError::VocabularyTarget(_) => Some("vocabulary"),
+        AppError::WorkspaceFrozen { .. } => Some("frozen"),
+        _ => Some("refused"),
+    }
 }

@@ -184,11 +184,24 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/v2/workspaces/{workspace}/gates"),
     ("POST", "/v2/workspaces/{workspace}/gates"),
     ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/ratify"),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/gates/{proposal}/withdraw",
+    ),
+    ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/reject"),
     ("GET", "/v2/review/gates"),
     ("POST", "/v2/workspaces/{workspace}/transitions"),
     (
         "POST",
         "/v2/workspaces/{workspace}/transitions/{transition_id}/ratify",
+    ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/transitions/{transition_id}/withdraw",
+    ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/transitions/{transition_id}/reject",
     ),
     ("GET", "/v2/edges"),
     ("POST", "/v2/edges"),
@@ -519,10 +532,22 @@ where
             ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/ratify") => {
                 post(Self::ratify_gates_route)
             }
+            ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/withdraw") => {
+                post(Self::withdraw_gates_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/reject") => {
+                post(Self::reject_gates_route)
+            }
             ("GET", "/v2/review/gates") => get(Self::review_gates_route),
             ("POST", "/v2/workspaces/{workspace}/transitions") => post(Self::propose_transition),
             ("POST", "/v2/workspaces/{workspace}/transitions/{transition_id}/ratify") => {
                 post(Self::ratify_transition)
+            }
+            ("POST", "/v2/workspaces/{workspace}/transitions/{transition_id}/withdraw") => {
+                post(Self::withdraw_transition)
+            }
+            ("POST", "/v2/workspaces/{workspace}/transitions/{transition_id}/reject") => {
+                post(Self::reject_transition)
             }
             ("GET", "/v2/edges") => get(Self::list_edges),
             ("POST", "/v2/edges") => post(Self::propose_edge),
@@ -2973,6 +2998,102 @@ where
                         "state": "ratified",
                         "proposed_by_key_id": Value::Null,
                         "ratified_by_key_id": Value::Null,
+                    }),
+                ))
+            })
+            .await
+    }
+
+    /// `POST /v2/workspaces/{workspace}/transitions/{transition_id}/withdraw`,
+    /// operation `withdrawTransition` (ADR-0009 d3 as ADR-0086 F1-1 amends
+    /// it): the proposer's person ends a pending move.
+    async fn withdraw_transition(
+        State(st): State<Self>,
+        rid: Rid,
+        Path((workspace, transition_id)): Path<(String, String)>,
+        headers: HeaderMap,
+    ) -> Response {
+        finish(
+            &rid,
+            Self::end_transition_inner(&st, &workspace, &transition_id, &headers, false).await,
+        )
+    }
+
+    /// `POST /v2/workspaces/{workspace}/transitions/{transition_id}/reject`,
+    /// operation `rejectTransition` (ADR-0086 F1-1): another person's
+    /// reviewer key ends a pending move.
+    async fn reject_transition(
+        State(st): State<Self>,
+        rid: Rid,
+        Path((workspace, transition_id)): Path<(String, String)>,
+        headers: HeaderMap,
+    ) -> Response {
+        finish(
+            &rid,
+            Self::end_transition_inner(&st, &workspace, &transition_id, &headers, true).await,
+        )
+    }
+
+    /// A withdrawal or a rejection: one act per `Idempotency-Key`, as the
+    /// ratification is, so a resubmission answers the recorded end (ADR-0070
+    /// d3 layer 4).
+    async fn end_transition_inner(
+        st: &Self,
+        workspace: &str,
+        transition_id: &str,
+        headers: &HeaderMap,
+        reject: bool,
+    ) -> Result<Response, ApiError> {
+        st.require_writes_open()?;
+        acting(headers, None)?;
+        let idem = idempotency_key(headers)?;
+        let node = reference("workspace", workspace)?;
+        let transition_id = Uuid::parse_str(transition_id).map_err(|_| {
+            ApiError::validation(format!("transition_id {transition_id:?} is not an id"))
+                .with_details(json!({ "field": "transition_id" }))
+        })?;
+        let caller = Arc::new(st.console_caller(headers).await?);
+        let acting: Acting<'static> = Acting::Session(caller.clone());
+        let (act, route) = if reject {
+            ("workspace.transition_reject", "reject")
+        } else {
+            ("workspace.transition_withdraw", "withdraw")
+        };
+        let digest = console::act_digest(
+            &format!("{workspace}/{route}"),
+            &Bytes::from(transition_id.to_string()),
+        );
+        let claim = match st.claim(&caller, act, &idem, &digest).await? {
+            console::Claimed::Replayed(replayed) => return Ok(replayed),
+            console::Claimed::Act(claim) => claim,
+        };
+        let st = st.clone();
+        claim
+            .run(async move {
+                let ended = retry_chain(|| async {
+                    if reject {
+                        st.app
+                            .reject_transition(acting.bearer(), node.clone(), transition_id)
+                            .await
+                    } else {
+                        st.app
+                            .withdraw_transition(acting.bearer(), node.clone(), transition_id)
+                            .await
+                    }
+                })
+                .await
+                .map_err(|e| console::ActFailure::first(map_app_error(e, ErrorContext::Review)))?;
+                Ok(console::Acted::new(
+                    StatusCode::OK,
+                    json!({
+                        "transition_id": ended.transition_id,
+                        "workspace_id": ended.workspace_id,
+                        "from": ended.from.as_str(),
+                        "to": ended.to.as_str(),
+                        "state": ended.state.as_str(),
+                        "proposed_by_key_id": Value::Null,
+                        "ratified_by_key_id": Value::Null,
+                        "proposed_at": ended.proposed_at.as_str(),
                     }),
                 ))
             })
@@ -6531,6 +6652,12 @@ pub fn memory_json(served: &ServedMemory, include_text: bool) -> Value {
     {
         obj.insert("binding_fallback".to_owned(), json!("tip"));
     }
+    // A pinned release since withdrawn, marked on the item (ADR-0085 d6).
+    if served.release_withdrawn
+        && let Some(obj) = value.as_object_mut()
+    {
+        obj.insert("withdrawn".to_owned(), json!(true));
+    }
     // Every finding stored on the version, on the surfaces a reviewer
     // judges from; absent elsewhere (ADR-0074 d17, d23).
     if let (Some(list), Some(obj)) = (&served.scan_findings, value.as_object_mut()) {
@@ -6612,7 +6739,7 @@ pub(crate) fn guardrail_set_json(set: &GuardrailSet) -> Value {
                 "confirmed": f.confirmed,
                 "reverted": f.reverted,
             })),
-        }), g.binding_fallback)).collect::<Vec<_>>(),
+        }), g.binding_fallback, g.release_withdrawn)).collect::<Vec<_>>(),
         "own_held": set.own_held.iter().map(|h| json!({
             "claim_key": h.claim_key,
             "version": h.version,
@@ -6659,14 +6786,22 @@ pub(crate) fn served_skill_json(s: &oml_app::types::ServedSkill) -> Value {
             "unreviewed": s.unreviewed,
         }),
         s.binding_fallback,
+        s.release_withdrawn,
     )
 }
 
 /// `binding_fallback: "tip"` on an item a release-bound key is served from a
-/// workspace with no published release; absent otherwise (ADR-0085 D2).
-fn marked_fallback(mut item: Value, fallback: bool) -> Value {
-    if fallback && let Some(obj) = item.as_object_mut() {
-        obj.insert("binding_fallback".to_owned(), json!("tip"));
+/// workspace with no published release, and `withdrawn: true` on one served
+/// from a pinned release since withdrawn; each absent otherwise (ADR-0085
+/// d6, D2).
+fn marked_fallback(mut item: Value, fallback: bool, withdrawn: bool) -> Value {
+    if let Some(obj) = item.as_object_mut() {
+        if fallback {
+            obj.insert("binding_fallback".to_owned(), json!("tip"));
+        }
+        if withdrawn {
+            obj.insert("withdrawn".to_owned(), json!(true));
+        }
     }
     item
 }

@@ -962,6 +962,22 @@ enum WorkspaceStatusCommand {
         /// The proposal's transition id.
         transition_id: String,
     },
+    /// Withdraw a pending proposal under its proposing key or a key of the
+    /// proposer's person; journals workspace.transition_withdrawn.
+    Withdraw {
+        /// The workspace, by id or name.
+        workspace: String,
+        /// The proposal's transition id.
+        transition_id: String,
+    },
+    /// Reject another person's pending proposal under a person's reviewer
+    /// key; journals workspace.transition_rejected.
+    Reject {
+        /// The workspace, by id or name.
+        workspace: String,
+        /// The proposal's transition id.
+        transition_id: String,
+    },
     /// The workspace's live proposals and the review policy in force.
     Pending {
         /// The workspace, by id or name.
@@ -1303,6 +1319,22 @@ enum WorkspaceGatesCommand {
     /// Ratify another person's pending proposal; journals
     /// workspace.gates_set.
     Ratify {
+        /// Workspace id or name.
+        workspace: String,
+        /// The proposal's id.
+        proposal: String,
+    },
+    /// Withdraw the proposer's person's own pending proposal; journals
+    /// workspace.gates_withdrawn.
+    Withdraw {
+        /// Workspace id or name.
+        workspace: String,
+        /// The proposal's id.
+        proposal: String,
+    },
+    /// Reject another person's pending proposal; journals
+    /// workspace.gates_rejected.
+    Reject {
         /// Workspace id or name.
         workspace: String,
         /// The proposal's id.
@@ -1755,6 +1787,10 @@ enum ReviewCommand {
         /// output), `-` for stdin, or comma-separated ids.
         #[arg(long)]
         ids: Option<String>,
+        /// Attest not to be the source author of an imported version; an
+        /// approval of one is refused without it.
+        #[arg(long)]
+        attest_not_source_author: bool,
     },
     /// Reject the claimed serve or each --ids artifact with one shared reason.
     Reject {
@@ -3300,6 +3336,22 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     proposal,
                 } => client.post(
                     &format!("{}/{}/ratify", base(workspace)?, segment(proposal)?),
+                    &json!({}),
+                    &write_opts(),
+                )?,
+                WorkspaceGatesCommand::Withdraw {
+                    workspace,
+                    proposal,
+                } => client.post(
+                    &format!("{}/{}/withdraw", base(workspace)?, segment(proposal)?),
+                    &json!({}),
+                    &write_opts(),
+                )?,
+                WorkspaceGatesCommand::Reject {
+                    workspace,
+                    proposal,
+                } => client.post(
+                    &format!("{}/{}/reject", base(workspace)?, segment(proposal)?),
                     &json!({}),
                     &write_opts(),
                 )?,
@@ -4905,6 +4957,39 @@ fn run_workspace_status(
                 println!("ratified: {workspace} is now {}", field(&response, "to"));
             }
         }
+        WorkspaceStatusCommand::Withdraw {
+            workspace,
+            transition_id,
+        }
+        | WorkspaceStatusCommand::Reject {
+            workspace,
+            transition_id,
+        } => {
+            let act = if matches!(command, WorkspaceStatusCommand::Reject { .. }) {
+                "reject"
+            } else {
+                "withdraw"
+            };
+            let (_, response) = client.post(
+                &format!(
+                    "/v2/workspaces/{}/transitions/{}/{act}",
+                    segment(workspace)?,
+                    segment(transition_id)?
+                ),
+                &json!({}),
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&response);
+            } else {
+                println!(
+                    "{}: transition {} on {workspace}, which stays {}",
+                    field(&response, "state"),
+                    field(&response, "transition_id"),
+                    field(&response, "from")
+                );
+            }
+        }
         WorkspaceStatusCommand::Pending { workspace } => {
             let (_, node) = client.get(&format!("/v2/workspaces/{}", segment(workspace)?))?;
             let pending = json!({
@@ -5047,19 +5132,44 @@ fn run_review(
         ReviewCommand::Approve {
             ids: Some(ids),
             note,
+            attest_not_source_author,
             ..
-        } => run_bulk(cli, stored, "approve", ids, note.as_deref()),
+        } => run_bulk(
+            cli,
+            stored,
+            "approve",
+            ids,
+            note.as_deref(),
+            *attest_not_source_author,
+        ),
         ReviewCommand::Reject {
             ids: Some(ids),
             reason,
             ..
-        } => run_bulk(cli, stored, "reject", ids, Some(reason)),
-        ReviewCommand::Approve { serve_id, note, .. } => {
-            run_verdict(cli, stored, "approve", serve_id.as_deref(), note.as_deref())
-        }
+        } => run_bulk(cli, stored, "reject", ids, Some(reason), false),
+        ReviewCommand::Approve {
+            serve_id,
+            note,
+            attest_not_source_author,
+            ..
+        } => run_verdict(
+            cli,
+            stored,
+            "approve",
+            serve_id.as_deref(),
+            note.as_deref(),
+            *attest_not_source_author,
+        ),
         ReviewCommand::Reject {
             serve_id, reason, ..
-        } => run_verdict(cli, stored, "reject", serve_id.as_deref(), Some(reason)),
+        } => run_verdict(
+            cli,
+            stored,
+            "reject",
+            serve_id.as_deref(),
+            Some(reason),
+            false,
+        ),
     }
 }
 
@@ -5262,12 +5372,19 @@ fn run_bulk(
     verdict: &str,
     spec: &str,
     reason: Option<&str>,
+    attest: bool,
 ) -> Result<ExitCode, CliError> {
     use sha2::Digest as _;
     let client = resolve(cli, stored)?;
     let ids = bulk_ids(spec)?;
     let digest = sha2::Sha256::digest(
-        format!("{verdict}\n{}\n{}", reason.unwrap_or(""), ids.join("\n")).as_bytes(),
+        format!(
+            "{verdict}\n{}\n{}{}",
+            reason.unwrap_or(""),
+            ids.join("\n"),
+            if attest { "\nattests" } else { "" }
+        )
+        .as_bytes(),
     );
     let run: String = digest[..12].iter().map(|b| format!("{b:02x}")).collect();
     let mut all = Vec::new();
@@ -5276,6 +5393,9 @@ fn run_bulk(
         let mut body = json!({ "verdict": verdict, "artifact_ids": chunk });
         if let Some(reason) = reason {
             body["reason"] = json!(reason);
+        }
+        if attest {
+            body["attests_not_source_author"] = json!(true);
         }
         let (_, answer) = client.post_keyed(
             "/v2/review/verdicts/bulk",
@@ -5340,9 +5460,13 @@ fn run_verdict(
     verdict: &str,
     serve_id: Option<&str>,
     reason: Option<&str>,
+    attest: bool,
 ) -> Result<ExitCode, CliError> {
     let client = resolve(cli, stored)?;
     let mut body = json!({ "verdict": verdict });
+    if attest {
+        body["attests_not_source_author"] = json!(true);
+    }
     if let Some(serve_id) = serve_id {
         body["serve_id"] = json!(serve_id);
     }
@@ -7917,6 +8041,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     let mut lifecycle = lifecycle_doctor(rescan_read.as_ref());
     lifecycle.extend(public_doctor(rescan_read.as_ref()));
     lifecycle.extend(flagged_creates_doctor(rescan_read.as_ref()));
+    lifecycle.extend(binding_doctor(rescan_read.as_ref()));
     lifecycle.extend(operator_token_doctor(ready.as_ref()));
     let lifecycle_warn = lifecycle.iter().any(|line| line.starts_with("warn"));
     let lifecycle_fail = lifecycle.iter().any(|line| line.starts_with("fail"));
@@ -9013,6 +9138,85 @@ fn public_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
     lines
 }
 
+/// Doctor's binding lines that name keys (ADR-0085 d12; decisions 3 and 4
+/// of 2026-11-29), from the same admin rescan window: `binding.pin_withdrawn`
+/// names each key pinned to a withdrawn release, `binding.guardrail_fallback`
+/// each key and workspace served promoted guardrails with no published
+/// release, and `binding.one_person_key` each `one_person` key still at
+/// `tip`, a key to narrow once the tenant has a second person. A server
+/// before these fields reports none, and the lines are then absent.
+fn binding_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
+    let Some(Ok(report)) = read else {
+        return Vec::new();
+    };
+    let (Some(pins), Some(rails), Some(one)) = (
+        report
+            .get("binding_withdrawn_pins")
+            .and_then(Value::as_array),
+        report
+            .get("binding_guardrail_fallbacks")
+            .and_then(Value::as_array),
+        report
+            .get("binding_one_person_keys")
+            .and_then(Value::as_array),
+    ) else {
+        return Vec::new();
+    };
+    let count = |field: &str| report.get(field).and_then(Value::as_u64).unwrap_or(0);
+    let mut lines = Vec::new();
+    let pinned = count("binding_withdrawn_pin_keys");
+    lines.push(if pinned == 0 {
+        "binding.pin_withdrawn: 0".to_owned()
+    } else {
+        format!(
+            "warn binding.pin_withdrawn: {pinned} key(s) are pinned to a withdrawn release and served it marked withdrawn; a person moves each pin with oml keys bind"
+        )
+    });
+    for p in pins {
+        lines.push(format!(
+            "warn binding.pin_withdrawn: key {} pins workspace {} to withdrawn {}",
+            p["key_id"].as_str().unwrap_or("?"),
+            p["workspace_id"].as_str().unwrap_or("?"),
+            p["label"].as_str().unwrap_or("?"),
+        ));
+    }
+    let served = count("binding_guardrail_fallback_count");
+    lines.push(if served == 0 {
+        "binding.guardrail_fallback: 0".to_owned()
+    } else {
+        format!(
+            "warn binding.guardrail_fallback: {served} key and workspace pair(s) were served promoted guardrails no second person published; two persons publish a release in each workspace"
+        )
+    });
+    for g in rails {
+        lines.push(format!(
+            "warn binding.guardrail_fallback: key {} on workspace {}",
+            g["key_id"].as_str().unwrap_or("?"),
+            g["workspace_id"].as_str().unwrap_or("?"),
+        ));
+    }
+    let persons = count("tenant_persons");
+    let marked = count("binding_one_person_key_count");
+    lines.push(if marked == 0 {
+        "binding.one_person_key: 0".to_owned()
+    } else if persons > 1 {
+        format!(
+            "warn binding.one_person_key: {marked} key(s) were issued at tip while the tenant had one person, and it now has {persons}; an admin narrows each with oml keys bind <key> latest"
+        )
+    } else {
+        format!(
+            "warn binding.one_person_key: {marked} key(s) read at tip because the tenant has one person"
+        )
+    });
+    for k in one {
+        lines.push(format!(
+            "warn binding.one_person_key: key {}",
+            k.as_str().unwrap_or("?")
+        ));
+    }
+    lines
+}
+
 /// Doctor's `workspace.flagged_creates` (ADR-0097 d31, the operator's
 /// decision of 2026-11-27), an info line from the same admin rescan window:
 /// the workspaces keys created in the shared tree under a grant carrying
@@ -9051,7 +9255,7 @@ fn flagged_creates_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 41] = [
+    const LINES: [(&str, &str, &str); 42] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -9203,6 +9407,11 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "candidate(s) whose tests or impact gate is failing; fix the content and cut again, or a person who may publish overrides each item with oml workspaces release override",
         ),
         (
+            "gate_impact_stale",
+            "gate.impact_stale",
+            "candidate(s) whose impact report is missing or older than the newest approval in the workspaces that receive them; a person who may publish reads it again with oml workspaces impact <workspace> --candidate <id>",
+        ),
+        (
             "releases_overridden",
             "gate.overridden",
             "published release(s) carrying a gate override; read each override and its reason with oml workspaces release show <workspace> <label>",
@@ -9215,7 +9424,7 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
         (
             "test_runs_capped",
             "test_run.refused",
-            "test run(s) refused since this server started by the 30 runs an hour per workspace or the 200 cases per suite",
+            "test run(s) refused since this server started by the 30 gate runs or 30 advisory runs an hour per workspace, or the 200 cases per suite",
         ),
         (
             "operator_settlements_due",
@@ -10704,6 +10913,7 @@ mod tests {
                 "release.repointed: not read; an admin key reads it".to_owned(),
                 "gate.no_gate_run: not read; an admin key reads it".to_owned(),
                 "gate.blocked: not read; an admin key reads it".to_owned(),
+                "gate.impact_stale: not read; an admin key reads it".to_owned(),
                 "gate.overridden: not read; an admin key reads it".to_owned(),
                 "gate.run_scope_insufficient: not read; an admin key reads it".to_owned(),
                 "test_run.refused: not read; an admin key reads it".to_owned(),

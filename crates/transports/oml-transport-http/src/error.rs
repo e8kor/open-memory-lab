@@ -716,6 +716,12 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             "Only a version's author withdraws it: its own key, or its person's session key (ADR-0083 d13).",
             "only the version's author withdraws it",
         ),
+        AppError::ProposerOnly { act } => ApiError::new(
+            StatusCode::FORBIDDEN,
+            "access.author_only",
+            "Only the proposing key, or a key of the proposer's person, withdraws a pending gate list or ladder move; another person's reviewer key rejects it instead (ADR-0086 F1-1).",
+            format!("only the proposer's person withdraws this {act}"),
+        ),
         AppError::Withdraw(WithdrawRefusal::NotHeld) => ApiError::new(
             StatusCode::CONFLICT,
             "memory.not_held",
@@ -1276,13 +1282,14 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
         AppError::TestRunsRate {
             limit,
             retry_after_secs,
+            runs,
         } => ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "limit.rate",
-            "A workspace runs at most 30 test suites an hour, gate and advisory runs together (ADR-0086 decision 15).",
-            format!("this workspace ran {limit} test runs in the last hour, its limit"),
+            "A workspace runs at most 30 gate runs and 30 advisory runs an hour, the two counted apart (ADR-0086 decision 15, F1-2).",
+            format!("this workspace ran {limit} {runs} test runs in the last hour, its limit"),
         )
-        .with_details(json!({ "quota": "test_runs_per_hour", "limit": limit }))
+        .with_details(json!({ "quota": "test_runs_per_hour", "limit": limit, "runs": runs }))
         .retry_after(retry_after_secs),
         AppError::TestSuiteOverCap { limit, used } => ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -1353,6 +1360,10 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             format!("the fix is already {state}"),
         )
         .with_details(json!({ "state": state })),
+        // A Keep that lost its notice to a concurrent act (ADR-0084 d13);
+        // the use case answers it as not found, so it reaches here only
+        // from another path.
+        AppError::Store(StoreError::NoticeNotOpen { .. }) => ApiError::not_found(),
         AppError::Store(StoreError::FixSettled { .. }) => ApiError::new(
             StatusCode::CONFLICT,
             "admin.fix_settled",

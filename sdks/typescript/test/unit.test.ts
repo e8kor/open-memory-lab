@@ -300,6 +300,16 @@ test("approve without serve_id sends none", async () => {
   assert.equal(written.value.state, "promoted");
 });
 
+test("approve sends the attestation an imported version needs when asked", async () => {
+  const result = { artifact_id: "art_1", version: 1, verdict: "approve", state: "promoted" };
+  const { requests, fetcher } = recorder(200, result);
+  await client(fetcher).approve({ attests_not_source_author: true });
+  assert.deepEqual(await requests[0]?.json(), {
+    verdict: "approve",
+    attests_not_source_author: true,
+  });
+});
+
 test("reject sends its reason and serve_id", async () => {
   const result = { artifact_id: "art_1", version: 1, verdict: "reject", state: "rejected" };
   const { requests, fetcher } = recorder(200, result);
@@ -360,6 +370,22 @@ test("the release helpers name the workspace and the release in the path", async
     ],
   );
   assert.ok(requests[2]?.headers.get("idempotency-key"));
+});
+
+test("the gate list helpers ratify, withdraw and reject the proposal named in the path", async () => {
+  const { requests, fetcher } = recorder(200, {});
+  const oml = client(fetcher);
+  await oml.ratifyGates("payments", "p_1");
+  await oml.withdrawGates("payments", "p_1");
+  await oml.rejectGates("payments", "p_1");
+  assert.deepEqual(
+    requests.map((r) => [r.method, new URL(r.url).pathname]),
+    [
+      ["POST", "/v2/workspaces/payments/gates/p_1/ratify"],
+      ["POST", "/v2/workspaces/payments/gates/p_1/withdraw"],
+      ["POST", "/v2/workspaces/payments/gates/p_1/reject"],
+    ],
+  );
 });
 
 /** One offered skill as `GET /v1/skills` serves it (openapi.yaml `ServedSkill`). */
@@ -563,7 +589,7 @@ test("the generated SDK carries no operation the server does not route", () => {
     readFileSync(new URL("../../../docs/api/openapi.yaml", import.meta.url), "utf8"),
   );
   assert.ok(declared.has("GET /v2/whoami"));
-  assert.equal(declared.size, 147);
+  assert.equal(declared.size, 151);
   const generated = generatedOperations(
     readFileSync(new URL("../src/generated/schema.ts", import.meta.url), "utf8"),
   );

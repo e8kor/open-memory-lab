@@ -31,7 +31,9 @@ use crate::keys::instant;
 use crate::pages::{Fields, refused};
 use crate::session::{PageCalls, Session, call_as};
 use crate::todo::is_id;
-use crate::workspace::{Kind, Place, WORKSPACE_PATH, brief_members, crumbs, kinds_nav, place};
+use crate::workspace::{
+    Kind, Place, WORKSPACE_PATH, brief_members, crumbs, kinds_nav, place, place_as,
+};
 use crate::{Capacity, Web, acts, outcome};
 
 /// The acts of the Releases view, beside the brief's on `POST /web/workspace`.
@@ -103,6 +105,31 @@ fn tab_counts(consumers: Option<&Value>) -> Option<(u64, u64)> {
     Some((tip, released))
 }
 
+/// The breaking items a cut confirmed, one line each: the claim key, its
+/// kind and the change; empty for none (ADR-0085 d10, A1).
+fn breaking_list(items: &[Value]) -> String {
+    if items.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(r#"<ul class="desc">"#);
+    for item in items {
+        let _ = write!(
+            out,
+            "<li>{} {} {}</li>",
+            code(item["claim_key"].as_str().unwrap_or_default()),
+            text(item["kind"].as_str().unwrap_or_default()),
+            text(
+                &item["change"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .replace('_', " ")
+            ),
+        );
+    }
+    out.push_str("</ul>");
+    out
+}
+
 fn code(value: &str) -> String {
     format!("<code>{}</code>", text(value))
 }
@@ -134,7 +161,7 @@ pub(crate) fn view_link(reference: &str, stage: &str, acting: Option<&str>) -> S
 fn done_notice(done: Option<&str>) -> Option<&'static str> {
     match done? {
         "release_proposed" => Some(
-            "Cut: the candidate waits for a person other than the one who cut it to publish it.",
+            "Cut: the candidate waits for a person other than the one who cut it to publish it. Its breaking items, which the cut confirmed, are listed on it.",
         ),
         "release_published" => {
             Some("Published: keys bound to latest read this release from now on.")
@@ -166,7 +193,12 @@ pub(crate) async fn page(
         Some(id) if is_id(id) => Some(id),
         Some(_) => return acts::invalid("as is a linked key's id", calls),
     };
-    let place = match place(web, session, calls, fields.get("workspace"), next).await {
+    // As a linked key, the place is that key's read (d16; F2).
+    let placed = match acting {
+        Some(id) => place_as(web, session, calls, fields.get("workspace"), next, id).await,
+        None => place(web, session, calls, fields.get("workspace"), next).await,
+    };
+    let place = match placed {
         Ok(place) => place,
         Err(refusal) => return *refusal,
     };
@@ -289,7 +321,7 @@ fn view(
         Stage::Drafts => {
             let _ = write!(
                 body,
-                r#"<h2>Drafts</h2><p class="desc">The approved items here, read by keys bound to <code>tip</code>. Cutting a candidate fixes what a release will hold.</p>{}"#,
+                r#"<h2>Drafts</h2><p class="desc">The approved items here, read by keys bound to <code>tip</code>. Cutting a candidate fixes what a release will hold, and confirms each breaking item against the latest published release: a skill, guardrail or document key dropped, or a guardrail at a lower severity. The Candidate tab lists them before anyone publishes.</p>{}"#,
                 form(
                     WORKSPACE_PATH,
                     "propose_release",
@@ -338,10 +370,15 @@ fn view(
             body.push_str(r#"<ul class="oml-todo">"#);
             for r in candidates {
                 let id = r["release_id"].as_str().unwrap_or_default();
-                let breaking = r["breaking"].as_array().map_or(0, Vec::len);
+                let items = r["breaking"].as_array().cloned().unwrap_or_default();
+                let breaking = items.len();
+                // Each breaking item the cut confirmed, named, so the person
+                // who publishes sees what the cut confirmed (A1 of
+                // 2026-11-30; review finding console-4).
+                let listed = breaking_list(&items);
                 let _ = write!(
                     body,
-                    r#"<li><div class="td-main"><div class="td-what"><span class="mono">{}</span></div><div class="td-facts"><span>{} members</span>{}<span><span class="k">cut</span> {}</span></div></div><div class="td-act">{}</div></li>"#,
+                    r#"<li><div class="td-main"><div class="td-what"><span class="mono">{}</span></div><div class="td-facts"><span>{} members</span>{}<span><span class="k">cut</span> {}</span></div>{listed}</div><div class="td-act">{}</div></li>"#,
                     text(short_id(id)),
                     r["member_count"].as_u64().unwrap_or(0),
                     if breaking > 0 {
@@ -500,6 +537,7 @@ pub(crate) async fn act(
                 web.api
                     .release_act(
                         &call,
+                        &key,
                         workspace,
                         release,
                         "ratify",
@@ -514,6 +552,7 @@ pub(crate) async fn act(
             web.api
                 .release_act(
                     &call,
+                    &key,
                     workspace,
                     release,
                     "withdraw",
@@ -525,7 +564,7 @@ pub(crate) async fn act(
         ),
         "acknowledge_release" => (
             web.api
-                .release_act(&call, workspace, release, "acknowledge", &json!({}))
+                .release_act(&call, &key, workspace, release, "acknowledge", &json!({}))
                 .await,
             "published",
             "release_acknowledged",
@@ -535,7 +574,7 @@ pub(crate) async fn act(
                 return acts::invalid("to is the label to restore", calls);
             };
             (
-                web.api.restore(&call, workspace, to).await,
+                web.api.restore(&call, &key, workspace, to).await,
                 "drafts",
                 "restored",
             )
@@ -561,6 +600,24 @@ pub(crate) async fn act(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A candidate names each breaking item its cut confirmed, so the
+    /// person who publishes it sees them (A1 of 2026-11-30; review finding
+    /// console-4).
+    #[test]
+    fn a_candidate_names_each_breaking_item_its_cut_confirmed() {
+        let listed = breaking_list(&[json!({
+            "workspace_id": "w",
+            "claim_key": "no-deploys-friday",
+            "kind": "guardrail",
+            "change": "lower_severity",
+        })]);
+        assert_eq!(
+            listed,
+            r#"<ul class="desc"><li><code>no-deploys-friday</code> guardrail lower severity</li></ul>"#
+        );
+        assert_eq!(breaking_list(&[]), "");
+    }
 
     #[test]
     fn the_stage_captions_follow_the_place_not_the_binding() {

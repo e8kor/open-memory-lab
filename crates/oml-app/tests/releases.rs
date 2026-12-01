@@ -1069,6 +1069,198 @@ async fn restore_to_a_label_writes_held_supersessions_and_retirements_only() {
     }
 }
 
+/// A person's reviewer key on `team` that supersedes others' claims.
+async fn dave(r: &Rig) -> IssuedKey {
+    r.app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reviewer,
+                UsedBy::Person,
+                "dave",
+                vec![grant("team", Role::Reader), grant("team", Role::Reviewer)],
+            ),
+            Some("a person's reviewer key, which supersedes others' claims"),
+        )
+        .await
+        .expect("dave")
+}
+
+/// The held versions `who` authored in the tenant.
+async fn held_writes_of(r: &Rig, who: &IssuedKey) -> usize {
+    use oml_app::domain::MemoryStatus;
+    use oml_app::ports::JournalStore as _;
+    let nodes: Vec<Uuid> = r
+        .store
+        .workspace_subtree(r.boot.tenant_id, r.boot.root_workspace_id)
+        .await
+        .expect("read")
+        .iter()
+        .map(|w| w.workspace_id)
+        .collect();
+    r.store
+        .export_versions(r.boot.tenant_id, &nodes, &[who.key_id])
+        .await
+        .expect("read")
+        .iter()
+        .filter(|m| m.status == MemoryStatus::Held && m.author_key_id == who.key_id)
+        .count()
+}
+
+#[tokio::test]
+async fn restore_carries_a_guardrails_severity_and_a_skills_object_back_to_the_release() {
+    use oml_app::ports::JournalStore as _;
+    let r = rig().await;
+    let dave = dave(&r).await;
+    let g = r.approved("g", "team", MemoryKind::Guardrail).await;
+    let s = skill_at(&r, "s", "team", "deploy").await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    // The guardrail loosens to `should` and the skill's text changes.
+    let loosened = r
+        .app
+        .supersede(
+            r.writer.value.as_str(),
+            &SupersedeRequest {
+                idempotency_key: "g-should".to_owned(),
+                on_similar: Default::default(),
+                target_id: g,
+                body: "the team keeps g in mind".to_owned(),
+                kind: None,
+                retirement: false,
+                derives_from: Vec::new(),
+                reason: None,
+                workspace: None,
+                refuse_vocabulary_target: false,
+                severity: Some(Severity::Should),
+                rule: None,
+                kind_fields: None,
+                valid_from: None,
+                valid_until: None,
+                anchor: None,
+                format: None,
+                title: None,
+                origin: None,
+                expected_version: 1,
+            },
+        )
+        .await
+        .expect("a loosening")
+        .receipt
+        .memory_id;
+    r.approve(loosened).await;
+    let rewritten = r
+        .app
+        .supersede(
+            r.writer.value.as_str(),
+            &SupersedeRequest {
+                idempotency_key: "s-2".to_owned(),
+                on_similar: Default::default(),
+                target_id: s,
+                body: "Run the deploy script twice.".to_owned(),
+                kind: None,
+                retirement: false,
+                derives_from: Vec::new(),
+                reason: None,
+                workspace: None,
+                refuse_vocabulary_target: false,
+                severity: None,
+                rule: None,
+                kind_fields: Some(oml_app::types::KindFields::Skill {
+                    name: "deploy".to_owned(),
+                    description: "Deploy the service and check it.".to_owned(),
+                }),
+                valid_from: None,
+                valid_until: None,
+                anchor: None,
+                format: None,
+                title: None,
+                origin: None,
+                expected_version: 1,
+            },
+        )
+        .await
+        .expect("a skill change")
+        .receipt
+        .memory_id;
+    r.approve(rewritten).await;
+    let done = r
+        .app
+        .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("a guardrail and a skill restore");
+    assert_eq!(done.len(), 2, "{done:?}");
+    for d in &done {
+        assert_eq!(d.action, "superseded", "{d:?}");
+        let m = r
+            .store
+            .memory(r.boot.tenant_id, d.artifact_id.expect("a write"))
+            .await
+            .expect("read")
+            .expect("held");
+        match m.kind {
+            MemoryKind::Guardrail => assert_eq!(
+                m.guardrail.as_ref().map(|g| g.severity),
+                Some(Severity::Never),
+                "the release's severity"
+            ),
+            MemoryKind::Skill => {
+                assert_eq!(m.body, "Run the deploy script.");
+                assert!(
+                    matches!(m.kind_fields.as_deref(), Some(oml_app::types::KindFields::Skill { name, .. }) if name == "deploy"),
+                    "{:?}",
+                    m.kind_fields
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_restore_with_one_refused_write_writes_none_of_them() {
+    use oml_app::domain::ladder::WorkspaceStatus;
+    let r = rig().await;
+    let dave = dave(&r).await;
+    r.app
+        .create_workspace(r.admin(), &name("sub"), Some(by_name("team")), None)
+        .await
+        .expect("sub");
+    // team's supersession is planned before sub's retirement, which the
+    // frozen workspace refuses.
+    let a = r.approved("a", "team", MemoryKind::Memory).await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    changed(&r, "a2", a, "a changed text").await;
+    r.approved("z", "sub", MemoryKind::Memory).await;
+    for to in [WorkspaceStatus::Protected, WorkspaceStatus::Frozen] {
+        let proposal = r
+            .app
+            .propose_transition(r.admin(), by_name("sub"), to)
+            .await
+            .expect("propose");
+        r.app
+            .ratify_transition(
+                r.alice.value.as_str(),
+                by_name("sub"),
+                proposal.transition_id,
+            )
+            .await
+            .expect("ratify");
+    }
+    let err = r
+        .app
+        .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::WorkspaceFrozen { .. }), "{err:?}");
+    assert_eq!(
+        held_writes_of(&r, &dave).await,
+        0,
+        "team's restore is not written either"
+    );
+}
+
 // ---- #420: the gates recorded against the digest (ADR-0086 d6; decisions
 // 1 and 15 of 2026-11-29; A7 of 2026-11-30).
 
@@ -1283,10 +1475,19 @@ async fn a_recall_case_passes_and_fails_as_specified() {
     assert_eq!(outcome_of(&run, "test/keeps-it-out"), "fail");
     let read = r
         .app
-        .read_test_run(r.carol.value.as_str(), by_name("team"), run.run_id)
+        .read_test_run(r.bob.value.as_str(), by_name("team"), run.run_id)
         .await
-        .expect("the run reads back");
+        .expect("the run reads back to its own key");
     assert_eq!(read.cases, run.cases);
+    assert!(
+        matches!(
+            r.app
+                .read_test_run(r.carol.value.as_str(), by_name("team"), run.run_id)
+                .await,
+            Err(AppError::NotFound)
+        ),
+        "a tip run is its own key's alone (ADR-0086 d3)"
+    );
 }
 
 #[tokio::test]
@@ -1520,6 +1721,63 @@ async fn a_workspace_past_thirty_runs_an_hour_is_refused_before_any_case_runs() 
         matches!(err, AppError::TestRunsRate { limit: 30, .. }),
         "{err:?}"
     );
+}
+
+/// Thirty advisory runs in the hour leave the gate run of a candidate
+/// admitted, and the thirty-first advisory run is refused naming the
+/// advisory pool: gate runs are counted apart (ADR-0086 F1-2 of
+/// 2026-12-01; review finding gates-10).
+#[tokio::test]
+async fn advisory_runs_never_use_up_the_hour_a_gate_run_needs() {
+    let r = rig().await;
+    let id = r.cut(&r.alice).await;
+    for _ in 0..oml_app::domain::test_case::RUNS_PER_HOUR_MAX {
+        r.run(&r.bob, "team", "tip").await.expect("an advisory run");
+    }
+    let err = r.run(&r.bob, "team", "tip").await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::TestRunsRate {
+                limit: 30,
+                runs: "advisory",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    let run = r
+        .run(&r.bob, "team", &format!("candidate:{id}"))
+        .await
+        .expect("the gate run is counted in its own pool");
+    assert!(run.gate);
+}
+
+/// Thirty gate runs in the hour refuse the next gate run naming the gate
+/// pool, and an advisory run is still admitted (ADR-0086 F1-2).
+#[tokio::test]
+async fn thirty_gate_runs_an_hour_refuse_the_next_gate_run_and_leave_advisory_runs_admitted() {
+    let r = rig().await;
+    let id = r.cut(&r.alice).await;
+    let against = format!("candidate:{id}");
+    for _ in 0..oml_app::domain::test_case::RUNS_PER_HOUR_MAX {
+        r.run(&r.bob, "team", &against).await.expect("a gate run");
+    }
+    let err = r.run(&r.bob, "team", &against).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::TestRunsRate {
+                limit: 30,
+                runs: "gate",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    r.run(&r.bob, "team", "tip")
+        .await
+        .expect("an advisory run in its own pool");
 }
 
 // ---- #420 with #419 and #421: gates 3 and 4 run (ADR-0086 d6; ADR-0087
@@ -2068,4 +2326,1087 @@ async fn a_protected_workspace_with_approved_content_and_no_release_is_listed_wi
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].approved_not_released, 2);
     assert!(!rows[0].published);
+}
+
+// ---- Review fix round 1 (2026-12-01): the gates (gates-1 to gates-11).
+
+impl Rig {
+    /// A key the admin issues, linked to `person` when it is a person's.
+    async fn issued(
+        &self,
+        role: Role,
+        used_by: UsedBy,
+        principal: &str,
+        grants: Vec<GrantRequest>,
+        person: Option<&str>,
+    ) -> IssuedKey {
+        let key = self
+            .app
+            .issue_key_with_reason(
+                self.admin(),
+                &key_req(role, used_by, principal, grants),
+                Some("a key"),
+            )
+            .await
+            .expect("issued");
+        if let Some(person) = person {
+            counted::link_to(&self.app, self.admin(), key.key_id, person).await;
+        }
+        key
+    }
+
+    /// The squad's `deploy` published, then the team's own `deploy` cut by
+    /// alice: a candidate whose report blocks on the newly shadowed name.
+    async fn shadowing_candidate(&self) -> Uuid {
+        self.app
+            .create_workspace(self.admin(), &name("squad"), Some(by_name("team")), None)
+            .await
+            .expect("squad");
+        skill_at(self, "s1", "squad", "deploy").await;
+        let first = self.cut(&self.alice).await;
+        self.publish(&self.bob, first, "1.0.0")
+            .await
+            .expect("1.0.0");
+        skill_at(self, "s2", "team", "deploy").await;
+        self.cut(&self.alice).await
+    }
+}
+
+/// A ratifier whose reads leave out the squad computes a report with
+/// nothing blocking, and the recorded failed gate 4 stays failed: a
+/// recompute never lowers a recorded gate (ADR-0086 d6 gate 4; ADR-0087
+/// d7; D3 of 2026-11-30).
+#[tokio::test]
+async fn a_narrower_ratifiers_report_never_clears_a_recorded_blocking_finding() {
+    let r = rig().await;
+    let id = r.shadowing_candidate().await;
+    r.app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    let dave = r
+        .issued(
+            Role::Reviewer,
+            UsedBy::Person,
+            "dave",
+            vec![
+                GrantRequest {
+                    deny: vec![by_name("squad")],
+                    ..grant("team", Role::Reviewer)
+                },
+                GrantRequest {
+                    deny: vec![by_name("squad")],
+                    ..grant("team", Role::Reader)
+                },
+            ],
+            Some("dave"),
+        )
+        .await;
+    let narrow = r
+        .app
+        .impact_report(dave.value.as_str(), by_name("team"), id)
+        .await
+        .expect("dave's report");
+    assert_eq!(narrow.report["blocking"], serde_json::json!([]));
+    let err = r.publish(&r.carol, id, "1.1.0").await.unwrap_err();
+    assert_eq!(gates_refused(&err), vec![("impact", "failed")], "{err:?}");
+}
+
+/// A run's full result reaches the key that ran it alone; a ratifier of
+/// its candidate reads ids and outcomes, no detail; any other key, an
+/// agent's included, reads nothing (ADR-0086 d3, R3; ADR-0085 D3).
+#[tokio::test]
+async fn a_test_runs_result_is_served_in_full_to_its_own_key_alone() {
+    let r = rig().await;
+    r.fact(
+        "refund-runbook",
+        "team",
+        "the refund runbook lists each refund step",
+    )
+    .await;
+    r.case(
+        "finds-runbook",
+        "team",
+        "recall",
+        r#"{"query":"refund runbook","expected":["refund-runbook"],"within":3}"#,
+    )
+    .await;
+    let id = r.cut(&r.alice).await;
+    let run = r
+        .run(&r.carol, "team", &format!("candidate:{id}"))
+        .await
+        .expect("a gate run");
+    let read = |key: &IssuedKey| {
+        let (app, key) = (&r.app, key.value.clone());
+        async move {
+            app.read_test_run(key.as_str(), by_name("team"), run.run_id)
+                .await
+        }
+    };
+    let own = read(&r.carol).await.expect("carol's own run");
+    assert_ne!(own.results["cases"][0]["detail"], serde_json::Value::Null);
+    let summary = read(&r.bob).await.expect("a ratifier's summary");
+    assert_eq!(summary.cases.len(), 1, "ids and outcomes");
+    assert_eq!(
+        summary.results["cases"][0]["detail"],
+        serde_json::Value::Null,
+        "no served list for a key other than the run's"
+    );
+    let agent = r
+        .issued(
+            Role::Reader,
+            UsedBy::Agent,
+            "ada",
+            vec![grant("team", Role::Reader)],
+            None,
+        )
+        .await;
+    assert!(matches!(read(&agent).await, Err(AppError::NotFound)));
+    let proposer = read(&r.alice).await;
+    assert!(
+        matches!(proposer, Err(AppError::NotFound)),
+        "the proposer is no ratifier: {proposer:?}"
+    );
+}
+
+/// A release-bound agent key never runs `against: tip` outside an
+/// in-progress audience: a run would read what its binding withholds
+/// (ADR-0085 d7; ADR-0086 d2, d5).
+#[tokio::test]
+async fn a_latest_agent_key_is_refused_a_tip_run() {
+    let r = rig().await;
+    let agent = r
+        .issued(
+            Role::Reader,
+            UsedBy::Agent,
+            "ada",
+            vec![grant("team", Role::Reader)],
+            None,
+        )
+        .await;
+    let err = r.run(&agent, "team", "tip").await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::AdminField {
+                field: "against",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+/// A cached report served to another key names that key in its header,
+/// never the key that computed it (ADR-0087 d1).
+#[tokio::test]
+async fn a_cached_impact_report_names_the_reading_key() {
+    let r = rig().await;
+    let id = r.shadowing_candidate().await;
+    let ci = |principal: &'static str| {
+        r.issued(
+            Role::Reader,
+            UsedBy::Service,
+            principal,
+            vec![grant("team", Role::Reader)],
+            None,
+        )
+    };
+    let first = ci("ci-one").await;
+    let second = ci("ci-two").await;
+    r.app
+        .impact_report(first.value.as_str(), by_name("team"), id)
+        .await
+        .expect("the first read computes");
+    let cached = r
+        .app
+        .impact_report(second.value.as_str(), by_name("team"), id)
+        .await
+        .expect("the second read is served the cache");
+    assert_eq!(
+        cached.report["header"]["key_id"],
+        serde_json::json!(second.key_id.to_string())
+    );
+}
+
+/// A key of the proposer's principal is refused an override, even one
+/// that counts as another person (ADR-0086 d6).
+#[tokio::test]
+async fn a_key_of_the_proposers_principal_is_refused_an_override() {
+    let r = rig().await;
+    let id = r.shadowing_candidate().await;
+    let report = r
+        .app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    let finding = report.report["blocking"][0]
+        .as_str()
+        .expect("a finding")
+        .to_owned();
+    let twin = r
+        .issued(
+            Role::Reviewer,
+            UsedBy::Person,
+            "alice",
+            vec![grant("team", Role::Reviewer), grant("team", Role::Reader)],
+            Some("alex"),
+        )
+        .await;
+    let err = r
+        .app
+        .override_gate(
+            twin.value.as_str(),
+            by_name("team"),
+            id,
+            "impact",
+            "the squad keeps its own deploy",
+            (None, Some(finding.as_str())),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::GateOverrideNotRatifier), "{err:?}");
+}
+
+/// An admin key and a service key are refused an override (ADR-0086 d6).
+#[tokio::test]
+async fn an_admin_or_service_key_is_refused_an_override() {
+    let r = rig().await;
+    let id = r.shadowing_candidate().await;
+    let report = r
+        .app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    let finding = report.report["blocking"][0]
+        .as_str()
+        .expect("a finding")
+        .to_owned();
+    let ci = r
+        .issued(
+            Role::Reader,
+            UsedBy::Service,
+            "ci",
+            vec![grant("team", Role::Reader)],
+            None,
+        )
+        .await;
+    for key in [r.admin().to_owned(), ci.value.as_str().to_owned()] {
+        let err = r
+            .app
+            .override_gate(
+                key.as_str(),
+                by_name("team"),
+                id,
+                "impact",
+                "a waiver",
+                (None, Some(finding.as_str())),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::GateOverrideNotRatifier), "{err:?}");
+    }
+}
+
+/// A suite one case over the cap is refused by name before any case runs
+/// (decision 15 of 2026-11-29).
+#[tokio::test]
+async fn a_suite_over_two_hundred_cases_is_refused_before_any_case_runs() {
+    let r = rig().await;
+    for i in 0..=oml_app::domain::test_case::CASES_PER_SUITE_MAX {
+        r.case(
+            &format!("c{i}"),
+            "team",
+            "recall",
+            r#"{"query":"refund","expected":["refund-runbook"],"within":3}"#,
+        )
+        .await;
+    }
+    let err = r.run(&r.bob, "team", "tip").await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::TestSuiteOverCap {
+                limit: 200,
+                used: 201
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+/// The doctor counts a candidate whose impact report is missing, or older
+/// than an approval in the workspaces that receive it (ADR-0087
+/// Consequences).
+#[tokio::test]
+async fn the_doctor_counts_a_candidate_whose_impact_report_is_stale() {
+    let r = rig().await;
+    let id = r.shadowing_candidate().await;
+    let stale = || async {
+        r.app
+            .fix_stats(r.boot.tenant_id)
+            .await
+            .expect("stats")
+            .proposals_impact_stale
+    };
+    assert_eq!(stale().await, 1, "no report yet");
+    r.app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    assert_eq!(stale().await, 0, "a report newer than every approval");
+    r.fact("later", "team", "the team keeps a later fact").await;
+    assert_eq!(stale().await, 1, "an approval since the report");
+}
+
+/// `workspace.impact_report` journals gate 4's outcome and blocking ids,
+/// no claim text, so a rebuild folds the gate an override names (ADR-0087
+/// Twin parts; ADR-0090 d18).
+#[tokio::test]
+async fn the_impact_report_event_carries_gate_fours_outcome_and_blocking_ids() {
+    use oml_app::ports::JournalStore as _;
+    let r = rig().await;
+    let id = r.shadowing_candidate().await;
+    let report = r
+        .app
+        .impact_report(r.bob.value.as_str(), by_name("team"), id)
+        .await
+        .expect("bob's report");
+    let events = r
+        .store
+        .events_range(r.boot.tenant_id, 1, 100_000)
+        .await
+        .expect("journal");
+    let event = events
+        .iter()
+        .rev()
+        .find(|e| e.envelope.event_type == "workspace.impact_report")
+        .expect("the report event");
+    assert_eq!(event.envelope.payload["gate_outcome"], "failed");
+    assert_eq!(
+        event.envelope.payload["gate_blocking"],
+        report.report["blocking"]
+    );
+}
+
+/// A tenant whose one admin person holds no user root still has one
+/// person, so its admin issues an agent key at `tip` on a production
+/// workspace, marked `one_person` (decision 4 of 2026-11-29; B4; the
+/// fix-round reading F4 of 2026-12-01; review finding docs-8).
+#[tokio::test]
+async fn a_tenant_with_one_admin_and_no_user_root_issues_a_tip_agent_key_marked_one_person() {
+    use oml_app::domain::binding::Binding;
+    let store = MemStore::new();
+    let app = App::new(
+        store.clone(),
+        MemSigner::new(TEST_SEED),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    );
+    let boot = app
+        .bootstrap_tenant(&BootstrapRequest {
+            tenant_name: name("solo"),
+            admin_key_name: name("root-admin"),
+            admin_principal: "solo-admin".to_owned(),
+        })
+        .await
+        .expect("bootstrap");
+    let admin = boot.admin_key.value.clone();
+    app.create_workspace(
+        admin.as_str(),
+        &name("crew"),
+        Some(by_name("universe")),
+        None,
+    )
+    .await
+    .expect("crew");
+    let key = app
+        .issue_key_with_reason(
+            admin.as_str(),
+            &IssueKeyRequest {
+                binding: Some(Binding::Tip),
+                ..key_req(
+                    Role::Contributor,
+                    UsedBy::Agent,
+                    "laptop",
+                    vec![grant("crew", Role::Reader), grant("crew", Role::Submitter)],
+                )
+            },
+            Some("the one person's laptop"),
+        )
+        .await
+        .expect("one person, no user root: tip admitted");
+    let record = {
+        use oml_app::ports::JournalStore as _;
+        store
+            .key(boot.tenant_id, key.key_id)
+            .await
+            .expect("read")
+            .expect("the key")
+    };
+    assert_eq!(record.binding.binding, Binding::Tip);
+    assert!(record.binding.one_person, "marked");
+}
+
+/// An unconfirmed admin fix's effect is never cut into a release: a demote,
+/// an edit and a retire fix each refuse the cut `unconfirmed_fix`, the
+/// retirement that leaves the manifest included (ADR-0085 d1; the
+/// operator's decision of 2026-11-14; review findings write-2, write-11).
+#[tokio::test]
+async fn a_cut_with_an_unconfirmed_fix_member_is_refused_unconfirmed_fix() {
+    use oml_app::types::{Bearer, FixAct};
+    for act in [FixAct::Demote, FixAct::Edit, FixAct::Retire] {
+        let r = rig().await;
+        let id = r.approved("a", "team", MemoryKind::Memory).await;
+        let ops = ops(&r).await;
+        r.app
+            .admin_fix(
+                Bearer::Session(&ops),
+                &oml_app::app::FixRequest {
+                    act,
+                    target: id,
+                    reason: "ticket 91: a wrong fact".to_owned(),
+                    body: (act == FixAct::Edit).then(|| "the right fact".to_owned()),
+                    title: None,
+                },
+            )
+            .await
+            .expect("the fix");
+        let err = r
+            .app
+            .propose_release(r.alice.value.as_str(), by_name("team"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refusal(&err),
+            Some(ReleaseRefusal::UnconfirmedFix),
+            "{act:?}: {err:?}"
+        );
+    }
+}
+
+/// A release fix is settled under the strict rule: the admin's own person
+/// neither confirms nor reverts it (A6 of 2026-11-30; review finding
+/// write-11).
+#[tokio::test]
+async fn a_release_fix_is_never_settled_by_the_admin_own_person() {
+    use oml_app::types::{Bearer, FixAct};
+    let r = rig().await;
+    let (_, second) = two_releases(&r).await;
+    let ops = ops(&r).await;
+    let fix = r
+        .app
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseWithdraw, second),
+        )
+        .await
+        .expect("withdraw")
+        .fix()
+        .expect("a fix")
+        .clone();
+    let entry = counted::entry_of(&r.app, r.admin(), "ops", true).await;
+    let own = counted::session_of(&r.app, &entry, oml_app::app::Capacity::Review).await;
+    assert!(
+        r.app
+            .confirm_fix(Bearer::Session(&own), fix.fix_id)
+            .await
+            .is_err(),
+        "the admin's own person does not confirm"
+    );
+    assert!(
+        r.app
+            .revert_fix(Bearer::Session(&own), fix.fix_id)
+            .await
+            .is_err(),
+        "nor revert"
+    );
+}
+
+/// A scanner that pins a rule-set version, so a member written under
+/// another version is scanned again at the cut.
+struct Versioned(MarkerScanner, &'static str);
+
+impl oml_app::ports::Scanner for Versioned {
+    fn scan(
+        &self,
+        envelope: &oml_app::ports::AdmissionEnvelope<'_>,
+    ) -> oml_app::ports::ScanOutcome {
+        self.0.scan(envelope)
+    }
+
+    fn version(&self) -> Option<&'static str> {
+        Some(self.1)
+    }
+}
+
+/// Gate 1 scans again a member written under older rules, and a veto
+/// under the current ones refuses the cut `scan` (ADR-0086 d6; review
+/// finding write-11).
+#[tokio::test]
+async fn a_cut_whose_member_the_current_rules_veto_is_refused_scan() {
+    let r = rig().await;
+    r.approved("a", "team", MemoryKind::Memory).await;
+    let stricter = App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        Versioned(
+            MarkerScanner {
+                veto_marker: "keeps a in mind".to_owned(),
+                ..MarkerScanner::default()
+            },
+            "rules-2",
+        ),
+    );
+    let err = stricter
+        .propose_release(r.alice.value.as_str(), by_name("team"))
+        .await
+        .unwrap_err();
+    assert_eq!(refusal(&err), Some(ReleaseRefusal::Scan), "{err:?}");
+}
+
+/// What an observer was told of withdrawals: each one's loosening flag.
+#[derive(Default)]
+struct Withdrawals(std::sync::Mutex<Vec<bool>>);
+
+impl oml_app::ports::RequestObserver for Withdrawals {
+    fn credential(&self, _key: Option<&oml_app::types::KeyRecord>, _connection: Option<Uuid>) {}
+
+    fn workspace(&self, _workspace_id: Uuid) {}
+
+    fn release_withdrawn(&self, loosens_guardrail: bool) {
+        self.0.lock().expect("unpoisoned").push(loosens_guardrail);
+    }
+}
+
+/// An admin's `release_withdraw` fix counts as a withdrawal on
+/// `oml_release_withdrawals_total`, as a person's does (ADR-0085 d9, d12;
+/// review finding write-5).
+#[tokio::test]
+async fn an_admin_release_withdraw_counts_as_a_withdrawal() {
+    use oml_app::types::{Bearer, FixAct};
+    let r = rig().await;
+    let (_, second) = two_releases(&r).await;
+    let told = std::sync::Arc::new(Withdrawals::default());
+    let app = App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    )
+    .with_observer(told.clone());
+    let ops = ops(&r).await;
+    app.admin_fix(
+        Bearer::Session(&ops),
+        &release_fix(FixAct::ReleaseWithdraw, second),
+    )
+    .await
+    .expect("withdraw");
+    assert_eq!(*told.0.lock().expect("unpoisoned"), vec![true]);
+}
+
+/// A pinned key with no entry on a node's chain reads that node at
+/// `latest`, so the consumers read counts it there as `latest`, not `pin`
+/// (ADR-0085 d8; B3 of 2026-11-30; review finding write-9).
+#[tokio::test]
+async fn consumers_count_a_pin_with_no_entry_on_the_chain_as_latest() {
+    use oml_app::domain::binding::Binding;
+    let r = rig().await;
+    r.app
+        .create_workspace(r.admin(), &name("sub"), Some(by_name("team")), None)
+        .await
+        .expect("sub");
+    r.approved("s", "sub", MemoryKind::Memory).await;
+    let cut = r
+        .app
+        .propose_release(r.alice.value.as_str(), by_name("sub"))
+        .await
+        .expect("a cut of sub")
+        .record
+        .release_id;
+    let sub = r
+        .app
+        .publish_release(r.bob.value.as_str(), by_name("sub"), cut, "1.0.0")
+        .await
+        .expect("sub 1.0.0")
+        .record
+        .workspace_id;
+    let before = r
+        .app
+        .consumers(r.alice.value.as_str(), by_name("team"))
+        .await
+        .expect("counts")
+        .by_binding;
+    r.app
+        .issue_key_with_reason(
+            r.admin(),
+            &IssueKeyRequest {
+                binding: Some(Binding::Pin(std::collections::BTreeMap::from([(
+                    sub,
+                    "1.0.0".to_owned(),
+                )]))),
+                ..key_req(
+                    Role::Reader,
+                    UsedBy::Agent,
+                    "pinned",
+                    vec![grant("team", Role::Reader)],
+                )
+            },
+            Some("a key pinned below team"),
+        )
+        .await
+        .expect("a pinned key");
+    let after = r
+        .app
+        .consumers(r.alice.value.as_str(), by_name("team"))
+        .await
+        .expect("counts")
+        .by_binding;
+    assert_eq!(after.pin, before.pin, "no pin entry on team's chain");
+    assert_eq!(after.latest, before.latest + 1, "it reads team at latest");
+}
+
+/// A third published release of `team`, 1.2.0, on [`two_releases`].
+async fn third_release(r: &Rig) -> Uuid {
+    r.approved("c", "team", MemoryKind::Memory).await;
+    let third = r.cut(&r.alice).await;
+    r.publish(&r.bob, third, "1.2.0").await.expect("1.2.0");
+    third
+}
+
+/// Reverting a withdraw fix is refused only when `latest` moved since the
+/// fix: a re-point set before it leaves the revert open (ADR-0089 A6;
+/// review finding write-3).
+#[tokio::test]
+async fn reverting_a_withdraw_after_an_earlier_repoint_reinstates_the_release() {
+    use oml_app::types::{Bearer, FixAct, FixState};
+    let r = rig().await;
+    let (first, _) = two_releases(&r).await;
+    let third = third_release(&r).await;
+    let ops = ops(&r).await;
+    r.app
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseRepoint, first),
+        )
+        .await
+        .expect("re-point to 1.0.0");
+    let withdraw = r
+        .app
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseWithdraw, third),
+        )
+        .await
+        .expect("withdraw 1.2.0")
+        .fix()
+        .expect("a fix")
+        .clone();
+    let reverted = r
+        .app
+        .revert_fix(r.carol.value.as_str(), withdraw.fix_id)
+        .await
+        .expect("latest never moved since the withdraw");
+    assert_eq!(reverted.state, FixState::Reverted);
+}
+
+/// A second re-point settles the first's unconfirmed fix `superseded`,
+/// naming the fix that replaced it, and so does a withdrawal of the release
+/// a re-point serves (ADR-0089 A6; review finding write-4).
+#[tokio::test]
+async fn a_repoint_another_act_ends_is_settled_superseded() {
+    use oml_app::types::{Bearer, FixAct, FixState};
+    let r = rig().await;
+    let (first, second) = two_releases(&r).await;
+    third_release(&r).await;
+    let ops = ops(&r).await;
+    let fix_of = |act, target| {
+        let (app, ops) = (&r.app, &ops);
+        async move {
+            app.admin_fix(Bearer::Session(ops), &release_fix(act, target))
+                .await
+                .expect("a release fix")
+                .fix()
+                .expect("a fix")
+                .clone()
+        }
+    };
+    let state_of = |fix_id: Uuid| {
+        let app = &r.app;
+        let admin = r.admin().to_owned();
+        async move {
+            app.admin_fixes(admin.as_str(), false)
+                .await
+                .expect("fixes")
+                .into_iter()
+                .find(|f| f.fix_id == fix_id)
+                .expect("the fix")
+        }
+    };
+    let one = fix_of(FixAct::ReleaseRepoint, first).await;
+    let two = fix_of(FixAct::ReleaseRepoint, second).await;
+    let settled = state_of(one.fix_id).await;
+    assert_eq!(settled.state, FixState::Superseded);
+    assert_eq!(settled.superseded_by, Some(two.fix_id));
+    r.app
+        .withdraw_release(r.alice.value.as_str(), by_name("team"), second, Some("bad"))
+        .await
+        .expect("a person withdraws the re-pointed release");
+    let settled = state_of(two.fix_id).await;
+    assert_eq!(settled.state, FixState::Superseded);
+    assert_eq!(settled.superseded_by, Some(second));
+}
+
+/// Reverting a re-point that returns `latest` to a release without a
+/// guardrail the re-pointed one held signs `loosens_guardrail` (ADR-0089
+/// d6; the fix-round reading F5; review finding write-10).
+#[tokio::test]
+async fn reverting_a_repoint_back_to_a_looser_release_signs_loosens_guardrail() {
+    use oml_app::ports::JournalStore as _;
+    use oml_app::types::{Bearer, FixAct};
+    let r = rig().await;
+    let g = r.approved("g", "team", MemoryKind::Guardrail).await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    r.retire("g-gone", g).await;
+    let second = r.cut(&r.alice).await;
+    let report = r
+        .app
+        .impact_report(r.bob.value.as_str(), by_name("team"), second)
+        .await
+        .expect("bob's report");
+    let finding = report.report["blocking"][0]
+        .as_str()
+        .expect("the breaking finding")
+        .to_owned();
+    r.app
+        .override_gate(
+            r.bob.value.as_str(),
+            by_name("team"),
+            second,
+            "impact",
+            "the guardrail is retired on purpose",
+            (None, Some(finding.as_str())),
+        )
+        .await
+        .expect("bob acknowledges it");
+    r.publish(&r.bob, second, "2.0.0").await.expect("2.0.0");
+    let ops = ops(&r).await;
+    let repoint = r
+        .app
+        .admin_fix(
+            Bearer::Session(&ops),
+            &release_fix(FixAct::ReleaseRepoint, first),
+        )
+        .await
+        .expect("re-point to 1.0.0, which holds g")
+        .fix()
+        .expect("a fix")
+        .clone();
+    assert!(!repoint.loosens_guardrail, "1.0.0 holds the guardrail");
+    r.app
+        .revert_fix(r.carol.value.as_str(), repoint.fix_id)
+        .await
+        .expect("reverted");
+    let events = r
+        .store
+        .events_range(r.boot.tenant_id, 1, 100_000)
+        .await
+        .expect("read");
+    let repointed = events
+        .iter()
+        .rev()
+        .find(|e| e.envelope.event_type == "workspace.release_repointed")
+        .expect("the end of the re-point");
+    assert!(repointed.envelope.payload["release_id"].is_null());
+    assert_eq!(repointed.envelope.payload["loosens_guardrail"], true);
+}
+
+// ---- F1-1 of 2026-12-01: a pending gate list or ladder move is withdrawn
+// by its proposer's person and rejected by another person (ADR-0086 F1-1;
+// ADR-0009 d3; review finding gates-6).
+
+impl Rig {
+    /// A second person's key of alice's, linked to her person.
+    async fn alices_other_key(&self) -> IssuedKey {
+        self.issued(
+            Role::Reviewer,
+            UsedBy::Person,
+            "alice-laptop",
+            vec![grant("team", Role::Reviewer), grant("team", Role::Reader)],
+            Some("alice"),
+        )
+        .await
+    }
+
+    async fn journalled(&self, event_type: &str) -> usize {
+        use oml_app::ports::JournalStore as _;
+        self.store
+            .events_range(self.boot.tenant_id, 1, 100_000)
+            .await
+            .expect("journal")
+            .iter()
+            .filter(|e| e.envelope.event_type == event_type)
+            .count()
+    }
+
+    fn racing(&self) -> TestApp {
+        App::new(
+            self.store.clone(),
+            MemSigner::new(TEST_SEED),
+            FixedClock::new(),
+            SeqIdGen::new(),
+            MarkerScanner::default(),
+        )
+    }
+}
+
+/// Another person's key is refused a withdrawal `access.author_only`; any
+/// key of the proposer's person withdraws it, journalled, the list in
+/// force is unchanged, it can no longer be ratified, and the next proposal
+/// on the node is admitted.
+#[tokio::test]
+async fn a_pending_gate_list_is_withdrawn_by_any_key_of_its_proposers_person() {
+    let r = rig().await;
+    let laptop = r.alices_other_key().await;
+    let p = r
+        .app
+        .propose_gates(r.alice.value.as_str(), by_name("team"), &[])
+        .await
+        .expect("alice proposes");
+    let err = r
+        .app
+        .withdraw_gates(r.bob.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::ProposerOnly { .. }), "{err:?}");
+    let withdrawn = r
+        .app
+        .withdraw_gates(laptop.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .expect("another key of alice's withdraws it");
+    assert_eq!(
+        withdrawn.ended,
+        Some(oml_app::types::ProposalEnd::Withdrawn)
+    );
+    assert_eq!(withdrawn.ended_by_key_id, Some(laptop.key_id));
+    assert_eq!(r.journalled("workspace.gates_withdrawn").await, 1);
+    let err = r
+        .app
+        .ratify_gates(r.bob.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::NotFound), "{err:?}");
+    let (list, pending) = r
+        .app
+        .workspace_gates(r.carol.value.as_str(), by_name("team"))
+        .await
+        .expect("read");
+    assert!(!list.set && pending.is_none(), "{list:?} {pending:?}");
+    r.app
+        .propose_gates(r.bob.value.as_str(), by_name("team"), &["scan".to_owned()])
+        .await
+        .expect("the next proposal is admitted");
+}
+
+/// Another person's reviewer key rejects a pending gate list, journalled;
+/// the proposer's own person is `review.ratifier_is_proposer`, and an
+/// admin or agent key is `access.verb_ceiling`.
+#[tokio::test]
+async fn a_pending_gate_list_is_rejected_by_another_persons_reviewer_key_alone() {
+    let r = rig().await;
+    let laptop = r.alices_other_key().await;
+    let p = r
+        .app
+        .propose_gates(r.alice.value.as_str(), by_name("team"), &[])
+        .await
+        .expect("alice proposes");
+    let err = r
+        .app
+        .reject_gates(laptop.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::RatifierSamePerson { .. }),
+        "{err:?}"
+    );
+    for key in [r.admin().to_owned(), r.writer.value.as_str().to_owned()] {
+        let err = r
+            .app
+            .reject_gates(key.as_str(), by_name("team"), p.proposal_id)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::VerbCeiling { .. }), "{err:?}");
+    }
+    let rejected = r
+        .app
+        .reject_gates(r.bob.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .expect("bob rejects it");
+    assert_eq!(rejected.ended, Some(oml_app::types::ProposalEnd::Rejected));
+    assert_eq!(r.journalled("workspace.gates_rejected").await, 1);
+    let err = r
+        .app
+        .withdraw_gates(r.alice.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::NotFound), "{err:?}");
+    let (list, pending) = r
+        .app
+        .workspace_gates(r.carol.value.as_str(), by_name("team"))
+        .await
+        .expect("read");
+    assert!(!list.set && pending.is_none(), "{list:?} {pending:?}");
+}
+
+/// A gate list ratified between a withdrawal's head read and its own is
+/// seen ratified: the withdrawal reads the chain head first, is refused,
+/// and journals nothing (ADR-0097 d2; the v0.8.6 lesson).
+#[tokio::test]
+async fn a_withdrawal_sent_while_the_gate_list_is_ratified_is_refused() {
+    let r = rig().await;
+    let p = r
+        .app
+        .propose_gates(r.alice.value.as_str(), by_name("team"), &[])
+        .await
+        .expect("alice proposes");
+    let racing = r.racing();
+    let bob = r.bob.value.clone();
+    let id = p.proposal_id;
+    r.store.before_next_head_read(async move {
+        racing
+            .ratify_gates(bob.as_str(), by_name("team"), id)
+            .await
+            .expect("bob ratifies between the withdrawal's reads");
+    });
+    let err = r
+        .app
+        .withdraw_gates(r.alice.value.as_str(), by_name("team"), id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::NotFound), "{err:?}");
+    assert_eq!(r.journalled("workspace.gates_withdrawn").await, 0);
+}
+
+/// The ladder alike: another person is refused a withdrawal; a key of the
+/// proposer's person withdraws a pending move and it is stale to ratify;
+/// the proposer's person is refused a rejection, another person's reviewer
+/// key rejects the next one, and the node keeps its status throughout.
+#[tokio::test]
+async fn a_pending_ladder_move_is_withdrawn_by_its_proposers_person_and_rejected_by_another() {
+    use oml_app::domain::WorkspaceStatus;
+    let r = rig().await;
+    let laptop = r.alices_other_key().await;
+    let first = r
+        .app
+        .propose_transition(
+            r.alice.value.as_str(),
+            by_name("team"),
+            WorkspaceStatus::Protected,
+        )
+        .await
+        .expect("alice proposes protected");
+    let err = r
+        .app
+        .withdraw_transition(r.bob.value.as_str(), by_name("team"), first.transition_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::ProposerOnly { .. }), "{err:?}");
+    let withdrawn = r
+        .app
+        .withdraw_transition(laptop.value.as_str(), by_name("team"), first.transition_id)
+        .await
+        .expect("another key of alice's withdraws it");
+    assert_eq!(withdrawn.state, oml_app::types::TransitionState::Withdrawn);
+    assert_eq!(r.journalled("workspace.transition_withdrawn").await, 1);
+    let err = r
+        .app
+        .ratify_transition(r.bob.value.as_str(), by_name("team"), first.transition_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::TransitionRefused { .. }), "{err:?}");
+    let second = r
+        .app
+        .propose_transition(
+            r.alice.value.as_str(),
+            by_name("team"),
+            WorkspaceStatus::Protected,
+        )
+        .await
+        .expect("the next proposal is admitted");
+    let err = r
+        .app
+        .reject_transition(laptop.value.as_str(), by_name("team"), second.transition_id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::RatifierSamePerson { .. }),
+        "{err:?}"
+    );
+    let err = r
+        .app
+        .reject_transition(r.admin(), by_name("team"), second.transition_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::VerbCeiling { .. }), "{err:?}");
+    let rejected = r
+        .app
+        .reject_transition(r.bob.value.as_str(), by_name("team"), second.transition_id)
+        .await
+        .expect("bob rejects it");
+    assert_eq!(rejected.state, oml_app::types::TransitionState::Rejected);
+    assert_eq!(r.journalled("workspace.transition_rejected").await, 1);
+    let view = r
+        .app
+        .workspace_status(r.carol.value.as_str(), by_name("team"))
+        .await
+        .expect("the status read");
+    assert_eq!(view.status, WorkspaceStatus::Development);
+    assert!(view.pending.is_empty(), "{:?}", view.pending);
+    r.app
+        .propose_transition(
+            r.alice.value.as_str(),
+            by_name("team"),
+            WorkspaceStatus::Protected,
+        )
+        .await
+        .expect("a third proposal is admitted");
+}
+
+/// A ladder move ratified between a rejection's head read and its own is
+/// seen ratified: the rejection reads the chain head first and is refused
+/// `stale`, journalling nothing.
+#[tokio::test]
+async fn a_rejection_sent_while_the_ladder_move_is_ratified_is_refused_stale() {
+    use oml_app::domain::WorkspaceStatus;
+    let r = rig().await;
+    let t = r
+        .app
+        .propose_transition(
+            r.alice.value.as_str(),
+            by_name("team"),
+            WorkspaceStatus::Protected,
+        )
+        .await
+        .expect("alice proposes protected");
+    let racing = r.racing();
+    let bob = r.bob.value.clone();
+    let id = t.transition_id;
+    r.store.before_next_head_read(async move {
+        racing
+            .ratify_transition(bob.as_str(), by_name("team"), id)
+            .await
+            .expect("bob ratifies between the rejection's reads");
+    });
+    let err = r
+        .app
+        .reject_transition(r.carol.value.as_str(), by_name("team"), id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::TransitionRefused { .. }), "{err:?}");
+    assert_eq!(r.journalled("workspace.transition_rejected").await, 0);
 }
