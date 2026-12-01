@@ -3125,3 +3125,278 @@ async fn reverting_a_repoint_back_to_a_looser_release_signs_loosens_guardrail() 
     assert!(repointed.envelope.payload["release_id"].is_null());
     assert_eq!(repointed.envelope.payload["loosens_guardrail"], true);
 }
+
+// ---- F1-1 of 2026-12-01: a pending gate list or ladder move is withdrawn
+// by its proposer's person and rejected by another person (ADR-0086 F1-1;
+// ADR-0009 d3; review finding gates-6).
+
+impl Rig {
+    /// A second person's key of alice's, linked to her person.
+    async fn alices_other_key(&self) -> IssuedKey {
+        self.issued(
+            Role::Reviewer,
+            UsedBy::Person,
+            "alice-laptop",
+            vec![grant("team", Role::Reviewer), grant("team", Role::Reader)],
+            Some("alice"),
+        )
+        .await
+    }
+
+    async fn journalled(&self, event_type: &str) -> usize {
+        use oml_app::ports::JournalStore as _;
+        self.store
+            .events_range(self.boot.tenant_id, 1, 100_000)
+            .await
+            .expect("journal")
+            .iter()
+            .filter(|e| e.envelope.event_type == event_type)
+            .count()
+    }
+
+    fn racing(&self) -> TestApp {
+        App::new(
+            self.store.clone(),
+            MemSigner::new(TEST_SEED),
+            FixedClock::new(),
+            SeqIdGen::new(),
+            MarkerScanner::default(),
+        )
+    }
+}
+
+/// Another person's key is refused a withdrawal `access.author_only`; any
+/// key of the proposer's person withdraws it, journalled, the list in
+/// force is unchanged, it can no longer be ratified, and the next proposal
+/// on the node is admitted.
+#[tokio::test]
+async fn a_pending_gate_list_is_withdrawn_by_any_key_of_its_proposers_person() {
+    let r = rig().await;
+    let laptop = r.alices_other_key().await;
+    let p = r
+        .app
+        .propose_gates(r.alice.value.as_str(), by_name("team"), &[])
+        .await
+        .expect("alice proposes");
+    let err = r
+        .app
+        .withdraw_gates(r.bob.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::ProposerOnly { .. }), "{err:?}");
+    let withdrawn = r
+        .app
+        .withdraw_gates(laptop.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .expect("another key of alice's withdraws it");
+    assert_eq!(
+        withdrawn.ended,
+        Some(oml_app::types::ProposalEnd::Withdrawn)
+    );
+    assert_eq!(withdrawn.ended_by_key_id, Some(laptop.key_id));
+    assert_eq!(r.journalled("workspace.gates_withdrawn").await, 1);
+    let err = r
+        .app
+        .ratify_gates(r.bob.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::NotFound), "{err:?}");
+    let (list, pending) = r
+        .app
+        .workspace_gates(r.carol.value.as_str(), by_name("team"))
+        .await
+        .expect("read");
+    assert!(!list.set && pending.is_none(), "{list:?} {pending:?}");
+    r.app
+        .propose_gates(r.bob.value.as_str(), by_name("team"), &["scan".to_owned()])
+        .await
+        .expect("the next proposal is admitted");
+}
+
+/// Another person's reviewer key rejects a pending gate list, journalled;
+/// the proposer's own person is `review.ratifier_is_proposer`, and an
+/// admin or agent key is `access.verb_ceiling`.
+#[tokio::test]
+async fn a_pending_gate_list_is_rejected_by_another_persons_reviewer_key_alone() {
+    let r = rig().await;
+    let laptop = r.alices_other_key().await;
+    let p = r
+        .app
+        .propose_gates(r.alice.value.as_str(), by_name("team"), &[])
+        .await
+        .expect("alice proposes");
+    let err = r
+        .app
+        .reject_gates(laptop.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::RatifierSamePerson { .. }),
+        "{err:?}"
+    );
+    for key in [r.admin().to_owned(), r.writer.value.as_str().to_owned()] {
+        let err = r
+            .app
+            .reject_gates(key.as_str(), by_name("team"), p.proposal_id)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::VerbCeiling { .. }), "{err:?}");
+    }
+    let rejected = r
+        .app
+        .reject_gates(r.bob.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .expect("bob rejects it");
+    assert_eq!(rejected.ended, Some(oml_app::types::ProposalEnd::Rejected));
+    assert_eq!(r.journalled("workspace.gates_rejected").await, 1);
+    let err = r
+        .app
+        .withdraw_gates(r.alice.value.as_str(), by_name("team"), p.proposal_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::NotFound), "{err:?}");
+    let (list, pending) = r
+        .app
+        .workspace_gates(r.carol.value.as_str(), by_name("team"))
+        .await
+        .expect("read");
+    assert!(!list.set && pending.is_none(), "{list:?} {pending:?}");
+}
+
+/// A gate list ratified between a withdrawal's head read and its own is
+/// seen ratified: the withdrawal reads the chain head first, is refused,
+/// and journals nothing (ADR-0097 d2; the v0.8.6 lesson).
+#[tokio::test]
+async fn a_withdrawal_sent_while_the_gate_list_is_ratified_is_refused() {
+    let r = rig().await;
+    let p = r
+        .app
+        .propose_gates(r.alice.value.as_str(), by_name("team"), &[])
+        .await
+        .expect("alice proposes");
+    let racing = r.racing();
+    let bob = r.bob.value.clone();
+    let id = p.proposal_id;
+    r.store.before_next_head_read(async move {
+        racing
+            .ratify_gates(bob.as_str(), by_name("team"), id)
+            .await
+            .expect("bob ratifies between the withdrawal's reads");
+    });
+    let err = r
+        .app
+        .withdraw_gates(r.alice.value.as_str(), by_name("team"), id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::NotFound), "{err:?}");
+    assert_eq!(r.journalled("workspace.gates_withdrawn").await, 0);
+}
+
+/// The ladder alike: another person is refused a withdrawal; a key of the
+/// proposer's person withdraws a pending move and it is stale to ratify;
+/// the proposer's person is refused a rejection, another person's reviewer
+/// key rejects the next one, and the node keeps its status throughout.
+#[tokio::test]
+async fn a_pending_ladder_move_is_withdrawn_by_its_proposers_person_and_rejected_by_another() {
+    use oml_app::domain::WorkspaceStatus;
+    let r = rig().await;
+    let laptop = r.alices_other_key().await;
+    let first = r
+        .app
+        .propose_transition(r.alice.value.as_str(), by_name("team"), WorkspaceStatus::Protected)
+        .await
+        .expect("alice proposes protected");
+    let err = r
+        .app
+        .withdraw_transition(r.bob.value.as_str(), by_name("team"), first.transition_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::ProposerOnly { .. }), "{err:?}");
+    let withdrawn = r
+        .app
+        .withdraw_transition(laptop.value.as_str(), by_name("team"), first.transition_id)
+        .await
+        .expect("another key of alice's withdraws it");
+    assert_eq!(withdrawn.state, oml_app::types::TransitionState::Withdrawn);
+    assert_eq!(r.journalled("workspace.transition_withdrawn").await, 1);
+    let err = r
+        .app
+        .ratify_transition(r.bob.value.as_str(), by_name("team"), first.transition_id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::TransitionRefused { .. }),
+        "{err:?}"
+    );
+    let second = r
+        .app
+        .propose_transition(r.alice.value.as_str(), by_name("team"), WorkspaceStatus::Protected)
+        .await
+        .expect("the next proposal is admitted");
+    let err = r
+        .app
+        .reject_transition(laptop.value.as_str(), by_name("team"), second.transition_id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::RatifierSamePerson { .. }),
+        "{err:?}"
+    );
+    let err = r
+        .app
+        .reject_transition(r.admin(), by_name("team"), second.transition_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::VerbCeiling { .. }), "{err:?}");
+    let rejected = r
+        .app
+        .reject_transition(r.bob.value.as_str(), by_name("team"), second.transition_id)
+        .await
+        .expect("bob rejects it");
+    assert_eq!(rejected.state, oml_app::types::TransitionState::Rejected);
+    assert_eq!(r.journalled("workspace.transition_rejected").await, 1);
+    let view = r
+        .app
+        .workspace_status(r.carol.value.as_str(), by_name("team"))
+        .await
+        .expect("the status read");
+    assert_eq!(view.status, WorkspaceStatus::Development);
+    assert!(view.pending.is_empty(), "{:?}", view.pending);
+    r.app
+        .propose_transition(r.alice.value.as_str(), by_name("team"), WorkspaceStatus::Protected)
+        .await
+        .expect("a third proposal is admitted");
+}
+
+/// A ladder move ratified between a rejection's head read and its own is
+/// seen ratified: the rejection reads the chain head first and is refused
+/// `stale`, journalling nothing.
+#[tokio::test]
+async fn a_rejection_sent_while_the_ladder_move_is_ratified_is_refused_stale() {
+    use oml_app::domain::WorkspaceStatus;
+    let r = rig().await;
+    let t = r
+        .app
+        .propose_transition(r.alice.value.as_str(), by_name("team"), WorkspaceStatus::Protected)
+        .await
+        .expect("alice proposes protected");
+    let racing = r.racing();
+    let bob = r.bob.value.clone();
+    let id = t.transition_id;
+    r.store.before_next_head_read(async move {
+        racing
+            .ratify_transition(bob.as_str(), by_name("team"), id)
+            .await
+            .expect("bob ratifies between the rejection's reads");
+    });
+    let err = r
+        .app
+        .reject_transition(r.carol.value.as_str(), by_name("team"), id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::TransitionRefused { .. }),
+        "{err:?}"
+    );
+    assert_eq!(r.journalled("workspace.transition_rejected").await, 0);
+}
