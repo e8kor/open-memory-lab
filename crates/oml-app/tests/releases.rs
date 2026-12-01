@@ -1723,6 +1723,63 @@ async fn a_workspace_past_thirty_runs_an_hour_is_refused_before_any_case_runs() 
     );
 }
 
+/// Thirty advisory runs in the hour leave the gate run of a candidate
+/// admitted, and the thirty-first advisory run is refused naming the
+/// advisory pool: gate runs are counted apart (ADR-0086 F1-2 of
+/// 2026-12-01; review finding gates-10).
+#[tokio::test]
+async fn advisory_runs_never_use_up_the_hour_a_gate_run_needs() {
+    let r = rig().await;
+    let id = r.cut(&r.alice).await;
+    for _ in 0..oml_app::domain::test_case::RUNS_PER_HOUR_MAX {
+        r.run(&r.bob, "team", "tip").await.expect("an advisory run");
+    }
+    let err = r.run(&r.bob, "team", "tip").await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::TestRunsRate {
+                limit: 30,
+                runs: "advisory",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    let run = r
+        .run(&r.bob, "team", &format!("candidate:{id}"))
+        .await
+        .expect("the gate run is counted in its own pool");
+    assert!(run.gate);
+}
+
+/// Thirty gate runs in the hour refuse the next gate run naming the gate
+/// pool, and an advisory run is still admitted (ADR-0086 F1-2).
+#[tokio::test]
+async fn thirty_gate_runs_an_hour_refuse_the_next_gate_run_and_leave_advisory_runs_admitted() {
+    let r = rig().await;
+    let id = r.cut(&r.alice).await;
+    let against = format!("candidate:{id}");
+    for _ in 0..oml_app::domain::test_case::RUNS_PER_HOUR_MAX {
+        r.run(&r.bob, "team", &against).await.expect("a gate run");
+    }
+    let err = r.run(&r.bob, "team", &against).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::TestRunsRate {
+                limit: 30,
+                runs: "gate",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    r.run(&r.bob, "team", "tip")
+        .await
+        .expect("an advisory run in its own pool");
+}
+
 // ---- #420 with #419 and #421: gates 3 and 4 run (ADR-0086 d6; ADR-0087
 // d7).
 
