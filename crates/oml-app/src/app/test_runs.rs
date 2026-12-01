@@ -260,6 +260,24 @@ where
         Ok(caller.key.used_by == UsedBy::Service || self.may_ratify(caller, release).await?)
     }
 
+    /// [`Self::gate_run`] for `caller`'s key and access read now: a key
+    /// revoked or past its expiry since the run began runs no gate.
+    async fn gate_run_now(
+        &self,
+        caller: &Caller,
+        target: &RunTarget,
+        now: &EventTime,
+    ) -> Result<bool, AppError> {
+        let key = caller.key();
+        match self.journal.key(key.tenant_id, key.key_id).await? {
+            Some(key) if key.revoked_at.is_none() && !key.expired_at(now) => {
+                let fresh = self.caller_of(key).await?;
+                self.gate_run(&fresh, target).await
+            }
+            _ => Ok(false),
+        }
+    }
+
     async fn run_tests_counted(
         &self,
         bearer: Bearer<'_>,
@@ -388,9 +406,12 @@ where
         // The head before the candidate is read again, so a publish or a
         // second gate record between the two fails the commit (#539).
         let prev = self.head_event(tenant_id).await?;
-        // The run's class read again after the head: a grant revoked or a
-        // proposal changed meanwhile leaves the run advisory (R2).
-        if gate && !self.gate_run(&caller, &target).await? {
+        // The run's class read again after the head, from the key and its
+        // grants and denials as they stand now, never the snapshot the run
+        // authenticated with: a grant revoked, a denial or a proposal
+        // changed meanwhile leaves the run advisory (R2; ADR-0070 d8;
+        // finding r2-new-1).
+        if gate && !self.gate_run_now(&caller, &target, &record.created_at).await? {
             gate = false;
             record.gate = false;
         }
