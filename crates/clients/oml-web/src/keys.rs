@@ -1258,6 +1258,11 @@ fn reads(binding: Option<&oml_sdk::KeyBinding>) -> String {
     if b.one_person {
         said.push_str("; issued at tip while the account had one person");
     }
+    if b.reviewer_tip {
+        said.push_str(
+            "; issued at tip by an admin or a reviewer of its workspace, before any release",
+        );
+    }
     said
 }
 

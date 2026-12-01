@@ -4775,8 +4775,9 @@ struct KeyBindingBody {
     reason: Option<String>,
 }
 
-/// A binding as a request sends it; `one_person` is the server's mark and
-/// never a caller's (decision 4 of 2026-11-29).
+/// A binding as a request sends it; `one_person` and `reviewer_tip` are the
+/// server's marks and never a caller's (decision 4 of 2026-11-29; R1(b) of
+/// 2026-12-01).
 fn parse_binding(sent: &Value) -> Result<oml_app::domain::binding::Binding, ApiError> {
     let parsed = oml_app::domain::binding::KeyBinding::from_json(sent).map_err(|e| {
         ApiError::validation(e.to_string())

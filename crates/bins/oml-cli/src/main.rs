@@ -9142,8 +9142,10 @@ fn public_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// of 2026-11-29), from the same admin rescan window: `binding.pin_withdrawn`
 /// names each key pinned to a withdrawn release, `binding.guardrail_fallback`
 /// each key and workspace served promoted guardrails with no published
-/// release, and `binding.one_person_key` each `one_person` key still at
-/// `tip`, a key to narrow once the tenant has a second person. A server
+/// release, `binding.one_person_key` each `one_person` key still at
+/// `tip`, a key to narrow once the tenant has a second person, and
+/// `binding.reviewer_tip_key` each `reviewer_tip` key still at `tip` (R1(b)
+/// of 2026-12-01), with the tenant's person count as an info line. A server
 /// before these fields reports none, and the lines are then absent.
 fn binding_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
     let Some(Ok(report)) = read else {
@@ -9214,6 +9216,30 @@ fn binding_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             k.as_str().unwrap_or("?")
         ));
     }
+    // R1(b) of 2026-12-01: a key an admin or a reviewer of its workspace
+    // issued at tip; a server before the field reports none.
+    if let Some(reviewer) = report
+        .get("binding_reviewer_tip_keys")
+        .and_then(Value::as_array)
+    {
+        let marked = count("binding_reviewer_tip_key_count");
+        lines.push(if marked == 0 {
+            "binding.reviewer_tip_key: 0".to_owned()
+        } else {
+            format!(
+                "warn binding.reviewer_tip_key: {marked} agent key(s) read at tip because an admin or a reviewer of their workspace issued them there, so they read approved content no release published; once the workspace has a release, an admin narrows each with oml keys bind <key> latest"
+            )
+        });
+        for k in reviewer {
+            lines.push(format!(
+                "warn binding.reviewer_tip_key: key {}",
+                k.as_str().unwrap_or("?")
+            ));
+        }
+    }
+    lines.push(format!(
+        "binding.tenant_persons: {persons} (decision 4's one-person path applies at 1; otherwise an admin or a reviewer of the workspace issues a tip agent key, marked reviewer_tip)"
+    ));
     lines
 }
 
@@ -10247,6 +10273,40 @@ mod tests {
         assert!(super::binding_body("pin", &[]).is_err());
         assert!(super::binding_body("tip", &["w1=1.0.0".to_owned()]).is_err());
         assert!(super::binding_body("pin", &["w1".to_owned()]).is_err());
+    }
+
+    /// R1(b) of 2026-12-01: each `reviewer_tip` key still at tip is named,
+    /// and the tenant's person count says which issuance path applies.
+    #[test]
+    fn the_binding_doctor_names_each_reviewer_tip_key_and_the_persons_count() {
+        let report = serde_json::json!({
+            "binding_withdrawn_pins": [],
+            "binding_guardrail_fallbacks": [],
+            "binding_one_person_keys": [],
+            "binding_reviewer_tip_keys": ["0b6c1f6e-0000-4000-8000-000000000001"],
+            "binding_reviewer_tip_key_count": 1,
+            "tenant_persons": 3,
+        });
+        let lines = super::binding_doctor(Some(&Ok(report)));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("warn binding.reviewer_tip_key: 1 agent key(s)")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(
+                &"warn binding.reviewer_tip_key: key 0b6c1f6e-0000-4000-8000-000000000001"
+                    .to_owned()
+            ),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("binding.tenant_persons: 3 ")),
+            "{lines:?}"
+        );
     }
 
     #[test]

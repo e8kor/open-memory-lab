@@ -2293,6 +2293,9 @@ pub struct FixStats {
     /// Live keys marked `one_person` still at `tip`
     /// (`binding.one_person_key`; decision 4 of 2026-11-29).
     pub one_person_keys: u64,
+    /// Live keys marked `reviewer_tip` still at `tip`
+    /// (`binding.reviewer_tip_key`; R1(b) of 2026-12-01).
+    pub reviewer_tip_keys: u64,
     /// The tenant's live reading keys by binding: `oml_key_bindings{binding}`
     /// (ADR-0085 d12).
     pub keys_tip: u64,
@@ -2444,29 +2447,56 @@ where
         Ok(newest.is_some_and(|at| at > report.computed_at.unix_micros()))
     }
 
-    /// Whether a scope node of `key`, its default workspace or else each
-    /// grant's node, has a published release (ADR-0085 d7).
+    /// Whether narrowing `key` to `latest` refuses none of its reads, so the
+    /// doctor names it (ADR-0085 d7, F3; finding client-new-2 of
+    /// 2026-12-01): a node it reads, its default workspace or a node its
+    /// grants reach, has a published release, and every one of them that is
+    /// `protected` or `frozen` and holds approved content has one, its own
+    /// or an ancestor's (D2).
     async fn scope_released(&self, key: &KeyRecord) -> Result<bool, AppError> {
-        let nodes: Vec<Uuid> = match key.default_workspace {
-            Some(node) => vec![node],
-            None => self
-                .journal
-                .key_access(key.tenant_id, key.key_id)
-                .await?
-                .map(|a| a.grants.into_iter().map(|g| g.grant.node).collect())
-                .unwrap_or_default(),
-        };
+        let tenant_id = key.tenant_id;
+        let mut nodes: std::collections::BTreeSet<Uuid> =
+            key.default_workspace.into_iter().collect();
+        if let Some(access) = self.journal.key_access(tenant_id, key.key_id).await? {
+            for g in access.grants {
+                nodes.insert(g.grant.node);
+                if g.grant.covers == oml_domain::access::Covers::Subtree {
+                    nodes.extend(
+                        self.journal
+                            .workspace_subtree(tenant_id, g.grant.node)
+                            .await?
+                            .iter()
+                            .map(|w| w.workspace_id),
+                    );
+                }
+            }
+        }
+        let mut any = false;
         for node in nodes {
             if self
                 .journal
-                .latest_published(key.tenant_id, node)
+                .latest_published(tenant_id, node)
                 .await?
                 .is_some()
             {
-                return Ok(true);
+                any = true;
+                continue;
+            }
+            let Some(record) = self.journal.workspace(tenant_id, node).await? else {
+                continue;
+            };
+            if matches!(
+                record.status,
+                oml_domain::WorkspaceStatus::Protected | oml_domain::WorkspaceStatus::Frozen
+            ) && self
+                .journal
+                .workspace_holds_promoted(tenant_id, node)
+                .await?
+            {
+                return Ok(false);
             }
         }
-        Ok(false)
+        Ok(any)
     }
 
     /// The tenant's fix counts for `oml doctor` and the fix gauges
@@ -2499,6 +2529,7 @@ where
             .len() as u64;
         stats.guardrail_fallbacks = names.guardrail_fallbacks.len() as u64;
         stats.one_person_keys = names.one_person_keys.len() as u64;
+        stats.reviewer_tip_keys = names.reviewer_tip_keys.len() as u64;
         for key in self.journal.live_reading_keys(tenant_id).await? {
             match key.binding.binding {
                 oml_domain::binding::Binding::Tip => stats.keys_tip += 1,

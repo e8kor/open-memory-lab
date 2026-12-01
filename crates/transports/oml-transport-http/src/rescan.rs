@@ -294,6 +294,10 @@ where
                     "binding_one_person_keys".to_owned(),
                     json!(names.one_person_keys),
                 );
+                obj.insert(
+                    "binding_reviewer_tip_keys".to_owned(),
+                    json!(names.reviewer_tip_keys),
+                );
                 obj.insert("tenant_persons".to_owned(), json!(names.persons));
                 obj.insert(
                     "binding_withdrawn_pin_keys".to_owned(),
@@ -306,6 +310,10 @@ where
                 obj.insert(
                     "binding_one_person_key_count".to_owned(),
                     json!(fixes.one_person_keys),
+                );
+                obj.insert(
+                    "binding_reviewer_tip_key_count".to_owned(),
+                    json!(fixes.reviewer_tip_keys),
                 );
             }
             // Doctor's `notice.mail_unconfigured` and

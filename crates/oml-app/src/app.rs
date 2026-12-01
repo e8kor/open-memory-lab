@@ -4957,10 +4957,19 @@ where
         // Every admin key belongs to a person, after the issuance's own
         // refusals (ADR-0097 d21).
         let admin_person = self.admin_key_person(&issuer, req, &how).await?;
+        // The chain head before the binding's classification, which reads
+        // the tenant's persons and reviewers, so a commit between the two
+        // fails the chain check (ADR-0097 d2; R1(b) of 2026-12-01).
+        let mut prev = match how {
+            Issuance::PersonsOwn(head) => head.clone(),
+            Issuance::Plain(..) | Issuance::Session(_) | Issuance::AdminSession(..) => {
+                self.head_event(tenant_id).await?
+            }
+        };
         // The key's binding, sent or by default, before anything commits
-        // (ADR-0085 d7; decision 4 of 2026-11-29).
+        // (ADR-0085 d7; decision 4 of 2026-11-29; R1(b) of 2026-12-01).
         let binding = self
-            .issued_binding(tenant_id, req, user.is_some(), default_workspace)
+            .issued_binding(tenant_id, &issuer, req, user.is_some(), default_workspace)
             .await?;
 
         // Step 7: with `connect_code`, the key can hold a connection — a
@@ -4989,6 +4998,10 @@ where
             && u.created
         {
             self.create_user_root(&issuer, u).await?;
+            // The root's own commit moved the head this issuance chains on.
+            if !matches!(how, Issuance::PersonsOwn(_)) {
+                prev = self.head_event(tenant_id).await?;
+            }
         }
         let user_ref = user.as_ref().map(|u| NamedRef {
             id: u.id,
@@ -5025,12 +5038,6 @@ where
         }
         let key_id = record.key_id;
         let guardrail_scope = record.guardrail_scope;
-        let prev = match how {
-            Issuance::PersonsOwn(head) => head.clone(),
-            Issuance::Plain(..) | Issuance::Session(_) | Issuance::AdminSession(..) => {
-                self.head_event(tenant_id).await?
-            }
-        };
         // A key that could read, write, approve or ratify, by an admin key:
         // a widening act (ADR-0097 d5).
         let admin_act = match how {

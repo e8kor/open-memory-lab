@@ -7875,7 +7875,7 @@ components:
       additionalProperties: false
       required: [role, name]
       properties:
-        binding: { $ref: '#/components/schemas/KeyBinding', description: "Absent: tip for a key used by a person or issued in a user root, latest for every other agent or service key. An agent or service key at tip outside a user root is admitted only inside or above an in-progress workspace, or, marked one_person, while the tenant has one person; otherwise request.validation, details.field binding, details.reason tip_outside_in_progress (ADR-0085 d7; decision 4 of 2026-11-29). Since v0.9.0." }
+        binding: { $ref: '#/components/schemas/KeyBinding', description: "Absent: tip for a key used by a person or issued in a user root, latest for every other agent or service key. An agent or service key at tip outside a user root is admitted inside or above an in-progress workspace; marked one_person, while the tenant has one person; and marked reviewer_tip, when the issuer is an admin or a person who reviews the key's workspace, release or not; otherwise request.validation, details.field binding, details.reason tip_outside_in_progress (ADR-0085 d7; decision 4 of 2026-11-29; R1 of 2026-12-01). Since v0.9.0." }
         role: { $ref: '#/components/schemas/Role' }
         name: { $ref: '#/components/schemas/Name', description: "The key's name: unique in its namespace (409 name.taken), never changed, never released; distinct from principal and label (ADR-0026 d9)." }
         grants: { type: array, items: { $ref: '#/components/schemas/GrantRequest' }, description: "Taken exactly as sent, except that a user key other than a submitter key also gets a reader grant on the universe node alone (ADR-0025 d2; ADR-0044 d3; a submitter recalls nothing, ADR-0093 d2). The CLI's reader grant beside a contributor key's submitter grant is sent here like any other (ADR-0028 d2; ADR-0093 d6). A contributor key without a reader or a submitter grant is request.validation, details.field /grants, details.reason contributor_grants, and nothing is journalled; the server adds no grant (ADR-0093 d2)." }
@@ -7901,7 +7901,7 @@ components:
       type: object
       additionalProperties: false
       required: [kind]
-      description: "What a key reads through (ADR-0085 d6): tip, the promoted tip as before releases; latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a key an admin issued at tip while its tenant had one person, the server's mark and never a caller's (decision 4 of 2026-11-29). Since v0.9.0."
+      description: "What a key reads through (ADR-0085 d6): tip, the promoted tip as before releases; latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a key an admin issued at tip while its tenant had one person (decision 4 of 2026-11-29), and reviewer_tip a key an admin or a reviewer of its workspace issued at tip (R1 of 2026-12-01): the server's marks and never a caller's. Since v0.9.0."
       properties:
         kind: { type: string, enum: [tip, latest, pin] }
         pins:
@@ -7909,6 +7909,7 @@ components:
           description: "With pin: workspace id to published label."
           additionalProperties: { type: string }
         one_person: { type: boolean }
+        reviewer_tip: { type: boolean }
 
     KeyBindingRequest:
       type: object
@@ -8972,6 +8973,8 @@ components:
               workspace_id: { type: string, format: uuid }
         binding_one_person_key_count: { type: integer, minimum: 0, description: 'Live keys an admin issued at tip marked one_person and still at tip: doctor''s binding.one_person_key (decision 4 of 2026-11-29). Since v0.9.0.' }
         binding_one_person_keys: { type: array, items: { type: string, format: uuid }, description: 'Each such key; empty to a maintenance key (decision 4 of 2026-11-29). Since v0.9.0.' }
+        binding_reviewer_tip_key_count: { type: integer, minimum: 0, description: 'Live keys an admin or a reviewer of their workspace issued at tip, marked reviewer_tip and still at tip: doctor''s binding.reviewer_tip_key (ADR-0085 R1 of 2026-12-01). Since v0.9.0.' }
+        binding_reviewer_tip_keys: { type: array, items: { type: string, format: uuid }, description: 'Each such key; empty to a maintenance key (ADR-0085 R1 of 2026-12-01). Since v0.9.0.' }
         tenant_persons: { type: integer, minimum: 0, description: 'The tenant''s persons, its user roots (B4 of 2026-11-30): a one_person key is one to narrow once it passes one. Since v0.9.0.' }
         binding_tip_agent_keys: { type: integer, minimum: 0, description: 'Live agent and service keys at tip outside a user root whose scope lies outside every in-progress workspace: doctor''s binding.tip_agent_key (ADR-0085 d7, d12; decision 4 of 2026-11-29). Since v0.9.0.' }
         release_none_published_refusals: { type: integer, minimum: 0, description: 'Reads this process refused release.none_published since it started: doctor''s release.none_published (ADR-0085 D2). Since v0.9.0.' }

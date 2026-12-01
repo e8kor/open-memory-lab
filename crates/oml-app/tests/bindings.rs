@@ -825,7 +825,7 @@ async fn a_reviewers_or_an_admins_person_key_at_latest_reads_the_tip_marked_and_
     let person_at_latest = |principal: &'static str| {
         let r = &r;
         async move {
-            let key = bound_key(
+            bound_key(
                 r,
                 principal,
                 UsedBy::Person,
@@ -833,30 +833,35 @@ async fn a_reviewers_or_an_admins_person_key_at_latest_reads_the_tip_marked_and_
                 Some(Binding::Latest),
             )
             .await
-            .expect("a person's key at latest");
-            counted::link_to(&r.app, r.admin(), key.key_id, principal).await;
-            key
+            .expect("a person's key at latest")
         }
     };
     // rhea reviews `shared` through her reviewer key; alice is the admin.
     let rhea = person_at_latest("rhea").await;
     let alice = person_at_latest("alice").await;
     let pat = person_at_latest("pat").await;
-    for key in [&rhea, &alice] {
-        let result = r
-            .app
-            .recall(key.value.as_str(), &recall("glossary", Some("shared")))
-            .await
-            .expect("the workspace's tip");
-        let ids: Vec<Uuid> = result
-            .hits
-            .iter()
-            .map(|h| h.served.memory.memory_id)
-            .collect();
-        assert!(ids.contains(&r.approved), "{ids:?}");
-        assert!(!ids.contains(&r.held), "never another key's held item");
-        assert!(result.hits.iter().all(|h| h.served.binding_fallback));
-    }
+    counted::link_to(&r.app, r.admin(), rhea.key_id, "rhea").await;
+    counted::link_to(&r.app, r.admin(), pat.key_id, "pat").await;
+    let reads_tip = |key: &IssuedKey, query: &'static str, wanted: Uuid| {
+        let r = &r;
+        let value = key.value.clone();
+        async move {
+            let result = r
+                .app
+                .recall(value.as_str(), &recall(query, Some("shared")))
+                .await
+                .expect("the workspace's tip");
+            let ids: Vec<Uuid> = result
+                .hits
+                .iter()
+                .map(|h| h.served.memory.memory_id)
+                .collect();
+            assert!(ids.contains(&wanted), "{ids:?}");
+            assert!(!ids.contains(&r.held), "never another key's held item");
+            assert!(result.hits.iter().all(|h| h.served.binding_fallback));
+        }
+    };
+    reads_tip(&rhea, "glossary", r.approved).await;
     let err = r
         .app
         .recall(pat.value.as_str(), &recall("glossary", Some("shared")))
@@ -873,7 +878,8 @@ async fn a_reviewers_or_an_admins_person_key_at_latest_reads_the_tip_marked_and_
         "a reader person's key is refused as D2 says: {err:?}"
     );
     // Release or not: once 1.0.0 is published, a claim approved after the
-    // cut reaches rhea's key at the tip, and the agent key reads the release.
+    // cut reaches rhea's key at the tip, and the agent key and pat's key
+    // read the release.
     publish_at(&r, "shared", "1.0.0").await;
     let late = r
         .approved(
@@ -883,28 +889,39 @@ async fn a_reviewers_or_an_admins_person_key_at_latest_reads_the_tip_marked_and_
             MemoryKind::Memory,
         )
         .await;
-    let result = r
-        .app
-        .recall(rhea.value.as_str(), &recall("glossary late entry", Some("shared")))
-        .await
-        .expect("recall");
-    assert!(
-        result
-            .hits
-            .iter()
-            .any(|h| h.served.memory.memory_id == late && h.served.binding_fallback),
-        "the tip after the release, marked"
-    );
+    reads_tip(&rhea, "glossary late entry", late).await;
     let agent = latest_reader(&r, "shared").await;
-    let hits = r
-        .recalled(agent.value.as_str(), &recall("glossary late entry", Some("shared")))
-        .await;
-    assert!(!hits.contains(&late), "the agent key reads the release");
-    assert!(hits.contains(&r.approved));
-    let hits = r
-        .recalled(pat.value.as_str(), &recall("glossary late entry", Some("shared")))
-        .await;
-    assert!(!hits.contains(&late), "a reader person's key reads the release");
+    for key in [&agent, &pat] {
+        let hits = r
+            .recalled(
+                key.value.as_str(),
+                &recall("glossary late entry", Some("shared")),
+            )
+            .await;
+        assert!(!hits.contains(&late), "the release, not the tip");
+        assert!(hits.contains(&r.approved));
+    }
+    // alice's own key is linked by a second admin person, since no person
+    // links a key to themselves (ADR-0097 d22); as an admin person she
+    // reads the tip after the release too.
+    let ops = counted::entry_of(&r.app, r.admin(), "ops", true).await;
+    let by = counted::session_of(&r.app, &ops, Capacity::Admin).await;
+    r.app
+        .link_key_to_person(
+            Bearer::Session(&by),
+            alice.key_id.into(),
+            &name("alice"),
+            Some("alice holds this key"),
+        )
+        .await
+        .expect("ops links alice's key");
+    let entry = counted::entry_of(&r.app, r.admin(), "alice", true).await;
+    let web = counted::session_of(&r.app, &entry, Capacity::Web).await;
+    r.app
+        .accept_key_link(Bearer::Session(&web), alice.key_id.into())
+        .await
+        .expect("alice accepts the link");
+    reads_tip(&alice, "glossary late entry", late).await;
 }
 
 #[tokio::test]
@@ -1274,6 +1291,77 @@ async fn doctor_counts_the_agent_keys_at_tip_outside_every_in_progress_workspace
         .expect("stats")
         .tip_agent_keys;
     assert_eq!(after, 1, "its scope node has a published release");
+}
+
+/// The doctor names a `tip` key only once every protected or frozen node
+/// it reads with approved content has a published release, not once any
+/// one has: narrowing it to `latest` earlier refuses its reads in the
+/// unreleased one (ADR-0085 d7, F3; finding client-new-2 of 2026-12-01).
+#[tokio::test]
+async fn doctor_names_a_tip_key_only_once_every_protected_node_it_reads_has_a_release() {
+    let r = rig().await;
+    r.workspace("other", "universe").await;
+    let rex = r
+        .key(
+            Role::Reviewer,
+            "rex",
+            vec![grant("other", Role::Reviewer), grant("other", Role::Reader)],
+        )
+        .await;
+    let wox = r
+        .key(
+            Role::Contributor,
+            "wox",
+            vec![
+                grant("other", Role::Reader),
+                grant("other", Role::Submitter),
+            ],
+        )
+        .await;
+    let note = r
+        .app
+        .submit_memory(
+            wox.value.as_str(),
+            &submit(
+                "other-note",
+                "the other note names a term",
+                "other",
+                MemoryKind::Memory,
+            ),
+        )
+        .await
+        .expect("submit")
+        .receipt
+        .memory_id;
+    r.app
+        .post_verdict(rex.value.as_str(), note, Verdict::Approve, None)
+        .await
+        .expect("approve");
+    let proposal = r
+        .app
+        .propose_transition(r.admin(), by_name("other"), WorkspaceStatus::Protected)
+        .await
+        .expect("a proposal");
+    r.app
+        .ratify_transition(rex.value.as_str(), by_name("other"), proposal.transition_id)
+        .await
+        .expect("other is protected");
+    r.store.keep_keys_at_tip(r.boot.tenant_id);
+    let _two = bound_key(
+        &r,
+        "tess",
+        UsedBy::Agent,
+        vec![grant("shared", Role::Reader), grant("other", Role::Reader)],
+        None,
+    )
+    .await
+    .expect("issued");
+    published(&r).await;
+    let stats = r.app.fix_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(
+        stats.tip_agent_keys, 0,
+        "other is protected with approved content and no release"
+    );
 }
 
 /// A released in-progress workspace is a trusted source, read at its latest

@@ -1836,6 +1836,10 @@ pub struct KeyBinding {
     /// person (decision 4 of 2026-11-29).
     #[serde(default)]
     pub one_person: bool,
+    /// The server's mark on a key an admin or a reviewer of its workspace
+    /// issued at `tip` (R1(b) of 2026-12-01).
+    #[serde(default)]
+    pub reviewer_tip: bool,
 }
 
 /// `POST /v2/keys/{key}/binding`: the key's binding as it stands.

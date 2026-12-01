@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use oml_domain::WorkspaceStatus::{Development, Frozen, Protected};
 use oml_domain::binding::{
     Binding, BindingActor, BindingRefusal, Direction, KeyBinding, NamedRelease, Reach, ReadKind,
-    Resolution, WorkspaceFacts, change_check, default_binding, direction, resolve, tip_issuance, TipMark,
+    Resolution, TipMark, WorkspaceFacts, change_check, default_binding, direction, resolve,
+    tip_issuance,
 };
 use oml_domain::model::UsedBy;
 use serde_json::json;

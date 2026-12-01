@@ -1037,6 +1037,11 @@ on 2026-12-01 (F2-1): each is **decided by the operator, 2026-12-01**.
   counts a live agent or service key at `tip`, outside a user root and every in-progress audience,
   whose default workspace, or else one of whose grant nodes, has a published release, the
   `one_person` keys of decision 4 included. Such a key is named as soon as narrowing it is safe.
+  *(Amended 2026-12-01 in fix round 2, finding client-new-2: one released scope node is not
+  enough, since narrowing then refuses the reads in an unreleased protected one. The doctor names
+  the key once a node it reads has a published release and every `protected` or `frozen` node it
+  reads with approved content, its default workspace and each node its grants reach, has one, its
+  own or an ancestor's.)*
   *Rejected:* counting only keys issued after the upgrade, which needs a mark on every earlier
   key and would never name an old key whose workspace has since published; and counting only keys
   set to `tip` explicitly, which would never name the old keys d7's line exists for.
