@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-11-25
-answers: "how to upgrade an OML server: how migrations run, v0.8.6's migrations 0074, 0075 and 0076, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
+verified: 2026-11-29
+answers: "how to upgrade an OML server: how migrations run, v0.8.6's migrations 0070 to 0079, the unlinked admin key suspended at the first start, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
 ---
 
 # Upgrade OML
@@ -112,15 +112,24 @@ of 2026-11-28, D27).
    admin person and let the flag age seven days. Otherwise expect every widening act to wait, and
    to expire after seven days.
 
-   Also check that no deployer file holds the CLI's admin key. Run `oml whoami` under each file
-   the deployer reads (`ADMIN_ENV` and the other key files its README lists) and under the CLI's
-   own credentials, and compare the `key_id`s. Step 5 converts every key a deployer file holds to
+   Also check that no deployer file holds the CLI's admin key. Run `oml whoami` under each admin
+   key file, `/etc/oml-deployer/admin.env` (the deployer's `ADMIN_ENV`) and `/etc/oml/admin.env`
+   (ADR-0097's migration table names both), and under the CLI's own credentials, and compare the
+   `key_id`s. Step 5 converts every key a deployer file holds to
    maintenance, for good, and `link-self` then refuses it. If a file holds the CLI key, issue a
    separate deployer key on v0.8.5 and put that in the file before upgrading.
+
+   Then read `used_by` from `oml whoami` under the CLI's credentials. Step 6 links only a key
+   `used_by: person`; `link-self` refuses any other (`details.reason: not_used_by_person`). A
+   CLI admin key issued by `oml keys issue --role admin`, whose default is `used_by: agent`, cannot
+   be linked. Plan to replace it after the upgrade: issue a new admin key to the operator's person
+   from the console's admin key builder (`/web/admin/keys/new`), which in a `sole_admin` tenant
+   takes effect at once, put it in the CLI's credentials, and revoke the old key.
 2. **Set the operator token directory and the mail relay.** Set `operator.token_dir` (and
    `OML_OPERATOR__TOKEN_DIR` in root's shell), `mail.host` and `mail.from`, as
    [the operator token section](#the-operator-token-the-host-settlement-and-the-mail-relay) says.
-   The server reads them at its first start.
+   The directory must be writable inside the server unit's sandbox. The server reads them at its
+   first start.
 3. **Install the deployer that knows the maintenance-key marker, before the server.** The v0.8.6
    release notes carry `<!-- oml-deployer: post-step maintenance-key -->`, and a deployer that
    does not know a marker refuses the release. Upgrade the deployer first, then let it fetch
@@ -138,7 +147,11 @@ of 2026-11-28, D27).
     `auth.invalid`, `details.reason: suspended`, on every route but three: `GET /v2/whoami`,
     `POST /v2/keys/self/link` and `POST /v2/keys/self/convert`.
 5. **Convert each service key that still holds an admin key.** The deployer's post-step runs
-   `oml keys convert-self --to maintenance` under each admin key its files hold. A suspended key
+   `oml keys convert-self --to maintenance` under the key file it reads. Run `oml whoami` under
+   each of `/etc/oml-deployer/admin.env` and `/etc/oml/admin.env` and check that it shows `role:
+   maintenance`; under a file the deployer does not read, run `oml keys convert-self --to
+   maintenance` by hand. A file left suspended is revoked after 30 days, and whatever reads it
+   then fails. A suspended key
    may run it, and the conversion lifts the suspension in the same commit
    (`key.suspension_lifted`, then `key.converted`). The files keep the same value. A key the
    first start already converted answers 200 with its record and journals nothing, so the
@@ -304,6 +317,15 @@ root and the server's user reach, such as `/var/lib/oml/operator`, and set
 The server keeps no token across a restart, and needs no step of its own: the first start writes
 the files.
 
+The directory must be writable inside the server unit's sandbox. A unit with
+`ProtectSystem=strict` and `ReadWritePaths=/var/lib/oml` can write `/var/lib/oml/operator` and
+nothing outside `/var/lib/oml`. The default, `oml-operator` under the working directory, is
+`/oml-operator` for a unit that sets no `WorkingDirectory`, which such a unit cannot write either. A start that cannot
+write the tokens logs `operator_tokens_unwritten` and keeps serving, `oml doctor` warns
+`operator.token_unwritten`, and `oml operator settle` and `recover` are refused until the
+directory is writable. After the first start, check that doctor shows no
+`operator.token_unwritten`.
+
 Configure the mail relay for the settlement notice (d20; answer 14): set `mail.host`, `mail.from`
 and, when the relay is not on 25, `mail.port`. The relay is a local one that handles TLS and
 authentication; the server holds no mail credential. Without it, `oml doctor` warns
@@ -427,7 +449,7 @@ give a bearer key a new value and keep everything else ([ADR-0096](../adr/ADR-00
 itself; a person rotates their own contributor, reader and submitter keys from the Personal Keys
 tab; an admin rotates its own admin key and, from the admin one-key page, a tenant key that names
 no person. In v0.8.5 an admin is refused another admin's key (`not_admins_key`) and a key of a
-person (`in_persons_root`); v0.8.6 brings those under [ADR-0097](../adr/ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md)'s confirmation. Migration
+person (`in_persons_root`), and v0.8.6 keeps both refused: rotating them under [ADR-0097](../adr/ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md)'s confirmation is not built. Migration
 0069 adds one empty table, `key_previous_hashes`, which holds a rotated key's previous hash while
 its grace lasts; it reads and locks nothing existing. A key value's `whoami` reads one row more,
 and serves `rotation_grace_until` while a grace is open, which `oml doctor` prints as `info
