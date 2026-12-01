@@ -210,5 +210,4 @@ branch that reserved later renumbers.
 | migration | 0086 | `bulk090/integrate` |  | a same-server copy's import row has no upload (L-E; ADR-0084 d14, C1; #471) | reserved |
 | migration | 0087 | `bulk090/integrate` |  | an import rollback's member fixes and their held marks (L-E; ADR-0089 d2, decision 7; #472) | reserved |
 | migration | 0088 | `bulk090/integrate` |  | an import's ledger and imported keys are per source workspace (fix round; ADR-0084 d8, d14; imports-1) | reserved |
-| migration | 0088 | `fix090/f2` | #559 | import ledger per source workspace | open |
 | migration | 0089 | `bulk090/integrate` |  | a pending gate-list proposal or ladder move ends withdrawn or rejected (fix round; ADR-0086 F1-1; gates-6) | reserved |
