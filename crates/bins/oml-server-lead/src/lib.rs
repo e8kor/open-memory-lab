@@ -2201,9 +2201,10 @@ pub const EVENT_FIX_SWEEP_FAILED: &str = "fix_sweep_failed";
 /// d12), from [`oml_app::App::fix_gauges`]'s two reads per tenant, with the
 /// number of tenants that failed to read. A tenant that fails is left out
 /// of the totals and logged under [`EVENT_FIX_SWEEP_FAILED`] with its
-/// reason; a failed tenant enumeration is logged the same way and counts
-/// one.
-pub async fn fix_totals(app: &LeadApp, store: &PgStore) -> (oml_app::app::FixStats, u64) {
+/// reason; a failed tenant enumeration is logged the same way, counts one
+/// and answers no totals, so [`record_fix_sweep`] keeps the gauges' last
+/// values (finding r2-new-4).
+pub async fn fix_totals(app: &LeadApp, store: &PgStore) -> (Option<oml_app::app::FixStats>, u64) {
     let mut totals = oml_app::app::FixStats::default();
     let tenants = match enumerate_tenants(store.pool()).await {
         Ok(tenants) => tenants,
@@ -2213,7 +2214,7 @@ pub async fn fix_totals(app: &LeadApp, store: &PgStore) -> (oml_app::app::FixSta
                 reason = %format!("tenant enumeration: {e}"),
                 "FIX GAUGES NOT READ — the fix and binding gauges keep their last values; the next sweep retries"
             );
-            return (totals, 1);
+            return (None, 1);
         }
     };
     let mut failed = 0;
@@ -2239,20 +2240,23 @@ pub async fn fix_totals(app: &LeadApp, store: &PgStore) -> (oml_app::app::FixSta
             }
         }
     }
-    (totals, failed)
+    (Some(totals), failed)
 }
 
 /// Sets the fix and binding gauges from one sweep's totals, and counts
-/// the tenants that failed to read (ADR-0089 d15; ADR-0085 d12).
+/// the tenants that failed to read (ADR-0089 d15; ADR-0085 d12). A sweep
+/// with no totals, whose tenant list could not be read, leaves every gauge
+/// at its last value, as its log line says (finding r2-new-4).
 pub fn record_fix_sweep(
     metrics: &oml_transport_http::traffic::Metrics,
     fixes: Option<&oml_app::app::FixStats>,
     failed: u64,
 ) {
     metrics.fix_sweep_failed(failed);
-    let fixes = fixes.copied().unwrap_or_default();
-    metrics.fix_sweep(fixes.unconfirmed, fixes.oldest_unconfirmed_seconds);
-    metrics.binding_sweep(fixes.keys_tip, fixes.keys_latest, fixes.keys_pin);
+    if let Some(fixes) = fixes {
+        metrics.fix_sweep(fixes.unconfirmed, fixes.oldest_unconfirmed_seconds);
+        metrics.binding_sweep(fixes.keys_tip, fixes.keys_latest, fixes.keys_pin);
+    }
 }
 
 /// Runs [`sweep_uploads`] at the lead's start and every
@@ -2293,7 +2297,7 @@ pub fn spawn_upload_sweep(
                 imports.erasure_notices,
             );
             let (fixes, fixes_failed) = fix_totals(&app, &store).await;
-            record_fix_sweep(&metrics, Some(&fixes), fixes_failed);
+            record_fix_sweep(&metrics, fixes.as_ref(), fixes_failed);
             match swept {
                 Ok((totals, changed, failures, reasons)) => {
                     metrics.upload_sweep(&totals, failures);
