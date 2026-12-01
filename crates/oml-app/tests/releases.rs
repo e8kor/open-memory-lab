@@ -3452,6 +3452,47 @@ async fn a_pending_ladder_move_is_withdrawn_by_its_proposers_person_and_rejected
         .expect("a third proposal is admitted");
 }
 
+/// A key of the proposing principal is refused a rejection, as it is a
+/// ratification, even where it counts as another person: the ladder's two
+/// identities compare principals too (ADR-0009 d3; ADR-0010 R2; ADR-0086
+/// F1-1; the re-review's note on reject_transition).
+#[tokio::test]
+async fn a_key_of_the_proposing_principal_is_refused_a_ladder_rejection() {
+    use oml_app::domain::WorkspaceStatus;
+    let r = rig().await;
+    let t = r
+        .app
+        .propose_transition(
+            r.alice.value.as_str(),
+            by_name("team"),
+            WorkspaceStatus::Protected,
+        )
+        .await
+        .expect("alice proposes protected");
+    let namesake = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reviewer,
+                UsedBy::Person,
+                "alice",
+                vec![grant("team", Role::Reviewer), grant("team", Role::Reader)],
+            ),
+            Some("a reviewer key under alice's principal"),
+        )
+        .await
+        .expect("issued");
+    counted::link_to(&r.app, r.admin(), namesake.key_id, "zed").await;
+    let err = r
+        .app
+        .reject_transition(namesake.value.as_str(), by_name("team"), t.transition_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::RatifierIsProposer), "{err:?}");
+    assert_eq!(r.journalled("workspace.transition_rejected").await, 0);
+}
+
 /// A ladder move ratified between a rejection's head read and its own is
 /// seen ratified: the rejection reads the chain head first and is refused
 /// `stale`, journalling nothing.
