@@ -727,7 +727,7 @@ oml workspaces release override [OPTIONS] --gate <GATE> --reason <REASON> <WORKS
 
 ### `oml workspaces test`
 
-Run the workspace's test suite on the server under this key: every approved test case of its subtree that the key reads, against the tip, a published release or a candidate. A run against a candidate is a gate run; every other run is advisory. Journals workspace.test_run
+Run the workspace's test suite on the server under this key: every approved test case of its subtree that the key reads, against the tip, a published release or a candidate. A run against a candidate by a service key or a person who may ratify it is a gate run; every other run is advisory. Journals workspace.test_run
 
 ```
 oml workspaces test [OPTIONS] <WORKSPACE>
