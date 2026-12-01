@@ -629,7 +629,7 @@ impl Default for Metrics {
         );
         registry.register(
             "oml_fix_sweep_failures",
-            "tenants whose fix and binding gauges failed to read at a sweep since start; that sweep's gauges leave the tenant out",
+            "accounts whose fix and binding gauges failed to read at a sweep since start; that sweep's gauges leave each one out",
             fix_sweep_failures.clone(),
         );
         registry.register(
