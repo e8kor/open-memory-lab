@@ -764,30 +764,147 @@ async fn a_latest_key_never_reads_a_held_item_in_an_in_progress_ancestor() {
     ));
 }
 
+/// The re-review's scenario (finding client-new-1): one admin person and
+/// other persons with user roots, so decision 4's one-person path is shut.
+/// The admin still issues an agent key at `tip` on the protected workspace,
+/// marked `reviewer_tip` and named by the doctor, and it reads the approved
+/// tip; an agent key at `latest` there is still refused
+/// `release.none_published` (R1(b) of 2026-12-01; ADR-0085 d7, D2).
 #[tokio::test]
-async fn an_agent_key_at_tip_outside_in_progress_is_refused_where_the_tenant_has_more_than_one_person()
+async fn an_admin_issues_an_agent_key_at_tip_where_other_persons_hold_user_roots_marked_reviewer_tip()
  {
     let r = rig().await;
-    r.admin_person("bob").await;
-    let err = bound_key(
+    let names = r.app.binding_names(r.boot.tenant_id).await.expect("names");
+    assert!(names.persons >= 2, "alice and rhea each hold a user root");
+    let key = bound_key(
         &r,
         "tad",
         UsedBy::Agent,
-        vec![grant("team", Role::Reader)],
+        vec![grant("shared", Role::Reader)],
         Some(Binding::Tip),
     )
     .await
-    .unwrap_err();
+    .expect("an admin issues it at tip, release or not");
+    let record = r
+        .store
+        .key(r.boot.tenant_id, key.key_id)
+        .await
+        .expect("a read")
+        .expect("the key");
+    assert_eq!(record.binding.binding, Binding::Tip);
+    assert!(record.binding.reviewer_tip, "marked reviewer_tip");
+    assert!(!record.binding.one_person, "not decision 4's mark");
+    let hits = r
+        .recalled(key.value.as_str(), &recall("glossary", Some("shared")))
+        .await;
+    assert!(hits.contains(&r.approved), "{hits:?}");
+    assert!(!hits.contains(&r.held), "never another key's held item");
+    let names = r.app.binding_names(r.boot.tenant_id).await.expect("names");
+    assert_eq!(names.reviewer_tip_keys, vec![key.key_id]);
+    let stats = r.app.fix_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(stats.reviewer_tip_keys, 1);
+    // D2 still refuses every other agent key there.
+    let latest = latest_reader(&r, "shared").await;
+    let err = r
+        .app
+        .recall(latest.value.as_str(), &recall("glossary", Some("shared")))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::NonePublished { .. }), "{err:?}");
+}
+
+/// A person's key at `latest` whose person reviews the workspace, or is an
+/// admin person, reads its promoted tip marked `binding_fallback`, release
+/// or not, and never another key's held item; a person's key whose person
+/// does neither, and an agent key, are refused or served the release as
+/// before (R1(a) of 2026-12-01; ADR-0085 D2, d6).
+#[tokio::test]
+async fn a_reviewers_or_an_admins_person_key_at_latest_reads_the_tip_marked_and_any_other_key_does_not()
+ {
+    let r = rig().await;
+    let person_at_latest = |principal: &'static str| {
+        let r = &r;
+        async move {
+            let key = bound_key(
+                r,
+                principal,
+                UsedBy::Person,
+                vec![grant("shared", Role::Reader)],
+                Some(Binding::Latest),
+            )
+            .await
+            .expect("a person's key at latest");
+            counted::link_to(&r.app, r.admin(), key.key_id, principal).await;
+            key
+        }
+    };
+    // rhea reviews `shared` through her reviewer key; alice is the admin.
+    let rhea = person_at_latest("rhea").await;
+    let alice = person_at_latest("alice").await;
+    let pat = person_at_latest("pat").await;
+    for key in [&rhea, &alice] {
+        let result = r
+            .app
+            .recall(key.value.as_str(), &recall("glossary", Some("shared")))
+            .await
+            .expect("the workspace's tip");
+        let ids: Vec<Uuid> = result
+            .hits
+            .iter()
+            .map(|h| h.served.memory.memory_id)
+            .collect();
+        assert!(ids.contains(&r.approved), "{ids:?}");
+        assert!(!ids.contains(&r.held), "never another key's held item");
+        assert!(result.hits.iter().all(|h| h.served.binding_fallback));
+    }
+    let err = r
+        .app
+        .recall(pat.value.as_str(), &recall("glossary", Some("shared")))
+        .await
+        .unwrap_err();
     assert!(
         matches!(
             err,
-            AppError::Binding {
-                reason: "tip_outside_in_progress",
+            AppError::NonePublished {
+                binding: "latest",
                 ..
             }
         ),
-        "{err:?}"
+        "a reader person's key is refused as D2 says: {err:?}"
     );
+    // Release or not: once 1.0.0 is published, a claim approved after the
+    // cut reaches rhea's key at the tip, and the agent key reads the release.
+    publish_at(&r, "shared", "1.0.0").await;
+    let late = r
+        .approved(
+            "late",
+            "the shared glossary late entry names a term",
+            "shared",
+            MemoryKind::Memory,
+        )
+        .await;
+    let result = r
+        .app
+        .recall(rhea.value.as_str(), &recall("glossary late entry", Some("shared")))
+        .await
+        .expect("recall");
+    assert!(
+        result
+            .hits
+            .iter()
+            .any(|h| h.served.memory.memory_id == late && h.served.binding_fallback),
+        "the tip after the release, marked"
+    );
+    let agent = latest_reader(&r, "shared").await;
+    let hits = r
+        .recalled(agent.value.as_str(), &recall("glossary late entry", Some("shared")))
+        .await;
+    assert!(!hits.contains(&late), "the agent key reads the release");
+    assert!(hits.contains(&r.approved));
+    let hits = r
+        .recalled(pat.value.as_str(), &recall("glossary late entry", Some("shared")))
+        .await;
+    assert!(!hits.contains(&late), "a reader person's key reads the release");
 }
 
 #[tokio::test]
