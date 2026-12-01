@@ -2192,26 +2192,54 @@ pub async fn import_totals(app: &LeadApp, store: &PgStore) -> oml_app::types::Im
     totals
 }
 
-/// The deployment's unconfirmed admin fixes and the oldest one's age,
-/// for the fix gauges (ADR-0089 d15). A tenant that fails to read is left
-/// out of the totals.
-pub async fn fix_totals(app: &LeadApp, store: &PgStore) -> oml_app::app::FixStats {
+/// The `event` field of the log line a tenant whose fix and binding
+/// gauges failed to read writes at a sweep (finding server-new-2).
+pub const EVENT_FIX_SWEEP_FAILED: &str = "fix_sweep_failed";
+
+/// The deployment's unconfirmed admin fixes and the oldest one's age, and
+/// its live reading keys by binding, for the gauges (ADR-0089 d15; ADR-0085
+/// d12), from [`oml_app::App::fix_gauges`]'s two reads per tenant, with the
+/// number of tenants that failed to read. A tenant that fails is left out
+/// of the totals and logged under [`EVENT_FIX_SWEEP_FAILED`] with its
+/// reason; a failed tenant enumeration is logged the same way and counts
+/// one.
+pub async fn fix_totals(app: &LeadApp, store: &PgStore) -> (oml_app::app::FixStats, u64) {
     let mut totals = oml_app::app::FixStats::default();
-    let Ok(tenants) = enumerate_tenants(store.pool()).await else {
-        return totals;
+    let tenants = match enumerate_tenants(store.pool()).await {
+        Ok(tenants) => tenants,
+        Err(e) => {
+            tracing::error!(
+                event = EVENT_FIX_SWEEP_FAILED,
+                reason = %format!("tenant enumeration: {e}"),
+                "FIX GAUGES NOT READ — the fix and binding gauges keep their last values; the next sweep retries"
+            );
+            return (totals, 1);
+        }
     };
+    let mut failed = 0;
     for tenant_id in tenants {
-        if let Ok(stats) = app.fix_stats(tenant_id).await {
-            totals.unconfirmed += stats.unconfirmed;
-            totals.oldest_unconfirmed_seconds = totals
-                .oldest_unconfirmed_seconds
-                .max(stats.oldest_unconfirmed_seconds);
-            totals.keys_tip += stats.keys_tip;
-            totals.keys_latest += stats.keys_latest;
-            totals.keys_pin += stats.keys_pin;
+        match app.fix_gauges(tenant_id).await {
+            Ok(stats) => {
+                totals.unconfirmed += stats.unconfirmed;
+                totals.oldest_unconfirmed_seconds = totals
+                    .oldest_unconfirmed_seconds
+                    .max(stats.oldest_unconfirmed_seconds);
+                totals.keys_tip += stats.keys_tip;
+                totals.keys_latest += stats.keys_latest;
+                totals.keys_pin += stats.keys_pin;
+            }
+            Err(e) => {
+                failed += 1;
+                tracing::error!(
+                    event = EVENT_FIX_SWEEP_FAILED,
+                    tenant_id = %tenant_id,
+                    reason = %e,
+                    "FIX GAUGES NOT READ for a tenant — this sweep's fix and binding gauges leave it out; the next sweep retries"
+                );
+            }
         }
     }
-    totals
+    (totals, failed)
 }
 
 /// Runs [`sweep_uploads`] at the lead's start and every
@@ -2251,7 +2279,8 @@ pub fn spawn_upload_sweep(
                 imports.unprovenanced,
                 imports.erasure_notices,
             );
-            let fixes = fix_totals(&app, &store).await;
+            let (fixes, fixes_failed) = fix_totals(&app, &store).await;
+            metrics.fix_sweep_failed(fixes_failed);
             metrics.fix_sweep(fixes.unconfirmed, fixes.oldest_unconfirmed_seconds);
             metrics.binding_sweep(fixes.keys_tip, fixes.keys_latest, fixes.keys_pin);
             match swept {

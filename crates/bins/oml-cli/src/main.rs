@@ -8740,6 +8740,12 @@ fn uploads_doctor(scrape: Option<&Scrape>) -> Vec<String> {
             "warn upload_sweep_failed: {n} upload sweep step(s) failed since start; the lead's log names each under event upload_sweep_failed, and the next sweep retries"
         ));
     }
+    // The same sweep sets the fix and binding gauges (finding server-new-2).
+    if let n @ 1.. = scrape.sum("oml_fix_sweep_failures_total", &[]) {
+        lines.push(format!(
+            "warn fix_sweep_failed: {n} tenant read(s) of the fix and binding gauges failed since start, so oml_admin_fixes_unconfirmed and oml_key_bindings left those tenants out of that sweep; the lead's log names each tenant and reason under event fix_sweep_failed, and the next sweep retries"
+        ));
+    }
     let mut refused = Vec::new();
     for (set, n) in scrape.samples("oml_upload_refusals_total", &[]) {
         if let Some(code) = set
@@ -10273,6 +10279,34 @@ mod tests {
         assert!(super::binding_body("pin", &[]).is_err());
         assert!(super::binding_body("tip", &["w1=1.0.0".to_owned()]).is_err());
         assert!(super::binding_body("pin", &["w1".to_owned()]).is_err());
+    }
+
+    /// The sweep that sets the fix and binding gauges names the tenant reads
+    /// that failed (finding server-new-2).
+    #[test]
+    fn the_uploads_doctor_warns_when_a_tenants_fix_gauges_failed_to_read() {
+        let failed = super::Scrape(
+            "oml_upload_sessions{state=\"open\"} 0\n\
+             oml_fix_sweep_failures_total 2\n"
+                .to_owned(),
+        );
+        let lines = super::uploads_doctor(Some(&failed));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("warn fix_sweep_failed: 2 tenant read(s)")),
+            "{lines:?}"
+        );
+        let quiet = super::Scrape(
+            "oml_upload_sessions{state=\"open\"} 0\n\
+             oml_fix_sweep_failures_total 0\n"
+                .to_owned(),
+        );
+        assert!(
+            super::uploads_doctor(Some(&quiet))
+                .iter()
+                .all(|l| !l.contains("fix_sweep_failed"))
+        );
     }
 
     /// R1(b) of 2026-12-01: each `reviewer_tip` key still at tip is named,

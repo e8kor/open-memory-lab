@@ -907,14 +907,19 @@ where
             persons: self.tenant_persons(tenant_id).await?,
             ..BindingNames::default()
         };
+        // One read of the tenant's withdrawn releases resolves every pin,
+        // not one read per pin entry (finding server-new-2).
+        let withdrawn: BTreeSet<(Uuid, String)> = self
+            .journal
+            .releases(tenant_id, None, Some(ReleaseState::Withdrawn))
+            .await?
+            .into_iter()
+            .filter_map(|r| r.label.map(|label| (r.workspace_id, label)))
+            .collect();
         for key in self.journal.live_reading_keys(tenant_id).await? {
             if let Binding::Pin(pins) = &key.binding.binding {
                 for (workspace, label) in pins {
-                    if self
-                        .published_release(tenant_id, *workspace, label)
-                        .await?
-                        .is_some_and(|r| r.withdrawn)
-                    {
+                    if withdrawn.contains(&(*workspace, label.clone())) {
                         out.withdrawn_pins
                             .push((key.key_id, *workspace, label.clone()));
                     }

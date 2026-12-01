@@ -2411,11 +2411,14 @@ where
     /// Whether a candidate's recorded impact report is missing, or older
     /// than the newest approval in its receiving scopes, the node and its
     /// subtree (ADR-0087 Consequences): the scopes it judged have moved.
+    /// `newest` caches each node's newest approval for one stats read, so
+    /// candidates on one node read its subtree once (finding server-new-2).
     async fn impact_stale(
         &self,
         tenant_id: Uuid,
         release: &oml_domain::release::ReleaseRecord,
         gate: Option<&oml_domain::release::GateRecord>,
+        newest: &mut std::collections::BTreeMap<Uuid, Option<i64>>,
     ) -> Result<bool, AppError> {
         let Some(gate) = gate else {
             return Ok(true);
@@ -2430,20 +2433,27 @@ where
         else {
             return Ok(true);
         };
-        let nodes: Vec<Uuid> = self
-            .journal
-            .workspace_subtree(tenant_id, release.workspace_id)
-            .await?
-            .iter()
-            .map(|w| w.workspace_id)
-            .collect();
-        let newest = self
-            .journal
-            .export_versions(tenant_id, &nodes, &[])
-            .await?
-            .into_iter()
-            .filter_map(|m| m.promoted_at.map(|at| at.unix_micros()))
-            .max();
+        let newest = match newest.get(&release.workspace_id) {
+            Some(at) => *at,
+            None => {
+                let nodes: Vec<Uuid> = self
+                    .journal
+                    .workspace_subtree(tenant_id, release.workspace_id)
+                    .await?
+                    .iter()
+                    .map(|w| w.workspace_id)
+                    .collect();
+                let at = self
+                    .journal
+                    .export_versions(tenant_id, &nodes, &[])
+                    .await?
+                    .into_iter()
+                    .filter_map(|m| m.promoted_at.map(|at| at.unix_micros()))
+                    .max();
+                newest.insert(release.workspace_id, at);
+                at
+            }
+        };
         Ok(newest.is_some_and(|at| at > report.computed_at.unix_micros()))
     }
 
@@ -2497,6 +2507,36 @@ where
             }
         }
         Ok(any)
+    }
+
+    /// The gauges the lead's sweep sets for the tenant every five minutes:
+    /// its unconfirmed fixes and the oldest one's age (ADR-0089 d15), and its
+    /// live reading keys by binding (ADR-0085 d12). Two reads, so the sweep
+    /// never pays for the doctor's release and gate lines (finding
+    /// server-new-2); each count equals [`Self::fix_stats`]'s.
+    ///
+    /// # Errors
+    /// The store's.
+    pub async fn fix_gauges(&self, tenant_id: Uuid) -> Result<FixStats, AppError> {
+        let now = self.clock.now();
+        let mut stats = FixStats::default();
+        for fix in self.journal.fixes(tenant_id, false).await? {
+            if fix.state == FixState::Unconfirmed {
+                stats.unconfirmed += 1;
+                let age = (now.unix_micros() - fix.fixed_at.unix_micros()).max(0) / 1_000_000;
+                stats.oldest_unconfirmed_seconds = stats
+                    .oldest_unconfirmed_seconds
+                    .max(u64::try_from(age).unwrap_or(0));
+            }
+        }
+        for key in self.journal.live_reading_keys(tenant_id).await? {
+            match key.binding.binding {
+                oml_domain::binding::Binding::Tip => stats.keys_tip += 1,
+                oml_domain::binding::Binding::Latest => stats.keys_latest += 1,
+                oml_domain::binding::Binding::Pin(_) => stats.keys_pin += 1,
+            }
+        }
+        Ok(stats)
     }
 
     /// The tenant's fix counts for `oml doctor` and the fix gauges
@@ -2641,6 +2681,7 @@ where
         // The release lines (ADR-0085 d12): one read of the tenant's
         // releases, and each published one's manifest checked for members
         // that dropped out.
+        let mut newest = std::collections::BTreeMap::new();
         for release in self.journal.releases(tenant_id, None, None).await? {
             if release.awaits_acknowledgement() {
                 stats.release_withdrawals_unacknowledged += 1;
@@ -2674,6 +2715,7 @@ where
                                 tenant_id,
                                 &release,
                                 of(oml_domain::release::Gate::Impact),
+                                &mut newest,
                             )
                             .await?
                     {

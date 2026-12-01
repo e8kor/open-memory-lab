@@ -1138,6 +1138,42 @@ async fn fixed(r: &Rig, act: oml_app::types::FixAct, target: Uuid, body: Option<
 /// and the listing serve the admin's version instead of the member, marked
 /// `approver.act: admin_fix`, and never the member (ADR-0089 d5; ADR-0085
 /// d6).
+/// The lead's sweep reads the gauges through `fix_gauges`, two reads per
+/// tenant, and each count it sets equals the doctor's `fix_stats` (finding
+/// server-new-2; ADR-0089 d15; ADR-0085 d12).
+#[tokio::test]
+async fn the_sweeps_fix_gauges_agree_with_the_doctors_fix_stats() {
+    let r = rig().await;
+    published(&r).await;
+    let _latest = latest_reader(&r, "shared").await;
+    fixed(
+        &r,
+        oml_app::types::FixAct::Edit,
+        r.approved,
+        Some("the shared glossary names every approved term"),
+    )
+    .await;
+    let gauges = r.app.fix_gauges(r.boot.tenant_id).await.expect("gauges");
+    let stats = r.app.fix_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(gauges.unconfirmed, 1, "the edit waits on a person");
+    assert_eq!(
+        (
+            gauges.unconfirmed,
+            gauges.oldest_unconfirmed_seconds,
+            gauges.keys_tip,
+            gauges.keys_latest,
+            gauges.keys_pin,
+        ),
+        (
+            stats.unconfirmed,
+            stats.oldest_unconfirmed_seconds,
+            stats.keys_tip,
+            stats.keys_latest,
+            stats.keys_pin,
+        )
+    );
+}
+
 #[tokio::test]
 async fn an_admin_edit_overlays_the_published_member_for_a_latest_key() {
     let r = rig().await;
