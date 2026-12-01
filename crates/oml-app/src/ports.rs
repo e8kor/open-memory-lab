@@ -871,6 +871,24 @@ pub enum MetadataFold {
         proposal_id: Uuid,
         ratifier_key_id: Uuid,
     },
+    /// `workspace.gates_withdrawn` or `workspace.gates_rejected`: the
+    /// pending proposal ends `end` by `key_id`, the list in force
+    /// unchanged. A proposal no longer pending is refused (ADR-0086 F1-1).
+    GatesEnded {
+        proposal_id: Uuid,
+        end: crate::types::ProposalEnd,
+        key_id: Uuid,
+    },
+    /// `workspace.transition_withdrawn` or `workspace.transition_rejected`:
+    /// the pending row `transition_id` becomes `withdrawn` or `rejected` by
+    /// `key_id`, the node's status unchanged. A row no longer pending is
+    /// [`StoreError::TransitionStale`] (ADR-0009 d3 as ADR-0086 F1-1
+    /// amends it).
+    TransitionEnded {
+        transition_id: Uuid,
+        end: crate::types::ProposalEnd,
+        key_id: Uuid,
+    },
     /// The revert of a `release_withdraw` fix (`admin.fix_reverted`): the
     /// `withdrawn` row returns to `published`, its withdrawal and
     /// acknowledgement cleared; the journal keeps both events. A row that

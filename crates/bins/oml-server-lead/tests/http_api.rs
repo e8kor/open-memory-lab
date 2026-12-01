@@ -13598,3 +13598,291 @@ async fn the_release_routes_act_as_the_linked_key_and_count_its_person() {
         }
     }
 }
+
+/// A pending ladder move and a pending gate list each end over HTTP, on
+/// PostgreSQL: another person's withdrawal is `access.author_only`, the
+/// proposer withdraws, the proposer's rejection is
+/// `review.ratifier_is_proposer`, another person rejects, and the node keeps
+/// its status and list with no proposal pending (ADR-0086 F1-1 of
+/// 2026-12-01; ADR-0009 d3; review finding gates-6).
+#[tokio::test]
+async fn a_pending_ladder_move_and_gate_list_are_withdrawn_or_rejected_over_http() {
+    let Some(rig) = fresh_rig().await else {
+        return;
+    };
+    let router = &rig.router;
+    let (admin, _tenant, root) = bootstrap(router).await;
+    let crew = create_workspace(router, &admin, root, "crew").await;
+    let dora = reviewer_on(router, &admin, "dora", crew).await;
+    let dan = reviewer_on(router, &admin, "dan", crew).await;
+    let app = oml_server_lead::lead_app(&rig.store, rig.signing.clone());
+    counted::link_value(&app, &admin, &dora, "dora-person").await;
+    counted::link_value(&app, &admin, &dan, "dan-person").await;
+
+    let propose = |idem: &'static str| {
+        send(
+            router,
+            "POST",
+            "/v2/workspaces/crew/transitions",
+            Call::auth(&dora)
+                .idem(idem)
+                .body(json!({ "to": "protected" })),
+        )
+    };
+    let (status, _, first) = propose("t-1").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+    let first = first["transition_id"].as_str().expect("id").to_owned();
+    let act = |key: &str, id: &str, verb: &str| {
+        let path = format!("/v2/workspaces/crew/transitions/{id}/{verb}");
+        let call = Call::auth(key).idem(&format!("{verb}-{id}-{}", &key[key.len() - 8..]));
+        async move { send(router, "POST", &path, call).await }
+    };
+    let (status, _, body) = act(&dan, &first, "withdraw").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_envelope(&body, "access.author_only");
+    let (status, _, body) = act(&dora, &first, "withdraw").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "withdrawn");
+    let (status, _, body) = act(&dan, &first, "ratify").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_envelope(&body, "workspace.transition_refused");
+
+    let (status, _, second) = propose("t-2").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{second}");
+    let second = second["transition_id"].as_str().expect("id").to_owned();
+    let (status, _, body) = act(&dora, &second, "reject").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_envelope(&body, "review.ratifier_is_proposer");
+    let (status, _, body) = act(&dan, &second, "reject").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "rejected");
+    let (_, _, node) = send(router, "GET", "/v2/workspaces/crew", Call::auth(&dan)).await;
+    assert_eq!(node["status"], "development");
+    assert_eq!(node["pending_transitions"], json!([]));
+
+    let gates = "/v2/workspaces/crew/gates";
+    let (status, _, p) = send(
+        router,
+        "POST",
+        gates,
+        Call::auth(&dora).idem("g-1").body(json!({ "gates": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    let p = p["proposal_id"].as_str().expect("id").to_owned();
+    let (status, _, body) = send(
+        router,
+        "POST",
+        &format!("{gates}/{p}/withdraw"),
+        Call::auth(&dan),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_envelope(&body, "access.author_only");
+    let (status, _, body) = send(
+        router,
+        "POST",
+        &format!("{gates}/{p}/reject"),
+        Call::auth(&dan),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "rejected");
+    let (status, _, list) = send(router, "GET", gates, Call::auth(&dora)).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["pending"], Value::Null);
+    assert_eq!(list["default"], true);
+    let (status, _, again) = send(
+        router,
+        "POST",
+        gates,
+        Call::auth(&dora)
+            .idem("g-2")
+            .body(json!({ "gates": ["scan"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{again}");
+    let again = again["proposal_id"].as_str().expect("id").to_owned();
+    let (status, _, body) = send(
+        router,
+        "POST",
+        &format!("{gates}/{again}/withdraw"),
+        Call::auth(&dora),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "withdrawn");
+}
+
+/// A restore sent through the review session with `OML-Acting-Key` writes
+/// its held rows as that linked key: the key reads the held retirement,
+/// another person's key is told nothing. Refused, it is refused as the same
+/// key's bearer value is, with the same code: a label the workspace does
+/// not hold, and a frozen workspace, which writes nothing (ADR-0085 d11,
+/// d16, C2; review finding console-7 (c)).
+#[tokio::test]
+async fn a_restore_through_the_acting_key_writes_as_that_key_and_is_refused_as_its_bearer_is() {
+    let Some(rig) = web_rig().await else {
+        return;
+    };
+    let router = &rig.router;
+    let token = rig.signed_in("alice@example.com", "alice", false).await;
+    let bob_web = credential(&rig.signed_in("bob@example.com", "bob", false).await, "web");
+    let review = credential(&token, "review");
+    let rel = create_workspace(router, &rig.admin, rig.root, "rel").await;
+    let cold = create_workspace(router, &rig.admin, rig.root, "cold").await;
+    let on_both = json!([
+        { "workspace": rel, "role": "reviewer" },
+        { "workspace": rel, "role": "reader" },
+        { "workspace": cold, "role": "reviewer" },
+        { "workspace": cold, "role": "reader" },
+    ]);
+    let alices = issue_key_with(router, &rig.admin, "reviewer", "alice", on_both.clone()).await;
+    let bobs = issue_key_with(router, &rig.admin, "reviewer", "bob", on_both).await;
+    let writer = issue_key_with(
+        router,
+        &rig.admin,
+        "contributor",
+        "rel-writer",
+        json!([
+            { "workspace": rel, "role": "reader" },
+            { "workspace": rel, "role": "submitter" },
+            { "workspace": cold, "role": "reader" },
+            { "workspace": cold, "role": "submitter" },
+        ]),
+    )
+    .await;
+    let value = |key: &Value| key["value"].as_str().expect("value").to_owned();
+    let (alice_v, bob_v, writer_v) = (value(&alices), value(&bobs), value(&writer));
+    let ops = credential(
+        &rig.signed_in("ops@example.com", "ops", true).await,
+        "admin",
+    );
+    for (key, person, web) in [
+        ("reviewer-alice", "alice", credential(&token, "web")),
+        ("reviewer-bob", "bob", bob_web),
+    ] {
+        let (status, linked) = link_key(&rig, &ops, key, Some(person)).await;
+        assert_eq!(status, StatusCode::OK, "{linked}");
+        let (status, accepted) = accept_link(&rig, &web, key).await;
+        assert_eq!(status, StatusCode::OK, "{accepted}");
+    }
+    // Each workspace: claim a promoted, 1.0.0 cut by alice and published by
+    // bob, then claim b promoted, which a restore to 1.0.0 retires.
+    for (node, name) in [(rel, "rel"), (cold, "cold")] {
+        Box::pin(promoted_artifact_over_http(
+            router,
+            &writer_v,
+            &bob_v,
+            node,
+            &format!("{name}-a"),
+        ))
+        .await;
+        let releases = format!("/v2/workspaces/{node}/releases");
+        let (status, _, cut) = Box::pin(send(
+            router,
+            "POST",
+            &releases,
+            Call::auth(&alice_v)
+                .idem(&format!("cut-{name}"))
+                .body(json!({})),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{cut}");
+        let release = cut["release_id"].as_str().expect("an id");
+        let (status, _, published) = Box::pin(send(
+            router,
+            "POST",
+            &format!("{releases}/{release}/ratify"),
+            Call::auth(&bob_v)
+                .idem(&format!("publish-{name}"))
+                .body(json!({ "label": "1.0.0" })),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::OK, "{published}");
+        Box::pin(promoted_artifact_over_http(
+            router,
+            &writer_v,
+            &bob_v,
+            node,
+            &format!("{name}-b"),
+        ))
+        .await;
+    }
+
+    let restore = |node: Uuid, to: &'static str, acting: bool, idem: String| {
+        let call = if acting {
+            web_call(&review).header("oml-acting-key", alices["key_id"].as_str().expect("id"))
+        } else {
+            Call::auth(&alice_v)
+        };
+        let path = format!("/v2/workspaces/{node}/restore");
+        let call = call.idem(&idem).body(json!({ "to": to }));
+        async move { Box::pin(send(router, "POST", &path, call)).await }
+    };
+    let (status, _, done) = restore(rel, "1.0.0", true, "acting-restore".to_owned()).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let retired = done["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|i| i["claim_key"] == "rel-b")
+        .and_then(|i| i["artifact_id"].as_str())
+        .expect("rel-b is retired")
+        .to_owned();
+    let (status, _, held) = Box::pin(send(
+        router,
+        "GET",
+        &format!("/v1/memories/{retired}"),
+        Call::auth(&alice_v),
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "the linked key authored it: {held}");
+    let (status, _, hidden) = Box::pin(send(
+        router,
+        "GET",
+        &format!("/v1/memories/{retired}"),
+        Call::auth(&bob_v),
+    ))
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "held rows are the author's: {hidden}"
+    );
+
+    // Refusals: a label the workspace does not hold, and a frozen workspace.
+    for (to, rung) in [("protected", "p"), ("frozen", "f")] {
+        let (status, _, t) = Box::pin(send(
+            router,
+            "POST",
+            &format!("/v2/workspaces/{cold}/transitions"),
+            Call::auth(&alice_v)
+                .idem(&format!("cold-{rung}"))
+                .body(json!({ "to": to })),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{t}");
+        let (status, _, body) = Box::pin(send(
+            router,
+            "POST",
+            &format!(
+                "/v2/workspaces/{cold}/transitions/{}/ratify",
+                t["transition_id"].as_str().expect("id")
+            ),
+            Call::auth(&bob_v).idem(&format!("cold-{rung}-ratify")),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    for (node, to, code) in [
+        (rel, "9.9.9", "access.not_found"),
+        (cold, "1.0.0", "workspace.frozen"),
+    ] {
+        let (a_status, _, a_body) = restore(node, to, true, format!("acting-{to}")).await;
+        let (b_status, _, b_body) = restore(node, to, false, format!("bearer-{to}")).await;
+        assert_eq!(a_status, b_status, "{a_body} / {b_body}");
+        assert_envelope(&a_body, code);
+        assert_envelope(&b_body, code);
+    }
+}

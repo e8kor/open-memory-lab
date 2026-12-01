@@ -910,6 +910,8 @@ fn a_workspace_event_needs_reader_on_its_node_and_a_relate_event_on_both_endpoin
         "workspace.reparent",
         "workspace.status_proposed",
         "workspace.status_transition",
+        "workspace.transition_withdrawn",
+        "workspace.transition_rejected",
         "workspace.crew_updated",
     ] {
         let node = [tree.ancestry(tree.run_grid)];

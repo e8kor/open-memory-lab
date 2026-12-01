@@ -627,7 +627,7 @@ export interface paths {
         put?: never;
         /**
          * Run the workspace's test suite on the server under the caller's key (ADR-0086 d2, d3, d5).
-         * @description Requires: a key that reads the workspace. Runs every promoted test case of the subtree the key reads, under the key's own access and never wider, with against (tip, the default; release:<label>; candidate:<id>, which an agent key never reads) in place of its binding. A latest or pinned agent key runs against tip only inside or above an in-progress workspace; elsewhere it is request.validation, details.field against (ADR-0085 d7; since the review fix of 2026-12-01). Each read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is refused gate.run_scope_insufficient when the key does not read every workspace of the release subtree. Past 30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's outcome, never a query, a hit or a tool input. Since v0.9.0.
+         * @description Requires: a key that reads the workspace. Runs every promoted test case of the subtree the key reads, under the key's own access and never wider, with against (tip, the default; release:<label>; candidate:<id>, which an agent key never reads) in place of its binding. A latest or pinned agent key runs against tip only inside or above an in-progress workspace; elsewhere it is request.validation, details.field against (ADR-0085 d7; since the review fix of 2026-12-01). Each read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is refused gate.run_scope_insufficient when the key does not read every workspace of the release subtree. Past 30 gate runs, or 30 advisory runs, an hour on the workspace, the two counted apart, it is limit.rate, details.quota test_runs_per_hour, details.runs gate or advisory (F1-2 of 2026-12-01); a suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's outcome, never a query, a hit or a tool input. Since v0.9.0.
          */
         post: operations["runTests"];
         delete?: never;
@@ -720,6 +720,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/workspaces/{workspace}/gates/{proposal}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
+         * @description Requires: the proposing key, or any key that counts as the proposer's person and reads the workspace; any other key is access.author_only. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_withdrawn; the next proposal on the workspace is admitted. Since v0.9.0.
+         */
+        post: operations["withdrawGates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/workspaces/{workspace}/gates/{proposal}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject another person's pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
+         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer's (review.ratifier_is_proposer otherwise); an admin, agent or service key is access.verb_ceiling. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected. Since v0.9.0.
+         */
+        post: operations["rejectGates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/workspaces/{workspace}/transitions": {
         parameters: {
             query?: never;
@@ -754,6 +794,46 @@ export interface paths {
          * @description Requires: a second, non-proposing reviewer or admin (review.ratifier_is_proposer otherwise — R2 extends to transitions). A used_by: service key is refused with access.verb_ceiling before any lookup (ADR-0025 d1). A resubmission under the same Idempotency-Key answers the recorded ratification with Idempotency-Replay: true and ratifies nothing again; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4; since v0.6.4).
          */
         post: operations["ratifyTransition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/workspaces/{workspace}/transitions/{transition_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a pending transition; the workspace keeps its status (ADR-0009 d3 as ADR-0086 F1-1 amends it).
+         * @description Requires: the proposing key, or any key that counts as the proposer's person and reads the workspace; any other key is access.author_only. A transition the workspace does not hold is access.not_found; one no longer pending is workspace.transition_refused, reason stale. The chain head is read first. Journals workspace.transition_withdrawn; the next proposal to the rung is admitted. A resubmission under the same Idempotency-Key answers the recorded withdrawal with Idempotency-Replay: true (ADR-0070 d3 layer 4). Since v0.9.0.
+         */
+        post: operations["withdrawTransition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/workspaces/{workspace}/transitions/{transition_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject another person's pending transition; the workspace keeps its status (ADR-0009 d3 as ADR-0086 F1-1 amends it).
+         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer's, and other than the issuing admin's where the proposing key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too); an admin, agent or service key is access.verb_ceiling before any lookup. A transition the workspace does not hold is access.not_found; one no longer pending is workspace.transition_refused, reason stale. The chain head is read first. Journals workspace.transition_rejected. A resubmission under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d3 layer 4). Since v0.9.0.
+         */
+        post: operations["rejectTransition"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3094,8 +3174,11 @@ export interface components {
             /** Format: uuid */
             workspace_id: string;
             gates: ("scan" | "tests" | "impact")[];
-            /** @enum {string} */
-            state: "pending" | "ratified";
+            /**
+             * @description withdrawn and rejected since v0.9.0 (ADR-0086 F1-1).
+             * @enum {string}
+             */
+            state: "pending" | "ratified" | "withdrawn" | "rejected";
             proposed_at: string;
             ratified_at: string | null;
         };
@@ -4233,8 +4316,11 @@ export interface components {
             from: "development" | "protected";
             /** @enum {string} */
             to: "protected" | "frozen";
-            /** @enum {string} */
-            state: "pending" | "ratified";
+            /**
+             * @description withdrawn and rejected since v0.9.0 (ADR-0086 F1-1).
+             * @enum {string}
+             */
+            state: "pending" | "ratified" | "withdrawn" | "rejected";
             /** @description The proposing key, served only to that key; null to every other reader, an admin key included (ADR-0025 d15). */
             proposed_by_key_id: string | null;
             /** @description Null on this build's answers; the journal's workspace.status_transition names the ratifier. */
@@ -7925,6 +8011,72 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    withdrawGates: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+                proposal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The withdrawn proposal. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateListProposal"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rejectGates: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+                proposal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rejected proposal. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateListProposal"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     proposeTransition: {
         parameters: {
             query?: never;
@@ -8008,6 +8160,64 @@ export interface operations {
                      *       "ratified_by_key_id": null
                      *     }
                      */
+                    "application/json": components["schemas"]["Transition"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Error"];
+        };
+    };
+    withdrawTransition: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Claims an idempotency record (key_id, workspace, idem_key) before side effects. On the provider ring the workspace component is the RESOLVED target — the body's workspace, else the key's default_workspace (ADR-0039 d7); for supersede the workspace component is the fixed nil value (ADR-0025 d10), and the record is looked up after step 1 of the supersede rule and before step 2, so a committed supersession always replays, and claimed only after step 2 passes. The request digest is SHA-256 over the RFC 8785 JSON of {method, route, path_params, body} (docs/api/http-api.md, Idempotency). Replay of the same request returns the stored response with header Idempotency-Replay: true; the same key with a different request digest is refused (idempotency.digest_mismatch). A committed record is retained for at least 24 hours — the replay-window setting may only raise that floor — and after it expires the same key is processed as a fresh request (expiry-then-reprocess is documented behavior, not a defect). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+                transition_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The withdrawn transition. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Transition"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Error"];
+        };
+    };
+    rejectTransition: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Claims an idempotency record (key_id, workspace, idem_key) before side effects. On the provider ring the workspace component is the RESOLVED target — the body's workspace, else the key's default_workspace (ADR-0039 d7); for supersede the workspace component is the fixed nil value (ADR-0025 d10), and the record is looked up after step 1 of the supersede rule and before step 2, so a committed supersession always replays, and claimed only after step 2 passes. The request digest is SHA-256 over the RFC 8785 JSON of {method, route, path_params, body} (docs/api/http-api.md, Idempotency). Replay of the same request returns the stored response with header Idempotency-Replay: true; the same key with a different request digest is refused (idempotency.digest_mismatch). A committed record is retained for at least 24 hours — the replay-window setting may only raise that floor — and after it expires the same key is processed as a fresh request (expiry-then-reprocess is documented behavior, not a defect). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+                transition_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rejected transition. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["Transition"];
                 };
             };

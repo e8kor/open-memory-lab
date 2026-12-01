@@ -4,6 +4,8 @@ from enum import StrEnum
 class GateListProposalState(StrEnum):
     PENDING = "pending"
     RATIFIED = "ratified"
+    REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"
 
     def __str__(self) -> str:
         return str(self.value)

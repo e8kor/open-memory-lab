@@ -17,7 +17,7 @@ use oml_domain::{MemoryKind, Role, UsedBy, event_types};
 
 use super::{App, require_admissible};
 use crate::ports::{Clock, IdGen, JournalStore, MetadataFold, Scanner, Signer};
-use crate::types::{AppError, Bearer, GateListProposal};
+use crate::types::{AppError, Bearer, GateListProposal, ProposalEnd};
 
 /// Gate 3 or 4 on one candidate as `GET /v2/review/gates` lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,7 +149,7 @@ where
             .gate_lists(tenant_id, Some(workspace_id))
             .await?
             .into_iter()
-            .find(|p| !p.ratified);
+            .find(GateListProposal::pending);
         Ok((self.gate_list(tenant_id, workspace_id).await?, pending))
     }
 
@@ -190,7 +190,7 @@ where
             .gate_lists(tenant_id, Some(workspace_id))
             .await?
             .into_iter()
-            .find(|p| !p.ratified)
+            .find(GateListProposal::pending)
         {
             return Err(AppError::GateListPending {
                 proposal_id: live.proposal_id,
@@ -222,6 +222,8 @@ where
             ratifier_key_id: None,
             proposed_at: event.envelope.at.clone(),
             ratified_at: None,
+            ended: None,
+            ended_by_key_id: None,
         };
         self.commit(event, MetadataFold::GatesProposed(proposal.clone()), None)
             .await?;
@@ -256,7 +258,7 @@ where
             .gate_lists(tenant_id, Some(workspace_id))
             .await?
             .into_iter()
-            .find(|p| p.proposal_id == proposal_id && !p.ratified)
+            .find(|p| p.proposal_id == proposal_id && p.pending())
             .ok_or(AppError::NotFound)?;
         if proposal.proposer_key_id == caller.key.key_id
             || proposal.proposer_person.as_ref() == Some(&person)
@@ -292,6 +294,149 @@ where
             None,
         )
         .await?;
+        Ok(proposal)
+    }
+
+    /// `POST /v2/workspaces/{w}/gates/{proposal}/withdraw` (ADR-0086 F1-1
+    /// of 2026-12-01): the proposing key, or any key that counts as the
+    /// proposer's person, ends the pending proposal `withdrawn`, journalled
+    /// `workspace.gates_withdrawn`; the list in force is unchanged and the
+    /// next proposal on the node is admitted. Any other key is
+    /// `access.author_only`; a proposal no longer pending, or one the node
+    /// does not hold, is absent. The chain head is read first, before the
+    /// node's access and the proposal (ADR-0097 d2).
+    ///
+    /// # Errors
+    /// The refusals above, the caller's key and access, and the store's.
+    pub async fn withdraw_gates(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        workspace: Reference,
+        proposal_id: Uuid,
+    ) -> Result<GateListProposal, AppError> {
+        const VERB: &str = "withdraw_gates";
+        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let tenant_id = caller.key.tenant_id;
+        let prev = self.head_event(tenant_id).await?;
+        let workspace_id = self
+            .resolve(&caller.key, NamedKind::Workspace, &workspace)
+            .await?;
+        if caller.key.role != Role::Admin {
+            self.require_access(&caller, workspace_id, Role::Reader, VERB)
+                .await?;
+        }
+        let proposal = self
+            .pending_gate_list(tenant_id, workspace_id, proposal_id)
+            .await?;
+        let own = proposal.proposer_key_id == caller.key.key_id || {
+            let person = self.counted_person_of(&caller.key).await?;
+            person.is_some() && person == proposal.proposer_person
+        };
+        if !own {
+            return Err(AppError::ProposerOnly { act: "gate list" });
+        }
+        self.end_gate_list(&caller, prev.as_ref(), proposal, ProposalEnd::Withdrawn)
+            .await
+    }
+
+    /// `POST /v2/workspaces/{w}/gates/{proposal}/reject` (ADR-0086 F1-1 of
+    /// 2026-12-01): a person's reviewer key on the node that counts as a
+    /// person other than the proposer's ends the pending proposal
+    /// `rejected`, journalled `workspace.gates_rejected`; the list in force
+    /// is unchanged. The proposer's own key or person is
+    /// `review.ratifier_is_proposer`; an admin, agent or service key is
+    /// `access.verb_ceiling`; a proposal no longer pending, or one the node
+    /// does not hold, is absent. The chain head is read first (ADR-0097 d2).
+    ///
+    /// # Errors
+    /// The refusals above, the caller's key and access, and the store's.
+    pub async fn reject_gates(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        workspace: Reference,
+        proposal_id: Uuid,
+    ) -> Result<GateListProposal, AppError> {
+        const VERB: &str = "reject_gates";
+        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let tenant_id = caller.key.tenant_id;
+        let prev = self.head_event(tenant_id).await?;
+        let workspace_id = self
+            .resolve(&caller.key, NamedKind::Workspace, &workspace)
+            .await?;
+        let person = self.gate_person(&caller, workspace_id, VERB).await?;
+        let proposal = self
+            .pending_gate_list(tenant_id, workspace_id, proposal_id)
+            .await?;
+        if proposal.proposer_key_id == caller.key.key_id
+            || proposal.proposer_person.as_ref() == Some(&person)
+        {
+            return Err(AppError::RatifierSamePerson {
+                issued_the_proposer: false,
+            });
+        }
+        self.end_gate_list(&caller, prev.as_ref(), proposal, ProposalEnd::Rejected)
+            .await
+    }
+
+    /// The node's pending gate-list proposal `proposal_id`, absent when it
+    /// is not pending or not the node's.
+    async fn pending_gate_list(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        proposal_id: Uuid,
+    ) -> Result<GateListProposal, AppError> {
+        self.journal
+            .gate_lists(tenant_id, Some(workspace_id))
+            .await?
+            .into_iter()
+            .find(|p| p.proposal_id == proposal_id && p.pending())
+            .ok_or(AppError::NotFound)
+    }
+
+    /// Journals `proposal`'s end, `workspace.gates_withdrawn` or
+    /// `workspace.gates_rejected`, after `prev` (F1-1).
+    async fn end_gate_list(
+        &self,
+        caller: &super::Caller,
+        prev: Option<&oml_domain::SignedEnvelope>,
+        mut proposal: GateListProposal,
+        end: ProposalEnd,
+    ) -> Result<GateListProposal, AppError> {
+        let key = &caller.key;
+        let (event_type, by) = match end {
+            ProposalEnd::Withdrawn => (
+                event_types::WORKSPACE_GATES_WITHDRAWN,
+                "withdrawn_by_key_id",
+            ),
+            ProposalEnd::Rejected => (event_types::WORKSPACE_GATES_REJECTED, "rejected_by_key_id"),
+        };
+        let event = self.seal(
+            prev,
+            key.tenant_id,
+            event_type,
+            &key.principal,
+            Some(key.key_id),
+            json!({
+                "proposal_id": proposal.proposal_id.to_string(),
+                "workspace_id": proposal.workspace_id.to_string(),
+                "gates": proposal.gates.names(),
+                "proposed_by_key_id": proposal.proposer_key_id.to_string(),
+                by: key.key_id.to_string(),
+            }),
+        )?;
+        self.commit(
+            event,
+            MetadataFold::GatesEnded {
+                proposal_id: proposal.proposal_id,
+                end,
+                key_id: key.key_id,
+            },
+            None,
+        )
+        .await?;
+        proposal.ended = Some(end);
+        proposal.ended_by_key_id = Some(key.key_id);
         Ok(proposal)
     }
 
@@ -619,7 +764,7 @@ where
             }
         }
         for p in self.journal.gate_lists(tenant_id, None).await? {
-            if p.ratified
+            if !p.pending()
                 || p.proposer_key_id == key.key_id
                 || (person.is_some() && p.proposer_person == person)
             {

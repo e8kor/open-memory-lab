@@ -748,6 +748,28 @@ export class OmlClient {
     return answer.data as GateListProposal;
   }
 
+  /** Withdraw a pending gate list the calling key's person proposed (ADR-0086 F1-1). */
+  async withdrawGates(workspace: string, proposal: string): Promise<GateListProposal> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/gates/{proposal}/withdraw", {
+        params: { path: { workspace, proposal } },
+        signal,
+      }),
+    );
+    return answer.data as GateListProposal;
+  }
+
+  /** Reject another person's pending gate list (ADR-0086 F1-1). */
+  async rejectGates(workspace: string, proposal: string): Promise<GateListProposal> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/gates/{proposal}/reject", {
+        params: { path: { workspace, proposal } },
+        signal,
+      }),
+    );
+    return answer.data as GateListProposal;
+  }
+
   /** The gates waiting on candidates this person's key would publish, and the lists it would ratify. */
   async reviewGates(): Promise<ReviewGates> {
     const answer = await this.#send((signal) => this.#api.GET("/v2/review/gates", { signal }));

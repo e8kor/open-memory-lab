@@ -181,7 +181,7 @@ use crate::types::{
     VerdictRequest, VersionRef, WebEntry, Whoami, WithdrawReceipt, WithdrawRequest, WorkspaceInfo,
     WorkspaceRecord, WorkspaceStatusView,
 };
-use crate::types::{CatalogMark, KindCount, TimeboxRefusal};
+use crate::types::{CatalogMark, KindCount, ProposalEnd, TimeboxRefusal};
 use crate::types::{Preview, PreviewFacts, PreviewRequest, SkillShadow};
 use crate::types::{ServedSkill, SkillBody, SkillRead, SkillRequest, SkillSet};
 use oml_domain::skills::{SKILL_PAGE, SkillCandidate, offer, skill_uri};
@@ -7314,6 +7314,188 @@ where
         })
     }
 
+    /// Withdraws the pending ladder move `transition_id` on the node, by id
+    /// or name (ADR-0009 d3 as ADR-0086 F1-1 of 2026-12-01 amends it): the
+    /// proposing key, or any key that counts as the proposer's person, ends
+    /// it `withdrawn`, journalled `workspace.transition_withdrawn`; the node
+    /// keeps its status and the next proposal to the rung is admitted. A
+    /// proposal whose key counts as no person, an agent's, is withdrawn by
+    /// its own key alone. Refused: another key, `access.author_only`; a
+    /// transition the node does not hold, `access.not_found`; one no longer
+    /// pending, `workspace.transition_refused` with reason `stale`. The
+    /// chain head is read first, before the node's access and the proposal
+    /// (ADR-0097 d2).
+    ///
+    /// # Errors
+    /// The refusals above, the caller's key and access, and the store's.
+    pub async fn withdraw_transition(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        workspace: Reference,
+        transition_id: Uuid,
+    ) -> Result<TransitionRecord, AppError> {
+        const VERB: &str = "withdraw_transition";
+        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let key = &caller.key;
+        let prev = self.head_event(key.tenant_id).await?;
+        let workspace_id = self.resolve(key, NamedKind::Workspace, &workspace).await?;
+        if key.role != Role::Admin {
+            self.require_access(&caller, workspace_id, Role::Reader, VERB)
+                .await?;
+        }
+        let proposal = self
+            .pending_transition(key.tenant_id, workspace_id, transition_id)
+            .await?;
+        let own = proposal.proposer_key_id == key.key_id || {
+            let person = self.counted_person_of(key).await?;
+            let proposer = match self
+                .journal
+                .key(key.tenant_id, proposal.proposer_key_id)
+                .await?
+            {
+                Some(p) => self.counted_person_of(&p).await?,
+                None => None,
+            };
+            person.is_some() && person == proposer
+        };
+        if !own {
+            return Err(AppError::ProposerOnly { act: "ladder move" });
+        }
+        self.end_transition(key, prev.as_ref(), proposal, ProposalEnd::Withdrawn)
+            .await
+    }
+
+    /// Rejects the pending ladder move `transition_id` on the node, by id or
+    /// name (ADR-0009 d3 as ADR-0086 F1-1 of 2026-12-01 amends it): a
+    /// person's reviewer key with reviewer effective access on the node that
+    /// counts as a person other than the proposer's, and other than the
+    /// issuing admin's where the proposing key counts as no person, ends it
+    /// `rejected`, journalled `workspace.transition_rejected`; the node keeps
+    /// its status. Refused, in order: an admin, agent or service key, or a
+    /// key without reviewer, `access.verb_ceiling` before any lookup; the
+    /// node's access; a transition the node does not hold,
+    /// `access.not_found`; one no longer pending,
+    /// `workspace.transition_refused` `stale`; the proposer's own person,
+    /// `review.ratifier_is_proposer`, under `sole_admin` too, since that
+    /// person withdraws instead. The chain head is read first (ADR-0097 d2).
+    ///
+    /// # Errors
+    /// The refusals above, the caller's key and access, and the store's.
+    pub async fn reject_transition(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        workspace: Reference,
+        transition_id: Uuid,
+    ) -> Result<TransitionRecord, AppError> {
+        const VERB: &str = "reject_transition";
+        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let key = &caller.key;
+        if key.role == Role::Admin || key.used_by != UsedBy::Person {
+            return Err(AppError::VerbCeiling {
+                role: key.role,
+                verb: VERB,
+            });
+        }
+        require_admissible(key, Role::Reviewer, VERB)?;
+        let prev = self.head_event(key.tenant_id).await?;
+        let workspace_id = self.resolve(key, NamedKind::Workspace, &workspace).await?;
+        self.require_access(&caller, workspace_id, Role::Reviewer, VERB)
+            .await?;
+        let proposal = self
+            .pending_transition(key.tenant_id, workspace_id, transition_id)
+            .await?;
+        if self.counted_person_of(key).await?.is_none() {
+            return Err(AppError::CountsAsNoPerson {
+                act: "ladder rejection",
+            });
+        }
+        // The proposer's own person, or the issuing admin's: refused, and
+        // under `sole_admin` too, where ratification alone is admitted.
+        if proposal.proposer_key_id == key.key_id
+            || self.ratifier_person_rule(key, &proposal).await?
+        {
+            return Err(AppError::RatifierSamePerson {
+                issued_the_proposer: false,
+            });
+        }
+        self.end_transition(key, prev.as_ref(), proposal, ProposalEnd::Rejected)
+            .await
+    }
+
+    /// The node's ladder move `transition_id` while pending: absent when the
+    /// node does not hold it, `stale` when it is no longer pending.
+    async fn pending_transition(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        transition_id: Uuid,
+    ) -> Result<TransitionRecord, AppError> {
+        let proposal = self
+            .journal
+            .transition(tenant_id, transition_id)
+            .await?
+            .filter(|t| t.workspace_id == workspace_id)
+            .ok_or(AppError::NotFound)?;
+        if proposal.state != TransitionState::Pending {
+            return Err(AppError::TransitionRefused {
+                workspace_id,
+                from: proposal.from,
+                to: proposal.to,
+                reason: LadderRefusal::Stale,
+            });
+        }
+        Ok(proposal)
+    }
+
+    /// Journals a pending ladder move's end after `prev` (F1-1).
+    async fn end_transition(
+        &self,
+        key: &KeyRecord,
+        prev: Option<&SignedEnvelope>,
+        mut proposal: TransitionRecord,
+        end: ProposalEnd,
+    ) -> Result<TransitionRecord, AppError> {
+        let (event_type, by, state) = match end {
+            ProposalEnd::Withdrawn => (
+                event_types::WORKSPACE_TRANSITION_WITHDRAWN,
+                "withdrawn_by_key_id",
+                TransitionState::Withdrawn,
+            ),
+            ProposalEnd::Rejected => (
+                event_types::WORKSPACE_TRANSITION_REJECTED,
+                "rejected_by_key_id",
+                TransitionState::Rejected,
+            ),
+        };
+        let event = self.seal(
+            prev,
+            key.tenant_id,
+            event_type,
+            &key.principal,
+            Some(key.key_id),
+            json!({
+                "workspace_id": proposal.workspace_id.to_string(),
+                "from": proposal.from.as_str(),
+                "to": proposal.to.as_str(),
+                "transition_id": proposal.transition_id.to_string(),
+                "proposed_by_key_id": proposal.proposer_key_id.to_string(),
+                by: key.key_id.to_string(),
+            }),
+        )?;
+        self.commit(
+            event,
+            MetadataFold::TransitionEnded {
+                transition_id: proposal.transition_id,
+                end,
+                key_id: key.key_id,
+            },
+            None,
+        )
+        .await?;
+        proposal.state = state;
+        Ok(proposal)
+    }
+
     /// Whether `ratify_transition` admits the proposal on the node for the
     /// caller now, every check after the name resolves and before the
     /// commit, in its order; R2 among them, so a proposing key or
@@ -7370,7 +7552,7 @@ where
             to: proposal.to,
             reason,
         };
-        if proposal.state == TransitionState::Ratified {
+        if proposal.state != TransitionState::Pending {
             return Err(refused(LadderRefusal::Stale));
         }
         // ADR-0030 d12 (proposed) joins its held_remaining test, no

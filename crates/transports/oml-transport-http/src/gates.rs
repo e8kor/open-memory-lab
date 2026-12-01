@@ -70,7 +70,7 @@ fn proposal_json(p: &GateListProposal) -> Value {
         "proposal_id": p.proposal_id,
         "workspace_id": p.workspace_id,
         "gates": p.gates.names(),
-        "state": if p.ratified { "ratified" } else { "pending" },
+        "state": p.state(),
         "proposed_at": p.proposed_at.as_str(),
         "ratified_at": p.ratified_at.as_ref().map(EventTime::as_str),
     })
@@ -273,6 +273,63 @@ where
             Ok(json_response(StatusCode::OK, &proposal_json(&p)))
         };
         finish(&rid, inner.await)
+    }
+
+    /// `POST /v2/workspaces/{workspace}/gates/{proposal}/withdraw`,
+    /// operation `withdrawGates` (ADR-0086 F1-1): the proposer's person
+    /// ends a pending proposal.
+    pub(crate) async fn withdraw_gates_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path((workspace, proposal)): Path<(String, String)>,
+        headers: HeaderMap,
+    ) -> Response {
+        finish(
+            &rid,
+            Self::end_gates(&st, &workspace, &proposal, &headers, false).await,
+        )
+    }
+
+    /// `POST /v2/workspaces/{workspace}/gates/{proposal}/reject`, operation
+    /// `rejectGates` (ADR-0086 F1-1): another person's reviewer key ends a
+    /// pending proposal.
+    pub(crate) async fn reject_gates_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path((workspace, proposal)): Path<(String, String)>,
+        headers: HeaderMap,
+    ) -> Response {
+        finish(
+            &rid,
+            Self::end_gates(&st, &workspace, &proposal, &headers, true).await,
+        )
+    }
+
+    async fn end_gates(
+        st: &Self,
+        workspace: &str,
+        proposal: &str,
+        headers: &HeaderMap,
+        reject: bool,
+    ) -> Result<Response, ApiError> {
+        st.require_writes_open()?;
+        let acting = acting(headers, None)?;
+        let node = reference("workspace", workspace)?;
+        let proposal_id = id("proposal", proposal)?;
+        let p = retry_chain(|| async {
+            if reject {
+                st.app
+                    .reject_gates(acting.bearer(), node.clone(), proposal_id)
+                    .await
+            } else {
+                st.app
+                    .withdraw_gates(acting.bearer(), node.clone(), proposal_id)
+                    .await
+            }
+        })
+        .await
+        .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+        Ok(json_response(StatusCode::OK, &proposal_json(&p)))
     }
 
     /// `GET /v2/review/gates`, operation `reviewGates`: the Gate overrides

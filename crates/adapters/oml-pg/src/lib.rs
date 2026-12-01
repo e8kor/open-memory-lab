@@ -6464,6 +6464,20 @@ async fn apply_fold(
         } => {
             gates::fold_gates_set(tx, tenant_id, seq, at, proposal_id, ratifier_key_id).await?;
         }
+        MetadataFold::GatesEnded {
+            proposal_id,
+            end,
+            key_id,
+        } => {
+            gates::fold_gates_ended(tx, tenant_id, seq, proposal_id, end, key_id).await?;
+        }
+        MetadataFold::TransitionEnded {
+            transition_id,
+            end,
+            key_id,
+        } => {
+            end_transition(tx, tenant_id, seq, transition_id, end, key_id).await?;
+        }
         MetadataFold::TransitionRatified {
             transition_id,
             workspace_id,
@@ -6500,6 +6514,62 @@ async fn apply_fold(
             ratify_brief_edge(tx, tenant_id, edge_id, ratifier_key_id, seq).await?;
         }
     }
+    Ok(())
+}
+
+/// `workspace.transition_withdrawn` or `workspace.transition_rejected`
+/// (migration 0089; ADR-0009 d3 as ADR-0086 F1-1 amends it): the pending
+/// row becomes `withdrawn` or `rejected` by `key_id`, the node's status
+/// unchanged. The row is locked and re-read under the chain lock, so one
+/// ratified or ended since the act read it is
+/// [`StoreError::TransitionStale`].
+async fn end_transition(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    seq: i64,
+    transition_id: Uuid,
+    end: oml_app::types::ProposalEnd,
+    key_id: Uuid,
+) -> Result<(), StoreError> {
+    let row: Option<(Uuid, String, String, String)> = sqlx::query_as(
+        "SELECT workspace_id, from_status, to_status, state FROM workspace_transitions \
+         WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .bind(transition_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(backend)?;
+    let Some((workspace_id, from, to, state)) = row else {
+        return Err(StoreError::Backend(format!(
+            "transition {transition_id} is not held by this tenant"
+        )));
+    };
+    if state != TransitionState::Pending.as_str() {
+        let status = |s: &str| {
+            WorkspaceStatus::parse(s).ok_or_else(|| {
+                StoreError::Backend(format!("transition {transition_id} has status {s:?}"))
+            })
+        };
+        return Err(StoreError::TransitionStale {
+            transition_id,
+            workspace_id,
+            from: status(&from)?,
+            to: status(&to)?,
+        });
+    }
+    sqlx::query(
+        "UPDATE workspace_transitions SET state = $3, ended_by_key_id = $4, ended_seq = $5 \
+         WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(transition_id)
+    .bind(end.as_str())
+    .bind(key_id)
+    .bind(seq)
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
     Ok(())
 }
 
@@ -7246,6 +7316,7 @@ async fn meter_plan(
         | MetadataFold::DeletionClosed { .. }
         | MetadataFold::TransitionProposed(_)
         | MetadataFold::TransitionRatified { .. }
+        | MetadataFold::TransitionEnded { .. }
         | MetadataFold::ReleaseProposed(_)
         | MetadataFold::ReleaseRatified { .. }
         | MetadataFold::ReleaseWithdrawn { .. }
@@ -7258,6 +7329,7 @@ async fn meter_plan(
         | MetadataFold::GateOverridden { .. }
         | MetadataFold::GatesProposed(_)
         | MetadataFold::GatesSet { .. }
+        | MetadataFold::GatesEnded { .. }
         | MetadataFold::ClaimEdgeProposed(_)
         | MetadataFold::ClaimEdgeRatified { .. }
         | MetadataFold::BriefEdgeProposed(_)

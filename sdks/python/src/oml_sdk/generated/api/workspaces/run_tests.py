@@ -87,8 +87,9 @@ def sync_detailed(
     read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's
     test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is
     refused gate.run_scope_insufficient when the key does not read every workspace of the release
-    subtree. Past 30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a
-    suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs
+    subtree. Past 30 gate runs, or 30 advisory runs, an hour on the workspace, the two counted apart, it
+    is limit.rate, details.quota test_runs_per_hour, details.runs gate or advisory (F1-2 of 2026-12-01);
+    a suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs
     (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's
     outcome, never a query, a hit or a tool input. Since v0.9.0.
 
@@ -146,8 +147,9 @@ def sync(
     read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's
     test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is
     refused gate.run_scope_insufficient when the key does not read every workspace of the release
-    subtree. Past 30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a
-    suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs
+    subtree. Past 30 gate runs, or 30 advisory runs, an hour on the workspace, the two counted apart, it
+    is limit.rate, details.quota test_runs_per_hour, details.runs gate or advisory (F1-2 of 2026-12-01);
+    a suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs
     (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's
     outcome, never a query, a hit or a tool input. Since v0.9.0.
 
@@ -200,8 +202,9 @@ async def asyncio_detailed(
     read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's
     test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is
     refused gate.run_scope_insufficient when the key does not read every workspace of the release
-    subtree. Past 30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a
-    suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs
+    subtree. Past 30 gate runs, or 30 advisory runs, an hour on the workspace, the two counted apart, it
+    is limit.rate, details.quota test_runs_per_hour, details.runs gate or advisory (F1-2 of 2026-12-01);
+    a suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs
     (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's
     outcome, never a query, a hit or a tool input. Since v0.9.0.
 
@@ -257,8 +260,9 @@ async def asyncio(
     read is synthetic: no recall event, no rank, no recalls meter; the run counts once on the account's
     test_runs meter. A run against a candidate is a gate run and records gate 3 for its digest; it is
     refused gate.run_scope_insufficient when the key does not read every workspace of the release
-    subtree. Past 30 runs an hour on the workspace it is limit.rate, details.quota test_runs_per_hour; a
-    suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs
+    subtree. Past 30 gate runs, or 30 advisory runs, an hour on the workspace, the two counted apart, it
+    is limit.rate, details.quota test_runs_per_hour, details.runs gate or advisory (F1-2 of 2026-12-01);
+    a suite over 200 cases is limit.quota, details.quota cases_per_suite; both before any case runs
     (decision 15 of 2026-11-29). Journals workspace.test_run with the ids, digests and each case's
     outcome, never a query, a hit or a tool input. Since v0.9.0.
 

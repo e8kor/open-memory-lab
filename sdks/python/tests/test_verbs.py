@@ -230,6 +230,28 @@ def test_the_release_helpers_name_the_workspace_and_the_release_in_the_path():
     assert requests[0].url.params["state"] == "published"
 
 
+def test_the_gate_list_helpers_ratify_withdraw_and_reject_the_proposal_named_in_the_path():
+    proposal = "0b3c6f4e-2a51-4d1c-9a57-6b1f0c2d8e90"
+    requests, transport = recording(500, None)
+    with client(transport) as oml:
+        for call in (
+            lambda: oml.ratify_gates("payments", proposal),
+            lambda: oml.withdraw_gates("payments", proposal),
+            lambda: oml.reject_gates("payments", proposal),
+        ):
+            with pytest.raises(ApiError):
+                call()
+    sent = []
+    for r in requests:
+        if (r.method, r.url.path) not in sent:
+            sent.append((r.method, r.url.path))
+    assert sent == [
+        ("POST", f"/v2/workspaces/payments/gates/{proposal}/ratify"),
+        ("POST", f"/v2/workspaces/payments/gates/{proposal}/withdraw"),
+        ("POST", f"/v2/workspaces/payments/gates/{proposal}/reject"),
+    ]
+
+
 def served_skill(name: str, depth: int = 0) -> dict:
     """One offered skill as `GET /v1/skills` serves it (openapi.yaml `ServedSkill`)."""
     return {

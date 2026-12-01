@@ -3419,7 +3419,7 @@ fn apply_fold(
             let Some(p) = state
                 .gate_lists
                 .iter_mut()
-                .find(|p| p.proposal_id == proposal_id && !p.ratified)
+                .find(|p| p.proposal_id == proposal_id && p.pending())
             else {
                 return Err(StoreError::Backend(format!(
                     "gate-list proposal {proposal_id} is not pending"
@@ -3428,6 +3428,46 @@ fn apply_fold(
             p.ratified = true;
             p.ratifier_key_id = Some(ratifier_key_id);
             p.ratified_at = Some(at.clone());
+        }
+        MetadataFold::GatesEnded {
+            proposal_id,
+            end,
+            key_id,
+        } => {
+            let Some(p) = state
+                .gate_lists
+                .iter_mut()
+                .find(|p| p.proposal_id == proposal_id && p.pending())
+            else {
+                return Err(StoreError::Backend(format!(
+                    "gate-list proposal {proposal_id} is not pending"
+                )));
+            };
+            p.ended = Some(end);
+            p.ended_by_key_id = Some(key_id);
+        }
+        MetadataFold::TransitionEnded {
+            transition_id,
+            end,
+            key_id: _,
+        } => {
+            let Some((_, row)) = state.transitions.get_mut(&transition_id) else {
+                return Err(StoreError::Backend(format!(
+                    "transition {transition_id} is not held"
+                )));
+            };
+            if row.state != TransitionState::Pending {
+                return Err(StoreError::TransitionStale {
+                    transition_id,
+                    workspace_id: row.workspace_id,
+                    from: row.from,
+                    to: row.to,
+                });
+            }
+            row.state = match end {
+                crate::types::ProposalEnd::Withdrawn => TransitionState::Withdrawn,
+                crate::types::ProposalEnd::Rejected => TransitionState::Rejected,
+            };
         }
         MetadataFold::ReleaseWithdrawn {
             release_id,

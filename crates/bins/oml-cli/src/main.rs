@@ -962,6 +962,22 @@ enum WorkspaceStatusCommand {
         /// The proposal's transition id.
         transition_id: String,
     },
+    /// Withdraw a pending proposal under its proposing key or a key of the
+    /// proposer's person; journals workspace.transition_withdrawn.
+    Withdraw {
+        /// The workspace, by id or name.
+        workspace: String,
+        /// The proposal's transition id.
+        transition_id: String,
+    },
+    /// Reject another person's pending proposal under a person's reviewer
+    /// key; journals workspace.transition_rejected.
+    Reject {
+        /// The workspace, by id or name.
+        workspace: String,
+        /// The proposal's transition id.
+        transition_id: String,
+    },
     /// The workspace's live proposals and the review policy in force.
     Pending {
         /// The workspace, by id or name.
@@ -1303,6 +1319,22 @@ enum WorkspaceGatesCommand {
     /// Ratify another person's pending proposal; journals
     /// workspace.gates_set.
     Ratify {
+        /// Workspace id or name.
+        workspace: String,
+        /// The proposal's id.
+        proposal: String,
+    },
+    /// Withdraw the proposer's person's own pending proposal; journals
+    /// workspace.gates_withdrawn.
+    Withdraw {
+        /// Workspace id or name.
+        workspace: String,
+        /// The proposal's id.
+        proposal: String,
+    },
+    /// Reject another person's pending proposal; journals
+    /// workspace.gates_rejected.
+    Reject {
         /// Workspace id or name.
         workspace: String,
         /// The proposal's id.
@@ -3307,6 +3339,22 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     &json!({}),
                     &write_opts(),
                 )?,
+                WorkspaceGatesCommand::Withdraw {
+                    workspace,
+                    proposal,
+                } => client.post(
+                    &format!("{}/{}/withdraw", base(workspace)?, segment(proposal)?),
+                    &json!({}),
+                    &write_opts(),
+                )?,
+                WorkspaceGatesCommand::Reject {
+                    workspace,
+                    proposal,
+                } => client.post(
+                    &format!("{}/{}/reject", base(workspace)?, segment(proposal)?),
+                    &json!({}),
+                    &write_opts(),
+                )?,
             };
             if cli.json {
                 print_json(&r);
@@ -4907,6 +4955,39 @@ fn run_workspace_status(
                 print_json(&response);
             } else {
                 println!("ratified: {workspace} is now {}", field(&response, "to"));
+            }
+        }
+        WorkspaceStatusCommand::Withdraw {
+            workspace,
+            transition_id,
+        }
+        | WorkspaceStatusCommand::Reject {
+            workspace,
+            transition_id,
+        } => {
+            let act = if matches!(command, WorkspaceStatusCommand::Reject { .. }) {
+                "reject"
+            } else {
+                "withdraw"
+            };
+            let (_, response) = client.post(
+                &format!(
+                    "/v2/workspaces/{}/transitions/{}/{act}",
+                    segment(workspace)?,
+                    segment(transition_id)?
+                ),
+                &json!({}),
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&response);
+            } else {
+                println!(
+                    "{}: transition {} on {workspace}, which stays {}",
+                    field(&response, "state"),
+                    field(&response, "transition_id"),
+                    field(&response, "from")
+                );
             }
         }
         WorkspaceStatusCommand::Pending { workspace } => {

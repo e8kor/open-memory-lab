@@ -49,8 +49,10 @@ from .generated.api.workspaces import (
     propose_release,
     ratify_gates,
     ratify_release,
+    reject_gates,
     restore_release,
     run_tests,
+    withdraw_gates,
     withdraw_release,
 )
 from .generated.client import Client
@@ -863,6 +865,19 @@ class OmlClient:
         """Ratify another person's pending gate list (ADR-0086 d6)."""
         return self._send(
             lambda: ratify_gates.sync_detailed(workspace, uuid.UUID(proposal), client=self._api)
+        ).parsed
+
+    def withdraw_gates(self, workspace: str, proposal: str) -> GateListProposal:
+        """Withdraw a pending gate list the calling key's person proposed
+        (ADR-0086 F1-1)."""
+        return self._send(
+            lambda: withdraw_gates.sync_detailed(workspace, uuid.UUID(proposal), client=self._api)
+        ).parsed
+
+    def reject_gates(self, workspace: str, proposal: str) -> GateListProposal:
+        """Reject another person's pending gate list (ADR-0086 F1-1)."""
+        return self._send(
+            lambda: reject_gates.sync_detailed(workspace, uuid.UUID(proposal), client=self._api)
         ).parsed
 
     def review_gates(self) -> ReviewGates:

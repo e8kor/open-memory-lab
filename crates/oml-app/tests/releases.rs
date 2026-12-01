@@ -3303,7 +3303,11 @@ async fn a_pending_ladder_move_is_withdrawn_by_its_proposers_person_and_rejected
     let laptop = r.alices_other_key().await;
     let first = r
         .app
-        .propose_transition(r.alice.value.as_str(), by_name("team"), WorkspaceStatus::Protected)
+        .propose_transition(
+            r.alice.value.as_str(),
+            by_name("team"),
+            WorkspaceStatus::Protected,
+        )
         .await
         .expect("alice proposes protected");
     let err = r
@@ -3324,13 +3328,14 @@ async fn a_pending_ladder_move_is_withdrawn_by_its_proposers_person_and_rejected
         .ratify_transition(r.bob.value.as_str(), by_name("team"), first.transition_id)
         .await
         .unwrap_err();
-    assert!(
-        matches!(err, AppError::TransitionRefused { .. }),
-        "{err:?}"
-    );
+    assert!(matches!(err, AppError::TransitionRefused { .. }), "{err:?}");
     let second = r
         .app
-        .propose_transition(r.alice.value.as_str(), by_name("team"), WorkspaceStatus::Protected)
+        .propose_transition(
+            r.alice.value.as_str(),
+            by_name("team"),
+            WorkspaceStatus::Protected,
+        )
         .await
         .expect("the next proposal is admitted");
     let err = r
@@ -3363,7 +3368,11 @@ async fn a_pending_ladder_move_is_withdrawn_by_its_proposers_person_and_rejected
     assert_eq!(view.status, WorkspaceStatus::Development);
     assert!(view.pending.is_empty(), "{:?}", view.pending);
     r.app
-        .propose_transition(r.alice.value.as_str(), by_name("team"), WorkspaceStatus::Protected)
+        .propose_transition(
+            r.alice.value.as_str(),
+            by_name("team"),
+            WorkspaceStatus::Protected,
+        )
         .await
         .expect("a third proposal is admitted");
 }
@@ -3377,7 +3386,11 @@ async fn a_rejection_sent_while_the_ladder_move_is_ratified_is_refused_stale() {
     let r = rig().await;
     let t = r
         .app
-        .propose_transition(r.alice.value.as_str(), by_name("team"), WorkspaceStatus::Protected)
+        .propose_transition(
+            r.alice.value.as_str(),
+            by_name("team"),
+            WorkspaceStatus::Protected,
+        )
         .await
         .expect("alice proposes protected");
     let racing = r.racing();
@@ -3394,9 +3407,6 @@ async fn a_rejection_sent_while_the_ladder_move_is_ratified_is_refused_stale() {
         .reject_transition(r.carol.value.as_str(), by_name("team"), id)
         .await
         .unwrap_err();
-    assert!(
-        matches!(err, AppError::TransitionRefused { .. }),
-        "{err:?}"
-    );
+    assert!(matches!(err, AppError::TransitionRefused { .. }), "{err:?}");
     assert_eq!(r.journalled("workspace.transition_rejected").await, 0);
 }

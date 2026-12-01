@@ -1588,6 +1588,50 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/GateListProposal' }
         default: { $ref: '#/components/responses/Error' }
+  /v2/workspaces/{workspace}/gates/{proposal}/withdraw:
+    post:
+      tags: [workspaces]
+      operationId: withdrawGates
+      summary: Withdraw a pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
+      description: 'Requires: the proposing key, or any key that counts as the proposer''s person and reads the workspace; any other key is access.author_only. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_withdrawn; the next proposal on the workspace is admitted. Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+        - { name: proposal, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The withdrawn proposal.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GateListProposal' }
+        default: { $ref: '#/components/responses/Error' }
+  /v2/workspaces/{workspace}/gates/{proposal}/reject:
+    post:
+      tags: [workspaces]
+      operationId: rejectGates
+      summary: Reject another person's pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
+      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer''s (review.ratifier_is_proposer otherwise); an admin, agent or service key is access.verb_ceiling. A proposal no longer pending, or one the workspace does not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected. Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+        - { name: proposal, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The rejected proposal.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GateListProposal' }
+        default: { $ref: '#/components/responses/Error' }
   /v2/workspaces/{workspace}/transitions:
     post:
       tags: [workspaces]
@@ -1650,6 +1694,48 @@ paths:
                 state: ratified
                 proposed_by_key_id: null
                 ratified_by_key_id: null
+              schema: { $ref: '#/components/schemas/Transition' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/workspaces/{workspace}/transitions/{transition_id}/withdraw:
+    post:
+      tags: [workspaces]
+      operationId: withdrawTransition
+      summary: Withdraw a pending transition; the workspace keeps its status (ADR-0009 d3 as ADR-0086 F1-1 amends it).
+      description: 'Requires: the proposing key, or any key that counts as the proposer''s person and reads the workspace; any other key is access.author_only. A transition the workspace does not hold is access.not_found; one no longer pending is workspace.transition_refused, reason stale. The chain head is read first. Journals workspace.transition_withdrawn; the next proposal to the rung is admitted. A resubmission under the same Idempotency-Key answers the recorded withdrawal with Idempotency-Replay: true (ADR-0070 d3 layer 4). Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/WorkspaceId' }
+        - { name: transition_id, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      responses:
+        '200':
+          description: The withdrawn transition.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Transition' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/workspaces/{workspace}/transitions/{transition_id}/reject:
+    post:
+      tags: [workspaces]
+      operationId: rejectTransition
+      summary: Reject another person's pending transition; the workspace keeps its status (ADR-0009 d3 as ADR-0086 F1-1 amends it).
+      description: 'Requires: a person''s key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer''s, and other than the issuing admin''s where the proposing key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too); an admin, agent or service key is access.verb_ceiling before any lookup. A transition the workspace does not hold is access.not_found; one no longer pending is workspace.transition_refused, reason stale. The chain head is read first. Journals workspace.transition_rejected. A resubmission under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d3 layer 4). Since v0.9.0.'
+      parameters:
+        - { $ref: '#/components/parameters/WorkspaceId' }
+        - { name: transition_id, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      responses:
+        '200':
+          description: The rejected transition.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
               schema: { $ref: '#/components/schemas/Transition' }
         '403': { $ref: '#/components/responses/Forbidden' }
         default: { $ref: '#/components/responses/Error' }
@@ -6095,7 +6181,7 @@ components:
         proposal_id: { type: string, format: uuid }
         workspace_id: { type: string, format: uuid }
         gates: { type: array, items: { type: string, enum: [scan, tests, impact] } }
-        state: { type: string, enum: [pending, ratified] }
+        state: { type: string, enum: [pending, ratified, withdrawn, rejected], description: 'withdrawn and rejected since v0.9.0 (ADR-0086 F1-1).' }
         proposed_at: { type: string }
         ratified_at: { type: [string, 'null'] }
     GateList:
@@ -7448,7 +7534,7 @@ components:
         workspace_id: { type: string }
         from: { type: string, enum: [development, protected] }
         to: { type: string, enum: [protected, frozen] }
-        state: { type: string, enum: [pending, ratified] }
+        state: { type: string, enum: [pending, ratified, withdrawn, rejected], description: 'withdrawn and rejected since v0.9.0 (ADR-0086 F1-1).' }
         proposed_by_key_id: { type: [string, 'null'], description: 'The proposing key, served only to that key; null to every other reader, an admin key included (ADR-0025 d15).' }
         ratified_by_key_id: { type: [string, 'null'], description: 'Null on this build''s answers; the journal''s workspace.status_transition names the ratifier.' }
         proposed_at: { type: string, format: date-time, description: 'The instant of its workspace.status_proposed, to every reader (ADR-0095 d5 as amended 2026-11-24). Since v0.8.5.' }

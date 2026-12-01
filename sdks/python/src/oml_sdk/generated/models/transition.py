@@ -27,7 +27,7 @@ class Transition:
         workspace_id (str):
         from_ (TransitionFrom):
         to (TransitionTo):
-        state (TransitionState):
+        state (TransitionState): withdrawn and rejected since v0.9.0 (ADR-0086 F1-1).
         proposed_by_key_id (None | str): The proposing key, served only to that key; null to every other reader, an
             admin key included (ADR-0025 d15).
         ratified_by_key_id (None | str): Null on this build's answers; the journal's workspace.status_transition names

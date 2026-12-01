@@ -372,6 +372,22 @@ test("the release helpers name the workspace and the release in the path", async
   assert.ok(requests[2]?.headers.get("idempotency-key"));
 });
 
+test("the gate list helpers ratify, withdraw and reject the proposal named in the path", async () => {
+  const { requests, fetcher } = recorder(200, {});
+  const oml = client(fetcher);
+  await oml.ratifyGates("payments", "p_1");
+  await oml.withdrawGates("payments", "p_1");
+  await oml.rejectGates("payments", "p_1");
+  assert.deepEqual(
+    requests.map((r) => [r.method, new URL(r.url).pathname]),
+    [
+      ["POST", "/v2/workspaces/payments/gates/p_1/ratify"],
+      ["POST", "/v2/workspaces/payments/gates/p_1/withdraw"],
+      ["POST", "/v2/workspaces/payments/gates/p_1/reject"],
+    ],
+  );
+});
+
 /** One offered skill as `GET /v1/skills` serves it (openapi.yaml `ServedSkill`). */
 function servedSkill(name: string) {
   return {

@@ -716,6 +716,12 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             "Only a version's author withdraws it: its own key, or its person's session key (ADR-0083 d13).",
             "only the version's author withdraws it",
         ),
+        AppError::ProposerOnly { act } => ApiError::new(
+            StatusCode::FORBIDDEN,
+            "access.author_only",
+            "Only the proposing key, or a key of the proposer's person, withdraws a pending gate list or ladder move; another person's reviewer key rejects it instead (ADR-0086 F1-1).",
+            format!("only the proposer's person withdraws this {act}"),
+        ),
         AppError::Withdraw(WithdrawRefusal::NotHeld) => ApiError::new(
             StatusCode::CONFLICT,
             "memory.not_held",

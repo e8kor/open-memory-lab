@@ -6758,6 +6758,75 @@ async fn workspaces_status_propose_pending_and_ratify_drive_the_transition_route
     crew.lab.stop().await;
 }
 
+/// `oml workspaces status withdraw|reject` and `oml workspaces gates
+/// withdraw|reject` send the four routes that end a pending proposal
+/// (ADR-0086 F1-1 of 2026-12-01; ADR-0009 d3).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workspaces_status_and_gates_withdraw_and_reject_end_a_pending_proposal() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let dora = crew.curator("dora");
+    let dan = crew.curator("dan");
+    crew.lab.counts_as(&dora, "dora-person").await;
+    crew.lab.counts_as(&dan, "dan-person").await;
+    let propose = |args: &[&str]| {
+        let (code, out, log) = crew.lab.json(Some(&dora), args);
+        assert_eq!(code, 0, "propose: {log}");
+        out
+    };
+    let status = [
+        "workspaces",
+        "status",
+        "propose",
+        "metals",
+        "--to",
+        "protected",
+    ];
+    for (verb, key, state) in [
+        ("withdraw", &dora, "withdrawn"),
+        ("reject", &dan, "rejected"),
+    ] {
+        let id = propose(&status)["transition_id"]
+            .as_str()
+            .expect("id")
+            .to_owned();
+        crew.lab.take_requests();
+        let (code, out, log) = crew
+            .lab
+            .json(Some(key), &["workspaces", "status", verb, "metals", &id]);
+        assert_eq!(code, 0, "{verb}: {log}");
+        assert_eq!(
+            routes(&crew.lab.take_requests()),
+            [format!(
+                "POST /v2/workspaces/metals/transitions/{id}/{verb}"
+            )]
+        );
+        assert_eq!(out["state"], state, "{log}");
+    }
+    let gates = ["workspaces", "gates", "propose", "metals", "--gate", "scan"];
+    for (verb, key, state) in [
+        ("withdraw", &dora, "withdrawn"),
+        ("reject", &dan, "rejected"),
+    ] {
+        let id = propose(&gates)["proposal_id"]
+            .as_str()
+            .expect("id")
+            .to_owned();
+        crew.lab.take_requests();
+        let (code, out, log) = crew
+            .lab
+            .json(Some(key), &["workspaces", "gates", verb, "metals", &id]);
+        assert_eq!(code, 0, "{verb}: {log}");
+        assert_eq!(
+            routes(&crew.lab.take_requests()),
+            [format!("POST /v2/workspaces/metals/gates/{id}/{verb}")]
+        );
+        assert_eq!(out["state"], state, "{log}");
+    }
+    crew.lab.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn edges_propose_list_and_ratify_send_the_v2_edges_family_for_kind_claim_and_kind_brief() {
     let Some(crew) = Crew::start().await else {
