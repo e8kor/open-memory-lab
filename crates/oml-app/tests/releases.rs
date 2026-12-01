@@ -1826,7 +1826,10 @@ async fn candidate_runs_by_a_key_that_may_not_ratify_are_advisory_and_leave_a_se
         .expect("the proposer's candidate run");
     assert!(!own.gate, "the proposer may not ratify: advisory");
     for _ in 1..oml_app::domain::test_case::RUNS_PER_HOUR_MAX {
-        let run = r.run(&pat, "team", &against).await.expect("an advisory candidate run");
+        let run = r
+            .run(&pat, "team", &against)
+            .await
+            .expect("an advisory candidate run");
         assert!(!run.gate, "a reader person may not ratify: advisory");
     }
     let err = r.run(&pat, "team", &against).await.unwrap_err();

@@ -834,8 +834,8 @@ enum WorkspacesCommand {
     /// Run the workspace's test suite on the server under this key: every
     /// approved test case of its subtree that the key reads, against the
     /// tip, a published release or a candidate. A run against a candidate
-    /// is a gate run; every other run is advisory. Journals
-    /// workspace.test_run.
+    /// by a service key or a person who may ratify it is a gate run; every
+    /// other run is advisory. Journals workspace.test_run.
     Test {
         /// Workspace id or name.
         workspace: String,
