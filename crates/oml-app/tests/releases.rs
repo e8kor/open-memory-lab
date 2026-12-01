@@ -1940,6 +1940,50 @@ async fn candidate_runs_by_a_key_that_may_not_ratify_are_advisory_and_leave_a_se
     assert!(ratifier.gate, "bob may ratify alice's candidate");
 }
 
+/// A run's class is read again after the chain head from the key's access
+/// as it stands then, not from the access read when the run began: a
+/// ratifier denied the node between the two reads records no gate 3 and
+/// counts as advisory (ADR-0086 R2 of 2026-12-01; ADR-0070 d8; finding
+/// r2-new-1).
+#[tokio::test]
+async fn a_candidate_run_whose_ratifier_is_denied_before_its_head_read_records_no_gate() {
+    let r = rig().await;
+    r.fact(
+        "refund-runbook",
+        "team",
+        "the refund runbook lists each refund step",
+    )
+    .await;
+    r.case(
+        "finds-runbook",
+        "team",
+        "recall",
+        r#"{"query":"refund runbook","expected":["refund-runbook"],"within":3}"#,
+    )
+    .await;
+    let id = r.cut(&r.alice).await;
+    let racing = r.racing();
+    let admin = r.admin().to_owned();
+    let bob = r.bob.key_id;
+    r.store.before_next_head_read(async move {
+        racing
+            .deny_key(admin.as_str(), Reference::Id(bob), by_name("team"))
+            .await
+            .expect("bob is denied the node between the run's reads");
+    });
+    let run = r
+        .run(&r.bob, "team", &format!("candidate:{id}"))
+        .await
+        .expect("the run commits");
+    assert!(!run.gate, "bob may no longer ratify: the run is advisory");
+    let view = r
+        .app
+        .read_release(r.alice.value.as_str(), by_name("team"), &id.to_string())
+        .await
+        .expect("read");
+    assert_eq!(view.gates["tests"], "pending", "no gate 3 is recorded");
+}
+
 // ---- #420 with #419 and #421: gates 3 and 4 run (ADR-0086 d6; ADR-0087
 // d7).
 
