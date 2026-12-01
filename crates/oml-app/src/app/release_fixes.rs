@@ -56,6 +56,18 @@ where
 {
     /// The release `workspace_id`'s `latest` resolves to at that node alone:
     /// its live re-point, else its newest published release.
+    /// A release's members, or none for no release.
+    async fn members_of(
+        &self,
+        tenant_id: Uuid,
+        release: Option<Uuid>,
+    ) -> Result<Vec<oml_domain::release::ReleaseMember>, AppError> {
+        Ok(match release {
+            Some(id) => self.journal.release_members(tenant_id, id).await?,
+            None => Vec::new(),
+        })
+    }
+
     async fn node_latest(
         &self,
         tenant_id: Uuid,
@@ -270,12 +282,32 @@ where
             .release(tenant_id, fix.target_id)
             .await?
             .ok_or(AppError::FixSuperseded)?;
-        let (_, pointer) = self.node_latest(tenant_id, fix.workspace_id).await?;
-        let (event, fold) = match fix.act {
+        let (current, pointer) = self.node_latest(tenant_id, fix.workspace_id).await?;
+        let published = self
+            .journal
+            .releases(
+                tenant_id,
+                Some(fix.workspace_id),
+                Some(ReleaseState::Published),
+            )
+            .await?;
+        // What `latest` serves now and after the revert, for d6's loosening
+        // flag on either revert (the fix-round reading F5 of 2026-12-01;
+        // review finding write-10).
+        let served_now = self
+            .members_of(tenant_id, current.as_ref().map(|c| c.release_id))
+            .await?;
+        let (event, fold, loosens) = match fix.act {
             FixAct::ReleaseRepoint => {
-                if pointer.and_then(|p| p.fix_id) != Some(fix.fix_id) {
+                if pointer.as_ref().and_then(|p| p.fix_id) != Some(fix.fix_id) {
                     return Err(AppError::FixSuperseded);
                 }
+                let after = published
+                    .iter()
+                    .max_by_key(|r| r.published_seq)
+                    .map(|r| r.release_id);
+                let loosens =
+                    loosens_guardrail(&served_now, &self.members_of(tenant_id, after).await?);
                 let event = self.seal(
                     prev,
                     tenant_id,
@@ -286,7 +318,7 @@ where
                         "workspace_id": fix.workspace_id.to_string(),
                         "release_id": null,
                         "fix_id": fix.fix_id.to_string(),
-                        "loosens_guardrail": false,
+                        "loosens_guardrail": loosens,
                     }),
                 )?;
                 (
@@ -295,28 +327,37 @@ where
                         workspace_id: fix.workspace_id,
                         fix_id: fix.fix_id,
                     },
+                    loosens,
                 )
             }
             FixAct::ReleaseWithdraw => {
                 // Moved on: no longer withdrawn, a later publish on the node,
-                // or a re-point set there since.
-                let later = self
-                    .journal
-                    .releases(
-                        tenant_id,
-                        Some(fix.workspace_id),
-                        Some(ReleaseState::Published),
-                    )
-                    .await?
-                    .iter()
-                    .any(|r| {
-                        r.published_at
-                            .as_ref()
-                            .is_some_and(|at| at.as_str() > fix.fixed_at.as_str())
-                    });
-                if record.state != ReleaseState::Withdrawn || later || pointer.is_some() {
+                // or a re-point set there since the fix; a re-point set
+                // before it leaves `latest` where the fix found it (review
+                // finding write-3).
+                let later = published.iter().any(|r| {
+                    r.published_at
+                        .as_ref()
+                        .is_some_and(|at| at.as_str() > fix.fixed_at.as_str())
+                });
+                let repointed_since = pointer
+                    .as_ref()
+                    .is_some_and(|p| p.at.as_str() > fix.fixed_at.as_str());
+                if record.state != ReleaseState::Withdrawn || later || repointed_since {
                     return Err(AppError::FixSuperseded);
                 }
+                // After the reinstatement `latest` is the pointer's, or the
+                // newest published release, the reinstated one included.
+                let after = match &pointer {
+                    Some(p) => Some(p.release_id),
+                    None => published
+                        .iter()
+                        .chain(std::iter::once(&record))
+                        .max_by_key(|r| r.published_seq)
+                        .map(|r| r.release_id),
+                };
+                let loosens =
+                    loosens_guardrail(&served_now, &self.members_of(tenant_id, after).await?);
                 let event = self.seal(
                     prev,
                     tenant_id,
@@ -327,6 +368,7 @@ where
                         "release_id": record.release_id.to_string(),
                         "workspace_id": record.workspace_id.to_string(),
                         "fix_id": fix.fix_id.to_string(),
+                        "loosens_guardrail": loosens,
                     }),
                 )?;
                 (
@@ -334,6 +376,7 @@ where
                     MetadataFold::ReleaseReinstated {
                         release_id: record.release_id,
                     },
+                    loosens,
                 )
             }
             _ => unreachable!("revert_release_fix takes a release act"),
@@ -348,6 +391,7 @@ where
                 "fix_id": fix.fix_id.to_string(),
                 "same_user": same_user,
                 "release_id": record.release_id.to_string(),
+                "loosens_guardrail": loosens,
             }),
         )?;
         let at = reverted.envelope.at.clone();

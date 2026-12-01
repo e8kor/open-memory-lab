@@ -706,11 +706,18 @@ where
                 .cloned()
                 .ok_or(AppError::NotFound)
         };
+        // With no label, what `latest` serves: an admin's re-point, else
+        // the newest published release (ADR-0085 d13; review finding
+        // write-7).
+        let pointer = self
+            .journal
+            .release_pointer(tenant_id, workspace_id)
+            .await?;
         let release = match req.release.as_deref() {
             Some(label) => by_label(label)?,
-            None => published
-                .iter()
-                .max_by_key(|r| r.published_seq)
+            None => pointer
+                .and_then(|p| published.iter().find(|r| r.release_id == p.release_id))
+                .or_else(|| published.iter().max_by_key(|r| r.published_seq))
                 .cloned()
                 .ok_or(AppError::NonePublished {
                     workspace: workspace_id,

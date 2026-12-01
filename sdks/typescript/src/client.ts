@@ -814,10 +814,11 @@ export class OmlClient {
 
   /**
    * Approve the `serve_id` that `reviewNext` returned, or, omitted, the one item this key has
-   * claimed (ADR-0039 d10); the id is opaque and never built here.
+   * claimed (ADR-0039 d10); the id is opaque and never built here. An approval of a version an
+   * import wrote needs `attests_not_source_author: true` (ADR-0084 d4).
    */
   approve(
-    input: { serve_id?: string; reason?: string } = {},
+    input: { serve_id?: string; reason?: string; attests_not_source_author?: boolean } = {},
     options: WriteOptions = {},
   ): Promise<Written<VerdictResult>> {
     return this.#verdict("approve", input, options);
@@ -833,7 +834,7 @@ export class OmlClient {
 
   #verdict(
     verdict: "approve" | "reject",
-    input: { serve_id?: string; reason?: string },
+    input: { serve_id?: string; reason?: string; attests_not_source_author?: boolean },
     options: WriteOptions,
   ): Promise<Written<VerdictResult>> {
     return this.#write(options.idempotencyKey, (key, signal) =>
@@ -843,6 +844,9 @@ export class OmlClient {
           ...(input.serve_id !== undefined ? { serve_id: input.serve_id } : {}),
           verdict,
           ...(input.reason !== undefined ? { reason: input.reason } : {}),
+          ...(input.attests_not_source_author !== undefined
+            ? { attests_not_source_author: input.attests_not_source_author }
+            : {}),
         },
         signal,
       }),

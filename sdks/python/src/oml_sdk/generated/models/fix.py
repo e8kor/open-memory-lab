@@ -52,8 +52,10 @@ class Fix:
             import_id (UUID | Unset): The import an import_rollback named; absent on every other act. Since v0.9.0.
             members (list[FixMembersItem] | Unset): An import_rollback's members, each version the import recorded: demoted
                 or retired by the member fix fix_id, marked import_rolled_back while held, or left, superseded when its claim
-                had moved on and skipped with its state otherwise (ADR-0089 d2; decision 7 of 2026-11-29). On a revert's answer,
-                each names what the revert did: restored, superseded or unmarked. Absent on every other act. Since v0.9.0.
+                had moved on and skipped with its state otherwise; a member the act cannot take is skipped with state retirement
+                (an imported retirement, which no demotion takes), vocabulary, frozen or refused, and the rest is still rolled
+                back (ADR-0089 d2; decision 7 of 2026-11-29; fix-round reading H1). On a revert's answer, each names what the
+                revert did: restored, superseded or unmarked. Absent on every other act. Since v0.9.0.
             admin_key_id (UUID | Unset):
             admin_person (str | Unset): The person the admin key acted for when it fixed, recorded then; the settlement
                 compares it, never the key's link as it stands (ADR-0089, the operator's decision of 2026-11-19).

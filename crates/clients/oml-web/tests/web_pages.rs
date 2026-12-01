@@ -12961,3 +12961,92 @@ async fn the_releases_view_draws_the_stage_tabs_captioned_by_the_place() {
         "{page}"
     );
 }
+
+/// The Releases view of a shared workspace the person's review key does
+/// not read opens as the linked key named in `as`, and its Cut acts as
+/// that key: the place is read through the acting key (ADR-0085 d16, C2;
+/// review finding console-1).
+#[tokio::test]
+async fn the_releases_view_of_a_shared_workspace_opens_and_cuts_as_the_linked_key() {
+    let rig = rig().await;
+    shared_team(&rig).await;
+    let linked = team_key(
+        &rig,
+        "alice-team",
+        Role::Reviewer,
+        UsedBy::Person,
+        &[Role::Reviewer, Role::Reader],
+    )
+    .await;
+    let cookie = signed_in(&rig, "sub-1", EMAIL).await;
+    rig.allow("ops@example.com", "ops", true).await;
+    let ops = signed_in(&rig, "sub-ops", "ops@example.com").await;
+    let (status, _, body) = act(
+        &rig,
+        &ops,
+        "/web/admin/keys",
+        &[
+            ("action", "link_key"),
+            ("key", "alice-team"),
+            ("user", "alice"),
+            ("reason", "alice works with this key"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let (status, _, body) = act(
+        &rig,
+        &cookie,
+        "/web/keys",
+        &[("action", "accept_link"), ("key", "alice-team")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let view = format!(
+        "/web/workspace?workspace=team&kind=releases&as={}",
+        linked.key_id
+    );
+    let (status, _, page) = send(&rig.router, get(&view, Some(&cookie))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(r#"<nav class="oml-views" aria-label="Release stages">"#),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!(
+            r#"<input type="hidden" name="as" value="{}">"#,
+            linked.key_id
+        )),
+        "{page}"
+    );
+    let head = rig.head().await;
+    let (status, headers, body) = act(
+        &rig,
+        &cookie,
+        "/web/workspace",
+        &[
+            ("action", "propose_release"),
+            ("workspace", "team"),
+            ("as", &linked.key_id.to_string()),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(
+        headers[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .contains("done=release_proposed"),
+        "{headers:?}"
+    );
+    let events = rig
+        .store
+        .events_range(rig.boot.tenant_id, head + 1, 500)
+        .await
+        .unwrap();
+    let cut = events
+        .iter()
+        .find(|e| e.envelope.event_type == "workspace.release_proposed")
+        .expect("the cut is journalled");
+    assert_eq!(cut.envelope.api_key_id, Some(linked.key_id));
+}

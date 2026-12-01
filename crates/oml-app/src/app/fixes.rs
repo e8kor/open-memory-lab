@@ -635,6 +635,11 @@ where
         };
         self.observer
             .admin_fix(fix.act.as_str(), fix.loosens_guardrail);
+        // An admin withdraws "as a fix under the same rule" (ADR-0085 d9),
+        // so it counts as a withdrawal too (d12; review finding write-5).
+        if fix.act == FixAct::ReleaseWithdraw {
+            self.observer.release_withdrawn(fix.loosens_guardrail);
+        }
         Ok(FixOutcome::Fixed {
             fix: Box::new(fix),
             act: act_record,
@@ -710,7 +715,7 @@ where
                 }
             };
             let member_id = self.ids.new_id();
-            let (member_links, fix) = if act == FixAct::Retire {
+            let taken = if act == FixAct::Retire {
                 self.rewrite_fix(
                     admin,
                     admin_person,
@@ -725,7 +730,7 @@ where
                     member_id,
                     reason,
                 )
-                .await?
+                .await
             } else {
                 self.demote_fix(
                     admin,
@@ -735,7 +740,22 @@ where
                     member_id,
                     reason,
                 )
-                .await?
+                .await
+            };
+            // A member the act cannot take is skipped and named with why,
+            // and the rest of the import is still rolled back: decision 7
+            // rejects refusing the whole rollback for one member (the
+            // fix-round reading of 2026-12-01). The store's failures and a
+            // moved head still refuse the act.
+            let (member_links, fix) = match taken {
+                Ok(taken) => taken,
+                Err(e) => match unrollable(&e) {
+                    Some(why) => {
+                        members.push(member("skipped", None, Some(why)));
+                        continue;
+                    }
+                    None => return Err(e),
+                },
             };
             let fix = FixRecord {
                 parent_id: Some(fix_id),
@@ -2424,6 +2444,31 @@ where
         Ok(newest.is_some_and(|at| at > report.computed_at.unix_micros()))
     }
 
+    /// Whether a scope node of `key`, its default workspace or else each
+    /// grant's node, has a published release (ADR-0085 d7).
+    async fn scope_released(&self, key: &KeyRecord) -> Result<bool, AppError> {
+        let nodes: Vec<Uuid> = match key.default_workspace {
+            Some(node) => vec![node],
+            None => self
+                .journal
+                .key_access(key.tenant_id, key.key_id)
+                .await?
+                .map(|a| a.grants.into_iter().map(|g| g.grant.node).collect())
+                .unwrap_or_default(),
+        };
+        for node in nodes {
+            if self
+                .journal
+                .latest_published(key.tenant_id, node)
+                .await?
+                .is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The tenant's fix counts for `oml doctor` and the fix gauges
     /// (ADR-0089 d15), with its links pending acceptance (ADR-0085 d16).
     /// Reads no claim text and journals nothing.
@@ -2461,8 +2506,13 @@ where
                 oml_domain::binding::Binding::Pin(_) => stats.keys_pin += 1,
             }
         }
+        // d7: a key on `tip` whose scope node is outside any in-progress
+        // root and has a published release. Before a release there,
+        // narrowing the key refuses its reads, so the keys migration 0081
+        // left at `tip` are not named at the upgrade (the fix-round reading
+        // F3 of 2026-12-01).
         for key in self.journal.live_tip_agent_keys(tenant_id).await? {
-            if !self.tip_audience(&key).await? {
+            if !self.tip_audience(&key).await? && self.scope_released(&key).await? {
                 stats.tip_agent_keys += 1;
             }
         }
@@ -2715,4 +2765,24 @@ struct FixVersion {
     /// Principals and key ids its lineage gains beyond its author's and
     /// the replaced version's.
     lineage: (Vec<String>, Vec<Uuid>),
+}
+
+/// Why an import rollback's member act refused one member, named on the
+/// member as its `state`: an imported retirement, which no demotion takes;
+/// a vocabulary claim, which is neither demoted nor retired; a frozen
+/// workspace; or another refusal of that member alone. `None` for a
+/// failure of the act itself, the store's or a moved head, which refuses
+/// the whole rollback.
+fn unrollable(e: &AppError) -> Option<&'static str> {
+    match e {
+        AppError::Store(_) => None,
+        AppError::DemoteKindUnsupported {
+            retirement: true, ..
+        } => Some("retirement"),
+        AppError::DemoteKindUnsupported { .. }
+        | AppError::TermRetirement
+        | AppError::VocabularyTarget(_) => Some("vocabulary"),
+        AppError::WorkspaceFrozen { .. } => Some("frozen"),
+        _ => Some("refused"),
+    }
 }

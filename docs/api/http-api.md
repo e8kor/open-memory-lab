@@ -544,6 +544,7 @@ Requires: a person's key (used_by person) with reviewer effective access on the 
 |---|---|---|---|---|
 | `workspace` | path | WorkspaceRef | yes |  |
 | `release` | path | string | yes | A candidate's id, or a published release's label. |
+| `Idempotency-Key` | header | string | no | Optional on a release act. |
 
 **Request body** (`application/json`)
 
@@ -564,6 +565,7 @@ Requires: a person's key (used_by person) with reviewer effective access on the 
 |---|---|---|---|---|
 | `workspace` | path | WorkspaceRef | yes |  |
 | `release` | path | string | yes | A candidate's id, or a published release's label. |
+| `Idempotency-Key` | header | string | no | Optional on a release act. |
 
 **Request body** (`application/json`)
 
@@ -584,6 +586,7 @@ Requires: a person's key (used_by person) with reviewer effective access on the 
 |---|---|---|---|---|
 | `workspace` | path | WorkspaceRef | yes |  |
 | `release` | path | string | yes | A candidate's id, or a published release's label. |
+| `Idempotency-Key` | header | string | no | Optional on a release act. |
 
 **Responses.** `200` The release, its withdrawal acknowledged.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 
@@ -633,6 +636,7 @@ Requires: a person's key (used_by person) that is not an admin's and reads the w
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|
 | `workspace` | path | WorkspaceRef | yes |  |
+| `Idempotency-Key` | header | string | no | Optional on a release act. |
 
 **Request body** (`application/json`)
 
@@ -1830,7 +1834,7 @@ Requires: a key that counts as the notice's recipient.
 
 The person keeps an imported version whose source was erased, clearing its erasure notice.
 
-Requires: a key that counts as a recipient of the import_erasure notice, a person holding reviewer on the target workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix's reason is and journalled with import.erasure_notice_kept, naming the notice and the target's artifact id and version; the notice is cleared for every recipient.
+Requires: a key used by a person (a session key or a person's own key; an agent's or a service's key that counts as the person answers access.verb_ceiling, since a Keep is the person's own act) that counts as a recipient of the import_erasure notice, a person holding reviewer on the target workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix's reason is and journalled with import.erasure_notice_kept, naming the notice and the target's artifact id and version; the notice is cleared for every recipient.
 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|

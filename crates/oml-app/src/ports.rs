@@ -67,6 +67,10 @@ pub enum StoreError {
     /// committing transaction; the commit wrote nothing (ADR-0089 d8).
     #[error("fix {fix_id} is no longer unconfirmed")]
     FixSettled { fix_id: Uuid },
+    /// A Keep found the import erasure notice no longer open inside the
+    /// committing transaction; the commit wrote nothing (ADR-0084 d13).
+    #[error("notice {notice_id} is not an open import erasure notice")]
+    NoticeNotOpen { notice_id: Uuid },
     /// A fix's mark found no version to mark where the fix names one; the
     /// commit wrote nothing (ADR-0089 d7).
     #[error("fix {fix_id} names a served version the store does not hold")]
@@ -1396,15 +1400,22 @@ pub trait JournalStore: Retriever + Send + Sync {
     ) -> impl Future<Output = Result<crate::types::UploadStats, StoreError>> + Send;
 
     /// The target workspace as an import from the source
-    /// (`source_server_id`, `source_tenant_id`) sees it: each claim key's
-    /// latest held or promoted version, what imports from that source
-    /// wrote, and the ledger (ADR-0084 R10, R11).
+    /// (`source_server_id`, `source_tenant_id`, `source_workspace`) sees
+    /// it: each claim key's latest held or promoted version, what imports
+    /// from that source workspace wrote, and its ledger (ADR-0084 R10, R11,
+    /// the fix-round reading of 2026-12-01). An import recorded before
+    /// v0.9.0, whose source workspace is `""`, counts as any workspace's
+    /// last write of a key but never as a workspace's own imported key;
+    /// with no ledger row for the workspace the view takes the pre-v0.9.0
+    /// row, else another workspace's pin alone, with no export instant and
+    /// no release.
     fn import_target_view(
         &self,
         tenant_id: Uuid,
         target_workspace_id: Uuid,
         source_server_id: &str,
         source_tenant_id: &str,
+        source_workspace: &str,
     ) -> impl Future<Output = Result<crate::types::ImportTargetView, StoreError>> + Send;
 
     /// Binds the import's upload, pins the source's key and inserts the

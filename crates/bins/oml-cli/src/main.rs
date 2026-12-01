@@ -1755,6 +1755,10 @@ enum ReviewCommand {
         /// output), `-` for stdin, or comma-separated ids.
         #[arg(long)]
         ids: Option<String>,
+        /// Attest not to be the source author of an imported version; an
+        /// approval of one is refused without it.
+        #[arg(long)]
+        attest_not_source_author: bool,
     },
     /// Reject the claimed serve or each --ids artifact with one shared reason.
     Reject {
@@ -5047,19 +5051,44 @@ fn run_review(
         ReviewCommand::Approve {
             ids: Some(ids),
             note,
+            attest_not_source_author,
             ..
-        } => run_bulk(cli, stored, "approve", ids, note.as_deref()),
+        } => run_bulk(
+            cli,
+            stored,
+            "approve",
+            ids,
+            note.as_deref(),
+            *attest_not_source_author,
+        ),
         ReviewCommand::Reject {
             ids: Some(ids),
             reason,
             ..
-        } => run_bulk(cli, stored, "reject", ids, Some(reason)),
-        ReviewCommand::Approve { serve_id, note, .. } => {
-            run_verdict(cli, stored, "approve", serve_id.as_deref(), note.as_deref())
-        }
+        } => run_bulk(cli, stored, "reject", ids, Some(reason), false),
+        ReviewCommand::Approve {
+            serve_id,
+            note,
+            attest_not_source_author,
+            ..
+        } => run_verdict(
+            cli,
+            stored,
+            "approve",
+            serve_id.as_deref(),
+            note.as_deref(),
+            *attest_not_source_author,
+        ),
         ReviewCommand::Reject {
             serve_id, reason, ..
-        } => run_verdict(cli, stored, "reject", serve_id.as_deref(), Some(reason)),
+        } => run_verdict(
+            cli,
+            stored,
+            "reject",
+            serve_id.as_deref(),
+            Some(reason),
+            false,
+        ),
     }
 }
 
@@ -5262,12 +5291,19 @@ fn run_bulk(
     verdict: &str,
     spec: &str,
     reason: Option<&str>,
+    attest: bool,
 ) -> Result<ExitCode, CliError> {
     use sha2::Digest as _;
     let client = resolve(cli, stored)?;
     let ids = bulk_ids(spec)?;
     let digest = sha2::Sha256::digest(
-        format!("{verdict}\n{}\n{}", reason.unwrap_or(""), ids.join("\n")).as_bytes(),
+        format!(
+            "{verdict}\n{}\n{}{}",
+            reason.unwrap_or(""),
+            ids.join("\n"),
+            if attest { "\nattests" } else { "" }
+        )
+        .as_bytes(),
     );
     let run: String = digest[..12].iter().map(|b| format!("{b:02x}")).collect();
     let mut all = Vec::new();
@@ -5276,6 +5312,9 @@ fn run_bulk(
         let mut body = json!({ "verdict": verdict, "artifact_ids": chunk });
         if let Some(reason) = reason {
             body["reason"] = json!(reason);
+        }
+        if attest {
+            body["attests_not_source_author"] = json!(true);
         }
         let (_, answer) = client.post_keyed(
             "/v2/review/verdicts/bulk",
@@ -5340,9 +5379,13 @@ fn run_verdict(
     verdict: &str,
     serve_id: Option<&str>,
     reason: Option<&str>,
+    attest: bool,
 ) -> Result<ExitCode, CliError> {
     let client = resolve(cli, stored)?;
     let mut body = json!({ "verdict": verdict });
+    if attest {
+        body["attests_not_source_author"] = json!(true);
+    }
     if let Some(serve_id) = serve_id {
         body["serve_id"] = json!(serve_id);
     }

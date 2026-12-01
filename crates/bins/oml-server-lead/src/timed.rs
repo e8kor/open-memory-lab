@@ -231,6 +231,7 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         target_workspace_id: Uuid,
         source_server_id: &str,
         source_tenant_id: &str,
+        source_workspace: &str,
     ) -> impl Future<Output = Result<oml_app::types::ImportTargetView, StoreError>> + Send {
         timed(
             "import_target_view",
@@ -239,6 +240,7 @@ impl<J: JournalStore> JournalStore for Timed<J> {
                 target_workspace_id,
                 source_server_id,
                 source_tenant_id,
+                source_workspace,
             ),
         )
     }

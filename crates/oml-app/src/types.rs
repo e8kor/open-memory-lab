@@ -6129,6 +6129,10 @@ pub struct ImportRecord {
     pub upload_id: Option<Uuid>,
     pub source_server_id: String,
     pub source_tenant_id: String,
+    /// The source workspace's path, the manifest's first workspace; `""`
+    /// on a row from before v0.9.0 (ADR-0084 d8, d14; the fix-round
+    /// reading of 2026-12-01).
+    pub source_workspace: String,
     pub manifest_digest: String,
     pub signer_fingerprint: String,
     pub authenticated: bool,
@@ -6200,6 +6204,8 @@ pub struct ImportEnded {
     pub target_workspace_id: Uuid,
     pub source_server_id: String,
     pub source_tenant_id: String,
+    /// The ledger row's source workspace (ADR-0084 d8, d14).
+    pub source_workspace: String,
     pub counts: std::collections::BTreeMap<String, u64>,
     pub refusals: Vec<ImportRefusal>,
     pub ledger: ImportLedgerEntry,

@@ -17,6 +17,7 @@ def _get_kwargs(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
     if not isinstance(x_request_id, Unset):
@@ -27,6 +28,9 @@ def _get_kwargs(
 
     if not isinstance(traceparent, Unset):
         headers["traceparent"] = traceparent
+
+    if not isinstance(idempotency_key, Unset):
+        headers["Idempotency-Key"] = idempotency_key
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -72,6 +76,7 @@ def sync_detailed(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[ErrorEnvelope | Release]:
     """A person other than the one who withdrew a release acknowledges its loosening withdrawal, and the
     doctor alert ends (ADR-0085 d9).
@@ -93,6 +98,7 @@ def sync_detailed(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -108,6 +114,7 @@ def sync_detailed(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     )
 
     response = client.get_httpx_client().request(
@@ -125,6 +132,7 @@ def sync(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> ErrorEnvelope | Release | None:
     """A person other than the one who withdrew a release acknowledges its loosening withdrawal, and the
     doctor alert ends (ADR-0085 d9).
@@ -146,6 +154,7 @@ def sync(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -162,6 +171,7 @@ def sync(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     ).parsed
 
 
@@ -173,6 +183,7 @@ async def asyncio_detailed(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[ErrorEnvelope | Release]:
     """A person other than the one who withdrew a release acknowledges its loosening withdrawal, and the
     doctor alert ends (ADR-0085 d9).
@@ -194,6 +205,7 @@ async def asyncio_detailed(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -209,6 +221,7 @@ async def asyncio_detailed(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -224,6 +237,7 @@ async def asyncio(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> ErrorEnvelope | Release | None:
     """A person other than the one who withdrew a release acknowledges its loosening withdrawal, and the
     doctor alert ends (ADR-0085 d9).
@@ -245,6 +259,7 @@ async def asyncio(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -262,5 +277,6 @@ async def asyncio(
             x_request_id=x_request_id,
             x_correlation_id=x_correlation_id,
             traceparent=traceparent,
+            idempotency_key=idempotency_key,
         )
     ).parsed

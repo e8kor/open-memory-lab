@@ -607,7 +607,7 @@ export interface paths {
         put?: never;
         /**
          * Write, as the caller's own held writes, what returns the workspace's subtree to a published release (ADR-0085 d11).
-         * @description Requires: a person's key (used_by person) that is not an admin's and reads the workspace, and what a supersession needs for each write (a key without the reviewer role supersedes only its own claims, access.author_only). For the published or withdrawn release whose label is to, writes a held supersession back to the release's text for every member whose claim's promoted tip now differs, and a held retirement for every promoted claim key of the subtree the release did not have; each is reviewed and cut like any change, and nothing served changes. A claim whose tip is not promoted is skipped and named. Each write is idempotent on the release and the version it supersedes (decision 13 of 2026-11-29). Since v0.9.0.
+         * @description Requires: a person's key (used_by person) that is not an admin's and reads the workspace, and what a supersession needs for each write (a key without the reviewer role supersedes only its own claims, access.author_only). For the published or withdrawn release whose label is to, writes a held supersession back to the release's text for every member whose claim's promoted tip now differs, and a held retirement for every promoted claim key of the subtree the release did not have; each is reviewed and cut like any change, and nothing served changes. A supersession re-sends the release version's kind, guardrail severity and rule, kind fields, title, format, anchor and valid time with its text. A claim whose tip is not promoted (reason not_promoted), whose release version is erased (erased), and a key of a vocabulary kind, which is never retired (vocabulary), are skipped and named. Every write commits in one transaction after the head read that precedes its reads: one refused write, a frozen workspace or one the key may not write, refuses the restore and writes none (the reading of 2026-12-01). Each write is idempotent on the release and the version it supersedes (decision 13 of 2026-11-29). Since v0.9.0.
          */
         post: operations["restoreRelease"];
         delete?: never;
@@ -1701,7 +1701,7 @@ export interface paths {
         put?: never;
         /**
          * The person keeps an imported version whose source was erased, clearing its erasure notice.
-         * @description Requires: a key that counts as a recipient of the import_erasure notice, a person holding reviewer on the target workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix's reason is and journalled with import.erasure_notice_kept, naming the notice and the target's artifact id and version; the notice is cleared for every recipient. Any other notice, one that is not the person's, or one already cleared answers access.not_found. The erasure of the version the notice names clears it as well, with no act of its own (ADR-0084 d13; decision 8 of 2026-11-29). Since v0.9.0.
+         * @description Requires: a key used by a person (a session key or a person's own key; an agent's or a service's key that counts as the person answers access.verb_ceiling, since a Keep is the person's own act) that counts as a recipient of the import_erasure notice, a person holding reviewer on the target workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix's reason is and journalled with import.erasure_notice_kept, naming the notice and the target's artifact id and version; the notice is cleared for every recipient. Any other notice, one that is not the person's, or one already cleared answers access.not_found. The erasure of the version the notice names clears it as well, with no act of its own (ADR-0084 d13; decision 8 of 2026-11-29). Since v0.9.0.
          */
         post: operations["keepErasureNotice"];
         delete?: never;
@@ -2749,7 +2749,7 @@ export interface components {
              * @description The import an import_rollback named; absent on every other act. Since v0.9.0.
              */
             import_id?: string;
-            /** @description An import_rollback's members, each version the import recorded: demoted or retired by the member fix fix_id, marked import_rolled_back while held, or left, superseded when its claim had moved on and skipped with its state otherwise (ADR-0089 d2; decision 7 of 2026-11-29). On a revert's answer, each names what the revert did: restored, superseded or unmarked. Absent on every other act. Since v0.9.0. */
+            /** @description An import_rollback's members, each version the import recorded: demoted or retired by the member fix fix_id, marked import_rolled_back while held, or left, superseded when its claim had moved on and skipped with its state otherwise; a member the act cannot take is skipped with state retirement (an imported retirement, which no demotion takes), vocabulary, frozen or refused, and the rest is still rolled back (ADR-0089 d2; decision 7 of 2026-11-29; fix-round reading H1). On a revert's answer, each names what the revert did: restored, superseded or unmarked. Absent on every other act. Since v0.9.0. */
             members?: {
                 /** Format: uuid */
                 memory_id: string;
@@ -5797,6 +5797,8 @@ export interface components {
         XCorrelationId: string;
         /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
         Traceparent: string;
+        /** @description Optional on a release act. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
+        ReleaseActIdempotencyKey: string;
         /** @description Claims an idempotency record (key_id, workspace, idem_key) before side effects. On the provider ring the workspace component is the RESOLVED target — the body's workspace, else the key's default_workspace (ADR-0039 d7); for supersede the workspace component is the fixed nil value (ADR-0025 d10), and the record is looked up after step 1 of the supersede rule and before step 2, so a committed supersession always replays, and claimed only after step 2 passes. The request digest is SHA-256 over the RFC 8785 JSON of {method, route, path_params, body} (docs/api/http-api.md, Idempotency). Replay of the same request returns the stored response with header Idempotency-Replay: true; the same key with a different request digest is refused (idempotency.digest_mismatch). A committed record is retained for at least 24 hours — the replay-window setting may only raise that floor — and after it expires the same key is processed as a fresh request (expiry-then-reprocess is documented behavior, not a defect). */
         IdempotencyKey: string;
         /** @description Page size, at most 200. Unless an endpoint states otherwise, listings order by created_at descending; the events tail is the deliberate exception (seq ascending). */
@@ -7456,6 +7458,8 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
                 /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
                 traceparent?: components["parameters"]["Traceparent"];
+                /** @description Optional on a release act. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
+                "Idempotency-Key"?: components["parameters"]["ReleaseActIdempotencyKey"];
             };
             path: {
                 workspace: components["parameters"]["WorkspaceId"];
@@ -7503,6 +7507,8 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
                 /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
                 traceparent?: components["parameters"]["Traceparent"];
+                /** @description Optional on a release act. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
+                "Idempotency-Key"?: components["parameters"]["ReleaseActIdempotencyKey"];
             };
             path: {
                 workspace: components["parameters"]["WorkspaceId"];
@@ -7550,6 +7556,8 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
                 /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
                 traceparent?: components["parameters"]["Traceparent"];
+                /** @description Optional on a release act. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
+                "Idempotency-Key"?: components["parameters"]["ReleaseActIdempotencyKey"];
             };
             path: {
                 workspace: components["parameters"]["WorkspaceId"];
@@ -7661,6 +7669,8 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
                 /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
                 traceparent?: components["parameters"]["Traceparent"];
+                /** @description Optional on a release act. When sent, the act claims it before it acts, as a cut claims its key: a second send under the same key and request replays the first answer with Idempotency-Replay true, and the same key on another request is idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once. */
+                "Idempotency-Key"?: components["parameters"]["ReleaseActIdempotencyKey"];
             };
             path: {
                 workspace: components["parameters"]["WorkspaceId"];
@@ -7696,6 +7706,8 @@ export interface operations {
                              * @description The held write; null when skipped.
                              */
                             artifact_id: string | null;
+                            /** @description Why a key was skipped, not_promoted, erased or vocabulary; null for a write. */
+                            reason: string | null;
                         }[];
                     };
                 };

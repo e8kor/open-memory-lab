@@ -58,7 +58,11 @@ follows from that.
       releases, and the server admits it for an agent key only inside or above an in-progress
       workspace, or while the tenant has one person; `pin` with one `--pin <workspace id>=<label>`
       per workspace reads that published release there. Pass it only if the operator asked, and
-      say which applies before you run step 4.
+      say which applies before you run step 4. One exception: on a server with one person, which
+      can never publish a release because another person ratifies it, a `latest` agent key is
+      refused in every protected or frozen workspace with approved claims, so recommend
+      `--binding tip` there and say it is marked `one_person`. Ask the operator whether anyone
+      else reviews on the server; do not guess.
     - **why** the key is issued, one sentence, for example `the nightly digest agent for
       metals-crew`. It goes in `--reason`, is scanned and journalled with the issuance, and a
       second admin person reads it before confirming. Outside a tenant that has only ever had one

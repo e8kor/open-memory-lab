@@ -1575,6 +1575,7 @@ oml review approve [OPTIONS] [SERVE_ID]
 |---|---|
 | `--note <NOTE>` | Note journalled with the verdict |
 | `--ids <IDS>` | Artifact ids as a one-per-line file (`oml review list --ids-only` output), `-` for stdin, or comma-separated ids |
+| `--attest-not-source-author` | Attest not to be the source author of an imported version; an approval of one is refused without it |
 
 ### `oml review reject`
 

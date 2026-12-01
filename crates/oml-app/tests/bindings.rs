@@ -1113,8 +1113,11 @@ async fn a_release_proposal_reaches_the_events_tail_naming_no_person() {
 }
 
 /// Doctor names a live agent key at `tip` outside every in-progress
-/// workspace, as a key issued before bindings reads, and counts no agent
-/// key at `latest` (ADR-0085 d7, d12; decision 4 of 2026-11-29).
+/// workspace once a scope node of it has a published release, as d7 says,
+/// so the keys migration 0081 left at `tip` are not named before a release
+/// makes narrowing them safe; it counts no agent key at `latest` (ADR-0085
+/// d7, d12; decision 4 of 2026-11-29; the fix-round reading F3 of
+/// 2026-12-01; review finding docs-4).
 #[tokio::test]
 async fn doctor_counts_the_agent_keys_at_tip_outside_every_in_progress_workspace() {
     let r = rig().await;
@@ -1136,13 +1139,24 @@ async fn doctor_counts_the_agent_keys_at_tip_outside_every_in_progress_workspace
     )
     .await
     .expect("issued");
+    let unreleased = r
+        .app
+        .fix_stats(r.boot.tenant_id)
+        .await
+        .expect("stats")
+        .tip_agent_keys;
+    assert_eq!(
+        unreleased, 0,
+        "no release of its scope yet: narrowing it would refuse its reads"
+    );
+    published(&r).await;
     let after = r
         .app
         .fix_stats(r.boot.tenant_id)
         .await
         .expect("stats")
         .tip_agent_keys;
-    assert_eq!(after, 1);
+    assert_eq!(after, 1, "its scope node has a published release");
 }
 
 /// A released in-progress workspace is a trusted source, read at its latest

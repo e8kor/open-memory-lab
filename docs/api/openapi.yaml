@@ -1255,6 +1255,7 @@ paths:
         - { $ref: '#/components/parameters/Traceparent' }
         - { $ref: '#/components/parameters/WorkspaceId' }
         - { $ref: '#/components/parameters/ReleaseRef' }
+        - { $ref: '#/components/parameters/ReleaseActIdempotencyKey' }
       requestBody:
         required: true
         content:
@@ -1290,6 +1291,7 @@ paths:
         - { $ref: '#/components/parameters/Traceparent' }
         - { $ref: '#/components/parameters/WorkspaceId' }
         - { $ref: '#/components/parameters/ReleaseRef' }
+        - { $ref: '#/components/parameters/ReleaseActIdempotencyKey' }
       requestBody:
         required: true
         content:
@@ -1324,6 +1326,7 @@ paths:
         - { $ref: '#/components/parameters/Traceparent' }
         - { $ref: '#/components/parameters/WorkspaceId' }
         - { $ref: '#/components/parameters/ReleaseRef' }
+        - { $ref: '#/components/parameters/ReleaseActIdempotencyKey' }
       responses:
         '200':
           description: The release, its withdrawal acknowledged.
@@ -1395,12 +1398,13 @@ paths:
       tags: [workspaces]
       operationId: restoreRelease
       summary: Write, as the caller's own held writes, what returns the workspace's subtree to a published release (ADR-0085 d11).
-      description: 'Requires: a person''s key (used_by person) that is not an admin''s and reads the workspace, and what a supersession needs for each write (a key without the reviewer role supersedes only its own claims, access.author_only). For the published or withdrawn release whose label is to, writes a held supersession back to the release''s text for every member whose claim''s promoted tip now differs, and a held retirement for every promoted claim key of the subtree the release did not have; each is reviewed and cut like any change, and nothing served changes. A claim whose tip is not promoted is skipped and named. Each write is idempotent on the release and the version it supersedes (decision 13 of 2026-11-29). Since v0.9.0.'
+      description: 'Requires: a person''s key (used_by person) that is not an admin''s and reads the workspace, and what a supersession needs for each write (a key without the reviewer role supersedes only its own claims, access.author_only). For the published or withdrawn release whose label is to, writes a held supersession back to the release''s text for every member whose claim''s promoted tip now differs, and a held retirement for every promoted claim key of the subtree the release did not have; each is reviewed and cut like any change, and nothing served changes. A supersession re-sends the release version''s kind, guardrail severity and rule, kind fields, title, format, anchor and valid time with its text. A claim whose tip is not promoted (reason not_promoted), whose release version is erased (erased), and a key of a vocabulary kind, which is never retired (vocabulary), are skipped and named. Every write commits in one transaction after the head read that precedes its reads: one refused write, a frozen workspace or one the key may not write, refuses the restore and writes none (the reading of 2026-12-01). Each write is idempotent on the release and the version it supersedes (decision 13 of 2026-11-29). Since v0.9.0.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
         - { $ref: '#/components/parameters/Traceparent' }
         - { $ref: '#/components/parameters/WorkspaceId' }
+        - { $ref: '#/components/parameters/ReleaseActIdempotencyKey' }
       requestBody:
         required: true
         content:
@@ -1428,12 +1432,13 @@ paths:
                     items:
                       type: object
                       additionalProperties: false
-                      required: [workspace_id, claim_key, action, artifact_id]
+                      required: [workspace_id, claim_key, action, artifact_id, reason]
                       properties:
                         workspace_id: { type: string, format: uuid }
                         claim_key: { type: string }
                         action: { type: string, enum: [superseded, retired, skipped] }
                         artifact_id: { type: [string, 'null'], format: uuid, description: The held write; null when skipped. }
+                        reason: { type: [string, 'null'], description: 'Why a key was skipped, not_promoted, erased or vocabulary; null for a write.' }
         default: { $ref: '#/components/responses/Error' }
   /v2/workspaces/{workspace}/test-runs:
     post:
@@ -3654,7 +3659,7 @@ paths:
       tags: [web]
       operationId: keepErasureNotice
       summary: The person keeps an imported version whose source was erased, clearing its erasure notice.
-      description: 'Requires: a key that counts as a recipient of the import_erasure notice, a person holding reviewer on the target workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix''s reason is and journalled with import.erasure_notice_kept, naming the notice and the target''s artifact id and version; the notice is cleared for every recipient. Any other notice, one that is not the person''s, or one already cleared answers access.not_found. The erasure of the version the notice names clears it as well, with no act of its own (ADR-0084 d13; decision 8 of 2026-11-29). Since v0.9.0.'
+      description: 'Requires: a key used by a person (a session key or a person''s own key; an agent''s or a service''s key that counts as the person answers access.verb_ceiling, since a Keep is the person''s own act) that counts as a recipient of the import_erasure notice, a person holding reviewer on the target workspace when the import wrote it. reason, 1 to 1,024 bytes, is scanned as a fix''s reason is and journalled with import.erasure_notice_kept, naming the notice and the target''s artifact id and version; the notice is cleared for every recipient. Any other notice, one that is not the person''s, or one already cleared answers access.not_found. The erasure of the version the notice names clears it as well, with no act of its own (ADR-0084 d13; decision 8 of 2026-11-29). Since v0.9.0.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
@@ -5460,6 +5465,16 @@ components:
         starts a new trace. tracestate is not read, and no response carries traceparent
         (ADR-0042 d13).
       schema: { type: string }
+    ReleaseActIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: { type: string, maxLength: 256 }
+      description: >-
+        Optional on a release act. When sent, the act claims it before it acts, as a cut claims
+        its key: a second send under the same key and request replays the first answer with
+        Idempotency-Replay true, and the same key on another request is
+        idempotency.digest_mismatch (ADR-0070 d5; ADR-0085 F7). Without it the act runs at once.
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -5691,7 +5706,7 @@ components:
         import_id: { type: string, format: uuid, description: "The import an import_rollback named; absent on every other act. Since v0.9.0." }
         members:
           type: array
-          description: "An import_rollback's members, each version the import recorded: demoted or retired by the member fix fix_id, marked import_rolled_back while held, or left, superseded when its claim had moved on and skipped with its state otherwise (ADR-0089 d2; decision 7 of 2026-11-29). On a revert's answer, each names what the revert did: restored, superseded or unmarked. Absent on every other act. Since v0.9.0."
+          description: "An import_rollback's members, each version the import recorded: demoted or retired by the member fix fix_id, marked import_rolled_back while held, or left, superseded when its claim had moved on and skipped with its state otherwise; a member the act cannot take is skipped with state retirement (an imported retirement, which no demotion takes), vocabulary, frozen or refused, and the rest is still rolled back (ADR-0089 d2; decision 7 of 2026-11-29; fix-round reading H1). On a revert's answer, each names what the revert did: restored, superseded or unmarked. Absent on every other act. Since v0.9.0."
           items:
             type: object
             required: [memory_id, claim_key, outcome]

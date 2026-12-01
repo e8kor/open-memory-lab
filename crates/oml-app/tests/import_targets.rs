@@ -360,6 +360,7 @@ impl Rig {
                 record.target_workspace_id,
                 "00000000-0000-4000-8000-0000000000f1",
                 "00000000-0000-4000-8000-0000000000aa",
+                "universe.src.notes",
             )
             .await
             .expect("the view");
@@ -1080,4 +1081,193 @@ async fn a_rollback_of_an_import_the_tenant_never_ran_is_not_found() {
         )
         .await;
     assert!(matches!(refused, Err(AppError::NotFound)), "{refused:?}");
+}
+
+/// A member the rollback's act cannot take, here an imported retirement
+/// that no demotion takes, is skipped and named with why, and the rest of
+/// the import is still rolled back (ADR-0089 d2; decision 7 of 2026-11-29;
+/// review finding imports-2).
+#[tokio::test]
+async fn a_rollback_skips_and_names_a_member_it_cannot_take_and_rolls_back_the_rest() {
+    let r = rig().await;
+    let first = r.imported(bundle()).await;
+    for id in r.written_by(&first).await.values() {
+        r.approve(&r.alice, *id).await.expect("approve");
+    }
+    let ids = r.written_by(&first).await;
+    r.first_ids.lock().expect("ids").extend(ids.values());
+    let second = r
+        .imported(bundle_of(
+            vec![
+                VersionEntry::Version(Box::new(VersionLine {
+                    retirement: true,
+                    ..line_v("art-2", "rollback", 2, "No longer how it works.")
+                })),
+                VersionEntry::Version(Box::new(line(
+                    "art-3",
+                    "canary",
+                    "A canary takes one hour.",
+                ))),
+            ],
+            "2026-11-18T09:00:00.000000Z",
+        ))
+        .await;
+    for id in r.written_by(&second).await.values() {
+        r.approve(&r.alice, *id).await.expect("approve");
+    }
+    let ops = ops(&r).await;
+    let fix = r
+        .rollback(&ops, &second)
+        .await
+        .expect("one unrollable member does not abort the rollback");
+    let retired = fix
+        .members
+        .iter()
+        .find(|m| m.claim_key == "rollback")
+        .expect("the retirement is named");
+    assert_eq!(retired.outcome, "skipped");
+    assert_eq!(retired.state.as_deref(), Some("retirement"));
+    assert_eq!(
+        outcome_of(&fix, "canary"),
+        "retired",
+        "the rest is rolled back"
+    );
+}
+
+/// A version already noticed is never noticed again: a second re-import
+/// carrying the same marker writes no second notice while the first is
+/// open, and none after a person kept it (ADR-0084 d13; decision 8 of
+/// 2026-11-29; review finding imports-3).
+#[tokio::test]
+async fn a_reimport_of_a_noticed_or_kept_version_writes_no_second_notice() {
+    let r = rig().await;
+    r.imported_held("team").await;
+    for _ in 0..2 {
+        r.import_bytes("team", erased_bundle())
+            .await
+            .expect("re-import");
+    }
+    for who in [&r.alice, &r.bob, &r.dan] {
+        assert_eq!(erasure_notices(&r, who).await.len(), 1, "one open notice");
+    }
+    let notice = erasure_notices(&r, &r.alice).await.remove(0);
+    r.app
+        .keep_erasure_notice(
+            r.alice.value.as_str(),
+            notice.notice_id,
+            "the team keeps it on purpose",
+        )
+        .await
+        .expect("kept");
+    r.import_bytes("team", erased_bundle())
+        .await
+        .expect("re-import after the Keep");
+    for who in [&r.alice, &r.bob, &r.dan] {
+        assert!(erasure_notices(&r, who).await.is_empty(), "the Keep stands");
+    }
+    let stats = r.app.import_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(stats.erasure_notices, 0);
+}
+
+/// A Keep is a person's own act: an agent's key that counts as the person
+/// is refused and the notice stays open (ADR-0084 d13; decision 8 of
+/// 2026-11-29; review finding console-2).
+#[tokio::test]
+async fn an_agent_key_counted_as_the_person_cannot_keep_an_erasure_notice() {
+    let r = rig().await;
+    r.imported_held("team").await;
+    r.import_bytes("team", erased_bundle())
+        .await
+        .expect("re-import");
+    // An agent key alice's console session issues counts as alice.
+    let entry = counted::entry_of(&r.app, r.admin(), "alice", false).await;
+    let web = counted::session_of(&r.app, &entry, oml_app::app::Capacity::Web).await;
+    let bot = r
+        .app
+        .issue_own_key(
+            &web,
+            "bot",
+            Role::Contributor,
+            false,
+            &oml_app::app::OwnKeyShape {
+                grants: Vec::new(),
+                default_workspace: None,
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                create_workspaces: Vec::new(),
+            },
+        )
+        .await
+        .expect("alice's agent key");
+    let notice = erasure_notices(&r, &r.alice).await.remove(0);
+    let refused = r
+        .app
+        .keep_erasure_notice(bot.value.as_str(), notice.notice_id, "an agent keeps it")
+        .await;
+    assert!(
+        matches!(refused, Err(AppError::VerbCeiling { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(erasure_notices(&r, &r.alice).await.len(), 1, "still open");
+}
+
+/// A store failure during a Keep is the store's error, never a not found
+/// (review finding imports-5).
+#[tokio::test]
+async fn a_store_failure_during_a_keep_is_answered_as_the_stores() {
+    let r = rig().await;
+    r.imported_held("team").await;
+    r.import_bytes("team", erased_bundle())
+        .await
+        .expect("re-import");
+    let notice = erasure_notices(&r, &r.alice).await.remove(0);
+    r.store.refuse_next_commit_of(
+        "import.erasure_notice_kept",
+        oml_app::ports::StoreError::Backend("the connection closed".to_owned()),
+    );
+    let refused = r
+        .app
+        .keep_erasure_notice(r.alice.value.as_str(), notice.notice_id, "kept on purpose")
+        .await;
+    assert!(matches!(refused, Err(AppError::Store(_))), "{refused:?}");
+}
+
+/// A release member demoted since the cut is left out of the copy, as the
+/// release's export leaves it out (`export_release_rows` skips a demoted
+/// member), so the copy refuses nothing and the two paths land the same
+/// rows (ADR-0084 d14, C1; review finding imports-4, disputed: the copy
+/// never sends a `derives_from` the copier cannot read).
+#[tokio::test]
+async fn a_copy_of_a_release_leaves_out_a_member_demoted_since_the_cut_as_its_export_does() {
+    let r = rig().await;
+    let member = r
+        .team_fact("deploy-day", "Deploys go out on Tuesdays.")
+        .await;
+    r.release_team().await;
+    let ops = ops(&r).await;
+    r.app
+        .admin_fix(
+            oml_app::types::Bearer::Session(&ops),
+            &oml_app::app::FixRequest {
+                act: oml_app::types::FixAct::Demote,
+                target: member,
+                reason: "ticket 90: a wrong day".to_owned(),
+                body: None,
+                title: None,
+            },
+        )
+        .await
+        .expect("demoted");
+    r.app
+        .create_workspace(r.admin(), &name("copy"), Some(by_name("team")), None)
+        .await
+        .expect("copy");
+    let record = match r.copy("team", Some("1.0.0"), "copy").await {
+        Ok(ImportAnswer::Imported(record)) => record,
+        other => panic!("expected a copy, got {other:?}"),
+    };
+    assert!(record.refusals.is_empty(), "no LineageUnknown: {record:?}");
+    assert_eq!(record.counts.get("new"), None, "{record:?}");
+    assert_eq!(record.position, 0, "nothing written");
 }

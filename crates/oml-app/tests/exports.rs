@@ -1066,6 +1066,12 @@ async fn a_bundle_whose_bodies_fit_but_whose_lines_do_not_is_still_export_too_la
 /// 1.1.0 holds a's second version and b. Answers the exporter, a person's
 /// reviewer key on crew, and the two releases' manifest digests.
 async fn released(app: &TestApp, store: &MemStore) -> (IssuedKey, String, String) {
+    let (alice, first, second, _) = released_by(app, store).await;
+    (alice, first, second)
+}
+
+/// [`released`], with the tenant's bootstrap admin key value.
+async fn released_by(app: &TestApp, store: &MemStore) -> (IssuedKey, String, String, String) {
     let boot = bootstrap(app).await;
     let admin = boot.admin_key.value.clone();
     let crew = app
@@ -1166,7 +1172,7 @@ async fn released(app: &TestApp, store: &MemStore) -> (IssuedKey, String, String
         .await
         .expect("approve");
     let second = publish(&bob, &alice, "1.1.0").await;
-    (alice, first, second)
+    (alice, first, second, admin)
 }
 
 fn opened(exported: &oml_app::app::Exported) -> oml_bundle::BundleContents {
@@ -1214,6 +1220,50 @@ async fn a_shared_workspace_exports_its_latest_published_release_by_default() {
     assert_eq!(release.label, "1.1.0");
     assert_eq!(release.manifest_digest, second);
     assert!(c.manifest.since.is_none());
+}
+
+/// With no label, a release export carries what `latest` serves: an
+/// admin's re-point, not the newest published release (ADR-0085 d13;
+/// review finding write-7).
+#[tokio::test]
+async fn a_default_release_export_follows_an_admin_repoint() {
+    let (app, store) = rig();
+    let (alice, first, _, admin) = released_by(&app, &store).await;
+    let entry = counted::entry_of(&app, &admin, "ops", true).await;
+    let ops = counted::session_of(&app, &entry, oml_app::app::Capacity::Admin).await;
+    let one = app
+        .read_release(alice.value.as_str(), by_name("crew"), "1.0.0")
+        .await
+        .expect("1.0.0")
+        .record
+        .release_id;
+    app.admin_fix(
+        oml_app::types::Bearer::Session(&ops),
+        &oml_app::app::FixRequest {
+            act: oml_app::types::FixAct::ReleaseRepoint,
+            target: one,
+            reason: "ticket 92: 1.1.0 serves a bad fact".to_owned(),
+            body: None,
+            title: None,
+        },
+    )
+    .await
+    .expect("re-pointed");
+    let c = opened(
+        &app.export_workspace(
+            alice.value.as_str(),
+            by_name("crew"),
+            &ExportRequest {
+                mode: None,
+                ..history()
+            },
+        )
+        .await
+        .expect("a release export"),
+    );
+    let release = c.manifest.release.expect("the release");
+    assert_eq!(release.label, "1.0.0");
+    assert_eq!(release.manifest_digest, first);
 }
 
 #[tokio::test]

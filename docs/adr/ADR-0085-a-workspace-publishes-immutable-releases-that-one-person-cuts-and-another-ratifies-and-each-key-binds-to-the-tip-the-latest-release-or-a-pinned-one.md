@@ -8,7 +8,7 @@ answers: what a workspace release is, when its manifest is fixed and what it may
 # ADR-0085 — A workspace publishes immutable releases that one person cuts and another ratifies, and each key binds to the tip, the latest release or a pinned one
 
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its three questions decided at their
-recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's build (B1 to B5: the contract suites under O3, the store-side member filter, the nearest pin, the person count, public reach and federated statistics; the decisions of 2026-11-30 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's second report (B6 to B10: a bound key's history export, the fixture keys, members in BM25's statistics, the recall's release, an edit fix in the degraded count) and lane A's second report (A8: the notes document at publish is follow-up #551); at the end of this record · amended 2026-11-30 by the operator's answers to lane C's report (C2: the console's release routes for a linked key; C4: the unreleased rows inside the releases review list; at the end of this record)
+recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's build (B1 to B5: the contract suites under O3, the store-side member filter, the nearest pin, the person count, public reach and federated statistics; the decisions of 2026-11-30 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's second report (B6 to B10: a bound key's history export, the fixture keys, members in BM25's statistics, the recall's release, an edit fix in the degraded count) and lane A's second report (A8: the notes document at publish is follow-up #551); at the end of this record · amended 2026-11-30 by the operator's answers to lane C's report (C2: the console's release routes for a linked key; C4: the unreleased rows inside the releases review list; at the end of this record) · readings of 2026-12-01 from the v0.9.0 review's fix round, for the operator (F1 to F7, at the end of this record)
 
 **Release:** not scheduled; the first record of the workspace lifecycle
 ([review](https://github.com/e8kor/open-memory-lab/blob/main/design/workspace-lifecycle.md)), before
@@ -1000,3 +1000,68 @@ This record holds C2 and C4 of lane C's report on PR #553, each **decided by the
   withdrawn release, `binding.guardrail_fallback` each key and workspace decision 3 served, apart
   from D2's `binding.fallback`, and `binding.one_person_key` each `one_person` key still at `tip`,
   as one to narrow once the tenant has a second person; `oml_key_bindings{binding}` is registered.
+
+## Readings of the v0.9.0 review's fix round (2026-12-01) [fix-round reading, for the operator]
+
+The independent review of PR #557 found places where the text above is silent. Each reading below
+is taken to fix a finding; the operator may reverse any of them.
+
+- **F1 — `restore --to` is all or nothing (d11, decision 13; findings write-1, console-6).** Each
+  supersession re-sends the release version's kind, a guardrail's severity and rule, the kind's
+  object, the title, format, anchor and valid time with its text, so a guardrail, skill, document
+  or test member restores as written. Every write is planned after one head read and committed in
+  one transaction: one refused write (a frozen workspace, a node the key may not write) refuses the
+  restore and writes none. Three keys are skipped and named, with `reason`: a tip that is not
+  promoted (`not_promoted`), a release version since erased (`erased`), and a key of a vocabulary
+  kind the release did not have (`vocabulary`), since a term, mapping or vocabulary release is never
+  retired (ADR-0025 d12). *Rejected:* writing each in its own commit and stopping at the first
+  refusal, which leaves earlier writes held and unnamed.
+- **F2 — The Releases view's place is read as the linked key; one release's read leaves the list
+  (d16, C2; findings console-1, console-3).** d16 says a route joins `OML-Acting-Key`'s list with
+  the console act that uses it, and C2's list is checked against the console. The Releases view
+  draws a workspace it reads, so `GET /v2/workspaces/{workspace}` joins the list, and with `as` the
+  view reads its place as the linked key: a shared workspace only that key reads opens and its acts
+  run. `GET /v2/workspaces/{workspace}/releases/{release}` leaves the list, since no console view
+  reads one release; it joins again with the view that does. *Rejected:* drawing the view from the
+  releases read alone, which loses the place's status that captions the tabs.
+- **F3 — `binding.tip_agent_key` names a key once its scope has a published release (d7, d12;
+  finding docs-4).** d7's doctor line names "every key on `tip` whose scope node is outside any
+  in-progress root and has a published release"; the build had dropped the last clause, so every
+  agent key migration 0081 left at `tip` was named at the upgrade, and narrowing one there to
+  `latest` refuses its reads with `release.none_published` until a release exists. The doctor now
+  counts a live agent or service key at `tip`, outside a user root and every in-progress audience,
+  whose default workspace, or else one of whose grant nodes, has a published release, the
+  `one_person` keys of decision 4 included. Such a key is named as soon as narrowing it is safe.
+  *Rejected:* counting only keys issued after the upgrade, which needs a mark on every earlier
+  key and would never name an old key whose workspace has since published; and counting only keys
+  set to `tip` explicitly, which would never name the old keys d7's line exists for.
+- **F4 — A tenant whose admin holds no user root has one person (decision 4, B4; finding docs-8).**
+  B4 counts the tenant's user roots. A tenant bootstrapped with one admin person whose keys were
+  issued without `--user` has none, and so counted no person and could issue no `tip` agent key.
+  With no user root, the count reads the admin record instead: one person while the tenant is
+  `sole_admin` (it has never had two live admin persons, ADR-0097 d10), else more than one.
+  *Rejected:* treating zero as one always, which admits a `tip` key in a tenant whose two admin
+  persons hold no user root.
+- **F5 — A release fix's revert signs whether it loosens (ADR-0089 d6, A6; finding write-10).** A
+  revert returns `latest` to what it served before the fix, which can lack a guardrail the release
+  served until then. Both reverts compute d6's `loosens_guardrail` between the release `latest`
+  serves before and after the revert, and sign it on `workspace.release_repointed` (the end of a
+  re-point), `workspace.release_reinstated` and `admin.fix_reverted`. A revert is a person's act
+  that restores what a person's publish chose, so it raises no acknowledgement of its own.
+  *Rejected:* signing `false` always, which hides a loosening from the journal.
+- **F6 — An act ends the re-point it replaces (ADR-0089 A6; finding write-4).** A6 settles an open
+  re-point's fix `superseded` when a person's publish ends it. A second re-point, and a withdrawal
+  of the release a re-point serves, end it the same way: its unconfirmed fix is settled `superseded`
+  in that act's own commit, naming the fix that replaced it or the withdrawn release. A withdraw
+  fix's revert is refused `admin.fix_superseded` only when a re-point was set after the fix, never
+  for one set before it, which leaves `latest` where the fix found it (finding write-3).
+- **F7 — The label checks read two baselines (D3; finding write-8).** A label rises above every
+  label the workspace ever bound, withdrawn ones included (`label_taken`), since a label is never
+  reused. A breaking candidate's major number rises above the latest published release's, the
+  release its breaking items were computed against (`label_not_major`), not a withdrawn one's.
+  `withdraw` and `acknowledge` address a published release by its id or its label, as `ReleaseRef`
+  says (finding write-6). The release acts the console sends, ratify, withdraw, acknowledge and
+  restore, claim the request's `Idempotency-Key` when one is sent, as the cut does, so a form sent
+  twice acts once (ADR-0070 d5; finding console-5); a client that sends none acts at once, as
+  before. A candidate names each breaking item its cut confirmed (A1; finding console-4).
+

@@ -485,3 +485,195 @@ async fn an_agent_key_is_refused_the_copy_as_any_import() {
         "{refused:?}"
     );
 }
+
+/// Issues a key of `role` to `principal` with `grants`, in `user`'s root
+/// when named.
+async fn key_on(
+    r: &Rig,
+    role: Role,
+    used_by: UsedBy,
+    principal: &str,
+    grants: Vec<GrantRequest>,
+    user: Option<&str>,
+) -> IssuedKey {
+    r.app
+        .issue_key(
+            r.boot.admin_key.value.as_str(),
+            &IssueKeyRequest {
+                profile: None,
+                role,
+                name: fresh_key_name(),
+                principal: principal.to_owned(),
+                used_by: Some(used_by),
+                default_workspace: None,
+                crew: None,
+                grants,
+                user: user.map(name),
+                connect_code: false,
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                person: None,
+                create_workspaces: Vec::new(),
+                binding: None,
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("issue {principal}: {e:?}"))
+}
+
+/// A copy of a full release plans removals only among the keys earlier
+/// imports from that same source workspace wrote, so the keys a copy of
+/// another workspace wrote into the target are left alone (ADR-0084 d8,
+/// d14; the fix-round reading of 2026-12-01; review finding imports-1).
+#[tokio::test]
+async fn a_release_copy_never_retires_what_a_copy_of_another_workspace_wrote() {
+    let r = rig().await;
+    let admin = r.boot.admin_key.value.clone();
+    for ws in ["team", "crew", "dest"] {
+        r.app
+            .create_workspace(admin.as_str(), &name(ws), Some(by_name("universe")), None)
+            .await
+            .expect("a shared workspace");
+    }
+    let copier = key_on(
+        &r,
+        Role::Contributor,
+        UsedBy::Person,
+        "dana/copier",
+        vec![
+            grant("dest", Role::Submitter),
+            grant("dest", Role::Reader),
+            grant("team", Role::Reader),
+            grant("crew", Role::Reader),
+        ],
+        None,
+    )
+    .await;
+    let writer = key_on(
+        &r,
+        Role::Contributor,
+        UsedBy::Agent,
+        "shared/agent",
+        vec![
+            grant("team", Role::Submitter),
+            grant("team", Role::Reader),
+            grant("crew", Role::Submitter),
+            grant("crew", Role::Reader),
+        ],
+        None,
+    )
+    .await;
+    let mut reviewers = Vec::new();
+    for who in ["bob", "carol"] {
+        let key = key_on(
+            &r,
+            Role::Reviewer,
+            UsedBy::Person,
+            who,
+            vec![
+                grant("team", Role::Reviewer),
+                grant("team", Role::Reader),
+                grant("crew", Role::Reviewer),
+                grant("crew", Role::Reader),
+            ],
+            None,
+        )
+        .await;
+        counted::link_to(&r.app, admin.as_str(), key.key_id, who).await;
+        reviewers.push(key);
+    }
+    for ws in ["team", "crew"] {
+        let id = r
+            .app
+            .submit_memory(
+                writer.value.as_str(),
+                &submit(
+                    &format!("{ws}-rule"),
+                    &format!("{ws} keeps its own rule"),
+                    ws,
+                ),
+            )
+            .await
+            .expect("submit")
+            .receipt
+            .memory_id;
+        r.app
+            .post_verdict(reviewers[0].value.as_str(), id, Verdict::Approve, None)
+            .await
+            .expect("approve");
+        let cut = r
+            .app
+            .propose_release(reviewers[0].value.as_str(), by_name(ws))
+            .await
+            .expect("a candidate")
+            .record
+            .release_id;
+        r.app
+            .publish_release(reviewers[1].value.as_str(), by_name(ws), cut, "1.0.0")
+            .await
+            .expect("published");
+    }
+    let copy = |from: &'static str| {
+        let app = &r.app;
+        let copier = copier.value.clone();
+        async move {
+            match app
+                .import_copy(
+                    copier.as_str(),
+                    &CopyRequest {
+                        from: by_name(from),
+                        release: None,
+                        target: by_name("dest"),
+                        dry_run: false,
+                    },
+                    &|e| format!("{e:?}"),
+                )
+                .await
+            {
+                Ok(ImportAnswer::Imported(record)) => record,
+                other => panic!("expected a copy, got {other:?}"),
+            }
+        }
+    };
+    let first = copy("team").await;
+    assert_eq!(first.counts.get("new"), Some(&1), "{first:?}");
+    let second = copy("crew").await;
+    assert_eq!(second.counts.get("new"), Some(&1), "{second:?}");
+    assert_eq!(
+        (second.counts.get("removed"), second.counts.get("refused")),
+        (None, None),
+        "team's key is not crew's to remove: {second:?}"
+    );
+    assert!(second.refusals.is_empty(), "{second:?}");
+    let target = r.workspace_of(first_written(&r, &copier).await).await;
+    let retirements = r
+        .store
+        .export_versions(r.boot.tenant_id, &[target], &[copier.key_id])
+        .await
+        .expect("rows")
+        .into_iter()
+        .filter(|m| m.retirement)
+        .count();
+    assert_eq!(retirements, 0, "no held retirement of team's rule");
+}
+
+/// The first version `who` wrote in the tenant.
+async fn first_written(r: &Rig, who: &IssuedKey) -> Uuid {
+    let nodes: Vec<Uuid> = r
+        .store
+        .workspace_subtree(r.boot.tenant_id, r.boot.root_workspace_id)
+        .await
+        .expect("read")
+        .iter()
+        .map(|w| w.workspace_id)
+        .collect();
+    r.store
+        .export_versions(r.boot.tenant_id, &nodes, &[who.key_id])
+        .await
+        .expect("rows")
+        .into_iter()
+        .find(|m| m.author_key_id == who.key_id)
+        .expect("a write")
+        .memory_id
+}

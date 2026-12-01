@@ -151,27 +151,27 @@ impl fmt::Display for Label {
     }
 }
 
-/// The label check at publish (D3; ADR-0026 d1, d10): a label above the
-/// latest published one, raising its major number when the candidate holds
-/// a breaking item. `latest` is the newest published label of the
-/// workspace, withdrawn ones included, since a label is never reused.
+/// The label check at publish (D3; ADR-0026 d1, d10): a label above every
+/// label the workspace ever bound, withdrawn ones included, since a label
+/// is never reused, and, for a candidate holding a breaking item, a major
+/// number above the latest published release's, the release its breaking
+/// items were computed against (the fix-round reading of 2026-12-01;
+/// review finding write-8).
 ///
 /// # Errors
-/// [`ReleaseRefusal::LabelTaken`] for a label not above `latest`, and
+/// [`ReleaseRefusal::LabelTaken`] for a label not above `bound`, and
 /// [`ReleaseRefusal::LabelNotMajor`] for a breaking candidate whose label
-/// keeps `latest`'s major number.
+/// keeps `published`'s major number.
 pub fn check_label(
     label: Label,
-    latest: Option<Label>,
+    bound: Option<Label>,
+    published: Option<Label>,
     breaking: bool,
 ) -> Result<(), ReleaseRefusal> {
-    let Some(latest) = latest else {
-        return Ok(());
-    };
-    if label <= latest {
+    if bound.is_some_and(|bound| label <= bound) {
         return Err(ReleaseRefusal::LabelTaken);
     }
-    if breaking && label.major <= latest.major {
+    if breaking && published.is_some_and(|published| label.major <= published.major) {
         return Err(ReleaseRefusal::LabelNotMajor);
     }
     Ok(())
@@ -471,16 +471,35 @@ mod tests {
     #[test]
     fn a_breaking_candidate_needs_a_major_label_and_any_label_rises() {
         let l = |s| Label::parse(s).expect("label");
-        assert_eq!(check_label(l("1.0.0"), None, true), Ok(()));
-        assert_eq!(check_label(l("1.1.0"), Some(l("1.0.0")), false), Ok(()));
+        let one = Some(l("1.0.0"));
+        assert_eq!(check_label(l("1.0.0"), None, None, true), Ok(()));
+        assert_eq!(check_label(l("1.1.0"), one, one, false), Ok(()));
         assert_eq!(
-            check_label(l("1.1.0"), Some(l("1.0.0")), true),
+            check_label(l("1.1.0"), one, one, true),
             Err(ReleaseRefusal::LabelNotMajor)
         );
-        assert_eq!(check_label(l("2.0.0"), Some(l("1.0.0")), true), Ok(()));
+        assert_eq!(check_label(l("2.0.0"), one, one, true), Ok(()));
         assert_eq!(
-            check_label(l("1.0.0"), Some(l("1.0.0")), false),
+            check_label(l("1.0.0"), one, one, false),
             Err(ReleaseRefusal::LabelTaken)
+        );
+    }
+
+    /// A withdrawn release's label is never reused, but the major number a
+    /// breaking candidate needs is above the latest published release's,
+    /// not a withdrawn one's (review finding write-8).
+    #[test]
+    fn a_breaking_label_rises_above_the_latest_published_major_not_a_withdrawn_one() {
+        let l = |s| Label::parse(s).expect("label");
+        let (bound, published) = (Some(l("2.0.0")), Some(l("1.4.0")));
+        assert_eq!(check_label(l("2.1.0"), bound, published, true), Ok(()));
+        assert_eq!(
+            check_label(l("1.5.0"), bound, published, true),
+            Err(ReleaseRefusal::LabelTaken)
+        );
+        assert_eq!(
+            check_label(l("1.9.0"), Some(l("1.4.0")), published, true),
+            Err(ReleaseRefusal::LabelNotMajor)
         );
     }
 
