@@ -411,7 +411,11 @@ where
         // authenticated with: a grant revoked, a denial or a proposal
         // changed meanwhile leaves the run advisory (R2; ADR-0070 d8;
         // finding r2-new-1).
-        if gate && !self.gate_run_now(&caller, &target, &record.created_at).await? {
+        if gate
+            && !self
+                .gate_run_now(&caller, &target, &record.created_at)
+                .await?
+        {
             gate = false;
             record.gate = false;
         }
