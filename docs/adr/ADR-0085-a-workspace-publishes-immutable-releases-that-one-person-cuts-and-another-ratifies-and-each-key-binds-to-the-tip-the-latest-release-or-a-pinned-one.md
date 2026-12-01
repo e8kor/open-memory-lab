@@ -1103,13 +1103,16 @@ R1 on 2026-12-01; it is **decided by the operator, 2026-12-01**.
     on such a key the release no longer stands between one person's approval and the agents'
     reads. The mark and the doctor line keep that visible, and an admin narrows the key once a
     release exists.
-  - **Readings this lane takes, for the operator.** (1) The mark on reads applies to a
+  - **The build's four readings, decided by the operator, 2026-12-01.** (1) The mark on reads applies to a
     release-bound person's key (`latest` or a pin): a person's key at `tip` reads the tip already
     and its hits are not marked, since nothing falls back. (2) "Reviews in that workspace" is read
     as d4 and decision 4 read a person: the person a live person's key counts as (ADR-0097 d12),
     holding reviewer effective access on the workspace or an ancestor. (3) A federated source stays
     at its latest release for every key, as O3 says: R1 governs the key's own scope and public
-    reach only.
+    reach only. (4) d7's refusal `tip_outside_in_progress` is now reached only by an admin key's
+    issuance of a key with no scope node. An admin key always qualifies under R1(b), and no path
+    issues an operator key. Every other agent key at `tip` outside an in-progress audience is
+    admitted, marked `reviewer_tip` or `one_person`.
   - *Rejected:* counting persons by their reviewer keys rather than their user roots, which still
     refuses the one admin who reviews alone; `tip` for every agent key an admin issues, unmarked,
     which drops d7's staging default and its doctor line.
