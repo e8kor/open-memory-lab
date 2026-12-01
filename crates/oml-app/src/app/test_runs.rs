@@ -80,7 +80,7 @@ where
             // d7; ADR-0086 d2, as read 2026-12-01).
             Against::Tip
                 if caller.key.used_by == UsedBy::Agent
-                    && caller.key.binding.binding.release_bound()
+                    && caller.binding().release_bound()
                     && !self.in_progress_audience(tenant_id, workspace_id).await? =>
             {
                 return Err(AppError::AdminField {

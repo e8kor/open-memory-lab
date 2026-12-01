@@ -120,8 +120,10 @@ has no published release. In an open workspace it is served the tip, and each it
 
 - inside or above an in-progress workspace, unmarked (d7);
 - in a tenant with one person, marked `one_person` (decision 4);
-- when the issuing admin, or a person who reviews the key's workspace, issues it, release or not,
-  marked `reviewer_tip` (R1 of 2026-12-01). An admin key always qualifies.
+- when the issuing key's person is an admin person or reviews the key's workspace, release or not,
+  marked `reviewer_tip` (R1 of 2026-12-01). An admin key that counts as no person is refused
+  `tip_outside_in_progress` and issues nothing: link it first with
+  `oml keys link-self --person <name> --reason <why>` (R6 of 2026-12-01).
 
 A key used by a person whose person is an admin person, or holds reviewer on a workspace, reads that
 workspace's promoted tip whatever its binding, each item marked `binding_fallback: "tip"` (R1).
@@ -170,7 +172,8 @@ release:
 A tenant with one admin person and other persons who signed up counts more than one person: each
 signed-up person holds a user root, so decision 4's path is shut, and no second person may review
 the protected workspaces to publish. There the admin issues new agent keys with `--binding tip`
-under R1 of 2026-12-01: the key is admitted on any workspace and marked `reviewer_tip`, and the
+under R1 of 2026-12-01, from an admin key linked to their person (R6): the key is admitted on any
+workspace and marked `reviewer_tip`, and the
 doctor names it as `binding.reviewer_tip_key`. The cost is that the admin's approval reaches the
 agents with no release between them. Granting a second person a reviewer key on the workspace lets
 a release be ratified, after which the key can be narrowed.

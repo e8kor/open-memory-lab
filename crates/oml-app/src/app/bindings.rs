@@ -267,7 +267,8 @@ where
     /// user root. An agent or service key at `tip` outside a user root is
     /// admitted inside or above an in-progress root; marked `one_person`,
     /// while the tenant has one person; and marked `reviewer_tip`, when its
-    /// issuer is an admin or a person who reviews the key's workspace. Any
+    /// issuer's person is an admin person or reviews the key's workspace
+    /// (R6: an admin key that counts as no person does not qualify). Any
     /// other is refused `request.validation`, `details.reason:
     /// tip_outside_in_progress`.
     pub(super) async fn issued_binding(
@@ -290,21 +291,40 @@ where
                 None => false,
             };
             let persons = self.tenant_persons(tenant_id).await?;
+            // R1(b) admits the issuer only where the person it counts as
+            // passes R4's test, the one every read of the key applies: an
+            // admin key that counts as no person would issue a key that
+            // reads as `latest` from its first read (R6 of 2026-12-01;
+            // finding r3-new-5).
             let issuer_reviews = match scope {
-                Some(node) if !audience && persons != 1 => {
-                    issuer.role == Role::Admin
-                        || !self
-                            .reviewer_tip_reads(issuer, &[(node, Reach::Scope)], true)
-                            .await?
-                            .is_empty()
-                }
+                Some(node) if !audience && persons != 1 => !self
+                    .reviewer_tip_reads(issuer, &[(node, Reach::Scope)], true)
+                    .await?
+                    .is_empty(),
                 _ => false,
             };
             return match tip_issuance(audience, persons, issuer_reviews) {
                 Some(mark) => Ok(KeyBinding::marked(Binding::Tip, mark)),
+                None if issuer.role == Role::Admin
+                    && scope.is_some()
+                    && !audience
+                    && persons != 1
+                    && self.counted_person_of(issuer).await?.is_none() =>
+                {
+                    Err(AppError::Binding {
+                        reason: "tip_outside_in_progress",
+                        message: format!(
+                            "admin key {} counts as no person, so it issues no agent or service key at tip outside an in-progress workspace: link it to its person (oml keys link-self --person <name> --reason <why>, then the person accepts) first",
+                            issuer
+                                .name
+                                .as_ref()
+                                .map_or_else(|| issuer.key_id.to_string(), |n| n.as_str().to_owned())
+                        ),
+                    })
+                }
                 None => Err(AppError::Binding {
                     reason: "tip_outside_in_progress",
-                    message: "an agent or service key is issued at tip outside a user root only inside or above an in-progress workspace, while the tenant has one person, or by an admin or a person who reviews its workspace".to_owned(),
+                    message: "an agent or service key is issued at tip outside a user root only inside or above an in-progress workspace, while the tenant has one person, or by a key whose person is an admin person or reviews its workspace".to_owned(),
                 }),
             };
         }
@@ -542,7 +562,7 @@ where
         read: ReadKind,
     ) -> Result<ServedBinding, AppError> {
         let key = caller.key();
-        let binding = &key.binding.binding;
+        let binding = caller.binding();
         let mut served = ServedBinding {
             lapsed: caller.binding_lapsed(),
             ..ServedBinding::default()
@@ -647,9 +667,12 @@ where
                 binding: binding.kind(),
             });
         }
-        if r1_tip {
+        if r1_tip && caller.first_reviewer_tip_read() {
             // R1(a)'s read is no fallback: its own count and info line,
-            // never D2's warning (finding r2-new-5).
+            // never D2's warning (finding r2-new-5), counted once a request
+            // however many times the request resolves its binding, as a
+            // recall does for its hits and its skill offer (finding
+            // r3-new-3).
             self.observer.binding_reviewer_tip();
             self.binding_reads
                 .lock()
@@ -948,7 +971,7 @@ where
                 .iter()
                 .map(|w| w.workspace_id)
                 .collect();
-            if let Some((node, label)) = key.binding.binding.pin_for(&ancestry) {
+            if let Some((node, label)) = caller.binding().pin_for(&ancestry) {
                 return self.published_release(key.tenant_id, node, label).await;
             }
         }
