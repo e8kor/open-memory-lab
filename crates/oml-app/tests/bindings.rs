@@ -19,14 +19,18 @@ use oml_app::app::{Caller, Capacity};
 use oml_app::domain::access::Covers;
 use oml_app::domain::admin_act::AdminActState;
 use oml_app::domain::name::{Name, Reference};
+use oml_app::domain::oauth::{CLAUDE_CALLBACK, Issuer};
 use oml_app::domain::web::Email;
 use oml_app::domain::{MemoryKind, Role, UsedBy, WorkspaceStatus, event_types};
-use oml_app::doubles::{FixedClock, MarkerScanner, MemSigner, MemStore, SeqIdGen};
+use oml_app::doubles::{
+    FixedClock, MarkerScanner, MemDocuments, MemSigner, MemStore, PlainSealer, SeqIdGen,
+};
 use oml_app::federation::{FederationPolicyChange, Sources, Via};
 use oml_app::ports::JournalStore as _;
 use oml_app::types::{
-    AppError, Bearer, BootstrapRequest, BootstrapResult, GrantRequest, IssueKeyRequest, IssuedKey,
-    ListRequest, PublicRefusal, RecallRequest, SubmitRequest, Verdict, WebEmailRequest,
+    AppError, AuthorizeOutcome, AuthorizeParams, Bearer, BootstrapRequest, BootstrapResult,
+    CodeEntryOutcome, ConfirmAction, ConfirmOutcome, ExchangeForm, GrantRequest, IssueKeyRequest,
+    IssuedKey, ListRequest, PublicRefusal, RecallRequest, SubmitRequest, Verdict, WebEmailRequest,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
@@ -169,6 +173,31 @@ struct Rig {
     reader: IssuedKey,
     approved: Uuid,
     held: Uuid,
+    /// What the app told its observer of binding reads.
+    told: std::sync::Arc<BindingsTold>,
+}
+
+/// The binding read counts an observer was told: the metrics
+/// `oml_binding_reviewer_tip_total` and `oml_binding_fallback_total`
+/// (ADR-0085 d12, R1(a) reading (4)).
+#[derive(Default)]
+struct BindingsTold {
+    reviewer_tip: AtomicU64,
+    fallback: AtomicU64,
+}
+
+impl oml_app::ports::RequestObserver for BindingsTold {
+    fn credential(&self, _key: Option<&oml_app::types::KeyRecord>, _connection: Option<Uuid>) {}
+
+    fn workspace(&self, _workspace_id: Uuid) {}
+
+    fn binding_reviewer_tip(&self) {
+        self.reviewer_tip.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn binding_fallback(&self) {
+        self.fallback.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 impl Rig {
@@ -319,13 +348,16 @@ impl Rig {
 
 async fn rig_over(store: MemStore) -> Rig {
     let clock = FixedClock::new();
+    let told = std::sync::Arc::new(BindingsTold::default());
     let app = App::new(
         store.clone(),
         MemSigner::new(TEST_SEED),
         clock.clone(),
         SeqIdGen::new(),
         MarkerScanner::default(),
-    );
+    )
+    .with_observer(told.clone())
+    .with_oauth_issuer(Issuer::parse(ISSUER).expect("a public origin"));
     let boot = app
         .bootstrap_tenant(&BootstrapRequest {
             tenant_name: name("acme"),
@@ -391,6 +423,7 @@ async fn rig_over(store: MemStore) -> Rig {
         reader,
         approved: Uuid::nil(),
         held: Uuid::nil(),
+        told,
     };
     r.approved = r
         .approved(
@@ -1174,6 +1207,318 @@ async fn a_disabled_admin_persons_linked_latest_key_no_longer_reads_the_tip() {
         .await
         .expect("ops is disabled");
     refused_none_published(&r, &own).await;
+}
+
+/// The rig's `oauth.issuer` (ADR-0031 d1).
+const ISSUER: &str = "https://oml.example.com";
+
+/// The fixture connector client's metadata document URL, its `client_id`.
+const DOC_URL: &str = "https://client.example.com/oauth/metadata.json";
+
+/// The fixture client's PKCE verifier; the authorize request carries its
+/// S256 challenge.
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+
+/// The access token of a connection the fixture client opens on `key`'s
+/// connect code: the page asks for the code, Connect confirms it and the
+/// client exchanges the authorization code (ADR-0031 d9).
+async fn connection_token(r: &Rig, key: &IssuedKey) -> String {
+    let docs = MemDocuments::new();
+    docs.serve(
+        DOC_URL,
+        Ok((
+            format!(
+                r#"{{"client_id":"{DOC_URL}","client_name":"Claude","redirect_uris":["{CLAUDE_CALLBACK}"]}}"#
+            )
+            .into_bytes(),
+            3_600,
+        )),
+    );
+    let params = AuthorizeParams {
+        client_id: Some(DOC_URL.to_owned()),
+        redirect_uri: Some(CLAUDE_CALLBACK.to_owned()),
+        response_type: Some("code".to_owned()),
+        code_challenge: Some("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_owned()),
+        code_challenge_method: Some("S256".to_owned()),
+        state: Some("opaque state".to_owned()),
+        resource: Some(format!("{ISSUER}/mcp")),
+        scope: Some("mcp".to_owned()),
+        repeated: false,
+    };
+    let AuthorizeOutcome::Page(page) = r
+        .app
+        .authorize_request(params, &docs, &PlainSealer)
+        .await
+        .expect("an authorize request is answered")
+    else {
+        panic!("a valid request is a page");
+    };
+    let code = key
+        .connect_code
+        .as_ref()
+        .and_then(|c| c.code.clone())
+        .expect("a fresh answer carries the code");
+    let CodeEntryOutcome::Confirmation(view) = r
+        .app
+        .enter_code(&page.handle, &code, &PlainSealer)
+        .await
+        .expect("code entry is answered")
+    else {
+        panic!("a correct code shows the confirmation");
+    };
+    let ConfirmOutcome::Connected { code, .. } = r
+        .app
+        .confirm(&view.handle, ConfirmAction::Connect)
+        .await
+        .expect("Connect")
+    else {
+        panic!("Connect answers an authorization code");
+    };
+    r.app
+        .exchange(ExchangeForm {
+            code,
+            client_id: DOC_URL.to_owned(),
+            redirect_uri: Some(CLAUDE_CALLBACK.to_owned()),
+            code_verifier: VERIFIER.to_owned(),
+            resource: Some(format!("{ISSUER}/mcp")),
+            client_authentication: None,
+        })
+        .await
+        .expect("the exchange")
+        .access_token
+        .as_str()
+        .to_owned()
+}
+
+/// A lapsed `reviewer_tip` key reached through an OAuth connection, the
+/// claude.ai connector's path, keeps its lapse across the connection's
+/// second resolution of its caller: every item it is served is marked
+/// `reviewer_tip_lapsed`, as through its key value (ADR-0085 R4 of
+/// 2026-12-01; finding r3-new-1).
+#[tokio::test]
+async fn a_lapsed_reviewer_tip_key_reached_through_a_connection_marks_every_item_reviewer_tip_lapsed()
+ {
+    let r = rig_over(MemStore::new().keeping_sole_admin()).await;
+    counted::entry_of(&r.app, r.admin(), "ops", true).await;
+    let ops = r.admin_session("ops").await;
+    let key = r
+        .app
+        .issue_key_with_reason(
+            Bearer::Session(&ops),
+            &IssueKeyRequest {
+                used_by: Some(UsedBy::Agent),
+                binding: Some(Binding::Tip),
+                connect_code: true,
+                ..key_req(Role::Reader, "claude", vec![grant("shared", Role::Reader)])
+            },
+            Some("an agent reads the shared tip from claude.ai"),
+        )
+        .await
+        .expect("ops issues a connector key at tip");
+    let record = r
+        .store
+        .key(r.boot.tenant_id, key.key_id)
+        .await
+        .expect("a read")
+        .expect("the key");
+    assert!(record.binding.reviewer_tip, "marked reviewer_tip");
+    let token = connection_token(&r, &key).await;
+    publish_at(&r, "shared", "1.0.0").await;
+    let late = r
+        .approved(
+            "late",
+            "the shared glossary late entry names a term",
+            "shared",
+            MemoryKind::Memory,
+        )
+        .await;
+    let query = recall("glossary late entry", Some("shared"));
+    let caller = r.app.resolve_access_token(&token).await.expect("a caller");
+    let hits = r
+        .app
+        .recall(Bearer::Connection(&caller), &query)
+        .await
+        .expect("the tip");
+    assert!(
+        hits.hits.iter().any(|h| h.served.memory.memory_id == late),
+        "the tip while ops is an admin person"
+    );
+    assert!(hits.hits.iter().all(|h| !h.served.reviewer_tip_lapsed));
+    let alice = r.admin_session("alice").await;
+    unflag(&r, &alice, "ops").await;
+    let caller = r.app.resolve_access_token(&token).await.expect("a caller");
+    assert_eq!(
+        caller.key().binding.binding,
+        Binding::Tip,
+        "the caller keeps the key's stored binding"
+    );
+    assert!(caller.binding_lapsed());
+    let result = r
+        .app
+        .recall(Bearer::Connection(&caller), &query)
+        .await
+        .expect("the release");
+    let ids: Vec<Uuid> = result
+        .hits
+        .iter()
+        .map(|h| h.served.memory.memory_id)
+        .collect();
+    assert!(!ids.contains(&late), "the release, not the tip: {ids:?}");
+    assert!(ids.contains(&r.approved), "{ids:?}");
+    assert!(
+        result.hits.iter().all(|h| h.served.reviewer_tip_lapsed),
+        "every item marked through the connection"
+    );
+    let page = r
+        .app
+        .list_memories(Bearer::Connection(&caller), &list(Some("shared")))
+        .await
+        .expect("listing");
+    assert!(!page.items.is_empty());
+    assert!(page.items.iter().all(|m| m.reviewer_tip_lapsed));
+}
+
+/// A lapsed `reviewer_tip` key reads at `tip` again, unmarked, once its
+/// issuer's person qualifies again: the lapse is read on every request and
+/// never stored (ADR-0085 R4 of 2026-12-01; finding r3-new-3).
+#[tokio::test]
+async fn a_lapsed_reviewer_tip_key_reads_the_tip_again_once_its_issuer_qualifies_again() {
+    let r = rig_over(MemStore::new().keeping_sole_admin()).await;
+    // A third admin person, so the un-flag freezes no dispute and alice
+    // may flag ops again (ADR-0097 d8).
+    counted::entry_of(&r.app, r.admin(), "carl", true).await;
+    // carl confirms only once an admin for longer than a week (ADR-0097
+    // d11).
+    r.clock.advance(8 * DAY);
+    let (key, _, alice) = issued_by_ops(&r, false).await;
+    unflag(&r, &alice, "ops").await;
+    refused_none_published(&r, &key).await;
+    r.app
+        .allow_web_email_with_reason(
+            Bearer::Session(&alice),
+            &WebEmailRequest {
+                email: Email::parse("ops@example.com").expect("an email"),
+                user: name("ops"),
+                admin: true,
+            },
+            true,
+            Some("an admin again"),
+        )
+        .await
+        .expect("re-flag proposed");
+    // A flag is widening: carl, a second admin person, confirms it.
+    let pending = r
+        .store
+        .admin_acts(r.boot.tenant_id, Some(AdminActState::PendingConfirmation))
+        .await
+        .expect("acts")
+        .pop()
+        .expect("the re-flag waits");
+    let carl = r.admin_session("carl").await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&carl), pending.act_id, Some("confirmed"))
+        .await
+        .expect("carl confirms");
+    let result = r
+        .app
+        .recall(key.value.as_str(), &recall("glossary", Some("shared")))
+        .await
+        .expect("the tip again");
+    let ids: Vec<Uuid> = result
+        .hits
+        .iter()
+        .map(|h| h.served.memory.memory_id)
+        .collect();
+    assert!(ids.contains(&r.approved), "{ids:?}");
+    assert!(result.hits.iter().all(|h| !h.served.reviewer_tip_lapsed));
+    let names = r.app.binding_names(r.boot.tenant_id).await.expect("names");
+    assert_eq!(names.reviewer_tip_keys, vec![key.key_id]);
+    assert!(names.reviewer_tip_lapsed.is_empty());
+}
+
+/// A `reviewer_tip` key whose issuer counted as no person, as a build
+/// before v0.8.6 issued one, reads as `latest`, and the doctor names it
+/// lapsed (ADR-0085 R4 reading (1); finding r3-new-3).
+#[tokio::test]
+async fn a_reviewer_tip_key_whose_issuer_counted_as_no_person_reads_as_latest() {
+    let r = rig_over(MemStore::new().keeping_sole_admin()).await;
+    let (key, _, _) = issued_by_ops(&r, false).await;
+    r.store
+        .set_key_issuer_person(r.boot.tenant_id, key.key_id, None);
+    refused_none_published(&r, &key).await;
+    let names = r.app.binding_names(r.boot.tenant_id).await.expect("names");
+    assert_eq!(names.reviewer_tip_lapsed, vec![key.key_id]);
+    assert!(names.reviewer_tip_keys.is_empty());
+}
+
+/// One R1(a) tip read counts once in `binding.reviewer_tip_reads` and in
+/// `oml_binding_reviewer_tip_total`, and never in D2's fallback count
+/// (ADR-0085 R4 reading (4); finding r3-new-3).
+#[tokio::test]
+async fn an_r1_tip_read_counts_once_in_the_reviewer_tip_count_and_metric() {
+    let r = rig().await;
+    publish_at(&r, "shared", "1.0.0").await;
+    let rhea = bound_key(
+        &r,
+        "rhea",
+        UsedBy::Person,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Latest),
+    )
+    .await
+    .expect("rhea's key at latest");
+    counted::link_to(&r.app, r.admin(), rhea.key_id, "rhea").await;
+    let before = r.told.reviewer_tip.load(Ordering::Relaxed);
+    let fallback = r.told.fallback.load(Ordering::Relaxed);
+    let result = r
+        .app
+        .recall(rhea.value.as_str(), &recall("glossary", Some("shared")))
+        .await
+        .expect("the tip");
+    assert!(result.hits.iter().all(|h| h.served.binding_fallback));
+    assert_eq!(r.told.reviewer_tip.load(Ordering::Relaxed), before + 1);
+    assert_eq!(r.told.fallback.load(Ordering::Relaxed), fallback);
+    let reads = r.app.binding_reads(r.boot.tenant_id);
+    assert_eq!(
+        reads
+            .reviewer_tip_read_keys
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![rhea.key_id]
+    );
+    let stats = r.app.fix_stats(r.boot.tenant_id).await.expect("stats");
+    assert_eq!(stats.reviewer_tip_read_keys, 1);
+    assert_eq!(stats.binding_fallback_keys, 0);
+}
+
+/// R1(b) refuses an agent key at `tip` from an admin key that counts as no
+/// person, by name: such a key would read as `latest` from its first read
+/// under R4 reading (1), so nothing is issued (ADR-0085 R1(b), R4; finding
+/// r3-new-5).
+#[tokio::test]
+async fn an_admin_key_that_counts_as_no_person_is_refused_an_agent_key_at_tip_by_name() {
+    let r = rig().await;
+    let names = r.app.binding_names(r.boot.tenant_id).await.expect("names");
+    assert!(names.persons >= 2, "decision 4's one-person path is shut");
+    let err = bound_key(
+        &r,
+        "tad",
+        UsedBy::Agent,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Tip),
+    )
+    .await
+    .unwrap_err();
+    match &err {
+        AppError::Binding { reason, message } => {
+            assert_eq!(*reason, "tip_outside_in_progress");
+            assert!(message.contains("counts as no person"), "{message}");
+        }
+        other => panic!("refused by name: {other:?}"),
+    }
+    let names = r.app.binding_names(r.boot.tenant_id).await.expect("names");
+    assert!(names.reviewer_tip_keys.is_empty(), "nothing is issued");
 }
 
 #[tokio::test]

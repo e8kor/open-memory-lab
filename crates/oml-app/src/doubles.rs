@@ -1128,6 +1128,17 @@ impl MemStore {
         }
     }
 
+    /// Sets a key row's `issuer_person`, as no verb does: a key a build
+    /// before v0.8.6 issued, which recorded no issuer's person, for R4's
+    /// reading (1) (ADR-0085 R4 of 2026-12-01).
+    pub fn set_key_issuer_person(&self, tenant_id: Uuid, key_id: Uuid, person: Option<Name>) {
+        let tenant = self.tenant(tenant_id);
+        let mut state = tenant.lock().expect("tenant lock");
+        if let Some(key) = state.keys.get_mut(&key_id) {
+            key.issuer_person = person;
+        }
+    }
+
     /// Marks a key row revoked at `at`, as only the issuance's own cleanup
     /// does: a fixture for a linked key revoked after its link (ADR-0085
     /// d16).
