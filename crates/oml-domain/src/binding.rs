@@ -211,6 +211,29 @@ pub enum Direction {
 /// The direction of `from` → `to`.
 #[must_use]
 pub fn direction(from: &Binding, to: &Binding) -> Direction {
+    direction_over(from, to, &std::collections::BTreeSet::new())
+}
+
+/// The direction of `from` → `to`, with `widening_adds` naming the added
+/// pin entries the application found to serve newer content than the node
+/// read before: under B3's nearest-ancestor pin an entry added on a child
+/// replaces the ancestor's pin there, so it is classed by what is served
+/// before and after, per node, never by the entry count (ADR-0085 d7, B3).
+#[must_use]
+pub fn direction_over(
+    from: &Binding,
+    to: &Binding,
+    widening_adds: &std::collections::BTreeSet<Uuid>,
+) -> Direction {
+    if let Binding::Pin(new) = to
+        && from != to
+        && !matches!(from, Binding::Tip)
+        && new
+            .keys()
+            .any(|ws| widening_adds.contains(ws) && !from_pins(from).contains_key(ws))
+    {
+        return Direction::Widen;
+    }
     // Rank: a pin entry < latest < tip; per workspace for two pins.
     match (from, to) {
         (a, b) if a == b => Direction::Same,
@@ -245,6 +268,13 @@ pub fn direction(from: &Binding, to: &Binding) -> Direction {
             }
         }
         (Binding::Latest, Binding::Latest) => Direction::Same,
+    }
+}
+
+fn from_pins(from: &Binding) -> BTreeMap<Uuid, String> {
+    match from {
+        Binding::Pin(pins) => pins.clone(),
+        _ => BTreeMap::new(),
     }
 }
 
@@ -306,10 +336,24 @@ pub fn change_check(
     to: &Binding,
     actor: BindingActor,
 ) -> Result<Direction, BindingRefusal> {
+    change_check_over(from, to, actor, &std::collections::BTreeSet::new())
+}
+
+/// [`change_check`] with the added pin entries that serve newer content,
+/// as [`direction_over`] reads them.
+///
+/// # Errors
+/// [`BindingRefusal`] naming the rule the change breaks.
+pub fn change_check_over(
+    from: &Binding,
+    to: &Binding,
+    actor: BindingActor,
+    widening_adds: &std::collections::BTreeSet<Uuid>,
+) -> Result<Direction, BindingRefusal> {
     if actor == BindingActor::Itself {
         return Err(BindingRefusal::OwnBinding);
     }
-    let dir = direction(from, to);
+    let dir = direction_over(from, to, widening_adds);
     match (dir, actor) {
         (Direction::Same, _) => Err(BindingRefusal::Unchanged),
         (Direction::Narrow, BindingActor::Admin) => Ok(dir),

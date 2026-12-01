@@ -398,6 +398,12 @@ from .request_web_deletion_response_200 import RequestWebDeletionResponse200
 from .rerank_outcome import RerankOutcome
 from .rerank_reason import RerankReason
 from .rescan_report import RescanReport
+from .rescan_report_binding_guardrail_fallbacks_item import (
+    RescanReportBindingGuardrailFallbacksItem,
+)
+from .rescan_report_binding_withdrawn_pins_item import (
+    RescanReportBindingWithdrawnPinsItem,
+)
 from .rescan_report_by_rule_item import RescanReportByRuleItem
 from .rescan_report_by_rule_item_action import RescanReportByRuleItemAction
 from .rescan_report_findings_item import RescanReportFindingsItem
@@ -983,6 +989,8 @@ __all__ = (
     "RerankOutcome",
     "RerankReason",
     "RescanReport",
+    "RescanReportBindingGuardrailFallbacksItem",
+    "RescanReportBindingWithdrawnPinsItem",
     "RescanReportByRuleItem",
     "RescanReportByRuleItemAction",
     "RescanReportFindingsItem",

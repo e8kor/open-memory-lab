@@ -124,6 +124,8 @@ class Memory:
             approving ends nothing (ADR-0059 d4).
         binding_fallback (MemoryBindingFallback | Unset): Served to a latest or pinned key from a workspace with no
             published release, at the promoted tip; absent otherwise (ADR-0085 D2; decision 3 of 2026-11-29). Since v0.9.0.
+        withdrawn (bool | Unset): Served to a pinned key from a release since withdrawn, which keeps being served;
+            absent otherwise (ADR-0085 d6). Since v0.9.0.
         text (str | Unset): The claim's text, decrypted on the serving path only; v0.3.0 named it body (ADR-0039 d7).
             Absent from a recall item sent with include_text false, and from a listing item unless include_text is true
             (ADR-0070 d5). A skill hit's text is its description, never its body (ADR-0092 d3).
@@ -189,6 +191,7 @@ class Memory:
     search_text: str | Unset = UNSET
     replaces_valid_until: str | Unset = UNSET
     binding_fallback: MemoryBindingFallback | Unset = UNSET
+    withdrawn: bool | Unset = UNSET
     text: str | Unset = UNSET
     needs_person: bool | Unset = UNSET
     name: str | Unset = UNSET
@@ -396,6 +399,8 @@ class Memory:
         if not isinstance(self.binding_fallback, Unset):
             binding_fallback = self.binding_fallback.value
 
+        withdrawn = self.withdrawn
+
         text = self.text
 
         needs_person = self.needs_person
@@ -498,6 +503,8 @@ class Memory:
             field_dict["replaces_valid_until"] = replaces_valid_until
         if binding_fallback is not UNSET:
             field_dict["binding_fallback"] = binding_fallback
+        if withdrawn is not UNSET:
+            field_dict["withdrawn"] = withdrawn
         if text is not UNSET:
             field_dict["text"] = text
         if needs_person is not UNSET:
@@ -857,6 +864,8 @@ class Memory:
         else:
             binding_fallback = MemoryBindingFallback(_binding_fallback)
 
+        withdrawn = d.pop("withdrawn", UNSET)
+
         text = d.pop("text", UNSET)
 
         needs_person = d.pop("needs_person", UNSET)
@@ -930,6 +939,7 @@ class Memory:
             search_text=search_text,
             replaces_valid_until=replaces_valid_until,
             binding_fallback=binding_fallback,
+            withdrawn=withdrawn,
             text=text,
             needs_person=needs_person,
             name=name,

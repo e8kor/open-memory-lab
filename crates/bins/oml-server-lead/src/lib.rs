@@ -2206,6 +2206,9 @@ pub async fn fix_totals(app: &LeadApp, store: &PgStore) -> oml_app::app::FixStat
             totals.oldest_unconfirmed_seconds = totals
                 .oldest_unconfirmed_seconds
                 .max(stats.oldest_unconfirmed_seconds);
+            totals.keys_tip += stats.keys_tip;
+            totals.keys_latest += stats.keys_latest;
+            totals.keys_pin += stats.keys_pin;
         }
     }
     totals
@@ -2250,6 +2253,7 @@ pub fn spawn_upload_sweep(
             );
             let fixes = fix_totals(&app, &store).await;
             metrics.fix_sweep(fixes.unconfirmed, fixes.oldest_unconfirmed_seconds);
+            metrics.binding_sweep(fixes.keys_tip, fixes.keys_latest, fixes.keys_pin);
             match swept {
                 Ok((totals, changed, failures, reasons)) => {
                     metrics.upload_sweep(&totals, failures);

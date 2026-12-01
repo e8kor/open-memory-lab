@@ -11,7 +11,8 @@ use uuid::Uuid;
 use oml_domain::admin_act::AdminActKind;
 use oml_domain::binding::{
     Binding, BindingActor, BindingRefusal, Direction, KeyBinding, NamedRelease, Reach, ReadKind,
-    Resolution, WorkspaceFacts, change_check, default_binding, moved_pins, resolve, tip_issuance,
+    Resolution, WorkspaceFacts, change_check_over, default_binding, moved_pins, resolve,
+    tip_issuance,
 };
 use oml_domain::name::{NamedKind, Reference};
 use oml_domain::release::ReleaseState;
@@ -39,6 +40,17 @@ pub struct ServedBinding {
     pub released: Vec<(Uuid, NamedRelease)>,
 }
 
+impl ServedBinding {
+    /// Whether `workspace` is served from a pinned release since withdrawn,
+    /// each item marked `withdrawn: true` (ADR-0085 d6).
+    #[must_use]
+    pub fn withdrawn(&self, workspace: Uuid) -> bool {
+        self.released
+            .iter()
+            .any(|(w, r)| *w == workspace && r.withdrawn)
+    }
+}
+
 /// What this process served release-bound keys of one tenant since it
 /// started: the doctor's `binding.fallback` and `release.none_published`
 /// lines (ADR-0085 d12, D2).
@@ -48,6 +60,27 @@ pub struct BindingReads {
     pub fallback_keys: BTreeSet<Uuid>,
     /// Refusals `release.none_published`, by workspace.
     pub refused: std::collections::BTreeMap<Uuid, u64>,
+    /// Keys served a guardrail set from a `protected` or `frozen`
+    /// workspace with no published release, each with that workspace
+    /// (decision 3 of 2026-11-29), apart from `fallback_keys`.
+    pub guardrail_fallbacks: BTreeSet<(Uuid, Uuid)>,
+}
+
+/// The keys the doctor's binding lines name (ADR-0085 d12; decisions 3 and
+/// 4 of 2026-11-29): never claim text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BindingNames {
+    /// Live keys pinned to a release since withdrawn: (key, workspace,
+    /// label), `binding.pin_withdrawn`.
+    pub withdrawn_pins: Vec<(Uuid, Uuid, String)>,
+    /// (key, workspace) pairs this process served a guardrail set at the
+    /// promoted tip, `binding.guardrail_fallback`.
+    pub guardrail_fallbacks: Vec<(Uuid, Uuid)>,
+    /// Live keys an admin issued at `tip` marked `one_person`, still at
+    /// `tip`, `binding.one_person_key`.
+    pub one_person_keys: Vec<Uuid>,
+    /// The tenant's persons, its user roots (B4 of 2026-11-30).
+    pub persons: u64,
 }
 
 /// The rows a read serves from its released workspaces.
@@ -62,10 +95,11 @@ pub(crate) struct ReleaseRows {
 
 impl ReleaseRows {
     /// Whether a served item is admitted: anything outside a released
-    /// workspace, the caller's own held rows, and a member inside one.
+    /// workspace, and inside one the caller's own held rows and a member,
+    /// never another key's held item (ADR-0085 d5, d6).
     #[must_use]
-    pub fn admits(&self, workspace: Uuid, id: Uuid, held: bool) -> bool {
-        !self.workspaces.contains(&workspace) || held || self.ids.contains(&id)
+    pub fn admits(&self, workspace: Uuid, id: Uuid, own_held: bool) -> bool {
+        !self.workspaces.contains(&workspace) || own_held || self.ids.contains(&id)
     }
 }
 
@@ -101,7 +135,11 @@ where
     /// Whether `node` lies inside an in-progress root or at an ancestor of
     /// one: the audience of ADR-0080 d16, where d7 admits an agent key at
     /// `tip` outside a user root.
-    async fn in_progress_audience(&self, tenant_id: Uuid, node: Uuid) -> Result<bool, AppError> {
+    pub(crate) async fn in_progress_audience(
+        &self,
+        tenant_id: Uuid,
+        node: Uuid,
+    ) -> Result<bool, AppError> {
         let ancestry = self
             .journal
             .workspace_ancestry(tenant_id, node)
@@ -168,15 +206,19 @@ where
 
     /// Refuses a pin naming a label that is no published release of its
     /// workspace: a pin names only a published label, never a candidate
-    /// (D3).
-    async fn check_pins(&self, tenant_id: Uuid, binding: &Binding) -> Result<(), AppError> {
+    /// (D3), and never newly a withdrawn one; a pin `from` already holds
+    /// keeps its withdrawn label, served marked (d6).
+    async fn check_pins(
+        &self,
+        tenant_id: Uuid,
+        from: &Binding,
+        binding: &Binding,
+    ) -> Result<(), AppError> {
+        let held = |workspace: &Uuid, label: &str| matches!(from, Binding::Pin(old) if old.get(workspace).map(String::as_str) == Some(label));
         if let Binding::Pin(pins) = binding {
             for (workspace, label) in pins {
-                if self
-                    .published_release(tenant_id, *workspace, label)
-                    .await?
-                    .is_none()
-                {
+                let named = self.published_release(tenant_id, *workspace, label).await?;
+                if named.is_none_or(|n| n.withdrawn && !held(workspace, label)) {
                     return Err(AppError::Binding {
                         reason: "pin_unpublished",
                         message: format!(
@@ -207,7 +249,7 @@ where
         let Some(sent) = &req.binding else {
             return Ok(default.into());
         };
-        self.check_pins(tenant_id, sent).await?;
+        self.check_pins(tenant_id, &Binding::Tip, sent).await?;
         if *sent == Binding::Tip && default != Binding::Tip {
             let audience = match scope {
                 Some(node) => self.in_progress_audience(tenant_id, node).await?,
@@ -226,6 +268,61 @@ where
             };
         }
         Ok(sent.clone().into())
+    }
+
+    /// The pin entries `to` adds that serve newer content than the node
+    /// read under `from` (d7, B3): the release the new entry names was cut
+    /// after the one the node read before, the nearest pinned ancestor's
+    /// or else its latest; one that cannot be compared is counted, the
+    /// stricter class. A node that read no release is narrowed by a pin.
+    async fn widening_adds(
+        &self,
+        tenant_id: Uuid,
+        from: &Binding,
+        to: &Binding,
+    ) -> Result<BTreeSet<Uuid>, AppError> {
+        let mut out = BTreeSet::new();
+        let Binding::Pin(new) = to else {
+            return Ok(out);
+        };
+        let releases = self.journal.releases(tenant_id, None, None).await?;
+        let cut = |workspace: Uuid, label: &str| {
+            releases
+                .iter()
+                .find(|r| r.workspace_id == workspace && r.label.as_deref() == Some(label))
+                .map(|r| r.proposed_seq)
+        };
+        for (workspace, label) in new {
+            if matches!(from, Binding::Pin(old) if old.contains_key(workspace)) {
+                continue;
+            }
+            let ancestry: Vec<Uuid> = self
+                .journal
+                .workspace_ancestry(tenant_id, *workspace)
+                .await?
+                .unwrap_or_default()
+                .iter()
+                .map(|w| w.workspace_id)
+                .collect();
+            let before = match from.pin_for(&ancestry) {
+                Some((node, old)) => Some(cut(node, old)),
+                None => self
+                    .journal
+                    .latest_published(tenant_id, *workspace)
+                    .await?
+                    .map(|r| Some(r.proposed_seq)),
+            };
+            let Some(before) = before else {
+                continue;
+            };
+            match (before, cut(*workspace, label)) {
+                (Some(b), Some(a)) if a <= b => {}
+                _ => {
+                    out.insert(*workspace);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Classes `caller` against `target` for a binding change (d7, O7).
@@ -326,8 +423,10 @@ where
         }
         let from = target.binding.binding.clone();
         let actor = self.binding_actor(&caller, &target, &from, &to).await?;
-        let direction = change_check(&from, &to, actor).map_err(binding_refused)?;
-        self.check_pins(tenant_id, &to).await?;
+        let widening_adds = self.widening_adds(tenant_id, &from, &to).await?;
+        let direction =
+            change_check_over(&from, &to, actor, &widening_adds).map_err(binding_refused)?;
+        self.check_pins(tenant_id, &from, &to).await?;
         let by_kind = match actor {
             BindingActor::Admin => "admin",
             BindingActor::Issuer => "issuer",
@@ -483,13 +582,17 @@ where
         }
         if !served.fallback.is_empty() {
             self.observer.binding_fallback();
-            self.binding_reads
-                .lock()
-                .expect("binding reads")
-                .entry(tenant_id)
-                .or_default()
-                .fallback_keys
-                .insert(key.key_id);
+            let mut reads = self.binding_reads.lock().expect("binding reads");
+            let reads = reads.entry(tenant_id).or_default();
+            // A guardrail set served at the tip is decision 3's own line,
+            // named by key and workspace; every other fallback is D2's.
+            if read == ReadKind::GuardrailSet {
+                for workspace in &served.fallback {
+                    reads.guardrail_fallbacks.insert((key.key_id, *workspace));
+                }
+            } else {
+                reads.fallback_keys.insert(key.key_id);
+            }
         }
         Ok(served)
     }
@@ -540,23 +643,6 @@ where
             .unwrap_or_default()
     }
 
-    /// The skill set's workspaces under the key's binding: each node an
-    /// offered skill comes from, the key's own scope (ADR-0085 d6, D2).
-    pub(crate) async fn skills_binding(
-        &self,
-        caller: &Caller,
-        offer: &oml_domain::skills::Offer,
-    ) -> Result<ServedBinding, AppError> {
-        let mut nodes: Vec<(Uuid, Reach)> = Vec::new();
-        for o in &offer.all {
-            if nodes.iter().all(|(n, _)| *n != o.candidate.node) {
-                nodes.push((o.candidate.node, Reach::Scope));
-            }
-        }
-        self.served_binding(caller, &nodes, ReadKind::Ordinary)
-            .await
-    }
-
     /// The members a read serves from its released workspaces, of `kinds`
     /// (every kind when empty), with an admin fix overlaid (ADR-0085 d6;
     /// ADR-0089 d5): a member still its claim's tip is served as cut; for
@@ -579,12 +665,23 @@ where
             return Ok(out);
         }
         let started = std::time::Instant::now();
+        // The release each workspace resolved to: a member is served only
+        // in a workspace its own release serves, so nested releases never
+        // mix, an ancestor's members never serving beside a child's own
+        // release or pin (ADR-0085 d6, B3).
+        let resolved: std::collections::BTreeMap<Uuid, Uuid> = bound
+            .released
+            .iter()
+            .map(|(w, r)| (*w, r.release_id))
+            .collect();
+        out.workspaces = resolved.keys().copied().collect();
         let mut read: BTreeSet<Uuid> = BTreeSet::new();
-        for (workspace, release) in &bound.released {
-            out.workspaces.insert(*workspace);
+        for (_, release) in &bound.released {
             if !read.insert(release.release_id) {
                 continue;
             }
+            let from =
+                |m: &MemoryRecord| resolved.get(&m.workspace_id) == Some(&release.release_id);
             let ids: Vec<Uuid> = self
                 .journal
                 .release_members(tenant_id, release.release_id)
@@ -597,6 +694,9 @@ where
                 continue;
             }
             for member in self.journal.memories(tenant_id, &ids).await? {
+                if !from(&member) {
+                    continue;
+                }
                 if member.status == MemoryStatus::Promoted && member.is_tip {
                     if !member.retirement {
                         out.rows.push(member);
@@ -627,8 +727,6 @@ where
                 }
             }
         }
-        out.rows
-            .retain(|m| out.workspaces.contains(&m.workspace_id));
         out.ids = out.rows.iter().map(|m| m.memory_id).collect();
         self.observer
             .release_read_join(started.elapsed().as_secs_f64());
@@ -682,6 +780,74 @@ where
     }
 }
 
+impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
+where
+    J: crate::ports::WebStore,
+    S: Signer,
+    C: Clock,
+    I: IdGen,
+    Sc: Scanner,
+{
+    /// The keys the doctor's binding lines name (ADR-0085 d12; decisions 3
+    /// and 4 of 2026-11-29): live keys pinned to a withdrawn release, the
+    /// guardrail-set fallbacks this process served, and the `one_person`
+    /// keys still at `tip`, with the tenant's persons.
+    ///
+    /// # Errors
+    /// The store's.
+    pub async fn binding_names(&self, tenant_id: Uuid) -> Result<BindingNames, AppError> {
+        let mut out = BindingNames {
+            guardrail_fallbacks: self
+                .binding_reads(tenant_id)
+                .guardrail_fallbacks
+                .into_iter()
+                .collect(),
+            persons: self.tenant_persons(tenant_id).await?,
+            ..BindingNames::default()
+        };
+        for key in self.journal.live_reading_keys(tenant_id).await? {
+            if let Binding::Pin(pins) = &key.binding.binding {
+                for (workspace, label) in pins {
+                    if self
+                        .published_release(tenant_id, *workspace, label)
+                        .await?
+                        .is_some_and(|r| r.withdrawn)
+                    {
+                        out.withdrawn_pins
+                            .push((key.key_id, *workspace, label.clone()));
+                    }
+                }
+            }
+        }
+        out.one_person_keys = self
+            .journal
+            .live_tip_agent_keys(tenant_id)
+            .await?
+            .into_iter()
+            .filter(|k| k.binding.one_person)
+            .map(|k| k.key_id)
+            .collect();
+        Ok(out)
+    }
+
+    /// [`Self::binding_names`] for the doctor's rescan window, to an admin
+    /// key; a `maintenance` key reads the counts alone and no key is named
+    /// (ADR-0097 d18).
+    ///
+    /// # Errors
+    /// The caller's key, and the store's.
+    pub async fn admin_binding_names(
+        &self,
+        bearer: impl Into<crate::types::Bearer<'_>>,
+    ) -> Result<BindingNames, AppError> {
+        let admin = self.counts_caller(bearer, "rescan").await?.key;
+        if admin.role == Role::Maintenance {
+            return Ok(BindingNames::default());
+        }
+        self.binding_names(admin.tenant_id).await
+    }
+}
+
 /// The refusal of a binding change, by the domain's reason.
 fn binding_refused(refusal: BindingRefusal) -> AppError {
     AppError::Binding {
@@ -692,17 +858,17 @@ fn binding_refused(refusal: BindingRefusal) -> AppError {
 
 impl crate::types::RecallResult {
     /// Every steering row and hit from a fallback workspace marked
-    /// `binding_fallback: tip` (D2: on every hit, not only the answer).
+    /// `binding_fallback: tip` (D2: on every hit, not only the answer), and
+    /// from a pinned release since withdrawn marked `withdrawn: true` (d6).
     #[must_use]
     pub(crate) fn mark_fallback(mut self, bound: &ServedBinding) -> Self {
-        if bound.fallback.is_empty() {
-            return self;
-        }
         for served in &mut self.steering {
             served.binding_fallback = bound.falls_back(served.memory.workspace_id);
+            served.release_withdrawn = bound.withdrawn(served.memory.workspace_id);
         }
         for hit in &mut self.hits {
             hit.served.binding_fallback = bound.falls_back(hit.served.memory.workspace_id);
+            hit.served.release_withdrawn = bound.withdrawn(hit.served.memory.workspace_id);
         }
         self
     }

@@ -666,7 +666,7 @@ Requires: a key that reads the workspace.
 
 One test run of the workspace with its full result, kept 90 days.
 
-Requires: a key that reads the workspace.
+Requires: the key that ran it, which reads the full result, or a person's reviewer key that may ratify the run's release, which reads each case's ids and outcome with detail null (R3; since the review fix of 2026-12-01).
 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|

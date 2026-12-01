@@ -574,6 +574,11 @@ where
             .await?
             && (!ratifier || recorded.is_some())
         {
+            // The header names the reading key, never the key that
+            // computed the cached report (d1).
+            let mut cached = cached;
+            cached.report["header"]["key_id"] = json!(key.key_id.to_string());
+            cached.key_id = key.key_id;
             return Ok(cached);
         }
         let (mut report, scope) = self.compute_impact(&caller, &record).await?;
@@ -606,13 +611,17 @@ where
         }
         let gate = if ratifier {
             let mut rec = Self::impact_gate(&record, &report);
-            let blocking = rec.failing();
-            rec.overrides = self
+            let prior = self
                 .journal
                 .release_gates(tenant_id, record.release_id)
                 .await?
                 .into_iter()
-                .find(|g| g.gate == Gate::Impact)
+                .find(|g| g.gate == Gate::Impact);
+            // A recompute under another ratifier's reads keeps every finding
+            // still open on the recorded gate (D3 of 2026-11-30).
+            rec.carry_open(prior.as_ref());
+            let blocking = rec.failing();
+            rec.overrides = prior
                 .map(|g| g.overrides)
                 .unwrap_or_default()
                 .into_iter()
@@ -638,6 +647,11 @@ where
                 "scope_digest": scope,
                 "blocking": blocking,
                 "gate": gate.is_some(),
+                // Gate 4's record, ids alone, so a rebuild from the journal
+                // folds the outcome and the findings an override names
+                // (ADR-0087 Twin parts; ADR-0090 d18).
+                "gate_outcome": gate.as_ref().map(|g| g.outcome.as_str()),
+                "gate_blocking": gate.as_ref().map(GateRecord::failing),
             }),
         )?;
         let out = ImpactRecord {

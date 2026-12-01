@@ -76,8 +76,10 @@ def sync_detailed(
 ) -> Response[ErrorEnvelope | TestRun]:
     """One test run of the workspace with its full result, kept 90 days (ADR-0086 d3).
 
-     Requires: a key that reads the workspace. A run past its 90 days, or one of another workspace, is
-    access.not_found. Journals nothing. Since v0.9.0.
+     Requires: the key that ran it, which reads the full result, or a person's reviewer key that may
+    ratify the run's release, which reads each case's ids and outcome with detail null (ADR-0086 d3, R3;
+    since the review fix of 2026-12-01). Any other key, an agent's included, and a run past its 90 days
+    or of another workspace, is access.not_found. Journals nothing. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -125,8 +127,10 @@ def sync(
 ) -> ErrorEnvelope | TestRun | None:
     """One test run of the workspace with its full result, kept 90 days (ADR-0086 d3).
 
-     Requires: a key that reads the workspace. A run past its 90 days, or one of another workspace, is
-    access.not_found. Journals nothing. Since v0.9.0.
+     Requires: the key that ran it, which reads the full result, or a person's reviewer key that may
+    ratify the run's release, which reads each case's ids and outcome with detail null (ADR-0086 d3, R3;
+    since the review fix of 2026-12-01). Any other key, an agent's included, and a run past its 90 days
+    or of another workspace, is access.not_found. Journals nothing. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -169,8 +173,10 @@ async def asyncio_detailed(
 ) -> Response[ErrorEnvelope | TestRun]:
     """One test run of the workspace with its full result, kept 90 days (ADR-0086 d3).
 
-     Requires: a key that reads the workspace. A run past its 90 days, or one of another workspace, is
-    access.not_found. Journals nothing. Since v0.9.0.
+     Requires: the key that ran it, which reads the full result, or a person's reviewer key that may
+    ratify the run's release, which reads each case's ids and outcome with detail null (ADR-0086 d3, R3;
+    since the review fix of 2026-12-01). Any other key, an agent's included, and a run past its 90 days
+    or of another workspace, is access.not_found. Journals nothing. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -216,8 +222,10 @@ async def asyncio(
 ) -> ErrorEnvelope | TestRun | None:
     """One test run of the workspace with its full result, kept 90 days (ADR-0086 d3).
 
-     Requires: a key that reads the workspace. A run past its 90 days, or one of another workspace, is
-    access.not_found. Journals nothing. Since v0.9.0.
+     Requires: the key that ran it, which reads the full result, or a person's reviewer key that may
+    ratify the run's release, which reads each case's ids and outcome with detail null (ADR-0086 d3, R3;
+    since the review fix of 2026-12-01). Any other key, an agent's included, and a run past its 90 days
+    or of another workspace, is access.not_found. Journals nothing. Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved

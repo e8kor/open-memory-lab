@@ -2263,6 +2263,21 @@ pub struct FixStats {
     /// Reads this process refused `release.none_published` since it
     /// started, summed over workspaces (ADR-0085 D2).
     pub none_published_refusals: u64,
+    /// Live keys pinned to a release since withdrawn
+    /// (`binding.pin_withdrawn`, ADR-0085 d12).
+    pub withdrawn_pin_keys: u64,
+    /// (key, workspace) pairs this process served a guardrail set at the
+    /// promoted tip, since it started (`binding.guardrail_fallback`;
+    /// decision 3 of 2026-11-29).
+    pub guardrail_fallbacks: u64,
+    /// Live keys marked `one_person` still at `tip`
+    /// (`binding.one_person_key`; decision 4 of 2026-11-29).
+    pub one_person_keys: u64,
+    /// The tenant's live reading keys by binding: `oml_key_bindings{binding}`
+    /// (ADR-0085 d12).
+    pub keys_tip: u64,
+    pub keys_latest: u64,
+    pub keys_pin: u64,
     /// Live agent and service keys at `tip` outside a user root whose
     /// scope lies outside every in-progress audience: keys issued before
     /// bindings, and keys an admin issued at `tip` while the tenant had one
@@ -2344,6 +2359,10 @@ pub struct FixStats {
     /// Candidates with a suite and no gate run for their digest
     /// (`gate.no_gate_run`, ADR-0086 Consequences).
     pub proposals_without_gate_run: u64,
+    /// Candidates the impact gate applies to whose report is missing for
+    /// their digest, or older than the newest approval in the receiving
+    /// scopes (`gate.impact_stale`, ADR-0087 Consequences).
+    pub proposals_impact_stale: u64,
     /// Candidates whose gate 3 or 4 is failing, not overridden in full
     /// (`gate.blocked`, ADR-0086 d6).
     pub proposals_gate_blocked: u64,
@@ -2366,6 +2385,45 @@ where
     I: IdGen,
     Sc: Scanner,
 {
+    /// Whether a candidate's recorded impact report is missing, or older
+    /// than the newest approval in its receiving scopes, the node and its
+    /// subtree (ADR-0087 Consequences): the scopes it judged have moved.
+    async fn impact_stale(
+        &self,
+        tenant_id: Uuid,
+        release: &oml_domain::release::ReleaseRecord,
+        gate: Option<&oml_domain::release::GateRecord>,
+    ) -> Result<bool, AppError> {
+        let Some(gate) = gate else {
+            return Ok(true);
+        };
+        let Some(scope) = gate.detail.get("scope_digest").and_then(|v| v.as_str()) else {
+            return Ok(true);
+        };
+        let Some(report) = self
+            .journal
+            .impact_report(tenant_id, release.release_id, scope)
+            .await?
+        else {
+            return Ok(true);
+        };
+        let nodes: Vec<Uuid> = self
+            .journal
+            .workspace_subtree(tenant_id, release.workspace_id)
+            .await?
+            .iter()
+            .map(|w| w.workspace_id)
+            .collect();
+        let newest = self
+            .journal
+            .export_versions(tenant_id, &nodes, &[])
+            .await?
+            .into_iter()
+            .filter_map(|m| m.promoted_at.map(|at| at.unix_micros()))
+            .max();
+        Ok(newest.is_some_and(|at| at > report.computed_at.unix_micros()))
+    }
+
     /// The tenant's fix counts for `oml doctor` and the fix gauges
     /// (ADR-0089 d15), with its links pending acceptance (ADR-0085 d16).
     /// Reads no claim text and journals nothing.
@@ -2387,6 +2445,22 @@ where
         let reads = self.binding_reads(tenant_id);
         stats.binding_fallback_keys = reads.fallback_keys.len() as u64;
         stats.none_published_refusals = reads.refused.values().sum();
+        let names = self.binding_names(tenant_id).await?;
+        stats.withdrawn_pin_keys = names
+            .withdrawn_pins
+            .iter()
+            .map(|(k, _, _)| *k)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len() as u64;
+        stats.guardrail_fallbacks = names.guardrail_fallbacks.len() as u64;
+        stats.one_person_keys = names.one_person_keys.len() as u64;
+        for key in self.journal.live_reading_keys(tenant_id).await? {
+            match key.binding.binding {
+                oml_domain::binding::Binding::Tip => stats.keys_tip += 1,
+                oml_domain::binding::Binding::Latest => stats.keys_latest += 1,
+                oml_domain::binding::Binding::Pin(_) => stats.keys_pin += 1,
+            }
+        }
         for key in self.journal.live_tip_agent_keys(tenant_id).await? {
             if !self.tip_audience(&key).await? {
                 stats.tip_agent_keys += 1;
@@ -2512,6 +2586,17 @@ where
                         && of(oml_domain::release::Gate::Tests).is_none()
                     {
                         stats.proposals_without_gate_run += 1;
+                    }
+                    if list.applies(oml_domain::release::Gate::Impact, suite)
+                        && self
+                            .impact_stale(
+                                tenant_id,
+                                &release,
+                                of(oml_domain::release::Gate::Impact),
+                            )
+                            .await?
+                    {
+                        stats.proposals_impact_stale += 1;
                     }
                     if [
                         oml_domain::release::Gate::Tests,

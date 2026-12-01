@@ -329,3 +329,19 @@ fn an_agent_key_at_tip_outside_a_user_root_is_admitted_in_progress_or_in_a_one_p
     assert_eq!(tip_issuance(false, 2), None);
     assert_eq!(tip_issuance(false, 0), None);
 }
+
+#[test]
+fn an_added_child_pin_that_serves_newer_content_widens() {
+    let (parent, child) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let from = pin(parent, "1.0.0");
+    let to = Binding::Pin([(parent, "1.0.0".to_owned()), (child, "3.0.0".to_owned())].into());
+    assert_eq!(
+        oml_domain::binding::direction_over(&from, &to, &[child].into()),
+        Direction::Widen
+    );
+    assert_eq!(
+        oml_domain::binding::direction_over(&from, &to, &Default::default()),
+        Direction::Narrow,
+        "an added entry the application found no newer narrows"
+    );
+}

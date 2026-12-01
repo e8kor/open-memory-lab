@@ -7917,6 +7917,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     let mut lifecycle = lifecycle_doctor(rescan_read.as_ref());
     lifecycle.extend(public_doctor(rescan_read.as_ref()));
     lifecycle.extend(flagged_creates_doctor(rescan_read.as_ref()));
+    lifecycle.extend(binding_doctor(rescan_read.as_ref()));
     lifecycle.extend(operator_token_doctor(ready.as_ref()));
     let lifecycle_warn = lifecycle.iter().any(|line| line.starts_with("warn"));
     let lifecycle_fail = lifecycle.iter().any(|line| line.starts_with("fail"));
@@ -9013,6 +9014,85 @@ fn public_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
     lines
 }
 
+/// Doctor's binding lines that name keys (ADR-0085 d12; decisions 3 and 4
+/// of 2026-11-29), from the same admin rescan window: `binding.pin_withdrawn`
+/// names each key pinned to a withdrawn release, `binding.guardrail_fallback`
+/// each key and workspace served promoted guardrails with no published
+/// release, and `binding.one_person_key` each `one_person` key still at
+/// `tip`, a key to narrow once the tenant has a second person. A server
+/// before these fields reports none, and the lines are then absent.
+fn binding_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
+    let Some(Ok(report)) = read else {
+        return Vec::new();
+    };
+    let (Some(pins), Some(rails), Some(one)) = (
+        report
+            .get("binding_withdrawn_pins")
+            .and_then(Value::as_array),
+        report
+            .get("binding_guardrail_fallbacks")
+            .and_then(Value::as_array),
+        report
+            .get("binding_one_person_keys")
+            .and_then(Value::as_array),
+    ) else {
+        return Vec::new();
+    };
+    let count = |field: &str| report.get(field).and_then(Value::as_u64).unwrap_or(0);
+    let mut lines = Vec::new();
+    let pinned = count("binding_withdrawn_pin_keys");
+    lines.push(if pinned == 0 {
+        "binding.pin_withdrawn: 0".to_owned()
+    } else {
+        format!(
+            "warn binding.pin_withdrawn: {pinned} key(s) are pinned to a withdrawn release and served it marked withdrawn; a person moves each pin with oml keys bind"
+        )
+    });
+    for p in pins {
+        lines.push(format!(
+            "warn binding.pin_withdrawn: key {} pins workspace {} to withdrawn {}",
+            p["key_id"].as_str().unwrap_or("?"),
+            p["workspace_id"].as_str().unwrap_or("?"),
+            p["label"].as_str().unwrap_or("?"),
+        ));
+    }
+    let served = count("binding_guardrail_fallback_count");
+    lines.push(if served == 0 {
+        "binding.guardrail_fallback: 0".to_owned()
+    } else {
+        format!(
+            "warn binding.guardrail_fallback: {served} key and workspace pair(s) were served promoted guardrails no second person published; two persons publish a release in each workspace"
+        )
+    });
+    for g in rails {
+        lines.push(format!(
+            "warn binding.guardrail_fallback: key {} on workspace {}",
+            g["key_id"].as_str().unwrap_or("?"),
+            g["workspace_id"].as_str().unwrap_or("?"),
+        ));
+    }
+    let persons = count("tenant_persons");
+    let marked = count("binding_one_person_key_count");
+    lines.push(if marked == 0 {
+        "binding.one_person_key: 0".to_owned()
+    } else if persons > 1 {
+        format!(
+            "warn binding.one_person_key: {marked} key(s) were issued at tip while the tenant had one person, and it now has {persons}; an admin narrows each with oml keys bind <key> latest"
+        )
+    } else {
+        format!(
+            "warn binding.one_person_key: {marked} key(s) read at tip because the tenant has one person"
+        )
+    });
+    for k in one {
+        lines.push(format!(
+            "warn binding.one_person_key: key {}",
+            k.as_str().unwrap_or("?")
+        ));
+    }
+    lines
+}
+
 /// Doctor's `workspace.flagged_creates` (ADR-0097 d31, the operator's
 /// decision of 2026-11-27), an info line from the same admin rescan window:
 /// the workspaces keys created in the shared tree under a grant carrying
@@ -9051,7 +9131,7 @@ fn flagged_creates_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 41] = [
+    const LINES: [(&str, &str, &str); 42] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -9201,6 +9281,11 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "proposals_gate_blocked",
             "gate.blocked",
             "candidate(s) whose tests or impact gate is failing; fix the content and cut again, or a person who may publish overrides each item with oml workspaces release override",
+        ),
+        (
+            "gate_impact_stale",
+            "gate.impact_stale",
+            "candidate(s) whose impact report is missing or older than the newest approval in the workspaces that receive them; a person who may publish reads it again with oml workspaces impact <workspace> --candidate <id>",
         ),
         (
             "releases_overridden",
@@ -10704,6 +10789,7 @@ mod tests {
                 "release.repointed: not read; an admin key reads it".to_owned(),
                 "gate.no_gate_run: not read; an admin key reads it".to_owned(),
                 "gate.blocked: not read; an admin key reads it".to_owned(),
+                "gate.impact_stale: not read; an admin key reads it".to_owned(),
                 "gate.overridden: not read; an admin key reads it".to_owned(),
                 "gate.run_scope_insufficient: not read; an admin key reads it".to_owned(),
                 "test_run.refused: not read; an admin key reads it".to_owned(),

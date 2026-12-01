@@ -286,3 +286,41 @@ blocking finding.
   skill case's `shadows` names the last segment of each place the offered skill shadows. A
   document's `doc/` links are its markdown link targets under `doc/`, resolved among the run's
   documents.
+
+## Readings of the review fix round, 2026-12-01 (lane F1), proposed for the operator
+
+Each reading below is where d2, d3 and d6 left the reviewed behaviour open. Each is built on PR
+fix090/f1 and **proposed**, not accepted.
+
+- **A run's result is the running key's (d3, R3).** A run's full result, the claim keys each
+  case served and the decisions, was computed under the running key's reads. `GET
+  .../test-runs/{run}` serves it whole to that key alone; a person's reviewer key that may ratify
+  the run's release reads each case's ids and outcome with `detail` null; any other key, an
+  agent's included, is `access.not_found`. *Rejected:* serving the full result to every reader of
+  the node, which hands an agent the claim keys of ancestors, sources and held rows its binding or
+  a denial withholds.
+- **A release-bound agent key runs no `tip` outside an in-progress audience (d2; ADR-0085 d7).**
+  d2 lets `against` override the binding, but ADR-0085 d7 binds an agent key to `tip` only inside
+  or above an in-progress root. A `latest` or pinned agent key's `against: tip` elsewhere is
+  `request.validation`, `details.field: against`. Service keys keep `tip`, since a CI key already
+  reads candidates (d7). *Rejected:* downgrading the run to the key's own binding, which records a
+  run as `tip` that did not read the tip.
+- **A recompute never lowers a recorded gate (d6; ADR-0087 d7; D3 of 2026-11-30).** A gate 3 or
+  gate 4 record computed under another read scope for the same manifest digest keeps every item
+  still open on the recorded one, until a ratifier overrides it; under the same scope the new
+  record replaces the old, overrides kept for the items still listed. *Rejected:* last writer
+  wins, which lets a ratifier with narrower reads wipe a blocking finding no one acknowledged.
+
+**Questions for the operator.**
+
+- **gates-6: a pending gate-list proposal cannot be withdrawn or rejected.** One unratified
+  proposal blocks every later proposal on the node (`proposal.pending`), as a pending ladder move
+  does (ADR-0009 d3), the pattern decision 15 names. Recommendation: a withdrawal by any key of the
+  proposer's person and a rejection by another person's reviewer key, each journalled, for both
+  the gate list and the ladder. Not built: decision 15 names the ladder's pattern, which has
+  neither act.
+- **gates-10: the 30-runs cap is per workspace, gate and advisory runs together (decision 15).**
+  Any reader key, an agent's included, can use the hour up with advisory `tip` runs and leave CI's
+  gate run refused `limit.rate`. Recommendation: count gate runs apart from advisory ones, or give
+  advisory runs a per-key share. Not built, since decision 15 sets the count as written; the
+  count is now re-read after the chain head, so two concurrent runs never both pass it.
