@@ -9,11 +9,12 @@ answers: what a person sees before publishing a release about its effect on othe
 
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, every default as drafted · proposed the same
 day · amended 2026-11-30 by the operator (D4, D5: lane D's readings for #421 decided, and the Twin parts
-line; at the end of this record)
+line; at the end of this record) · amended 2026-12-01 by the operator (F1-3: the Twin parts line's
+correction decided; on that line)
 
 **Release:** not scheduled; after ADR-0085, beside ADR-0086
 
-**Twin parts** (ADR-0090 d18, PR #388): the impact report cache, `impact_reports` (migration 0084), is folded from the `workspace.impact_report` events, so a rebuild restores it from the journal, as it does the gate record ADR-0086 keeps. *(Amended 2026-11-30 by the operator, D4: the report is computed on its first read and cached; until then this line said the report stores nothing.)* *(Read 2026-12-01, lane F1, proposed: `workspace.impact_report` carries digests and gate 4's outcome and blocking finding ids, never the report body, so a rebuild folds gate 4 and the overrides that name its findings, and the cache itself is not rebuilt: the next read computes the report again.)*
+**Twin parts** (ADR-0090 d18, PR #388): the impact report cache, `impact_reports` (migration 0084), is folded from the `workspace.impact_report` events, so a rebuild restores it from the journal, as it does the gate record ADR-0086 keeps. *(Amended 2026-11-30 by the operator, D4: the report is computed on its first read and cached; until then this line said the report stores nothing.)* *(Read 2026-12-01 by lane F1, decided by the operator, 2026-12-01 (F1-3): `workspace.impact_report` carries digests and gate 4's outcome and blocking finding ids, never the report body, so a rebuild folds gate 4 and the overrides that name its findings, and the cache itself is not rebuilt: the next read computes the report again.)*
 
 **Amends:** ADR-0050 (d1: the near-copy check may run over every workspace the caller reads, for this
 report only)
