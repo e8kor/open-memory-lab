@@ -1780,6 +1780,78 @@ async fn thirty_gate_runs_an_hour_refuse_the_next_gate_run_and_leave_advisory_ru
         .expect("an advisory run in its own pool");
 }
 
+/// Thirty candidate runs in the hour by a person's reader key, which may
+/// not ratify the candidate, are advisory: each records no gate, they use
+/// the advisory pool up, and a service key's gate run is still admitted and
+/// records gate 3; the proposer's own candidate run is advisory too
+/// (ADR-0086 R2 of 2026-12-01; review finding server-new-1).
+#[tokio::test]
+async fn candidate_runs_by_a_key_that_may_not_ratify_are_advisory_and_leave_a_service_keys_gate_run_admitted()
+ {
+    let r = rig().await;
+    let id = r.cut(&r.alice).await;
+    let against = format!("candidate:{id}");
+    let pat = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reader,
+                UsedBy::Person,
+                "pat",
+                vec![grant("team", Role::Reader)],
+            ),
+            Some("a reader person"),
+        )
+        .await
+        .expect("pat");
+    counted::link_to(&r.app, r.admin(), pat.key_id, "pat").await;
+    let ci = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reader,
+                UsedBy::Service,
+                "ci",
+                vec![grant("team", Role::Reader)],
+            ),
+            Some("the CI key"),
+        )
+        .await
+        .expect("ci");
+    let own = r
+        .run(&r.alice, "team", &against)
+        .await
+        .expect("the proposer's candidate run");
+    assert!(!own.gate, "the proposer may not ratify: advisory");
+    for _ in 1..oml_app::domain::test_case::RUNS_PER_HOUR_MAX {
+        let run = r.run(&pat, "team", &against).await.expect("an advisory candidate run");
+        assert!(!run.gate, "a reader person may not ratify: advisory");
+    }
+    let err = r.run(&pat, "team", &against).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::TestRunsRate {
+                runs: "advisory",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    let run = r
+        .run(&ci, "team", &against)
+        .await
+        .expect("the service key's gate run is counted in its own pool");
+    assert!(run.gate, "a service key's candidate run is a gate run");
+    let ratifier = r
+        .run(&r.bob, "team", &against)
+        .await
+        .expect("a ratifier's gate run");
+    assert!(ratifier.gate, "bob may ratify alice's candidate");
+}
+
 // ---- #420 with #419 and #421: gates 3 and 4 run (ADR-0086 d6; ADR-0087
 // d7).
 
