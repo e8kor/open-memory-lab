@@ -292,6 +292,7 @@ where
             .collect();
         let in_release: BTreeSet<(Uuid, &str)> = members.iter().map(|m| m.claim()).collect();
         let mut out = Vec::new();
+        let mut staged: Vec<(Uuid, SupersedeRequest)> = Vec::new();
         for member in &members {
             let Some(tip) = tips
                 .iter()
@@ -334,6 +335,7 @@ where
                     crate::ports::StoreError::Backend("a staged write answered nothing".to_owned())
                 })?
                 .receipt;
+            staged.push((receipt.replaces.artifact_id, req));
             out.push(Restored {
                 workspace_id: member.workspace_id,
                 claim_key: member.claim_key.clone(),
@@ -366,6 +368,7 @@ where
                     crate::ports::StoreError::Backend("a staged write answered nothing".to_owned())
                 })?
                 .receipt;
+            staged.push((receipt.replaces.artifact_id, req));
             out.push(Restored {
                 workspace_id: tip.workspace_id,
                 claim_key: tip.claim_key.clone(),
@@ -375,6 +378,11 @@ where
             });
         }
         self.commit_staged(chain).await?;
+        // Each staged supersession reports as one sent alone does, once the
+        // chain committed (ADR-0054 d5; ADR-0030 d9).
+        for (replaced, req) in &staged {
+            self.superseded(&caller.key, *replaced, req);
+        }
         Ok(out)
     }
 }

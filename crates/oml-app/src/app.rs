@@ -7384,7 +7384,8 @@ where
     /// `access.not_found`; one no longer pending,
     /// `workspace.transition_refused` `stale`; the proposer's own person,
     /// `review.ratifier_is_proposer`, under `sole_admin` too, since that
-    /// person withdraws instead. The chain head is read first (ADR-0097 d2).
+    /// person withdraws instead, and a key of the proposing principal, as
+    /// ratification refuses it. The chain head is read first (ADR-0097 d2).
     ///
     /// # Errors
     /// The refusals above, the caller's key and access, and the store's.
@@ -7411,6 +7412,17 @@ where
         let proposal = self
             .pending_transition(key.tenant_id, workspace_id, transition_id)
             .await?;
+        // R2, as ratification reads it: a key of the proposing principal is
+        // the same identity, whichever person it counts as (ADR-0009 d3;
+        // ADR-0010 R2).
+        if ratifier_is_proposer(
+            proposal.proposer_key_id,
+            &proposal.proposer_principal,
+            key.key_id,
+            &key.principal,
+        ) {
+            return Err(AppError::RatifierIsProposer);
+        }
         if self.counted_person_of(key).await?.is_none() {
             return Err(AppError::CountsAsNoPerson {
                 act: "ladder rejection",
@@ -13441,14 +13453,20 @@ where
             }));
         }
         committed?;
-        // A supersession labels the key's recall that served the target,
-        // and a citation labels the version it cites (ADR-0054 d5).
-        self.offer_act(
-            key.tenant_id,
-            key.key_id,
-            receipt.replaces.artifact_id,
-            Label::Superseded,
-        );
+        self.superseded(key, receipt.replaces.artifact_id, req);
+        Ok(Some(SupersedeOutcome {
+            receipt,
+            replayed: false,
+        }))
+    }
+
+    /// What a committed supersession of `replaced` by `key` reports: the
+    /// label on the key's recall that served the target, a citation's on
+    /// the version it cites (ADR-0054 d5), and a curator's act (ADR-0030
+    /// d5, d9). A supersession sent alone reports it at its commit; one
+    /// staged on a chain, once the chain commits.
+    pub(crate) fn superseded(&self, key: &KeyRecord, replaced: Uuid, req: &SupersedeRequest) {
+        self.offer_act(key.tenant_id, key.key_id, replaced, Label::Superseded);
         for cited in &req.derives_from {
             self.offer_act(key.tenant_id, key.key_id, *cited, Label::Derived);
         }
@@ -13459,10 +13477,6 @@ where
                 CuratorAct::Write.as_str()
             });
         }
-        Ok(Some(SupersedeOutcome {
-            receipt,
-            replayed: false,
-        }))
     }
 
     /// Propose a claim edge `from_artifact_id -> to_artifact_id` carrying
