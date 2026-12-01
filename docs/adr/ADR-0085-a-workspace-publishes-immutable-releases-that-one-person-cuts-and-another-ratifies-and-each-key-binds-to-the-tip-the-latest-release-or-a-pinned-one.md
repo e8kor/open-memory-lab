@@ -1145,7 +1145,8 @@ recommendation, which kept the mark for life as `one_person` is kept.
   - *Rejected:* the mark for life, the re-review's recommendation, which keeps the unreleased tip
     flowing to agents after the person whose standing let it through has lost that standing; and
     revoking the key, which ends reads that `latest` still serves.
-- **The build's readings, [fix-round reading, for the operator].**
+- **The build's readings, decided by the operator, 2026-12-01.** The operator accepted all four on
+  2026-12-01; each is **decided by the operator, 2026-12-01**.
   - (1) An issuer that counted as no person at issuance (`issuer_person` empty, a key issued before
     v0.8.6 or by an admin key with no person) never qualifies, so its `reviewer_tip` key reads as
     `latest`; ADR-0097 links every admin key to a person, so only such keys meet it.
