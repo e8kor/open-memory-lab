@@ -72,10 +72,11 @@ def sync_detailed(
 
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that
     counts as a person other than the proposer's, and other than the issuing admin's where the proposing
-    key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too); an admin,
-    agent or service key is access.verb_ceiling before any lookup. A transition the workspace does not
-    hold is access.not_found; one no longer pending is workspace.transition_refused, reason stale. The
-    chain head is read first. Journals workspace.transition_rejected. A resubmission under the same
+    key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too), and not a key
+    of the proposing principal, as for ratify (review.ratifier_is_proposer); an admin, agent or service
+    key is access.verb_ceiling before any lookup. A transition the workspace does not hold is
+    access.not_found; one no longer pending is workspace.transition_refused, reason stale. The chain
+    head is read first. Journals workspace.transition_rejected. A resubmission under the same
     Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d3 layer 4).
     Since v0.9.0.
 
@@ -122,10 +123,11 @@ def sync(
 
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that
     counts as a person other than the proposer's, and other than the issuing admin's where the proposing
-    key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too); an admin,
-    agent or service key is access.verb_ceiling before any lookup. A transition the workspace does not
-    hold is access.not_found; one no longer pending is workspace.transition_refused, reason stale. The
-    chain head is read first. Journals workspace.transition_rejected. A resubmission under the same
+    key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too), and not a key
+    of the proposing principal, as for ratify (review.ratifier_is_proposer); an admin, agent or service
+    key is access.verb_ceiling before any lookup. A transition the workspace does not hold is
+    access.not_found; one no longer pending is workspace.transition_refused, reason stale. The chain
+    head is read first. Journals workspace.transition_rejected. A resubmission under the same
     Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d3 layer 4).
     Since v0.9.0.
 
@@ -167,10 +169,11 @@ async def asyncio_detailed(
 
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that
     counts as a person other than the proposer's, and other than the issuing admin's where the proposing
-    key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too); an admin,
-    agent or service key is access.verb_ceiling before any lookup. A transition the workspace does not
-    hold is access.not_found; one no longer pending is workspace.transition_refused, reason stale. The
-    chain head is read first. Journals workspace.transition_rejected. A resubmission under the same
+    key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too), and not a key
+    of the proposing principal, as for ratify (review.ratifier_is_proposer); an admin, agent or service
+    key is access.verb_ceiling before any lookup. A transition the workspace does not hold is
+    access.not_found; one no longer pending is workspace.transition_refused, reason stale. The chain
+    head is read first. Journals workspace.transition_rejected. A resubmission under the same
     Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d3 layer 4).
     Since v0.9.0.
 
@@ -215,10 +218,11 @@ async def asyncio(
 
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that
     counts as a person other than the proposer's, and other than the issuing admin's where the proposing
-    key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too); an admin,
-    agent or service key is access.verb_ceiling before any lookup. A transition the workspace does not
-    hold is access.not_found; one no longer pending is workspace.transition_refused, reason stale. The
-    chain head is read first. Journals workspace.transition_rejected. A resubmission under the same
+    key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too), and not a key
+    of the proposing principal, as for ratify (review.ratifier_is_proposer); an admin, agent or service
+    key is access.verb_ceiling before any lookup. A transition the workspace does not hold is
+    access.not_found; one no longer pending is workspace.transition_refused, reason stale. The chain
+    head is read first. Journals workspace.transition_rejected. A resubmission under the same
     Idempotency-Key answers the recorded rejection with Idempotency-Replay: true (ADR-0070 d3 layer 4).
     Since v0.9.0.
 

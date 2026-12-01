@@ -18,6 +18,7 @@ def _get_kwargs(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
     if not isinstance(x_request_id, Unset):
@@ -28,6 +29,9 @@ def _get_kwargs(
 
     if not isinstance(traceparent, Unset):
         headers["traceparent"] = traceparent
+
+    if not isinstance(idempotency_key, Unset):
+        headers["Idempotency-Key"] = idempotency_key
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -73,14 +77,16 @@ def sync_detailed(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[ErrorEnvelope | GateListProposal]:
     """Reject another person's pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
 
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that
     counts as a person other than the proposer's (review.ratifier_is_proposer otherwise); an admin,
     agent or service key is access.verb_ceiling. A proposal no longer pending, or one the workspace does
-    not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected.
-    Since v0.9.0.
+    not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected. A
+    resend under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true
+    (ADR-0070 d5; since the fix round of 2026-12-01). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -93,6 +99,7 @@ def sync_detailed(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -108,6 +115,7 @@ def sync_detailed(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     )
 
     response = client.get_httpx_client().request(
@@ -125,14 +133,16 @@ def sync(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> ErrorEnvelope | GateListProposal | None:
     """Reject another person's pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
 
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that
     counts as a person other than the proposer's (review.ratifier_is_proposer otherwise); an admin,
     agent or service key is access.verb_ceiling. A proposal no longer pending, or one the workspace does
-    not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected.
-    Since v0.9.0.
+    not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected. A
+    resend under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true
+    (ADR-0070 d5; since the fix round of 2026-12-01). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -145,6 +155,7 @@ def sync(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -161,6 +172,7 @@ def sync(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     ).parsed
 
 
@@ -172,14 +184,16 @@ async def asyncio_detailed(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[ErrorEnvelope | GateListProposal]:
     """Reject another person's pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
 
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that
     counts as a person other than the proposer's (review.ratifier_is_proposer otherwise); an admin,
     agent or service key is access.verb_ceiling. A proposal no longer pending, or one the workspace does
-    not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected.
-    Since v0.9.0.
+    not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected. A
+    resend under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true
+    (ADR-0070 d5; since the fix round of 2026-12-01). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -192,6 +206,7 @@ async def asyncio_detailed(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -207,6 +222,7 @@ async def asyncio_detailed(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -222,14 +238,16 @@ async def asyncio(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> ErrorEnvelope | GateListProposal | None:
     """Reject another person's pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
 
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that
     counts as a person other than the proposer's (review.ratifier_is_proposer otherwise); an admin,
     agent or service key is access.verb_ceiling. A proposal no longer pending, or one the workspace does
-    not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected.
-    Since v0.9.0.
+    not hold, is access.not_found. The chain head is read first. Journals workspace.gates_rejected. A
+    resend under the same Idempotency-Key answers the recorded rejection with Idempotency-Replay: true
+    (ADR-0070 d5; since the fix round of 2026-12-01). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -242,6 +260,7 @@ async def asyncio(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -259,5 +278,6 @@ async def asyncio(
             x_request_id=x_request_id,
             x_correlation_id=x_correlation_id,
             traceparent=traceparent,
+            idempotency_key=idempotency_key,
         )
     ).parsed

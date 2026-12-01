@@ -18,6 +18,7 @@ def _get_kwargs(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
     if not isinstance(x_request_id, Unset):
@@ -28,6 +29,9 @@ def _get_kwargs(
 
     if not isinstance(traceparent, Unset):
         headers["traceparent"] = traceparent
+
+    if not isinstance(idempotency_key, Unset):
+        headers["Idempotency-Key"] = idempotency_key
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -73,13 +77,16 @@ def sync_detailed(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[ErrorEnvelope | GateListProposal]:
     """Withdraw a pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
 
      Requires: the proposing key, or any key that counts as the proposer's person and reads the
     workspace; any other key is access.author_only. A proposal no longer pending, or one the workspace
     does not hold, is access.not_found. The chain head is read first. Journals
-    workspace.gates_withdrawn; the next proposal on the workspace is admitted. Since v0.9.0.
+    workspace.gates_withdrawn; the next proposal on the workspace is admitted. A resend under the same
+    Idempotency-Key answers the recorded withdrawal with Idempotency-Replay: true (ADR-0070 d5; since
+    the fix round of 2026-12-01). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -92,6 +99,7 @@ def sync_detailed(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -107,6 +115,7 @@ def sync_detailed(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     )
 
     response = client.get_httpx_client().request(
@@ -124,13 +133,16 @@ def sync(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> ErrorEnvelope | GateListProposal | None:
     """Withdraw a pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
 
      Requires: the proposing key, or any key that counts as the proposer's person and reads the
     workspace; any other key is access.author_only. A proposal no longer pending, or one the workspace
     does not hold, is access.not_found. The chain head is read first. Journals
-    workspace.gates_withdrawn; the next proposal on the workspace is admitted. Since v0.9.0.
+    workspace.gates_withdrawn; the next proposal on the workspace is admitted. A resend under the same
+    Idempotency-Key answers the recorded withdrawal with Idempotency-Replay: true (ADR-0070 d5; since
+    the fix round of 2026-12-01). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -143,6 +155,7 @@ def sync(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,6 +172,7 @@ def sync(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     ).parsed
 
 
@@ -170,13 +184,16 @@ async def asyncio_detailed(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[ErrorEnvelope | GateListProposal]:
     """Withdraw a pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
 
      Requires: the proposing key, or any key that counts as the proposer's person and reads the
     workspace; any other key is access.author_only. A proposal no longer pending, or one the workspace
     does not hold, is access.not_found. The chain head is read first. Journals
-    workspace.gates_withdrawn; the next proposal on the workspace is admitted. Since v0.9.0.
+    workspace.gates_withdrawn; the next proposal on the workspace is admitted. A resend under the same
+    Idempotency-Key answers the recorded withdrawal with Idempotency-Replay: true (ADR-0070 d5; since
+    the fix round of 2026-12-01). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -189,6 +206,7 @@ async def asyncio_detailed(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -204,6 +222,7 @@ async def asyncio_detailed(
         x_request_id=x_request_id,
         x_correlation_id=x_correlation_id,
         traceparent=traceparent,
+        idempotency_key=idempotency_key,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -219,13 +238,16 @@ async def asyncio(
     x_request_id: str | Unset = UNSET,
     x_correlation_id: str | Unset = UNSET,
     traceparent: str | Unset = UNSET,
+    idempotency_key: str | Unset = UNSET,
 ) -> ErrorEnvelope | GateListProposal | None:
     """Withdraw a pending gate-list proposal; the list in force is unchanged (ADR-0086 F1-1).
 
      Requires: the proposing key, or any key that counts as the proposer's person and reads the
     workspace; any other key is access.author_only. A proposal no longer pending, or one the workspace
     does not hold, is access.not_found. The chain head is read first. Journals
-    workspace.gates_withdrawn; the next proposal on the workspace is admitted. Since v0.9.0.
+    workspace.gates_withdrawn; the next proposal on the workspace is admitted. A resend under the same
+    Idempotency-Key answers the recorded withdrawal with Idempotency-Replay: true (ADR-0070 d5; since
+    the fix round of 2026-12-01). Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -238,6 +260,7 @@ async def asyncio(
         x_request_id (str | Unset):
         x_correlation_id (str | Unset):
         traceparent (str | Unset):
+        idempotency_key (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -255,5 +278,6 @@ async def asyncio(
             x_request_id=x_request_id,
             x_correlation_id=x_correlation_id,
             traceparent=traceparent,
+            idempotency_key=idempotency_key,
         )
     ).parsed

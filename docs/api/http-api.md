@@ -548,7 +548,7 @@ Requires: a person's key (used_by person) with reviewer effective access on the 
 |---|---|---|---|---|
 | `workspace` | path | WorkspaceRef | yes |  |
 | `release` | path | string | yes | A candidate's id, or a published release's label. |
-| `Idempotency-Key` | header | string | no | Optional on a release act. |
+| `Idempotency-Key` | header | string | no | Optional on a release act and on ending a gate-list proposal. |
 
 **Request body** (`application/json`)
 
@@ -569,7 +569,7 @@ Requires: a person's key (used_by person) with reviewer effective access on the 
 |---|---|---|---|---|
 | `workspace` | path | WorkspaceRef | yes |  |
 | `release` | path | string | yes | A candidate's id, or a published release's label. |
-| `Idempotency-Key` | header | string | no | Optional on a release act. |
+| `Idempotency-Key` | header | string | no | Optional on a release act and on ending a gate-list proposal. |
 
 **Request body** (`application/json`)
 
@@ -590,7 +590,7 @@ Requires: a person's key (used_by person) with reviewer effective access on the 
 |---|---|---|---|---|
 | `workspace` | path | WorkspaceRef | yes |  |
 | `release` | path | string | yes | A candidate's id, or a published release's label. |
-| `Idempotency-Key` | header | string | no | Optional on a release act. |
+| `Idempotency-Key` | header | string | no | Optional on a release act and on ending a gate-list proposal. |
 
 **Responses.** `200` The release, its withdrawal acknowledged.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 
@@ -640,7 +640,7 @@ Requires: a person's key (used_by person) that is not an admin's and reads the w
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|
 | `workspace` | path | WorkspaceRef | yes |  |
-| `Idempotency-Key` | header | string | no | Optional on a release act. |
+| `Idempotency-Key` | header | string | no | Optional on a release act and on ending a gate-list proposal. |
 
 **Request body** (`application/json`)
 
@@ -755,6 +755,7 @@ Requires: the proposing key, or any key that counts as the proposer's person and
 |---|---|---|---|---|
 | `workspace` | path | WorkspaceRef | yes |  |
 | `proposal` | path | string | yes |  |
+| `Idempotency-Key` | header | string | no | Optional on a release act and on ending a gate-list proposal. |
 
 **Responses.** `200` The withdrawn proposal.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 
@@ -769,6 +770,7 @@ Requires: a person's key (used_by person) with reviewer effective access on the 
 |---|---|---|---|---|
 | `workspace` | path | WorkspaceRef | yes |  |
 | `proposal` | path | string | yes |  |
+| `Idempotency-Key` | header | string | no | Optional on a release act and on ending a gate-list proposal. |
 
 **Responses.** `200` The rejected proposal.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 
@@ -828,7 +830,7 @@ Requires: the proposing key, or any key that counts as the proposer's person and
 
 Reject another person's pending transition; the workspace keeps its status (as F1-1 amends it).
 
-Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer's, and other than the issuing admin's where the proposing key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too); an admin, agent or service key is access.verb_ceiling before any lookup.
+Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person other than the proposer's, and other than the issuing admin's where the proposing key counts as no person (review.ratifier_is_proposer otherwise, under sole_admin too), and not a key of the proposing principal, as for ratify (review.ratifier_is_proposer); an admin, agent or service key is access.verb_ceiling before any lookup.
 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|
@@ -1366,7 +1368,7 @@ Requires: a key that is not the key itself.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `binding` | object | yes | What a key reads through: tip, the promoted tip as before releases; latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a key an admin issued at tip while its tenant had one person, the server's mark and never a caller's (decision 4 of 2026-11-29). |
+| `binding` | object | yes | What a key reads through: tip, the promoted tip as before releases; latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a key an admin issued at tip while its tenant had one person (decision 4 of 2026-11-29), and reviewer_tip a key an admin or a reviewer of its workspace issued at tip (R1 of 2026-12-01): the server's marks and never a caller's. |
 | `reason` | string | no | The admin's reason, journalled in a narrowing's admin.act. |
 
 **Responses.** `200` The key's binding as it stands.; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `404` access.not_found — absent or outside read scope, indistinguishable by design.; `415` 415 request.unsupported_media — the request body's media type is not the application/json the operation declares; not retryable as sent.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
