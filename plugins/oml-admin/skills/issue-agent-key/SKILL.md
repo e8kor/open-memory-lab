@@ -58,9 +58,10 @@ follows from that.
       releases; `pin` with one `--pin <workspace id>=<label>` per workspace reads that published
       release there. Pass it only if the operator asked, and say which applies before you run
       step 4. The server admits an agent key at `tip` inside or above an in-progress workspace;
-      while the tenant has one person, marked `one_person`; and when the issuing admin key or a
-      person who reviews the workspace issues it, marked `reviewer_tip`. The admin key this skill
-      runs under always qualifies, so `--binding tip` is admitted on any workspace.
+      while the tenant has one person, marked `one_person`; and when the issuing key's person is
+      an admin person or reviews the workspace, marked `reviewer_tip`. The admin key this skill
+      runs under qualifies on any workspace once it is linked to its person; an admin key that
+      counts as no person is refused, and `oml keys link-self --person <name> --reason <why>` links it.
       One case calls for a recommendation: when no release of the workspace exists and nobody can
       publish one, a `latest` agent key is refused in a protected or frozen workspace with
       approved claims. Publishing needs a second person who reviews the workspace; the persons
@@ -109,9 +110,11 @@ follows from that.
     names the key id, its grants and its default workspace. Exit `1` is the server refusing the issuance, with the reason and the rule
     it names, and nothing was issued; `name.taken` means a key of the tenant, live or revoked,
     already has that name, so ask for another; `request.validation` naming `binding` with
-    `tip_outside_in_progress` means the issuing key is neither an admin key nor a person
-    who reviews the workspace, and the workspace is outside every in-progress workspace, so
-    offer `latest` or a pin. Exit `2` is a local failure: a refusal such as an
+    `tip_outside_in_progress` means the issuing key's person is neither an admin person nor a
+    person who reviews the workspace, and the workspace is outside every in-progress workspace,
+    so offer `latest` or a pin; where the message says the admin key counts as no person, the
+    operator links it with `oml keys link-self --person <name> --reason <why>` first.
+    Exit `2` is a local failure: a refusal such as an
     existing file or no server configured, where nothing was issued, or one of the two cases at
     the end of this page. Report what the CLI printed and stop; never retry without `--out`.
 

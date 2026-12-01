@@ -4644,7 +4644,7 @@ export interface components {
             lifted?: boolean;
         };
         KeyIssueRequest: {
-            /** @description Absent: tip for a key used by a person or issued in a user root, latest for every other agent or service key. An agent or service key at tip outside a user root is admitted inside or above an in-progress workspace; marked one_person, while the tenant has one person; and marked reviewer_tip, when the issuer is an admin or a person who reviews the key's workspace, release or not; otherwise request.validation, details.field binding, details.reason tip_outside_in_progress (ADR-0085 d7; decision 4 of 2026-11-29; R1 of 2026-12-01). Since v0.9.0. */
+            /** @description Absent: tip for a key used by a person or issued in a user root, latest for every other agent or service key. An agent or service key at tip outside a user root is admitted inside or above an in-progress workspace; marked one_person, while the tenant has one person; and marked reviewer_tip, when the issuer's person is an admin person or reviews the key's workspace, release or not (an admin key that counts as no person does not qualify); otherwise request.validation, details.field binding, details.reason tip_outside_in_progress (ADR-0085 d7; decision 4 of 2026-11-29; R1 of 2026-12-01). Since v0.9.0. */
             binding?: components["schemas"]["KeyBinding"];
             role: components["schemas"]["Role"];
             /** @description The key's name: unique in its namespace (409 name.taken), never changed, never released; distinct from principal and label (ADR-0026 d9). */

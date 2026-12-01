@@ -14289,3 +14289,61 @@ async fn the_serving_role_settles_a_fix_once_and_closes_an_investigation_once() 
     }
     drop_dbs(&created).await;
 }
+
+/// `person_disabled` over the serving login under forced row security
+/// answers true for a person disabled in their own tenant, and false for
+/// the same user name, enabled, in another tenant, and for a name no entry
+/// holds: R1 and R4 read a person's standing through it (ADR-0085 R4 of
+/// 2026-12-01; ADR-0068 d8; finding r3-new-2).
+#[tokio::test]
+async fn person_disabled_answers_for_its_own_tenant_alone_under_row_security() {
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    let store = fresh_store(&created).await;
+    let app = app_over_pg(&store);
+    let acme = bootstrap_pg(&app, "acme").await;
+    let globex = bootstrap_pg(&app, "globex").await;
+    for (boot, email) in [(&acme, "ops@acme.example"), (&globex, "ops@globex.example")] {
+        app.allow_web_email(
+            boot.admin_key.value.as_str(),
+            &oml_app::types::WebEmailRequest {
+                email: oml_app::domain::web::Email::parse(email).expect("an email"),
+                user: name("ops"),
+                admin: false,
+            },
+        )
+        .await
+        .expect("the entry");
+    }
+    let admin = app
+        .caller(oml_app::types::Bearer::Key(acme.admin_key.value.as_str()))
+        .await
+        .expect("acme's admin");
+    app.disable_web_user_with_reason(&admin, &name("ops"), Some("ops left"))
+        .await
+        .expect("ops is disabled in acme");
+    assert!(
+        store
+            .person_disabled(acme.tenant_id, &name("ops"))
+            .await
+            .expect("a read"),
+        "disabled in acme"
+    );
+    assert!(
+        !store
+            .person_disabled(globex.tenant_id, &name("ops"))
+            .await
+            .expect("a read"),
+        "the same name stays enabled in globex"
+    );
+    assert!(
+        !store
+            .person_disabled(acme.tenant_id, &name("nobody"))
+            .await
+            .expect("a read"),
+        "a name no entry holds"
+    );
+    drop_dbs(&created).await;
+}

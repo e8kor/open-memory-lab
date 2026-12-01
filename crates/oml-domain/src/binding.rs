@@ -535,8 +535,10 @@ pub enum TipMark {
 /// Whether issuing an agent or service key at `tip` outside a user root is
 /// admitted, and its mark (d7; decision 4; R1(b) of 2026-12-01): inside or
 /// above an in-progress root, unmarked; else while the tenant has exactly
-/// one person, `one_person`; else when the issuer is an admin or a person
-/// who reviews the key's workspace, `reviewer_tip`. `None` refuses it.
+/// one person, `one_person`; else when the issuer's person is an admin
+/// person or reviews the key's workspace, `reviewer_tip` (R6 of 2026-12-01:
+/// an admin key that counts as no person does not qualify). `None` refuses
+/// it.
 #[must_use]
 pub fn tip_issuance(
     in_progress_audience: bool,
