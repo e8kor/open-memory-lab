@@ -1554,6 +1554,91 @@ impl oml_app::telemetry::Telemetry for Offered {
     }
 }
 
+/// Records every item the app offers the telemetry port.
+#[derive(Default)]
+struct Recorded(std::sync::Mutex<Vec<oml_app::telemetry::TelemetryItem>>);
+
+impl oml_app::telemetry::Telemetry for Recorded {
+    fn offer(&self, item: oml_app::telemetry::TelemetryItem) {
+        self.0.lock().expect("items").push(item);
+    }
+
+    fn flush(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async {})
+    }
+
+    fn served(
+        &self,
+        _: Uuid,
+        _: Uuid,
+        _: Uuid,
+    ) -> oml_app::telemetry::TelemetryFuture<'_, Option<oml_app::telemetry::ServedRecall>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn explicit_labels_today(
+        &self,
+        _: Uuid,
+        _: Uuid,
+    ) -> oml_app::telemetry::TelemetryFuture<'_, u64> {
+        Box::pin(async { Ok(0) })
+    }
+
+    fn events(
+        &self,
+        _: Uuid,
+        _: Option<(oml_app::domain::EventTime, Uuid)>,
+        _: u32,
+    ) -> oml_app::telemetry::TelemetryFuture<'_, Vec<oml_app::telemetry::StoredEvent>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn labelled_queries(
+        &self,
+        _: Uuid,
+    ) -> oml_app::telemetry::TelemetryFuture<'_, Vec<oml_app::telemetry::LabelledQuery>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+/// A restore's staged supersession labels the tip it replaced
+/// `superseded` once its chain commits, as a supersession sent alone does
+/// (ADR-0054 d5; ADR-0085 F1; the re-review's note on restore_once).
+#[tokio::test]
+async fn a_restores_staged_supersession_labels_the_tip_it_replaced() {
+    let r = rig().await;
+    let dave = dave(&r).await;
+    let a = r.approved("a", "team", MemoryKind::Memory).await;
+    let first = r.cut(&r.alice).await;
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    let tip = changed(&r, "a2", a, "a changed text").await;
+    let recorded = std::sync::Arc::new(Recorded::default());
+    let watched = App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    )
+    .with_telemetry(recorded.clone());
+    let done = watched
+        .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("a restore");
+    assert_eq!(done.len(), 1, "{done:?}");
+    let items = recorded.0.lock().expect("items");
+    assert!(
+        items.iter().any(|i| matches!(
+            i,
+            oml_app::telemetry::TelemetryItem::Act(act)
+                if act.artifact_id == tip
+                    && act.key_id == dave.key_id
+                    && act.label == oml_app::telemetry::Label::Superseded
+        )),
+        "{items:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_test_run_writes_no_recall_event_and_moves_no_meter() {
     let r = rig().await;
