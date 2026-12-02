@@ -78,6 +78,16 @@ where
         }
     }
 
+    /// Whether `key` passes [`Self::check_key`] only through its `unlinked`
+    /// admission: a suspended key, or a bearer admin key whose link waits
+    /// on its person (ADR-0097 d21, d22, the production migration).
+    pub(crate) fn admitted_by_the_upgrade_window_alone(key: &KeyRecord) -> bool {
+        key.suspended.is_some()
+            || (key.role == Role::Admin
+                && key.credential == crate::types::Credential::Bearer
+                && key.link_pending.is_some())
+    }
+
     /// Whether `key`'s expiry has come on this lead's clock, as a key read
     /// serves it (ADR-0079 d3).
     #[must_use]

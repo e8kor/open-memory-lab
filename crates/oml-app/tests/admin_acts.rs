@@ -6,6 +6,7 @@
 use oml_app::App;
 use oml_app::app::Caller;
 use oml_app::app::Capacity;
+use oml_app::app::PersonAsk;
 use oml_app::domain::access::Covers;
 use oml_app::domain::admin_act::AdminActState;
 use oml_app::domain::name::{Name, NamedKind, Reference};
@@ -17,7 +18,7 @@ use oml_app::ports::JournalStore as _;
 use oml_app::ports::WebStore as _;
 use oml_app::types::{
     AdminActRefusal, AppError, Bearer, BootstrapRequest, BootstrapResult, GrantRequest,
-    IssueKeyRequest, IssuedKey, NewWorkspace, WebEmailRequest,
+    IssueKeyRequest, IssuedKey, NewWorkspace, SuspensionCause, WebEmailRequest,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
@@ -1847,6 +1848,134 @@ async fn a_suspended_unlinked_admin_key_still_links_itself_and_converts_itself()
         .rescan(r.admin(), 0, 10)
         .await
         .expect("the maintenance key reads counts");
+}
+
+/// `GET /v2/whoami`'s own read, `whoami_served` with the key's value,
+/// answers an admin key the first start suspended as unlinked, with its
+/// role and `used_by`, exactly as `whoami` does: the deployer reads it
+/// before it converts the key (ADR-0097 d21, the production migration; the
+/// v0.8.6 deployer rehearsal).
+#[tokio::test]
+async fn whoami_served_answers_an_admin_key_suspended_as_unlinked_with_its_role_and_used_by() {
+    let r = rig().await;
+    r.admin_person("alice").await;
+    let sweep = r
+        .app
+        .suspend_unlinked_admin_keys(&[r.boot.tenant_id])
+        .await
+        .expect("the upgrade window");
+    assert_eq!(sweep.suspended, 1);
+    let held = r
+        .store
+        .key(r.boot.tenant_id, r.boot.admin_key.key_id)
+        .await
+        .expect("read")
+        .expect("held");
+    assert_eq!(
+        held.suspended.as_ref().map(|s| s.cause),
+        Some(SuspensionCause::Unlinked)
+    );
+    let read = r.app.whoami(r.admin()).await.expect("whoami answers");
+    for ask in [PersonAsk::Omit, PersonAsk::Person, PersonAsk::WithStart] {
+        let (served, _) = r
+            .app
+            .whoami_served(Bearer::Key(r.admin()), ask)
+            .await
+            .unwrap_or_else(|e| panic!("{ask:?}: the route's read answers: {e:?}"));
+        assert_eq!(served.key.key_id, r.boot.admin_key.key_id);
+        assert_eq!(served.key.role, Role::Admin);
+        assert_eq!(served.key.used_by, held.used_by);
+        assert_eq!(
+            (served.key.key_id, served.key.role, served.key.used_by),
+            (read.key.key_id, read.key.role, read.key.used_by),
+            "{ask:?}: the route's read and whoami agree"
+        );
+    }
+}
+
+/// Whoami admits only the unlinked suspension inside its thirty days: an
+/// admin key suspended by an act against its admin, one suspended as
+/// unlinked past the window, and one whose issuance waits on a second
+/// admin are refused there as on every route, by both reads (ADR-0097 d8,
+/// d21, d23).
+#[tokio::test]
+async fn whoami_refuses_an_admin_key_suspended_against_its_admin_or_past_the_unlinked_window() {
+    async fn refused(r: &Rig, value: &str, why: &str) -> (AppError, AppError) {
+        let read = r.app.whoami(value).await.expect_err(why);
+        let served = r
+            .app
+            .whoami_served(Bearer::Key(value), PersonAsk::Omit)
+            .await
+            .map(|_| ())
+            .expect_err(why);
+        (read, served)
+    }
+
+    // Suspended by an act against carol, its admin person.
+    let (r, carols) = three_admins().await;
+    let alice = r.admin_session("alice").await;
+    r.app
+        .allow_web_email_with_reason(
+            Bearer::Session(&alice),
+            &entry_of("carol", false),
+            true,
+            Some("carol's laptop was stolen"),
+        )
+        .await
+        .expect("alice un-flags carol");
+    let held = r
+        .store
+        .key(r.boot.tenant_id, carols.key_id)
+        .await
+        .expect("read")
+        .expect("held");
+    assert_eq!(
+        held.suspended.as_ref().map(|s| s.cause),
+        Some(SuspensionCause::AgainstAdmin)
+    );
+    let (read, served) = refused(&r, carols.value.as_str(), "against its admin").await;
+    assert!(matches!(read, AppError::KeySuspended), "{read:?}");
+    assert!(matches!(served, AppError::KeySuspended), "{served:?}");
+
+    // Suspended as unlinked, thirty-one days ago.
+    let r = rig().await;
+    r.admin_person("alice").await;
+    r.app
+        .suspend_unlinked_admin_keys(&[r.boot.tenant_id])
+        .await
+        .expect("the upgrade window");
+    r.app
+        .whoami_served(Bearer::Key(r.admin()), PersonAsk::Omit)
+        .await
+        .expect("inside the window");
+    r.clock.advance(31 * DAY);
+    let (read, served) = refused(&r, r.admin(), "past the window").await;
+    assert!(matches!(read, AppError::KeySuspended), "{read:?}");
+    assert!(matches!(served, AppError::KeySuspended), "{served:?}");
+
+    // An admin key whose issuance waits on a second admin person.
+    let r = two_admins().await;
+    let pending = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &IssueKeyRequest {
+                role: Role::Admin,
+                grants: Vec::new(),
+                used_by: Some(UsedBy::Person),
+                person: Some(name("alice")),
+                ..agent_req()
+            },
+            Some("a second key for alice"),
+        )
+        .await
+        .expect("a pending admin key");
+    let (read, served) = refused(&r, pending.value.as_str(), "pending its confirmation").await;
+    assert!(matches!(read, AppError::KeyPendingConfirmation), "{read:?}");
+    assert!(
+        matches!(served, AppError::KeyPendingConfirmation),
+        "{served:?}"
+    );
 }
 
 /// The first start converts a live admin key `used_by: service` to a
