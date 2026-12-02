@@ -95,7 +95,7 @@ families ([metrics](../reference/metrics.md)).
 
 ## What happens on erase
 
-No verb journals `lifecycle.erase` in this build: erasure by crypto-shredding is designed ([ADR-0005](https://github.com/e8kor/open-memory-lab/blob/main/docs/adr/ADR-0005-erasure-by-crypto-shredding.md)) and not built. The lake writer already handles the event, as follows.
+An admin fix's erase journals `lifecycle.erase` once a second admin person confirms its shred, or at once under `sole_admin` ([admin limits](../architecture/roles-and-keys.md#admin-limits); [ADR-0005](https://github.com/e8kor/open-memory-lab/blob/main/docs/adr/ADR-0005-erasure-by-crypto-shredding.md)). The lake writer handles the event as follows.
 
 On `lifecycle.erase`, the writer destroys the version's key in `artifact_keys` and rewrites its
 `silver.claims` row as `erased` with no body. Every older table version that still holds the sealed body

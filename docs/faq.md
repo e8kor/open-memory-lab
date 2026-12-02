@@ -92,6 +92,10 @@ An agent can write and read. Its tools reach no verb that approves, signs, demot
 
 ## Run a server
 
+### Can one admin issue keys alone?
+
+Yes, in two cases. In a tenant that has only ever had one admin person, every admin act takes effect at once and is marked `sole_admin`; once a second person has held the admin flag, the tenant never returns to that state. In any tenant, an admin person issues a time-boxed reader, submitter or contributor key at once: its grants are in shared workspaces, it expires within 24 hours, and a second admin person settles it afterwards ([time boxes](architecture/roles-and-keys.md#time-boxes)). Otherwise, an act that widens access, such as a key, a grant, a connect code, a raised limit or a public workspace, waits until a second admin person, an admin for at least seven days, confirms it with `oml admin confirm`. An act that narrows access, such as a denial or `oml keys revoke`, takes effect at once. See [roles and keys](architecture/roles-and-keys.md#admin-acts).
+
 ### Why does `oml quickstart` fail?
 
 Port `8080` may be in use, so pass `--port`. Docker must be installed. See [run a server](start/run-your-own.md).

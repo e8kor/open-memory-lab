@@ -505,6 +505,11 @@ operator the same day. It is built in v0.8.4.
 Decided by the operator on 2026-11-24 (D6, D8 of the v0.8.5 console round); recorded in [ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md).
 Decided, not built.
 
+*Note of 2026-12-02:* built in v0.8.5 with ADR-0096: the Fix tab at
+`/web/admin/workspace?workspace=<w>&view=fix` with demote, edit, retire and erase, the "Brief
+proposals to ratify" group and the admin To do's alerts group. The imported-versions group stays
+unbuilt, as below, and release and import rollback wait for ADR-0085.
+
 - **d9: the Fix form is a tab of the admin workspace page until the Releases view exists.**
   `/web/admin/workspace?workspace=<w>&view=fix` carries the form with the acts `POST
   /v2/admin/fixes` builds (demote, edit, retire, erase) and its confirmation step, posting to
