@@ -11665,6 +11665,14 @@ async fn the_fix_tab_takes_its_target_from_an_investigation() {
         page.contains("once a second admin person confirms"),
         "{page}"
     );
+    assert!(
+        review.contains("in a tenant that has only ever had one admin person"),
+        "{review}"
+    );
+    assert!(
+        page.contains("in a tenant that has only ever had one admin person"),
+        "{page}"
+    );
 }
 
 /// The Fix tab of a nested workspace carries the workspace's id, never its

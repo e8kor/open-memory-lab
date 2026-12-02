@@ -50,7 +50,7 @@ pub(crate) fn acts_for(status: &str) -> &'static [(&'static str, &'static str)] 
         ("retire", "retire: stop serving the claim"),
         (
             "erase",
-            "erase: stop serving every version of the claim now, and crypto-shred them once a second admin person confirms (at once while the tenant has one admin person)",
+            "erase: stop serving every version of the claim now, and crypto-shred them once a second admin person confirms (at once in a tenant that has only ever had one admin person)",
         ),
     ];
     const FROZEN: [(&str, &str); 2] = [ALL[0], ALL[3]];
@@ -165,7 +165,7 @@ fn new_fix(session: &Session, workspace: &str, status: &str, fields: &Fields) ->
     {
         let consequence = match act {
             "erase" => {
-                "Every approved version of the claim stops being served at once; its versions are crypto-shredded once a second admin person confirms, or at once while the tenant has one admin person."
+                "Every approved version of the claim stops being served at once; its versions are crypto-shredded once a second admin person confirms, or at once in a tenant that has only ever had one admin person."
             }
             "demote" => {
                 "The version stops being served at once; the one before it is served again."
@@ -224,7 +224,7 @@ fn new_fix(session: &Session, workspace: &str, status: &str, fields: &Fields) ->
     }
     let _ = write!(
         out,
-        r#"<form class="oml-form" method="get" action="{ADMIN_WORKSPACE_PATH}">{}{}{}<fieldset class="oml-radios"><legend>Act</legend>{radios}</fieldset><p class="desc">Target: version <code>{}</code>, read on the investigation's page.</p><label class="wide">Text (edit only; the version's text is on the investigation's page)<textarea name="body">{}</textarea></label><label>Reason<input name="reason" value="{}" required></label><p class="oml-consequence">Erase stops serving every version of the claim at once and crypto-shreds them once a second admin person confirms, or at once while the tenant has one admin person.</p><button type="submit" class="primary" name="step" value="review">Review fix</button></form>"#,
+        r#"<form class="oml-form" method="get" action="{ADMIN_WORKSPACE_PATH}">{}{}{}<fieldset class="oml-radios"><legend>Act</legend>{radios}</fieldset><p class="desc">Target: version <code>{}</code>, read on the investigation's page.</p><label class="wide">Text (edit only; the version's text is on the investigation's page)<textarea name="body">{}</textarea></label><label>Reason<input name="reason" value="{}" required></label><p class="oml-consequence">Erase stops serving every version of the claim at once and crypto-shreds them once a second admin person confirms, or at once in a tenant that has only ever had one admin person.</p><button type="submit" class="primary" name="step" value="review">Review fix</button></form>"#,
         hidden("workspace", workspace),
         hidden("view", "fix"),
         hidden("target", target),

@@ -59,7 +59,8 @@ HELD_BACK = {64, 66, 85, 86, 87, 90}
 PARTLY = {
     80: "offering held guardrails and steering down the workspace tree as served instructions",
     81: "escaping hidden characters in a document's text, and files, PDFs and binary documents",
-    83: "the To do groups of features that are not built, and the release amendments",
+    83: "the To do groups of features that are not built, the release amendments, and the Releases "
+        "view with its release and import rollback acts, which wait on releases",
     84: "release mode, which waits on releases",
     89: "a fix's overlay on a release, which waits on releases",
     92: "the binding filter, which waits on releases",
@@ -107,8 +108,10 @@ def render() -> tuple[str, list[str]]:
             out.append(f"| [{docgen.strip_handles(title).replace('|', '\\|')}]({BLOB}{fname}) |")
         out.append("")
     problems += [f"PARTLY names ADR-{n:04d}, which the page does not list" for n in PARTLY if n not in recs]
-    out.append("## Built in part\n")
-    out.append("These listed records are built except for the parts named here.\n")
+    out.append("## Records this release builds in part\n")
+    out.append("These records, built in v0.8.3 to v0.8.6, are built only in part; each names what is not built "
+               "yet. Older records carry their own partial status in the Release column of "
+               f"the [record index]({BLOB}index.md).\n")
     for n in sorted(x for x in PARTLY if x in recs):
         _, title, _, fname = recs[n]
         out.append(f"- [{docgen.strip_handles(title)}]({BLOB}{fname}): not built yet, {PARTLY[n]}.")
