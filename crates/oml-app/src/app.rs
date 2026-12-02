@@ -2394,15 +2394,10 @@ where
         Ok((key, access))
     }
 
-    /// The live key the value names; a value that names no live key is
-    /// `Unauthorized`, and one that names a key past its expiry is told so
-    /// (ADR-0079 d2).
-    async fn key_of_value(&self, api_key: &str) -> Result<KeyRecord, AppError> {
-        Ok(self.key_of_value_marked(api_key).await?.0)
-    }
-
-    /// [`Self::key_of_value`], and whether the value is the key's previous
-    /// one, inside a rotation's grace (ADR-0096 d13).
+    /// The live key the value names, and whether the value is the key's
+    /// previous one, inside a rotation's grace (ADR-0096 d13); a value that
+    /// names no live key is `Unauthorized`, and one that names a key past
+    /// its expiry is told so (ADR-0079 d2).
     async fn key_of_value_marked(&self, api_key: &str) -> Result<(KeyRecord, bool), AppError> {
         self.key_of_value_admitting(api_key, false).await
     }
