@@ -8,6 +8,25 @@ answers: "what each OML release changed for users and operators, newest first"
 
 Newest first. Each release is a signed tag on the [releases page](https://github.com/e8kor/open-memory-lab/releases).
 
+## 0.8.7
+
+Released 2026-12-02.
+
+**v0.8.7 is v0.8.6 with one fix: `GET /v2/whoami` answers an admin key the first start suspended as unlinked. v0.8.6 never deployed, so an upgrade from v0.8.5 goes straight to v0.8.7.** The v0.8.6 deployer rehearsal stopped at its first post-step: the deployer reads its own admin key with `GET /v2/whoami` before it converts that key with `POST /v2/keys/self/convert`, and the route refused the key that the first start had just suspended as unlinked, though [ADR-0097](adr/ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) d21 and the production migration keep that route open to it. v0.8.7 carries every change of [0.8.6](#086) below and adds no migration. An upgrade from v0.8.5 to v0.8.7 runs v0.8.6's migrations 0070 to 0079 at boot and takes v0.8.6's steps in v0.8.6's order, as [Upgrading to v0.8.6](operations/upgrades.md#upgrading-to-v086) lists them. Not in this release: the root-reach rows of ADR-0097's migration table that the operator deferred to v0.8.7 on 2026-11-28; they wait for a later release.
+
+### Upgrading
+
+[Upgrade OML, Upgrading to v0.8.7](operations/upgrades.md#upgrading-to-v087) says the same in two lines. In short:
+
+- **From v0.8.5, follow [Upgrading to v0.8.6](operations/upgrades.md#upgrading-to-v086) step by step**, reading v0.8.7 wherever it names the release to install: the read-only counts on v0.8.5, the operator token directory and the mail relay, the deployer that knows the `maintenance-key` marker before the server, migrations 0070 to 0079 at boot, then `oml keys convert-self --to maintenance` for each service's admin key and `oml keys link-self` for the CLI admin key, accepted within 30 days. Every breaking change in [0.8.6](#breaking-changes) applies.
+- **The release notes carry `<!-- oml-deployer: post-step maintenance-key -->` again**, because a deployer reaches v0.8.7 from v0.8.5: `scripts/release_markers.py` now lists v0.8.6 as a tag that never deployed, so it is never compared as the previous release.
+- **A server that ran v0.8.6** replaces the binary; there is no migration and no post-step of its own.
+- **No rescan.** The scanner's rule set stays `oml-scan/1.3`, as at v0.8.5.
+
+### The fix
+
+**Fix: `GET /v2/whoami` answers an admin key the first start of v0.8.6 suspended as unlinked.** The v0.8.6 deployer rehearsal read its own admin key with `GET /v2/whoami` before converting it and got `401 auth.invalid` with `suspended`: the route looked the key value up without the admission [ADR-0097](adr/ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) d21 and the production migration give it, while the in-process read the tests used already made it. The route now admits an admin key suspended as unlinked inside the upgrade window's thirty days, and one waiting on its link, and answers it with its role and `used_by`, so the deployer's `POST /v2/keys/self/convert` follows. A key suspended by an act against its admin, one suspended as unlinked for more than thirty days and one whose issuance waits on a second admin are still refused there, and the suspended key is still refused on every other route and on `/mcp`.
+
 ## 0.8.6
 
 Released 2026-12-01.

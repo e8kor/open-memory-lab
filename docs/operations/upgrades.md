@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-11-29
-answers: "how to upgrade an OML server: how migrations run, v0.8.6's migrations 0070 to 0079, the unlinked admin key suspended at the first start, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
+verified: 2026-12-02
+answers: "how to upgrade an OML server: how migrations run, the v0.8.7 hotfix that a v0.8.5 server upgrades to with v0.8.6's steps, v0.8.6's migrations 0070 to 0079, the unlinked admin key suspended at the first start, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
 ---
 
 # Upgrade OML
@@ -82,6 +82,16 @@ spellings that a new server refuses, and each refusal names the new spelling.
 
 Update the plugin with `claude plugin update oml@open-memory-lab`. Then set its `url` and `api_key` with
 `/plugin configure oml@open-memory-lab`. The plugin serves no tools until both are set.
+
+## Upgrading to v0.8.7
+
+v0.8.6 never deployed: `GET /v2/whoami` refused the admin key its first start suspended as
+unlinked, so the deployer's `maintenance-key` post-step stopped before `POST /v2/keys/self/convert`.
+v0.8.7 fixes that route and adds no migration. From v0.8.5, upgrade straight to v0.8.7 with
+[Upgrading to v0.8.6](#upgrading-to-v086), every step in its order and v0.8.7 wherever it names the
+release: v0.8.6's migrations 0070 to 0079 run at the first start, and the v0.8.7 notes carry the
+`maintenance-key` marker. A server that ran v0.8.6 replaces the binary and nothing else. The two
+items of ADR-0097's migration table deferred to v0.8.7 are not in this hotfix.
 
 ## Upgrading to v0.8.6
 
