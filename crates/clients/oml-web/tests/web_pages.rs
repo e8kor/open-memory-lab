@@ -11657,6 +11657,14 @@ async fn the_fix_tab_takes_its_target_from_an_investigation() {
         "{review}"
     );
     assert!(review.contains("crypto-shredded"), "{review}");
+    assert!(
+        review.contains("once a second admin person confirms"),
+        "{review}"
+    );
+    assert!(
+        page.contains("once a second admin person confirms"),
+        "{page}"
+    );
 }
 
 /// The Fix tab of a nested workspace carries the workspace's id, never its

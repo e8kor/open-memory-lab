@@ -66,7 +66,7 @@
 - [Chain format](https://e8kor.github.io/open-memory-lab/data/chain-format/): the byte-level chain spec: the signed envelope fields, canonical JSON, SHA-256 hash, Ed25519 signature, the genesis rule and the verification procedure an auditor can implement from this page alone
 - [Lake tables](https://e8kor.github.io/open-memory-lab/data/delta-tables/): every lake table column by column: Delta types, partitioning, merge keys, what each table holds and never holds, the commit protocol, and the maintenance that keeps the lake compact and erasable
 - [Glossary](https://e8kor.github.io/open-memory-lab/reference/glossary/): the terms the OML docs use and what each means
-- [Design records](https://e8kor.github.io/open-memory-lab/reference/design-records/): every accepted design record the current release builds, by subject, among them every admin act as one record with widening confirmed by a second admin person (ADR-0097, built in v0.8.6) and public workspaces (ADR-0098, built in v0.8.6)
+- [Design records](https://e8kor.github.io/open-memory-lab/reference/design-records/): every accepted design record that describes the current release, some only in part, by subject, among them every admin act as one record with widening confirmed by a second admin person (ADR-0097, built in v0.8.6) and public workspaces (ADR-0098, built in v0.8.6)
 
 ## Concepts
 

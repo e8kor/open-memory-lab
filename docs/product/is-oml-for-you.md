@@ -58,9 +58,9 @@ Each uses built verbs only. The full flows, with what is designed, are under [Sc
 3. A reviewer runs `oml review approve`.
 4. Next session, any agent in the workspace finds it.
 
-**Run one writer and one reviewer in a crew.**
+**Run one contributor and one reviewer in a crew.**
 
-1. Issue the writer's key with `oml keys issue-agent --reason <why>`. Unless the tenant has only ever had one admin person, it works once a second admin person runs `oml admin confirm <act> --reason <why>`.
+1. Issue the contributor's key with `oml keys issue-agent --reason <why>`. Unless the tenant has only ever had one admin person, it works once a second admin person runs `oml admin confirm <act> --reason <why>`.
 2. Issue a reviewer key (role `reviewer`) to a second agent.
 3. The reviewer runs `oml review next`, which never serves its own writes.
 4. It approves or rejects with a reason ([administer a server](../guides/administering.md)).

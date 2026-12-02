@@ -32,7 +32,7 @@ A row means "this mechanism produces evidence relevant to this article". It does
 
 | Data class | Where it lives | Who controls retention |
 |---|---|---|
-| Memory bodies | PostgreSQL, the object store and the lake as ciphertext, and search-index entries derived from readable text. | The operator and the tenant's admins. A journaled retirement takes content out of recall and keeps the bytes; only an admin fix's erase, confirmed by a second admin person, shreds it. |
+| Memory bodies | PostgreSQL, the object store and the lake as ciphertext, and search-index entries derived from readable text. | The operator and the tenant's admins. A journaled retirement takes content out of recall and keeps the bytes; only an admin fix's erase shreds it, once a second admin person confirms, or at once, marked `sole_admin`, in a tenant that has only ever had one admin person. |
 | Journal metadata | PostgreSQL. It records who wrote, reviewed and approved, with timestamps and placement. | OML. The record is append-only and permanent. |
 | Authentication record | PostgreSQL: one row per key and UTC day on which the key authenticated, with ids and a count, never a request. | OML. Rows are purged after 30 days. The operator's recovery of a tenant whose admins are dormant reads it. |
 | Telemetry | The monitoring stack, outside OML's data stores. | The operator. Metrics and logs carry no memory content, no query text and no principal values. See [observability](../operations/observability.md). |

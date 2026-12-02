@@ -54,6 +54,19 @@ BLURB = {
 HELD_BACK = {64, 66, 85, 86, 87, 90}
 
 
+# Listed records the ADR index reads as built only in part, with what is not built yet, in words a
+# reader of the site follows. A record named here that the page does not list fails the run.
+PARTLY = {
+    80: "offering held guardrails and steering down the workspace tree as served instructions",
+    81: "escaping hidden characters in a document's text, and files, PDFs and binary documents",
+    83: "the To do groups of features that are not built, and the release amendments",
+    84: "release mode, which waits on releases",
+    89: "a fix's overlay on a release, which waits on releases",
+    92: "the binding filter, which waits on releases",
+    97: "rotating another admin's or a person's key under a confirmation, and a grant into an "
+        "in-progress workspace, which is refused today",
+}
+
 RENAMED_ROW = re.compile(r"^\|\s*`(ADR-\d{4}[^`]*\.md)`\s*\|\s*\[`(ADR-\d{4}[^`]*\.md)`\]", re.M)
 
 
@@ -93,6 +106,13 @@ def render() -> tuple[str, list[str]]:
             _, title, status, fname = recs[n]
             out.append(f"| [{docgen.strip_handles(title).replace('|', '\\|')}]({BLOB}{fname}) |")
         out.append("")
+    problems += [f"PARTLY names ADR-{n:04d}, which the page does not list" for n in PARTLY if n not in recs]
+    out.append("## Built in part\n")
+    out.append("These listed records are built except for the parts named here.\n")
+    for n in sorted(x for x in PARTLY if x in recs):
+        _, title, _, fname = recs[n]
+        out.append(f"- [{docgen.strip_handles(title)}]({BLOB}{fname}): not built yet, {PARTLY[n]}.")
+    out.append("")
     moved = renamed()
     problems += [f"renamed record {cur} does not exist" for _, cur in moved if cur not in {r[3] for r in every.values()}]
     if moved:
