@@ -1095,7 +1095,8 @@ async fn the_first_start_suspends_an_unlinked_admin_key_which_whoami_answers_and
         "whoami answers the suspended key: {me}"
     );
     assert_eq!(me["role"], "admin", "{me}");
-    assert_eq!(me["used_by"], "agent", "{me}");
+    // The PoC row's `held_by: human` reads as `used_by: person`.
+    assert_eq!(me["used_by"], "person", "{me}");
 
     let (status, _, converted) = send(
         router,
