@@ -1061,20 +1061,34 @@ async fn the_leads_start_names_rows_that_predate_names_once_per_chain_and_a_seco
     drop_db(&db_name).await;
 }
 
-/// The deployer's sequence over a store from before v0.8.6, through the
-/// lead's own start: the first start suspends the unlinked admin key, `GET
-/// /v2/whoami` still answers it `200` as an admin key, `POST
-/// /v2/keys/self/convert` converts it, and whoami then names it a
-/// maintenance key (ADR-0097 d18, d21, the production migration; the v0.8.6
-/// deployer rehearsal).
-#[tokio::test]
-async fn the_first_start_suspends_an_unlinked_admin_key_which_whoami_answers_and_which_converts_itself()
- {
+/// The deployer's sequence over a store from before v0.8.6 whose admin key is
+/// `used_by`, through the lead's own start: the first start suspends the
+/// unlinked admin key, `GET /v2/whoami` still answers it `200` as an admin
+/// key, `POST /v2/keys/self/convert` converts it, and whoami then names it a
+/// maintenance key that reads the rescan's counts.
+async fn deployer_sequence(tenant: u128, root: u128, used_by: &str) {
     let signing = SigningKey::from_bytes(&OsIds.new_secret());
-    let tenants = [(Uuid::from_u128(0xA830), Uuid::from_u128(0xB830), "oml")];
+    let tenants = [(Uuid::from_u128(tenant), Uuid::from_u128(root), "oml")];
     let Some((db_name, store)) = poc_chains_store(&signing, &tenants).await else {
         return;
     };
+    // The PoC row's `held_by: human` reads as `used_by: person`; a deployer
+    // key from before v0.8.6 was issued `used_by: agent`, the CLI's default.
+    let mut owner = PgConnection::connect(&owner_url(&db_name))
+        .await
+        .expect("the owner connects");
+    sqlx::query("SELECT set_config('oml.tenant_id', $1, false)")
+        .bind(tenants[0].0.to_string())
+        .execute(&mut owner)
+        .await
+        .expect("bind the tenant");
+    sqlx::query("UPDATE api_keys SET used_by = $1 WHERE tenant_id = $2")
+        .bind(used_by)
+        .bind(tenants[0].0)
+        .execute(&mut owner)
+        .await
+        .expect("the key's used_by");
+    owner.close().await.expect("close");
     let started = start_lead(&store, signing.clone(), None)
         .await
         .expect("the start reads the store");
@@ -1095,8 +1109,7 @@ async fn the_first_start_suspends_an_unlinked_admin_key_which_whoami_answers_and
         "whoami answers the suspended key: {me}"
     );
     assert_eq!(me["role"], "admin", "{me}");
-    // The PoC row's `held_by: human` reads as `used_by: person`.
-    assert_eq!(me["used_by"], "person", "{me}");
+    assert_eq!(me["used_by"], used_by, "{me}");
 
     let (status, _, converted) = send(
         router,
@@ -1120,6 +1133,24 @@ async fn the_first_start_suspends_an_unlinked_admin_key_which_whoami_answers_and
     drop(started);
     drop(store);
     drop_db(&db_name).await;
+}
+
+/// The deployer's sequence for an admin key used by a person, as the PoC
+/// row reads (ADR-0097 d18, d21, the production migration; the v0.8.6
+/// deployer rehearsal).
+#[tokio::test]
+async fn the_first_start_suspends_an_unlinked_admin_key_which_whoami_answers_and_which_converts_itself()
+ {
+    deployer_sequence(0xA830, 0xB830, "person").await;
+}
+
+/// The same sequence for an admin key `used_by: agent`, the kind the
+/// deployer's post-step converts (ADR-0097 d18, d21; review finding
+/// hotfix087-5).
+#[tokio::test]
+async fn the_first_start_suspends_an_unlinked_agent_admin_key_which_whoami_answers_and_which_converts_itself()
+ {
+    deployer_sequence(0xA831, 0xB831, "agent").await;
 }
 
 /// The naming signs, and the lead never signs on top of a fork: a start

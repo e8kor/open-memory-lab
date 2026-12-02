@@ -2431,7 +2431,13 @@ where
         }
         let key = key?.ok_or(AppError::Unauthorized)?;
         self.check_key(&key, unlinked)?;
-        self.note_authenticated(&key).await;
+        // A key only the upgrade window admits authenticates as no admin: its
+        // whoami, self-link or conversion writes no row, so it never reads
+        // as admin activity to recovery (ADR-0097 d19, d21; review finding
+        // hotfix087-2).
+        if !Self::admitted_by_the_upgrade_window_alone(&key) {
+            self.note_authenticated(&key).await;
+        }
         Ok((key, previous_value))
     }
 

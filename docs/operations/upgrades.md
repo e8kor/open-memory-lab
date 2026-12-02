@@ -353,7 +353,10 @@ From the first start of v0.8.6 the server writes a key's row at its first authen
 UTC day, an admin person's sign-in included, one upsert per key per day, and a sweep each minute
 deletes rows of a day more than 30 days back. This is the one log the server keeps
 ([ADR-0042](../adr/ADR-0042-every-request-logs-one-line-under-an-id-the-caller-may-name-and-metrics-stay-off-the-public-port.md) d8, as amended on 2026-11-28): ids and a count, never a principal, address or
-request id. The request log itself stays stderr JSON lines.
+request id. The request log itself stays stderr JSON lines. A key the upgrade window alone admits, an
+admin key suspended as unlinked or one whose link waits on its person, writes no row when it reads
+`GET /v2/whoami`, links itself or converts itself, so it never counts as admin activity to recovery
+(from v0.8.7).
 
 The table covers nothing on the upgrade's first day, so `oml operator recover` refuses
 `log_too_short` for the first 30 days after the upgrade, and `oml doctor` warns
