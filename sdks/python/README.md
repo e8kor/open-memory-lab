@@ -23,6 +23,13 @@ Upgrade this SDK with a v0.8.5 server: the v0.8.4 SDK raises `ValueError` on the
 From v0.8.5 the SDK keeps an enum value it does not know as its string, and an error code it has
 never seen lands in its family's class, so a later server's new values need no SDK upgrade.
 
+Upgrade this SDK with a v0.8.6 server where it bootstraps, issues or links keys (ADR-0097 d7,
+d21, d26). Against v0.8.6, a `bootstrap_claim` without `person` and `email`, which the v0.8.5 SDK leaves
+optional, and a `link_key`, whose v0.8.5 `KeyLinkRequest` has no `reason` field, are refused
+`request.validation`. Its `issue_key` result keeps the new `admin_act` only as an additional
+property: outside `sole_admin` an admin issuance answers 201 with `admin_act.state:
+pending_confirmation`, and the key authenticates nothing until a second admin person confirms it. Write, read and review calls work across the two.
+
 Python 3.11 or later. Each release attaches a wheel and an sdist to its GitHub release; install
 the wheel from the file, or install from a checkout of the repository:
 
