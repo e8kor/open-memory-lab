@@ -37,6 +37,9 @@ stay their authors' alone until `oml admin rescan --record-held` reads them
 ([upgrades](../operations/upgrades.md)). The release's publish job runs `scripts/release_markers.py append`
 and then `check` on the notes before it creates the release, and `scripts/check_release.py` holds those steps. The version job runs `scripts/release_markers.py list` first, so a scanner source whose `RULESET` the script cannot read stops the release before anything is built; a unit test reads the real source in every pull request too.
 When the check fails, it names the line to add to the notes' source, the notes step of `release.yml`.
+A stable tag that never deployed is listed in `WITHDRAWN` in the script, with its reason, and is never the previous release of a later
+tag, so the next release carries its markers: v0.8.6 is withdrawn, and v0.8.7, which a deployer reaches from v0.8.5, carries
+`maintenance-key` again.
 
 ## Publishing the SDKs
 

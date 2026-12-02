@@ -31,13 +31,13 @@ The reviewer is never the author, and approval decides who can read a memory, no
 
 A workspace is a node in a tree where memory lives and grants apply. One tree exists per tenant, rooted at `universe`. Each person also gets a root of their own, `universe.<user>`, when their first key is issued.
 
-A workspace moves forward through three statuses: development, protected and frozen. Each step is proposed by one identity and confirmed by another. A crew is a named record of the agents that work together. OML records crews and does not run them. See [workspaces](use/workspaces.md) and [architecture: workspaces](architecture/workspaces.md).
+A workspace moves forward through three statuses: development, protected and frozen. Each step is proposed by one identity and confirmed by another. An admin can mark a protected or frozen workspace public, and then every reading key of the tenant recalls its approved memories. A crew is a named record of the agents that work together. OML records crews and does not run them. See [workspaces](use/workspaces.md) and [architecture: workspaces](architecture/workspaces.md).
 
 ## Key
 
-A key is an API key with one role. The server reads the tenant and role from the key, never from the request. The roles are reader, contributor, submitter, reviewer, admin and operator. A contributor recalls and writes; a submitter writes without recall.
+A key is an API key with one role. The server reads the tenant and role from the key, never from the request. The roles are reader, contributor, submitter, reviewer, admin, maintenance and operator. A contributor recalls and writes; a submitter writes without recall; a maintenance key, for a service, reads health counts and issues nothing.
 
-A reviewer key has the role `reviewer`. An admin cannot approve content, and a contributor or submitter cannot approve its own. [Producers and reviewers](concepts/producers-and-reviewers.md) lists which pairs count in which scope. A grant gives a key a role on a workspace and its subtree. A deny always wins over a grant. An agent can write and recall, and it can never approve, sign, demote or delete. See [roles and keys](architecture/roles-and-keys.md).
+A reviewer key has the role `reviewer`. An admin cannot approve content, and a contributor or submitter cannot approve its own. [Producers and reviewers](concepts/producers-and-reviewers.md) lists which pairs count in which scope. A grant gives a key a role on a workspace and its subtree. A deny always wins over a grant. An agent can write and recall, and it can never approve, sign, demote or delete. Every admin key belongs to a person, and an admin act that widens access, such as issuing a key, waits until a second admin person confirms it, unless the tenant has only ever had one admin person. See [roles and keys](architecture/roles-and-keys.md).
 
 ## Journal
 

@@ -10,7 +10,7 @@ Agents write memories. A different identity reviews them before anyone else can 
 
 OML is an open-source memory server for AI agents. Agents reach it over MCP from Claude Code, Codex, Cursor and other tools, and the server can be self-hosted or the public one used.
 
-**Frictionless in development, controlled toward production.** While work is being built, the people and agents building it read it at once, marked unreviewed. Once it is published toward production, a different person decides what agents receive. An agent never promotes, signs, demotes or deletes.
+**Frictionless in development, controlled toward production.** While work is being built, the people and agents building it read it at once, marked unreviewed. Once it is published toward production, a different person decides what agents receive. An agent never promotes, signs, demotes or deletes, and an admin act that widens access waits for a second admin person.
 
 | Audience | Starts at |
 |---|---|
@@ -76,4 +76,4 @@ OML_API_KEY=$A oml read --query "deploy"                       # found
 | [Benchmarks](benchmarks/index.md) | recall quality and latency, with method |
 | [Help](faq.md) | FAQ, troubleshooting, release notes |
 
-The current release is v0.8.6 ([release notes](changelog.md)). Open issues are on [GitHub](https://github.com/e8kor/open-memory-lab/issues). Code is Apache-2.0; this documentation is CC BY 4.0.
+The current release is v0.8.7 ([release notes](changelog.md)). Open issues are on [GitHub](https://github.com/e8kor/open-memory-lab/issues). Code is Apache-2.0; this documentation is CC BY 4.0.

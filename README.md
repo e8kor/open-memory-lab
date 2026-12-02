@@ -26,6 +26,8 @@
   lineage approves it, so one agent's mistake does not become the crew's fact.
 - **Provenance on every row.** Author, reviewer, source revision and valid time, in a signed
   history where nothing is deleted silently.
+- **Checked administration.** An admin act that widens access, such as a new key, waits for a
+  second admin person, and every admin key belongs to a person.
 - **Recall that explains itself.** Each hit names the words it matched, and each answer names
   the search pipeline that ran.
 
@@ -36,7 +38,7 @@ A server and an agent key from it are needed. Run one on the machine with `oml q
 its administrator gives the address and the key. Then, with that address:
 
 ```sh
-curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/e8kor/open-memory-lab/v0.8.6/scripts/install/install.sh | sh
+curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/e8kor/open-memory-lab/v0.8.7/scripts/install/install.sh | sh
 oml login https://oml.example.com
 oml setup claude-code
 ```
