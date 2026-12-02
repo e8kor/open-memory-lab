@@ -437,7 +437,9 @@ Decided, and built in v0.8.6 except as the Release line says.
   stronger than the recommendation).**
   - **Issuance.** An admin key is issued only with `--person`, `used_by: person`, and a link to
     that person pending until the person accepts it (d7); it authenticates nothing until the link
-    is accepted and, where widening applies, a second admin person confirms. `used_by: service` and
+    is accepted and, where widening applies, a second admin person confirms, except `GET /v2/whoami`,
+    which answers it with its role and `used_by` and writes no authentication row (v0.8.7, 2026-12-02).
+    `used_by: service` and
     an admin key with no person are refused (`admin_key_requires_person`). Services hold
     `maintenance` keys (d18).
   - **Deactivation and removal.** When an admin person deactivates or removes their own account,
