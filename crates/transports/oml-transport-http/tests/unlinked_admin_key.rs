@@ -220,3 +220,73 @@ async fn an_admin_key_suspended_as_unlinked_is_refused_on_every_other_route() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "/mcp: {body}");
     assert_eq!(body["error"]["details"]["reason"], "suspended", "{body}");
 }
+
+/// `GET /v2/whoami` answers a bearer admin key whose link waits on its
+/// person, the admission the doc of `key_of_value_admitting` names and
+/// `link-self` needs, while every other route still refuses it
+/// `link_pending` (ADR-0097 d21, d22; review finding hotfix087-1).
+#[tokio::test]
+async fn whoami_answers_an_admin_key_whose_link_waits_and_other_routes_refuse_it_link_pending() {
+    let store = MemStore::new();
+    let app = support::app(&store);
+    let boot = app
+        .bootstrap_tenant(&BootstrapRequest {
+            tenant_name: Name::parse("acme").expect("a name"),
+            admin_key_name: Name::parse("deployer").expect("a name"),
+            admin_principal: "deployer".to_owned(),
+        })
+        .await
+        .expect("bootstrap");
+    let (entry, _) = app
+        .allow_web_email(
+            boot.admin_key.value.as_str(),
+            &oml_app::types::WebEmailRequest {
+                email: oml_app::domain::web::Email::parse("alice@example.com").expect("an email"),
+                user: Name::parse("alice").expect("a name"),
+                admin: true,
+            },
+        )
+        .await
+        .expect("alice's admin entry");
+    app.web_ensure_keys(&entry).await.expect("alice's keys");
+    let waiting = app
+        .issue_key(
+            boot.admin_key.value.as_str(),
+            &oml_app::types::IssueKeyRequest {
+                profile: None,
+                role: oml_app::domain::Role::Admin,
+                name: Name::parse("alice-laptop").expect("a name"),
+                principal: "alice".to_owned(),
+                used_by: Some(oml_app::domain::UsedBy::Person),
+                default_workspace: None,
+                crew: None,
+                grants: Vec::new(),
+                connect_code: false,
+                user: None,
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                person: Some(Name::parse("alice").expect("a name")),
+                create_workspaces: Vec::new(),
+            },
+        )
+        .await
+        .expect("an admin key whose link waits on alice");
+    let w = World {
+        router: state(&store, app).into_router(),
+        clock: FixedClock::new(),
+        suspended: waiting.value,
+    };
+    let (status, me) = w.whoami().await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["role"], "admin", "{me}");
+    assert_eq!(me["name"], "alice-laptop", "{me}");
+    for path in ["/v2/keys", "/v2/admin/rescan"] {
+        let (status, refused) = w.call(Method::GET, path, &w.suspended, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}: {refused}");
+        assert_eq!(
+            refused["error"]["details"]["reason"], "link_pending",
+            "{path}: {refused}"
+        );
+    }
+}
