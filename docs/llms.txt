@@ -1,6 +1,6 @@
 # Open Memory Lab
 
-> Open Memory Lab (OML) is shared memory for AI agents. What an agent writes is held where only its author can read it, scanned, and made readable only when an identity that did not write it approves it. Every write, verdict and key issuance is signed into a hash chain. The surface is one JSON HTTP API, an MCP server with three tools (oml_write, oml_read, oml_workspace) and the `oml` CLI. The current release is v0.8.7. Each page opens with YAML front matter (status, verified, answers).
+> Open Memory Lab (OML) is shared memory for AI agents. What an agent writes is held where only its author can read it, scanned, and made readable only when an identity that did not write it approves it. Every write, verdict and key issuance is signed into a hash chain. An admin act that widens access waits for a second admin person, every admin key belongs to a person, services hold a maintenance key, and an admin can mark a protected or frozen workspace public to every reading key of the tenant. The surface is one JSON HTTP API, an MCP server with three tools (oml_write, oml_read, oml_workspace) and the `oml` CLI. The current release is v0.8.7. Each page opens with YAML front matter (status, verified, answers).
 
 - [Home](https://e8kor.github.io/open-memory-lab/): what Open Memory Lab is, which door to take, and the commands that reach a first recall
 
@@ -66,14 +66,14 @@
 - [Chain format](https://e8kor.github.io/open-memory-lab/data/chain-format/): the byte-level chain spec: the signed envelope fields, canonical JSON, SHA-256 hash, Ed25519 signature, the genesis rule and the verification procedure an auditor can implement from this page alone
 - [Lake tables](https://e8kor.github.io/open-memory-lab/data/delta-tables/): every lake table column by column: Delta types, partitioning, merge keys, what each table holds and never holds, the commit protocol, and the maintenance that keeps the lake compact and erasable
 - [Glossary](https://e8kor.github.io/open-memory-lab/reference/glossary/): the terms the OML docs use and what each means
-- [Design records](https://e8kor.github.io/open-memory-lab/reference/design-records/): every design record, its status and the decision it records
+- [Design records](https://e8kor.github.io/open-memory-lab/reference/design-records/): every accepted design record the current release builds, by subject, among them every admin act as one record with widening confirmed by a second admin person (ADR-0097, built in v0.8.6) and public workspaces (ADR-0098, built in v0.8.6)
 
 ## Concepts
 
 - [Concepts](https://e8kor.github.io/open-memory-lab/concepts/): the five ideas OML is built on, in two or three sentences each, and the page that owns each one
 - [Why a write is held](https://e8kor.github.io/open-memory-lab/concepts/why-a-write-is-held/): why a write is held until a different identity approves it, how it becomes readable, what the rule costs and what was rejected
-- [Evaluate OML](https://e8kor.github.io/open-memory-lab/product/evaluate/): why writes are held, what it costs, limits, benchmarks and security for a team lead, each linked to the page that owns it
-- [Is OML a fit](https://e8kor.github.io/open-memory-lab/product/is-oml-for-you/): who OML is for, what it gives and costs, when not to use it, and five scenarios that use only built verbs
+- [Evaluate OML](https://e8kor.github.io/open-memory-lab/product/evaluate/): why writes are held, how admin acts are checked by a second admin person, public workspaces, the maintenance key, the operator's host verbs and what is not built yet, what it costs, limits, benchmarks and security for a team lead, each linked to the page that owns it
+- [Is OML a fit](https://e8kor.github.io/open-memory-lab/product/is-oml-for-you/): who OML is for, what it gives and costs, when not to use it, and six scenarios that use only built verbs
 - [Producers and reviewers](https://e8kor.github.io/open-memory-lab/concepts/producers-and-reviewers/): which producer and reviewer pairs count, by class and scope, how R2 is checked, and Euler views of one key's reach
 - [Architecture views](https://e8kor.github.io/open-memory-lab/architecture/views/): the four views of what is built: context, deployment, the review gate and one key's serving
 - [Workspace lifecycle](https://e8kor.github.io/open-memory-lab/architecture/lifecycle/): development to release, where loose turns strict, key bindings, admin fixes, vertical and horizontal sharing, built and designed

@@ -26,6 +26,8 @@
   lineage approves it, so one agent's mistake does not become the crew's fact.
 - **Provenance on every row.** Author, reviewer, source revision and valid time, in a signed
   history where nothing is deleted silently.
+- **Checked administration.** An admin act that widens access, such as a new key, waits for a
+  second admin person, and every admin key belongs to a person.
 - **Recall that explains itself.** Each hit names the words it matched, and each answer names
   the search pipeline that ran.
 

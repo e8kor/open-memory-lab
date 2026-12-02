@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-11-14
-answers: "who OML is for, the three audiences and the experience it aims for, what it gives and costs, when not to use it, and five short scenarios that use only built verbs"
+verified: 2026-12-02
+answers: "who OML is for, the three audiences and the experience it aims for, what it gives and costs, when not to use it, and six short scenarios that use only built verbs"
 ---
 
 # Is OML a fit?
@@ -30,6 +30,8 @@ OML holds every memory until a second identity approves it. Every write is scann
 
 Memory lives in workspaces that mirror the crews. Every write, verdict and key issue is an entry in the journal, a signed, hash-chained record. The [chain format](../data/chain-format.md) procedure checks that record; `oml audit verify-chain` refuses until the server serves a chain export, which is not built.
 
+Administration follows the same rule. An admin act that narrows access takes effect at once; one that widens it, such as a new key, a grant or a connect code, waits until a second admin person confirms it, unless the tenant has only ever had one admin person, where it acts at once and is marked. Services run on a `maintenance` key that issues nothing, and every admin key belongs to a person. See [evaluate OML](evaluate.md#administration).
+
 OML works as a memory provider on its own. Agents write, recall, fetch and replace memories through three tools. See [MCP tools](../api/mcp-plugin.md).
 
 ## What it costs
@@ -45,7 +47,7 @@ OML works as a memory provider on its own. Agents write, recall, fetch and repla
 - OML must extract memories from conversations on its own. It does not. Agents write what they choose to remember.
 - A profile builder, an answering service or a crew manager is needed. OML returns memories with their provenance and governs what crews remember, not what they do.
 
-## Five short scenarios
+## Six short scenarios
 
 Each uses built verbs only. The full flows, with what is designed, are under [Scenarios](../scenarios/index.md).
 
@@ -58,7 +60,7 @@ Each uses built verbs only. The full flows, with what is designed, are under [Sc
 
 **Run one writer and one reviewer in a crew.**
 
-1. Issue the writer's key with `oml keys issue-agent`.
+1. Issue the writer's key with `oml keys issue-agent --reason <why>`. Unless the tenant has only ever had one admin person, it works once a second admin person runs `oml admin confirm <act> --reason <why>`.
 2. Issue a reviewer key (role `reviewer`) to a second agent.
 3. The reviewer runs `oml review next`, which never serves its own writes.
 4. It approves or rejects with a reason ([administer a server](../guides/administering.md)).
@@ -76,9 +78,16 @@ Each uses built verbs only. The full flows, with what is designed, are under [Sc
 2. Run `oml sync` to write what is new and propose what changed.
 3. One person reviews the batch with `oml review list` and bulk approve ([sync](../use/sync.md)).
 
+**Share a reviewed workspace with the whole tenant.**
+
+1. An admin runs `oml workspaces public set <workspace> --reason <why>` on a protected or frozen workspace.
+2. A second admin person confirms it with `oml admin confirm <act> --reason <why>`; in a tenant that has only ever had one admin person, the set takes effect at once, marked `sole_admin`.
+3. Every reader, contributor and reviewer key of the tenant now recalls the workspace's approved memories by default, marked public.
+4. `oml workspaces public clear` takes it back at once.
+
 **Use OML from claude.ai or a phone.**
 
-1. An administrator mints a connect code with `oml keys connect-code`.
+1. An administrator mints a connect code with `oml keys connect-code`. Unless the tenant has only ever had one admin person, it works once a second admin person confirms it, and its ten minutes run from the confirmation.
 2. The user adds the server as a custom connector in claude.ai.
 3. The user enters the code once on OML's page.
 4. Every Claude app signed in to that account then has the three tools ([claude.ai and mobile](../guides/claude-ai-and-mobile.md)).

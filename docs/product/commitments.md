@@ -1,6 +1,6 @@
 ---
 status: Stable
-verified: 2026-11-14
+verified: 2026-12-02
 answers: "every guarantee OML makes, what enforces it, the bounds on it, and what OML does not claim"
 ---
 
@@ -31,7 +31,8 @@ Guarantee 6 depends on three deployment settings: `FORCE ROW LEVEL SECURITY` on 
 - **Tamper evidence.** The chain detects rewriting by anyone who cannot sign. An attacker who holds the signing key and can write to the database can rebuild a consistent chain. Detection then depends on chain heads stored outside the deployment.
 - **Durability.** Surviving a failover without losing acknowledged commits needs a standby that applies each commit before it is acknowledged. A standby that only receives commits does not survive its own operating-system crash. A single-node install is one machine's disk. The settings are on the [deployment page](../operations/deployment.md).
 - **Exactly-once lake writes.** This rests on the Delta library's transaction-identifier behavior, which has not been tested under load.
-- **Access changes.** A denied key or withdrawn grant stops acting at the key's next request. The server recomputes access from the record on every request.
+- **Access changes.** A denied or revoked key or a withdrawn grant stops acting at the key's next request. The server recomputes access from the record on every request.
+- **A second admin person for widening.** An admin act that widens access, such as issuing a key, adding a grant, minting a connect code, raising a limit, adding an admin or marking a workspace public, takes effect only when a second admin person, an admin for at least seven days, confirms it. The bound: a tenant that has never had two admin persons acts at once, and every such act is marked `sole_admin`; a time-boxed key of at most 24 hours in shared workspaces takes effect at once and is settled afterwards. See [roles and keys](../architecture/roles-and-keys.md#admin-acts).
 
 ## Provided, not measured
 
@@ -51,7 +52,7 @@ Each item works. Its quality has no figure yet.
 - **That lineage is complete.** The author declares which memories a new one derives from. OML checks what was declared.
 - **Protection from the database administrator.** A superuser can reach what construction cannot. The chain makes their tampering evident within the bound above, not impossible.
 - **Review quality.** The gate guarantees that a different identity looked, not that they looked well.
-- **Privacy from the tenant's administrators.** An admin key reads every memory of its tenant, held ones included. Each read is journaled, and the journal is the only check on it.
+- **Privacy from the tenant's administrators.** An admin key linked to a person reads every memory of its tenant, held ones included. Each read is journaled under an investigation with a reason, and each page counts against every person whose own root it read, who sees the count. These are the checks on it.
 - **Collusion prevention.** An author and a reviewer who collude show in the trail. OML does not prevent it.
 - **Custody of client copies.** Content the client held before submission stays the client's.
 - **Containment of a compromised server.** The server holds the signing key and can decrypt every tenant's content. If it is compromised, an attacker can read and sign anything.

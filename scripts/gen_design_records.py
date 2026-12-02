@@ -25,13 +25,13 @@ OUT = docgen.DOCS / "reference" / "design-records.md"
 BLOB = "https://github.com/e8kor/open-memory-lab/blob/main/docs/adr/"
 
 CATEGORIES = {
-    "Trust and governance": [1, 7, 9, 10, 12, 30, 55, 65, 74, 85, 86, 88, 89, 93, 98],
+    "Trust and governance": [1, 7, 9, 10, 12, 30, 55, 65, 74, 85, 86, 88, 89, 93, 97, 98],
     "Storage and data": [2, 3, 4, 5, 17, 60, 90],
     "Search and recall": [13, 48, 49, 52, 53, 54, 59, 72, 92],
     "Writing and review": [11, 20, 21, 50, 56, 87],
     "Sources and sync": [47, 57, 61, 62, 63],
-    "Integrations and agents": [14, 22, 25, 28, 29, 31, 37, 38, 39, 40, 67, 76, 77, 80, 81, 94],
-    "Operations and security": [15, 16, 23, 26, 33, 34, 41, 42, 43, 44, 45, 46, 58, 71, 79, 82, 83, 84],
+    "Integrations and agents": [14, 22, 25, 28, 29, 31, 37, 38, 39, 40, 67, 76, 77, 80, 81, 94, 95],
+    "Operations and security": [15, 16, 23, 26, 33, 34, 41, 42, 43, 44, 45, 46, 58, 71, 79, 82, 83, 84, 96],
     "Architecture and platform": [6, 8, 18, 19, 24, 66, 70, 91],
 }
 BLURB = {
@@ -46,10 +46,12 @@ BLURB = {
 }
 
 
-# Records the page leaves out although they are accepted: ADR-0064, ADR-0080 to ADR-0087,
-# ADR-0089 to ADR-0093 and ADR-0095 to ADR-0098 are decided and not built (ADR-0088 is deferred, not decided), and
-# ADR-0066 is about how this repository tracks work, which readers of the site do not need.
-HELD_BACK = {64, 66, 80, 81, 82, 83, 84, 85, 86, 87, 89, 90, 91, 92, 93, 95, 96, 97, 98}
+# Records the page leaves out although they are accepted: ADR-0064, ADR-0085 to ADR-0087 and
+# ADR-0090 are decided and not built (ADR-0088 is deferred, not decided), and ADR-0066 is about how
+# this repository tracks work, which readers of the site do not need. ADR-0080 to ADR-0084,
+# ADR-0089 and ADR-0091 to ADR-0098 are listed: the ADR index reads each as built, in v0.8.3 to
+# v0.8.6, some with a part that waits on ADR-0085, and v0.8.7 carries every change of v0.8.6.
+HELD_BACK = {64, 66, 85, 86, 87, 90}
 
 
 RENAMED_ROW = re.compile(r"^\|\s*`(ADR-\d{4}[^`]*\.md)`\s*\|\s*\[`(ADR-\d{4}[^`]*\.md)`\]", re.M)
