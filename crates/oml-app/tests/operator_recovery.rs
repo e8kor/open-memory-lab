@@ -666,3 +666,62 @@ async fn the_doubles_authentication_table_is_installed_when_the_store_is_made() 
         EventTime::parse(oml_app::doubles::FIXED_CLOCK_START).expect("a time")
     );
 }
+
+/// A key the upgrade window alone admits, an admin key suspended as
+/// unlinked or one whose link waits on its person, writes no authentication
+/// row when it reads `GET /v2/whoami`, so the deployer's daily whoami under
+/// such a key never reads as admin activity and recovery is not refused
+/// `admin_active` (ADR-0097 d19, d21; review finding hotfix087-2).
+#[tokio::test]
+async fn a_whoami_by_a_key_only_the_upgrade_window_admits_never_reads_as_admin_activity() {
+    let (r, _) = rig().await;
+    let waiting = r
+        .app
+        .issue_key(
+            r.admin(),
+            &IssueKeyRequest {
+                profile: None,
+                role: Role::Admin,
+                name: name("bob-laptop"),
+                principal: "bob".to_owned(),
+                used_by: Some(UsedBy::Person),
+                default_workspace: None,
+                crew: None,
+                grants: Vec::new(),
+                user: None,
+                connect_code: false,
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                person: Some(name("bob")),
+                create_workspaces: Vec::new(),
+            },
+        )
+        .await
+        .expect("an admin key whose link waits on bob");
+    r.clock.advance(31 * DAY);
+    let sweep = r
+        .app
+        .suspend_unlinked_admin_keys(&[r.tenant()])
+        .await
+        .expect("the upgrade window");
+    assert_eq!(sweep.suspended, 1, "the bootstrap key stands unlinked");
+    let rows = r.store.authentication_rows(r.tenant()).len();
+    for value in [r.admin(), waiting.value.as_str()] {
+        let (me, _) = r
+            .app
+            .whoami_served(Bearer::Key(value), oml_app::app::PersonAsk::Omit)
+            .await
+            .expect("whoami answers the key");
+        assert_eq!(me.key.role, Role::Admin);
+        r.app.whoami(value).await.expect("both reads answer it");
+    }
+    assert_eq!(
+        r.store.authentication_rows(r.tenant()).len(),
+        rows,
+        "no authentication row for either key"
+    );
+    r.recover()
+        .await
+        .expect("dormant: the whoamis are no admin activity");
+}
