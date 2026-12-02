@@ -114,7 +114,7 @@ pbkdf2 v0.12.2
 percent-encoding v2.3.2
 pin-project v1.1.13
 pin-project-internal v1.1.13
-pin-project-lite v0.2.17
+pin-project-lite v0.2.19
 poly1305 v0.8.0
 potential_utf v0.1.6
 ppv-lite86 v0.2.21
