@@ -17,9 +17,9 @@ were marked **reading, for the operator to confirm**; the operator decided the l
 
 **Release:** built in v0.8.6; four pieces were built in v0.8.5 (d27). Not built in v0.8.6: the
 production migration's root-reach rows (keys, grants and connections in another person's root made
-pending, and investigations opened by keys d16 refuses closed), deferred to v0.8.7 by the
-operator's decision of 2026-11-28 (D27); and d14's rotation of another admin's key or a person's
-key under a confirmation, which stays refused (`not_admins_key`, `in_persons_root`).
+pending, and investigations opened by keys d16 refuses closed), deferred by the
+operator's decision of 2026-11-28 (D27) to v0.8.7, and to v0.8.8 once v0.8.7 became a hotfix;
+and d14's rotation of another admin's key or a person's key under a confirmation, which stays refused (`not_admins_key`, `in_persons_root`).
 
 **Amends:** [ADR-0001](ADR-0001-the-constitution.md) (d5, kept: exception 3 reads with two
 changes), [ADR-0009](ADR-0009-status-ladder.md) (d3),
@@ -1110,9 +1110,9 @@ recover lane took.
        counted no failure admits the request, and a restart clears the count.
     3. **Coverage is deployment wide**, the oldest day any tenant's row holds. A day on which no key
        of any tenant authenticated, at the table's oldest end, shortens the coverage, and recover
-       then refuses `log_too_short`. **A known limit, deferred to v0.8.7:** on a quiet deployment
+       then refuses `log_too_short`. **A known limit, deferred to v0.8.8:** on a quiet deployment
        this can keep recovery refused; the fix, such as gap tracking against the install marker,
-       is tracked as an issue for v0.8.7.
+       is tracked for v0.8.8 as #531.
     4. **Cancellation.** Any admin authentication of the tenant on the request's day or after, an
        admin person's sign-in or an admin key's, cancels a requested recovery, as d19's dormancy
        reads both.
@@ -1146,12 +1146,12 @@ answer is recorded here before the code that takes it.
       A key whose link awaits the person's acceptance (`link_pending`) is not swept: it is neither
       suspended as unlinked nor revoked after the 30 days, since its own pending link already keeps
       it from authenticating.
-    - **Deferred to v0.8.7, with this note.** The migration table's rows "admin-issued keys,
+    - **Deferred to v0.8.8, with this note.** The migration table's rows "admin-issued keys,
       capacity grants and connections in another person's root become `pending_confirmation`"
       and "open investigations opened by a key d16 refuses are closed" are not built in v0.8.6.
       Until then such keys, grants and connections keep serving as they did before the upgrade,
       and such investigations stay open; the production counts (items 4 to 6 and 8) size them.
-      Filed for v0.8.7 as #537.
+      Filed for v0.8.8 as #537.
 28. **The private ancestors of a public node** are recorded in
     [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md),
     answer 4 of 2026-11-28 (decided by the operator, 2026-11-28).
@@ -1174,7 +1174,7 @@ answer is recorded here before the code that takes it.
 The v0.8.6 fix lane A took these readings where the reviews of PR #527 found the build short of
 this record and building the whole rule did not fit the round. Each fails closed. The operator
 confirmed them all on 2026-11-28. Each deferral is filed for
-v0.8.7: the in-progress reviewer confirmation as #535, rotation by another admin as #534, the
+v0.8.8: the in-progress reviewer confirmation as #535, rotation by another admin as #534, the
 restored entry's `admin_since` as #536, answer 27's root-reach and investigation migration rows as
 #537, and the one ADR-named test not yet added,
 `an_admin_connect_code_for_a_key_in_a_persons_root_voids_nothing_until_confirmed` (d6's connect
@@ -1185,12 +1185,12 @@ code, whose life runs from the confirmation), as #538.
   `request.validation` with `details.field: /grants` and `details.reason: in_progress_subtree`
   wherever it would wait on a second admin person, instead of being confirmed by that admin
   person alone. A `sole_admin` tenant takes it at once, marked, as every widening act there (d10). The subtree's own people still issue their keys as persons' own acts. The two-party
-  confirmation (a second admin person and a person holding reviewer there) is deferred to v0.8.7
+  confirmation (a second admin person and a person holding reviewer there) is deferred to v0.8.8
   (#535).
 - **d14's v0.8.6 rotation by another admin is not built; it stays refused.** An admin's rotation
   of another admin person's key or of a person's key is still refused `not_admins_key` and
   `in_persons_root`, as in v0.8.5. The pending rotation, whose confirmation journals `key.rotated`,
-  is deferred to v0.8.7 (#534).
+  is deferred to v0.8.8 (#534).
 - **d8's containment by the target.** From the contest-only sign-in, below three admin persons,
   the target revokes every live admin key of the act's initiator: its bearer keys, its
   `<user>-admin` session keys, which ends its admin sessions, and the act's own key. Each
@@ -1217,7 +1217,7 @@ code, whose life runs from the confirmation), as #538.
 - **A contest restores the entry accepted (d8, answer 3).** The restored entry keeps its pinned
   provider subjects. Its `admin_since` restarts at the restoration, so the restored admin person
   counts as a second admin person again only after seven days. Keeping the original
-  `admin_since` is deferred to v0.8.7 (#536).
+  `admin_since` is deferred to v0.8.8 (#536).
 - **A recovery's completion holds while a sign-in row is unwritten (d19, answer 26).** The sweep
   writes the process's unwritten authentication rows again first. While one is still unwritten it
   refuses the completion `log_write_failed`, and the request stays.

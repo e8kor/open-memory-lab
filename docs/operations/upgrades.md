@@ -90,8 +90,10 @@ unlinked, so the deployer's `maintenance-key` post-step stopped before `POST /v2
 v0.8.7 fixes that route and adds no migration. From v0.8.5, upgrade straight to v0.8.7 with
 [Upgrading to v0.8.6](#upgrading-to-v086), every step in its order and v0.8.7 wherever it names the
 release: v0.8.6's migrations 0070 to 0079 run at the first start, and the v0.8.7 notes carry the
-`maintenance-key` marker. A server that ran v0.8.6 replaces the binary and nothing else. The two
-items of ADR-0097's migration table deferred to v0.8.7 are not in this hotfix.
+`maintenance-key` marker. A server that ran v0.8.6 replaces the binary, and a deployer upgrading
+from v0.8.6 runs the `maintenance-key` step again: it converts a deployer key v0.8.6 left suspended,
+and answers 200 unchanged for one already converted. None of ADR-0097's deferrals is in this
+hotfix: #534, #535, #536 and #537, and the recovery coverage limit #531, wait for v0.8.8.
 
 ## Upgrading to v0.8.6
 
@@ -186,7 +188,7 @@ of 2026-11-28, D27).
    sign-in address (d21). A script that calls either without them, such as an `oml-devops`
    provisioning step, is refused `request.validation` and claims nothing.
 
-Two items in ADR-0097's migration table are deferred to v0.8.7 by the operator's decision of
+Two items in ADR-0097's migration table are deferred to v0.8.8 (#537; first to v0.8.7) by the operator's decision of
 2026-11-28 (D27). In a multi-admin tenant, the admin-issued keys, grants and connections in
 another person's root are not made pending, and the investigations opened by keys that d16 now
 refuses stay open. In a one-admin tenant neither changes anything, because there is no second
