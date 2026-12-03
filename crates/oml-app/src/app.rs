@@ -7113,10 +7113,15 @@ where
             let ids = self.ancestry(tenant_id, memory.workspace_id).await?;
             let by_grant =
                 effective_roles(&caller.grants, &caller.denials, &ids).contains(&Role::Reader);
-            if by_grant || caller.owns(memory.author_key_id) {
+            // Authorship does not widen the scope: a key's own member in a
+            // node it reads only by the node's flag is public there, as
+            // recall's reach reads it (finding r578-5).
+            if by_grant {
                 reach.push((memory.workspace_id, oml_domain::binding::Reach::Scope));
             } else if caller.effective(&ids).contains(&Role::Reader) {
                 reach.push((memory.workspace_id, oml_domain::binding::Reach::Public));
+            } else if caller.owns(memory.author_key_id) {
+                reach.push((memory.workspace_id, oml_domain::binding::Reach::Scope));
             }
         }
         let bound = if reach.is_empty() {
