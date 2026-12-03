@@ -6522,7 +6522,7 @@ async fn a_v0_5_1_database_whose_root_is_stored_development_upgrades_through_001
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
     assert_eq!(
-        applied, 89,
+        applied, 96,
         "every migration through 0089_proposals_withdrawn_or_rejected"
     );
     drop(conn);
@@ -8075,7 +8075,7 @@ async fn a_v0_5_4_database_with_memories_migrates_through_0020_storing_every_row
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
     assert_eq!(
-        applied, 89,
+        applied, 96,
         "every migration through 0089_proposals_withdrawn_or_rejected"
     );
     drop(conn);
@@ -9082,7 +9082,7 @@ async fn a_v0_5_5_database_migrated_through_0021_ranks_as_one_written_after_it()
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
     assert_eq!(
-        applied, 89,
+        applied, 96,
         "every migration through 0089_proposals_withdrawn_or_rejected"
     );
     drop(conn);
@@ -10588,6 +10588,60 @@ async fn the_tip_probe_is_an_index_condition_for_the_serving_role_under_row_secu
     assert!(
         probe.contains("claim_key = m.claim_key") && probe.contains("Index Cond"),
         "the probe is an index condition on the claim: {plan}"
+    );
+    drop_dbs(&created).await;
+}
+
+/// A submit's and supersede's read of a claim key's state is an index-only
+/// probe of the claim's own entries as the serving role under row security,
+/// not a read of the workspace's rows: every claim key's state, every
+/// version and every status included, is on `memories_claim_chain` (migration
+/// 0096; #328). Equality on uuid and text is leakproof, so row security does
+/// not turn the index condition into a filter.
+#[tokio::test]
+async fn the_claim_key_state_read_is_an_index_only_probe_of_the_claims_own_entries() {
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    let store = fresh_search_store(&created).await;
+    let mut rig = ChainRig::new(596);
+    rig.seed_chain(&store, 0).await;
+    let wa = Uuid::from_u128(0xE5);
+    lexeme_rows(&mut rig, &store, wa).await;
+    let mut tx = store.pool().begin().await.expect("begin");
+    sqlx::query("SELECT set_config('oml.tenant_id', $1, true)")
+        .bind(rig.tenant_id.to_string())
+        .execute(&mut *tx)
+        .await
+        .expect("tenant");
+    sqlx::query("SET LOCAL enable_seqscan = off")
+        .execute(&mut *tx)
+        .await
+        .expect("seqscan off");
+    let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {}", oml_pg::CLAIM_KEY_STATE_SQL))
+        .bind(rig.tenant_id)
+        .bind(wa)
+        .bind("a-claim-key")
+        .fetch_all(&mut *tx)
+        .await
+        .expect("plan");
+    tx.commit().await.expect("commit");
+    let plan = plan.join("\n");
+    eprintln!("claim-key state plan as the serving role:\n{plan}");
+    assert!(
+        plan.contains("Index Only Scan"),
+        "the read is an index-only scan: {plan}"
+    );
+    let cond = plan
+        .lines()
+        .find(|l| l.contains("Index Cond"))
+        .unwrap_or_default();
+    assert!(
+        cond.contains("tenant_id =")
+            && cond.contains("workspace_id =")
+            && cond.contains("claim_key ="),
+        "the claim key is an index condition, beside the tenant and the workspace, not a filter: {plan}"
     );
     drop_dbs(&created).await;
 }
@@ -13861,7 +13915,7 @@ async fn migrations_0059_and_0060_apply_over_0058_with_a_document_row_and_count_
             .await
             .expect("versions");
     assert_eq!(
-        applied, 89,
+        applied, 96,
         "every migration through 0089_proposals_withdrawn_or_rejected"
     );
     let (partitions, attached, valid, carries, validated): (i64, i64, bool, bool, bool) =
