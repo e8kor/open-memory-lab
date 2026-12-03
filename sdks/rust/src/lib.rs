@@ -1933,6 +1933,11 @@ pub struct RotatedKey {
     pub rotated_at: String,
     #[serde(default)]
     pub previous_valid_until: Option<String>,
+    /// The `rotate_held_key` act of a rotation of another admin's key or a
+    /// person's key, and its state; `pending_confirmation` while it waits
+    /// on a second admin person (ADR-0097 d14).
+    #[serde(default)]
+    pub admin_act: Option<IssuedAct>,
 }
 
 /// One admin fix as a person's review read serves it (openapi.yaml `Fix`;
@@ -3547,10 +3552,31 @@ impl<T: Transport> Client<T> {
         key: &str,
         grace_seconds: Option<u32>,
     ) -> Result<RotatedKey, Error> {
-        let body = match grace_seconds {
+        self.rotate_key_with_reason(call, idempotency_key, key, grace_seconds, None)
+            .await
+    }
+
+    /// [`Self::rotate_key`] with the admin's reason, which a rotation of
+    /// another admin's key or a person's key requires outside `sole_admin`
+    /// (ADR-0097 d14, d26).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn rotate_key_with_reason(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        key: &str,
+        grace_seconds: Option<u32>,
+        reason: Option<&str>,
+    ) -> Result<RotatedKey, Error> {
+        let mut body = match grace_seconds {
             Some(grace) => serde_json::json!({ "grace_seconds": grace }),
             None => serde_json::json!({}),
         };
+        if let Some(reason) = reason {
+            body["reason"] = serde_json::json!(reason);
+        }
         self.post(
             call,
             format!("/v2/keys/{}/rotate", encode(key)),

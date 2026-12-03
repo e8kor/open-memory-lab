@@ -440,6 +440,7 @@ from .revoke_key_response_200 import RevokeKeyResponse200
 from .role import Role
 from .rotate_key_body import RotateKeyBody
 from .rotate_key_response_200 import RotateKeyResponse200
+from .rotate_key_response_200_admin_act import RotateKeyResponse200AdminAct
 from .run_tests_body import RunTestsBody
 from .scan_finding import ScanFinding
 from .scan_finding_found_by import ScanFindingFoundBy
@@ -1023,6 +1024,7 @@ __all__ = (
     "Role",
     "RotateKeyBody",
     "RotateKeyResponse200",
+    "RotateKeyResponse200AdminAct",
     "RunTestsBody",
     "ScanFinding",
     "ScanFindingFoundBy",

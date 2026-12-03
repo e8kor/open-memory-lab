@@ -801,6 +801,35 @@ where
                     })?;
                 }
             }
+            AdminActKind::RotateHeldKey => {
+                // The previous value comes back while the key still holds
+                // the act's new hash; otherwise the decline changes no key
+                // (amendment of 2026-12-03, answer 32 (a)).
+                let Some(key) = live else { return Ok(()) };
+                let (Some(new), Some(old)) = (
+                    effect.get("key_hash").and_then(Value::as_str),
+                    effect.get("previous_hash").and_then(Value::as_str),
+                ) else {
+                    return Ok(());
+                };
+                if key.key_hash.as_deref() != Some(new) {
+                    return Ok(());
+                }
+                let old = old.to_owned();
+                let payload = json!({
+                    "key_id": key.key_id.to_string(),
+                    "rotated_by_key_id": admin.key_id.to_string(),
+                    "previous_valid_until": null,
+                });
+                let key_id = key.key_id;
+                self.push_undo(undo, links, event_types::KEY_ROTATED, payload, |_| {
+                    MetadataFold::KeyRotated {
+                        key_id,
+                        key_hash: old,
+                        previous: None,
+                    }
+                })?;
+            }
             AdminActKind::MintConnectCode => {
                 let Some(key) = live else { return Ok(()) };
                 let Some(code_id) = effect.get("code").and_then(|c| uuid_at(c, "code_id")) else {
@@ -1278,6 +1307,12 @@ where
                     ));
                 }
             }
+            AdminActKind::RotateHeldKey => {
+                let key_id = key_id.ok_or_else(|| {
+                    AppError::StoredResponse(format!("admin act {} names no key", act.act_id))
+                })?;
+                self.confirmed_rotation(admin, act, key_id, links).await?;
+            }
             AdminActKind::MintConnectCode => {
                 let key_id = key_id.ok_or_else(|| {
                     AppError::StoredResponse(format!("admin act {} names no key", act.act_id))
@@ -1463,6 +1498,75 @@ where
     /// A workspace a pending issuance recorded, as its confirmation creates
     /// it: its recorded id and name under its parent as the parent stands
     /// now, checked as every create is (ADR-0097 d30).
+    /// A held rotation's confirmation (ADR-0097 d14; amendment of
+    /// 2026-12-03, answer 32): exactly what the act showed, refused
+    /// `changed_since` unless the key still holds the hash it held at the
+    /// act and still takes a new value; the grace runs from this commit's
+    /// instant, and the key's person is noticed in it.
+    async fn confirmed_rotation(
+        &self,
+        admin: &KeyRecord,
+        act: &AdminActRecord,
+        key_id: Uuid,
+        links: &mut Vec<(SignedEnvelope, MetadataFold)>,
+    ) -> Result<(), AppError> {
+        let effect = &act.effect;
+        let changed = || AppError::AdminAct(AdminActRefusal::ChangedSince);
+        let key = self
+            .journal
+            .key(admin.tenant_id, key_id)
+            .await?
+            .ok_or_else(changed)?;
+        if key.key_hash.as_deref() != effect.get("previous_hash").and_then(Value::as_str) {
+            return Err(changed());
+        }
+        if self.require_rotatable(&key).await.is_err() {
+            return Err(changed());
+        }
+        let hash = effect
+            .get("key_hash")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                AppError::StoredResponse(format!("admin act {} holds no hash", act.act_id))
+            })?
+            .to_owned();
+        let grace = effect
+            .get("grace_seconds")
+            .and_then(Value::as_u64)
+            .and_then(|g| u32::try_from(g).ok());
+        let prev = links
+            .last()
+            .map(|(e, _)| e.clone())
+            .expect("the act's own link");
+        let now = prev.envelope.at.clone();
+        let (event, fold, _) =
+            self.held_rotation_link(admin, &prev, act.act_id, &key, hash, grace, now)?;
+        links.push((event.clone(), fold));
+        let recipients: std::collections::BTreeSet<oml_domain::name::Name> = act
+            .target
+            .get("root_person")
+            .and_then(Value::as_str)
+            .and_then(|p| oml_domain::name::Name::parse(p).ok())
+            .into_iter()
+            .collect();
+        if !recipients.is_empty() {
+            links.push(self.notice_link(
+                &event,
+                Some(act.act_id),
+                super::notices::NoticeSpec {
+                    kind: oml_domain::notice::NoticeKind::RootReach,
+                    recipients,
+                    detail: json!({
+                        "act": act.act.as_str(),
+                        "target": act.target,
+                        "actor_person": act.actor_person.as_ref().map(oml_domain::name::Name::as_str),
+                    }),
+                },
+            )?);
+        }
+        Ok(())
+    }
+
     async fn confirmed_workspace(
         &self,
         admin: &KeyRecord,

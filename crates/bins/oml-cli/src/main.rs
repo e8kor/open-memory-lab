@@ -507,6 +507,12 @@ enum KeysCommand {
         /// no value.
         #[arg(long, value_name = "FILE")]
         out: Option<std::path::PathBuf>,
+        /// Why the key is rotated; scanned and journalled. An admin's
+        /// rotation of another admin's key or a person's key waits on a
+        /// second admin person and requires it outside a tenant that has
+        /// only ever had one admin person.
+        #[arg(long)]
+        reason: Option<String>,
     },
     /// Revoke one key: it authenticates nothing afterwards on any path, and
     /// the keys it issued keep working. Journals key.revoked. An admin key
@@ -2712,6 +2718,7 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     key_ref,
                     grace,
                     out,
+                    reason,
                 },
         } => {
             if cli.json && out.is_some() {
@@ -2719,7 +2726,7 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     "--out writes the value to a file and prints none; drop --json",
                 ));
             }
-            let body = match grace {
+            let mut body = match grace {
                 Some(grace) => {
                     let secs = parse_ttl(grace)
                         .map_err(|e| CliError::Local(e.replacen("--ttl", "--grace", 1)))?;
@@ -2727,6 +2734,11 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 }
                 None => json!({}),
             };
+            // A rotation of another admin's key or a person's key is
+            // widening (ADR-0097 d14, d26).
+            if let Some(reason) = reason {
+                body["reason"] = json!(reason);
+            }
             let path = format!("/v2/keys/{}/rotate", segment(key_ref)?);
             let client = resolve(cli, &stored)?;
             // The owner-only file is created and claimed before anything is
@@ -2747,10 +2759,19 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 }
             };
             let value = response["value"].as_str().unwrap_or_default();
-            let until = response["previous_valid_until"].as_str().map_or_else(
-                || "now: it no longer authenticates".to_owned(),
-                |t| t.to_owned(),
-            );
+            let pending = response["admin_act"]["state"] == "pending_confirmation";
+            let until = if pending {
+                format!(
+                    "the confirmation: the rotation waits on another admin person, who confirms it \
+                     with oml admin confirm {}, and the new value authenticates nothing until then",
+                    field(&response["admin_act"], "act_id")
+                )
+            } else {
+                response["previous_valid_until"].as_str().map_or_else(
+                    || "now: it no longer authenticates".to_owned(),
+                    |t| t.to_owned(),
+                )
+            };
             match key_file {
                 Some(file) => {
                     let shown = file.shown().to_owned();

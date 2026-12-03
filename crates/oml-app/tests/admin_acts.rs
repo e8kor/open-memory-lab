@@ -6381,3 +6381,199 @@ async fn the_first_start_closes_open_investigations_opened_by_a_key_the_person_g
         "a later start closes nothing"
     );
 }
+
+/// Whether `value` authenticates now.
+async fn authenticates(r: &Rig, value: &str) -> bool {
+    r.app.whoami(value).await.is_ok()
+}
+
+/// The `root_reach` notices `user` holds that name `act_id`.
+async fn reach_notices(r: &Rig, user: &str, act_id: Uuid) -> usize {
+    let web = r.person_session(user, Capacity::Web).await;
+    r.app
+        .notices(Bearer::Session(&web), false)
+        .await
+        .expect("notices")
+        .into_iter()
+        .filter(|n| {
+            n.kind == oml_app::domain::notice::NoticeKind::RootReach && n.act_id == Some(act_id)
+        })
+        .count()
+}
+
+/// An admin's rotation of another admin person's key waits on a second
+/// admin person: the new value is shown once and authenticates nothing
+/// while the key's own value keeps working; the confirmation applies it,
+/// its grace running from the confirmation, and the key's person gets a To
+/// do notice (ADR-0097 d14; amendment of 2026-12-03, answer 32; #534).
+#[tokio::test]
+async fn a_rotation_of_another_admins_key_waits_on_a_second_admin_person_and_its_grace_runs_from_the_confirmation()
+ {
+    let (r, carols) = three_admins().await;
+    let alice = r.admin_session("alice").await;
+    let rotated = r
+        .app
+        .rotate_key_with_reason(
+            Bearer::Session(&alice),
+            carols.key_id.into(),
+            Some(3_600),
+            Some("carol's laptop was stolen"),
+        )
+        .await
+        .expect("a pending rotation");
+    let (act_id, state) = rotated.admin_act.expect("an admin act");
+    assert_eq!(state, AdminActState::PendingConfirmation);
+    let act = last_act(&r, "rotate_held_key").await;
+    assert_eq!(act.act_id, act_id);
+    assert_eq!(act.class().as_str(), "widening");
+    assert!(
+        authenticates(&r, carols.value.as_str()).await,
+        "the key's own value keeps working while the rotation waits"
+    );
+    assert!(
+        !authenticates(&r, &rotated.value).await,
+        "the new value authenticates nothing until confirmed"
+    );
+    r.clock.advance(3_600);
+    let bob = r.admin_session("bob").await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), act_id, Some("confirmed"))
+        .await
+        .expect("bob confirms");
+    assert!(authenticates(&r, &rotated.value).await, "the new value now");
+    r.clock.advance(3_540);
+    assert!(
+        authenticates(&r, carols.value.as_str()).await,
+        "the grace runs from the confirmation"
+    );
+    r.clock.advance(120);
+    assert!(
+        !authenticates(&r, carols.value.as_str()).await,
+        "the grace has ended"
+    );
+    assert_eq!(reach_notices(&r, "carol", act_id).await, 1, "carol's To do");
+}
+
+/// The rotation's confirmation applies exactly what the act showed: once
+/// the key has a new value since, it is refused `changed_since` and
+/// nothing changes; outside `sole_admin` the act requires a reason
+/// (ADR-0097 d14, d26; amendment of 2026-12-03, answer 32; #534).
+#[tokio::test]
+async fn a_rotation_confirmed_after_the_key_changed_is_refused_changed_since() {
+    let (r, carols) = three_admins().await;
+    let alice = r.admin_session("alice").await;
+    let err = r
+        .app
+        .rotate_key_with_reason(Bearer::Session(&alice), carols.key_id.into(), None, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::AdminActReasonRequired), "{err:?}");
+    let rotated = r
+        .app
+        .rotate_key_with_reason(
+            Bearer::Session(&alice),
+            carols.key_id.into(),
+            None,
+            Some("a routine rotation"),
+        )
+        .await
+        .expect("a pending rotation");
+    let (act_id, _) = rotated.admin_act.expect("an admin act");
+    let own = r
+        .app
+        .rotate_key(carols.value.as_str(), carols.key_id.into(), None)
+        .await
+        .expect("carol rotates her own key");
+    let bob = r.admin_session("bob").await;
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), act_id, Some("confirmed"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::ChangedSince)),
+        "{err:?}"
+    );
+    assert!(
+        authenticates(&r, &own.value).await,
+        "carol's own rotation stands"
+    );
+    assert!(!authenticates(&r, &rotated.value).await);
+}
+
+/// The key's own admin person may confirm the rotation of their key when
+/// they count (ADR-0097 d11, d14; amendment of 2026-12-03, answer 32 (d)).
+#[tokio::test]
+async fn the_target_admin_confirms_the_rotation_of_their_own_key() {
+    let (r, carols) = three_admins().await;
+    let alice = r.admin_session("alice").await;
+    let rotated = r
+        .app
+        .rotate_key_with_reason(
+            Bearer::Session(&alice),
+            carols.key_id.into(),
+            None,
+            Some("a routine rotation"),
+        )
+        .await
+        .expect("a pending rotation");
+    let (act_id, _) = rotated.admin_act.expect("an admin act");
+    let carol = r.admin_session("carol").await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&carol), act_id, Some("mine, yes"))
+        .await
+        .expect("carol confirms her own key's rotation");
+    assert!(authenticates(&r, &rotated.value).await);
+    assert!(!authenticates(&r, carols.value.as_str()).await);
+}
+
+/// Under `sole_admin` an admin's rotation of a key in a person's root takes
+/// effect at once, marked, and notifies the person; declining it restores
+/// the key's previous value (ADR-0097 d6, d10, d14; amendment of
+/// 2026-12-03, answer 32 (a), (c); #534).
+#[tokio::test]
+async fn a_sole_admin_rotation_of_a_persons_key_applies_at_once_and_its_decline_restores_the_value()
+{
+    let r = rig().await;
+    r.admin_person("alice").await;
+    let (carol, _) = r
+        .app
+        .allow_web_email(r.admin(), &entry_of("carol", false))
+        .await
+        .expect("carol's entry");
+    r.app.web_ensure_keys(&carol).await.expect("carol's keys");
+    let key = r
+        .app
+        .issue_key(
+            r.admin(),
+            &IssueKeyRequest {
+                user: Some(name("carol")),
+                grants: vec![grant_on("carol", Role::Reader)],
+                role: Role::Reader,
+                ..agent_req()
+            },
+        )
+        .await
+        .expect("a key in carol's root");
+    let alice = r.admin_session("alice").await;
+    let rotated = r
+        .app
+        .rotate_key_with_reason(Bearer::Session(&alice), key.key_id.into(), None, None)
+        .await
+        .expect("at once under sole_admin");
+    let (act_id, state) = rotated.admin_act.expect("an admin act");
+    assert_eq!(state, AdminActState::Effective);
+    assert!(last_act(&r, "rotate_held_key").await.sole_admin);
+    assert!(authenticates(&r, &rotated.value).await);
+    assert!(!authenticates(&r, key.value.as_str()).await);
+    assert_eq!(reach_notices(&r, "carol", act_id).await, 1, "carol's To do");
+    r.app
+        .decline_admin_act(Bearer::Session(&alice), act_id, Some("wrong key"))
+        .await
+        .expect("declined");
+    assert!(
+        authenticates(&r, key.value.as_str()).await,
+        "the previous value is restored"
+    );
+    assert!(!authenticates(&r, &rotated.value).await);
+}

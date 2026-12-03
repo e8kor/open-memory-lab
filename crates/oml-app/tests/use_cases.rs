@@ -20903,27 +20903,33 @@ async fn a_previous_value_in_its_grace_runs_no_key_act() {
         .expect("the new value admits an email");
 }
 
-/// An admin rotates its own admin key and a tenant key that names no user,
-/// and another admin's key is refused by name until ADR-0097's
-/// confirmation lands (ADR-0096 d13, the operator's decision of
-/// 2026-11-25).
+/// An admin rotates its own admin key and a tenant key that names no user
+/// at once, and another admin's key as the widening act `rotate_held_key`,
+/// at once and marked in a tenant that has only ever had one admin person
+/// (ADR-0096 d13; ADR-0097 d14, amendment of 2026-12-03, answer 32).
 #[tokio::test]
-async fn an_admin_rotates_its_own_key_and_a_tenant_key_and_never_another_admins_key() {
+async fn an_admin_rotates_its_own_key_and_a_tenant_key_and_another_admins_key_as_a_held_rotation() {
     let (app, _) = rotation_app(MemStore::new());
     let (boot, crew) = tenant(&app).await;
     let admin = boot.admin_key.value.as_str();
     let ana = agent(&app, admin, "ana", crew).await;
     let second = issue_with(&app, admin, Role::Admin, "second-admin", vec![]).await;
-    app.rotate_key(admin, ana.key_id.into(), None)
+    let plain = app
+        .rotate_key(admin, ana.key_id.into(), None)
         .await
         .expect("a tenant key");
-    match app.rotate_key(admin, second.key_id.into(), None).await {
-        Err(AppError::KeyRotation(refusal)) => assert_eq!(refusal.reason(), "not_admins_key"),
-        other => panic!("{other:?}"),
-    }
-    app.rotate_key(second.value.as_str(), second.key_id.into(), None)
+    assert_eq!(plain.admin_act, None, "a tenant key's rotation is neutral");
+    let own = app
+        .rotate_key(second.value.as_str(), second.key_id.into(), None)
         .await
         .expect("the second admin rotates its own key");
+    assert_eq!(own.admin_act, None);
+    let held = app
+        .rotate_key(admin, second.key_id.into(), None)
+        .await
+        .expect("another admin's key, at once under sole_admin");
+    let (_, state) = held.admin_act.expect("a held rotation is an admin act");
+    assert_eq!(state.as_str(), "effective");
     app.rotate_key(admin, boot.admin_key.key_id.into(), None)
         .await
         .expect("an admin rotates its own key");

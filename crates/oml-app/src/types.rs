@@ -742,14 +742,6 @@ pub enum KeyRotationRefusal {
     Expired,
     /// A grace longer than 24 hours.
     GraceTooLong,
-    /// An admin names another admin's key: until the confirmation of
-    /// ADR-0097 lands in v0.8.6, an admin rotates its own admin key alone
-    /// (the operator's decision of 2026-11-25).
-    NotAdminsKey,
-    /// An admin names a key in a person's root, a user key or one linked
-    /// to a person: that person rotates it from their own session (the
-    /// operator's decision of 2026-11-25).
-    InPersonsRoot,
     /// A person's session names a key of theirs whose role the console
     /// never issues: a person rotates the contributor, reader and
     /// submitter keys alone, as `issue_own_key` admits them.
@@ -777,8 +769,6 @@ impl KeyRotationRefusal {
             KeyRotationRefusal::CutOff => "cut_off",
             KeyRotationRefusal::Expired => "expired",
             KeyRotationRefusal::GraceTooLong => "grace_too_long",
-            KeyRotationRefusal::NotAdminsKey => "not_admins_key",
-            KeyRotationRefusal::InPersonsRoot => "in_persons_root",
             KeyRotationRefusal::NotPersonsRole => "not_persons_role",
         }
     }
@@ -800,12 +790,6 @@ impl KeyRotationRefusal {
             }
             KeyRotationRefusal::GraceTooLong => {
                 "grace_seconds is a whole number from 0 to 86400 (24 hours)"
-            }
-            KeyRotationRefusal::NotAdminsKey => {
-                "an admin rotates its own admin key, not another admin's"
-            }
-            KeyRotationRefusal::InPersonsRoot => {
-                "a key in a person's root is rotated by that person, from their own session"
             }
             KeyRotationRefusal::NotPersonsRole => {
                 "a person rotates their contributor, reader and submitter keys; a reviewer or curator key rotates itself"
@@ -870,6 +854,11 @@ pub struct RotatedKey {
     pub rotated_at: EventTime,
     pub previous_valid_until: Option<EventTime>,
     pub journal_seq: u64,
+    /// The admin act of a rotation of another admin's key or a person's
+    /// key, and its state: `pending_confirmation` until a second admin
+    /// person confirms it, its value authenticating nothing until then
+    /// (ADR-0097 d14; amendment of 2026-12-03, answer 32).
+    pub admin_act: Option<(Uuid, oml_domain::admin_act::AdminActState)>,
 }
 
 impl KeyLimitsRefusal {
