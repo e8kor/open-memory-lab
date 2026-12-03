@@ -135,3 +135,19 @@ fn a_heading_slug_reads_a_link_by_its_text() {
     assert_eq!(slug("[Guide](https://x.y)"), "guide");
     assert_eq!(slug("The `oml` *CLI*: a tour"), "the-oml-cli-a-tour");
 }
+
+#[test]
+fn a_heading_path_and_search_text_carry_no_hidden_character_and_the_fragment_is_unchanged() {
+    // A bidi override, a zero-width space, a word joiner, a byte-order mark
+    // and a C0 control inside the heading's text (#484).
+    let text = "# Guide\u{202E}\n## In\u{200B}st\u{2060}all\u{FEFF}\u{1}\nRun it.\n";
+    let cut = passages(text, Format::Markdown).unwrap();
+    assert_eq!(cut.len(), 1);
+    assert_eq!(cut[0].heading_path, ["Guide", "Install"]);
+    // The slug is the same one the `headings` adapter names for this
+    // section (R7), which drops the same characters on its own.
+    assert_eq!(cut[0].fragment, "install");
+    let search = search_text("Guide", text, &cut[0]);
+    let first_line = search.lines().next().unwrap();
+    assert_eq!(first_line, "Guide > Install");
+}
