@@ -78,6 +78,7 @@ fn settings_json(settings: &UsageSettings) -> Value {
 
 fn event_json(e: &StoredEvent) -> Value {
     json!({
+        "kind": e.kind,
         "recall_id": e.recall_id,
         "created_at": e.created_at.as_str(),
         "key_id": e.key_id,

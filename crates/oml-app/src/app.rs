@@ -11,6 +11,7 @@ mod auth;
 mod bindings;
 pub mod busy;
 pub use against_admin::{Freeze, OPERATOR_PRINCIPAL, OPERATOR_SETTLE_AFTER_US, UpgradeSweep};
+pub use root_reach::{RootReachSweep, UserRootWriters};
 mod emails;
 mod exports;
 mod federation;
@@ -35,6 +36,7 @@ mod gates;
 mod impact;
 mod rescan;
 mod revocation;
+mod root_reach;
 mod rotation;
 mod search;
 mod signup;
@@ -65,7 +67,9 @@ pub use pages::{
 };
 pub use public::{PublicNodeStats, PublicStats};
 pub use release_todo::{RELEASE_TODO_MAX, ReleaseTodo, UnreleasedRow};
-pub use rescan::{RESCAN_MAX_EVENTS, RescanHit, RescanReport};
+pub use rescan::{
+    RESCAN_MAX_EVENTS, RescanHit, RescanReport, STRANDED_SKILLS_NAMED, StrandedSkill,
+};
 pub use search::SearchSettings;
 pub use signup::{
     DRAWS_MAX, PendingEmail, Person, PersonAsk, SignupState, StartStatus, UserDisabled, UserRow,
@@ -443,6 +447,9 @@ pub struct Caller {
     /// resolves its hits and its skill offer apart, and counts one read
     /// (ADR-0085 R4 reading (4); finding r3-new-3).
     reviewer_tip_counted: std::sync::atomic::AtomicBool,
+    /// Whether this request's D2 fallback is counted already in
+    /// `oml_binding_fallback_total`, for the same reason (#565).
+    fallback_counted: std::sync::atomic::AtomicBool,
 }
 
 impl Caller {
@@ -455,6 +462,7 @@ impl Caller {
             return Caller {
                 run_at_tip: false,
                 reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+                fallback_counted: std::sync::atomic::AtomicBool::new(false),
                 key,
                 grants: Vec::new(),
                 denials: Vec::new(),
@@ -493,6 +501,7 @@ impl Caller {
             public,
             run_at_tip: false,
             reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+            fallback_counted: std::sync::atomic::AtomicBool::new(false),
             key,
             denials: access.denials.into_iter().map(|d| d.denial).collect(),
             own_keys: Vec::new(),
@@ -514,6 +523,7 @@ impl Caller {
             key: self.key.clone(),
             run_at_tip: true,
             reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+            fallback_counted: std::sync::atomic::AtomicBool::new(false),
             grants: self.grants.clone(),
             denials: self.denials.clone(),
             reach: self.reach.clone(),
@@ -569,6 +579,15 @@ impl Caller {
     pub(crate) fn first_reviewer_tip_read(&self) -> bool {
         !self
             .reviewer_tip_counted
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether this is the request's first D2 fallback, which alone is
+    /// counted in `oml_binding_fallback_total`: a recall resolves its hits
+    /// and its skill offer apart (#565).
+    pub(crate) fn first_binding_fallback(&self) -> bool {
+        !self
+            .fallback_counted
             .swap(true, std::sync::atomic::Ordering::Relaxed)
     }
 
@@ -3903,10 +3922,11 @@ where
     ) -> Result<IssuedKey, AppError> {
         let tenant_id = issuer.tenant_id;
         let key_id = record.key_id;
-        // An admin's grant into an in-progress subtree waits on its reviewer
-        // person too, not built: refused by name (ADR-0097 d5; core-9). A
-        // grant on a workspace this issuance creates is read at the nearest
-        // node that exists, the created chain's parent (server-new-4).
+        // An admin's grant into an in-progress subtree waits on a reviewer
+        // person of it too, and the act names its nodes (ADR-0097 d5;
+        // amendment of 2026-12-03, answer 33). A grant on a workspace this
+        // issuance creates is read at the nearest node that exists, the
+        // created chain's parent (server-new-4).
         let created: std::collections::HashMap<Uuid, Option<Uuid>> = creations
             .iter()
             .map(|w| (w.workspace_id, w.parent_id))
@@ -3921,7 +3941,7 @@ where
                 node
             })
             .collect();
-        self.refuse_in_progress_grants(tenant_id, &nodes).await?;
+        let in_progress = self.in_progress_nodes(tenant_id, &nodes).await?;
         // The confirm screen flags a principal spelled as a person's name:
         // a user root holds it (ADR-0097 d23).
         let principal_names_person = match Name::parse_reference(&req.principal) {
@@ -3955,6 +3975,9 @@ where
             "until": timebox.and(record.expiry.as_ref()).map(EventTime::as_str),
             "timebox_nodes": timebox.map(|t| t.nodes.clone()),
             "renewal": timebox.is_some_and(|t| t.renewal),
+            // The in-progress nodes whose reviewer person confirms too
+            // (ADR-0097 d5; amendment of 2026-12-03, answer 33).
+            "in_progress": in_progress.iter().map(Uuid::to_string).collect::<Vec<_>>(),
             // The workspaces the issuance creates, which the confirm screen
             // names (ADR-0097 d30).
             "create_workspaces": creations
@@ -7985,6 +8008,7 @@ where
             anchor: req.anchor.clone(),
             author: req.author,
             as_of: req.as_of.clone(),
+            bodies: req.bodies,
         };
         // One row past the page says whether another page exists.
         let mut rows = self
@@ -10397,6 +10421,7 @@ where
                     .take(HITS_STORED)
                     .map(|h| (h.served.memory.memory_id, h.score))
                     .collect(),
+                kind: crate::telemetry::EventKind::Recall,
             })));
         }
         Ok(result)
@@ -11958,6 +11983,7 @@ where
             anchor: crate::types::AnchorFilter::default(),
             author: None,
             as_of: None,
+            bodies: true,
         };
         let current = self.scanner.version().map(str::to_owned);
         let mut rows = Vec::new();
@@ -12327,11 +12353,9 @@ where
                         ReadKind::Ordinary,
                     )
                     .await?;
-                // A released workspace serves its members alone (d6).
-                let released = self.release_rows(&caller, &bound, &[]).await?;
-                if released.workspaces.contains(&memory.workspace_id)
-                    && !released.ids.contains(&memory.memory_id)
-                {
+                // A released workspace serves its members alone (d6),
+                // read for this one claim (#550).
+                if self.release_serves(&caller, &bound, &memory).await? == Some(false) {
                     return Err(AppError::NotFound);
                 }
                 (

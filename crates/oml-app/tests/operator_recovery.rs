@@ -39,6 +39,16 @@ fn name(value: &str) -> Name {
     Name::parse(value).expect("a fixture name")
 }
 
+/// `days` days pass with the server running: each day's heartbeat is
+/// written, as the lead's minute sweep writes it (ADR-0097 d19; answer 35
+/// of 2026-12-03).
+async fn run_days(r: &Rig, days: u64) {
+    for _ in 0..days {
+        r.clock.advance(24 * HOUR);
+        r.app.record_heartbeat().await.expect("a heartbeat");
+    }
+}
+
 fn email(user: &str) -> Email {
     Email::parse(&format!("{user}@example.com")).expect("an email")
 }
@@ -86,6 +96,7 @@ async fn rig() -> (Rig, IssuedKey) {
         .await
         .expect("bob's admin entry");
     r.app.web_ensure_keys(&entry).await.expect("bob's keys");
+    r.app.record_heartbeat().await.expect("today's heartbeat");
     let bobs = r
         .app
         .issue_key(
@@ -193,7 +204,7 @@ async fn a_key_authenticates_into_one_row_a_day() {
         [&(bobs.key_id, today.clone(), 1)],
         "one write a day"
     );
-    r.clock.advance(DAY);
+    run_days(&r, 1).await;
     r.app.whoami(bobs.value.as_str()).await.expect("whoami");
     let days = r
         .store
@@ -220,7 +231,7 @@ async fn the_purge_sweep_keeps_thirty_days_of_authentications() {
     let (r, bobs) = rig().await;
     let before = r.store.authentication_rows(r.tenant()).len();
     assert!(before > 0);
-    r.clock.advance(30 * DAY);
+    run_days(&r, 30).await;
     r.app.whoami(bobs.value.as_str()).await.expect("whoami");
     assert_eq!(
         r.app
@@ -230,7 +241,7 @@ async fn the_purge_sweep_keeps_thirty_days_of_authentications() {
         0,
         "a day 30 days back is kept"
     );
-    r.clock.advance(DAY);
+    run_days(&r, 1).await;
     let purged = r
         .app
         .purge_authentications(r.tenant())
@@ -248,14 +259,15 @@ async fn recovery_is_refused_when_the_authentication_table_does_not_reach_back_t
     let (r, _) = rig().await;
     assert_eq!(refusal(r.recover().await), RecoverRefusal::LogTooShort);
     // Installed ten days ago: the old rows count from the install only.
-    r.clock.advance(31 * DAY);
+    run_days(&r, 31).await;
     let installed = EventTime::from_unix_micros(
         r.clock.now().unix_micros() - 10 * i64::try_from(DAY).expect("a day") * 1_000_000,
     )
     .expect("a time");
     r.store.set_authentications_installed_at(installed);
     assert_eq!(refusal(r.recover().await), RecoverRefusal::LogTooShort);
-    // Every row purged: nothing is covered, so nothing is dormant.
+    // Every authentication row purged: the days the server ran still
+    // count, so quiet days shorten nothing (answer 35 of 2026-12-03; #531).
     r.store
         .set_authentications_installed_at(EventTime::from_unix_micros(0).expect("the epoch"));
     r.app
@@ -263,9 +275,51 @@ async fn recovery_is_refused_when_the_authentication_table_does_not_reach_back_t
         .await
         .expect("purge");
     assert!(r.store.authentication_rows(r.tenant()).is_empty());
+    assert!(
+        r.app.authentication_coverage_days().await.expect("days") >= 30,
+        "the heartbeat days cover the quiet ones"
+    );
+    // Two days the server did not run: a gap, and nothing is covered, so
+    // nothing is dormant.
+    r.clock.advance(48 * HOUR);
     assert_eq!(refusal(r.recover().await), RecoverRefusal::LogTooShort);
     let stats = r.app.fix_stats(r.tenant()).await.expect("stats");
     assert_eq!(stats.authentication_coverage_days, 0);
+}
+
+/// A day on which no key authenticated still counts as covered once the
+/// server ran that day, so a quiet deployment's recovery is not refused
+/// `log_too_short` for good; a day the server did not run breaks the run
+/// (ADR-0097 d19; amendment of 2026-12-03, answer 35; #531).
+#[tokio::test]
+async fn a_quiet_day_the_server_ran_counts_as_covered_and_a_day_it_did_not_run_does_not() {
+    let (r, _) = rig().await;
+    r.store
+        .set_authentications_installed_at(EventTime::from_unix_micros(0).expect("the epoch"));
+    run_days(&r, 31).await;
+    r.app
+        .purge_authentications(r.tenant())
+        .await
+        .expect("purge");
+    assert!(
+        r.store.authentication_rows(r.tenant()).is_empty(),
+        "no key authenticated in the window"
+    );
+    assert_eq!(
+        r.app.authentication_coverage_days().await.expect("days"),
+        31,
+        "31 days the server ran"
+    );
+    r.recover()
+        .await
+        .expect("quiet days do not shorten the coverage: the recovery is requested");
+    r.clock.advance(48 * HOUR);
+    r.app.record_heartbeat().await.expect("a heartbeat");
+    assert_eq!(
+        r.app.authentication_coverage_days().await.expect("days"),
+        0,
+        "the day the server was down ends the run"
+    );
 }
 
 /// Recovery runs only after 30 days in which no admin key of the tenant
@@ -274,10 +328,10 @@ async fn recovery_is_refused_when_the_authentication_table_does_not_reach_back_t
 #[tokio::test]
 async fn recovery_runs_only_after_thirty_days_without_an_admin_person_and_any_sign_in_cancels_it() {
     let (r, bobs) = rig().await;
-    r.clock.advance(31 * DAY);
+    run_days(&r, 31).await;
     r.app.whoami(bobs.value.as_str()).await.expect("bob's key");
     assert_eq!(refusal(r.recover().await), RecoverRefusal::AdminActive);
-    r.clock.advance(31 * DAY);
+    run_days(&r, 31).await;
     let before = r.journal().await.len();
     let requested = r.recover().await.expect("dormant: requested");
     assert_eq!(requested.recovery.state, RecoveryState::Requested);
@@ -329,7 +383,7 @@ async fn recovery_runs_only_after_thirty_days_without_an_admin_person_and_any_si
         event_types::OPERATOR_RECOVERY_CANCELLED
     );
     assert_eq!(last.envelope.payload["cause"], "admin_sign_in");
-    r.clock.advance(3 * DAY);
+    run_days(&r, 3).await;
     let sweep = r.app.recovery_sweep(r.tenant()).await.expect("sweep");
     assert_eq!(
         (sweep.completed.len(), sweep.cancelled),
@@ -356,9 +410,9 @@ async fn recovery_runs_only_after_thirty_days_without_an_admin_person_and_any_si
 #[tokio::test]
 async fn recovery_keeps_the_dormant_admins_flags() {
     let (r, bobs) = rig().await;
-    r.clock.advance(31 * DAY);
+    run_days(&r, 31).await;
     let requested = r.recover().await.expect("requested");
-    r.clock.advance(72 * HOUR);
+    run_days(&r, 3).await;
     let before = r.journal().await.len();
     let sweep = r.app.recovery_sweep(r.tenant()).await.expect("sweep");
     assert_eq!(sweep.completed.len(), 1);
@@ -441,9 +495,9 @@ async fn recovery_keeps_the_dormant_admins_flags() {
 #[tokio::test]
 async fn a_recovery_completes_once_across_replicas_and_restarts() {
     let (r, _) = rig().await;
-    r.clock.advance(31 * DAY);
+    run_days(&r, 31).await;
     r.recover().await.expect("requested");
-    r.clock.advance(72 * HOUR);
+    run_days(&r, 3).await;
     // A start after the request: a fresh app over the same store.
     let restarted = app_over(&r.store, &r.clock);
     let sweep = restarted.recovery_sweep(r.tenant()).await.expect("sweep");
@@ -470,7 +524,7 @@ async fn a_recovery_completes_once_across_replicas_and_restarts() {
 #[tokio::test]
 async fn a_recovery_past_its_seventy_two_hours_and_not_completed_is_overdue() {
     let (r, _) = rig().await;
-    r.clock.advance(31 * DAY);
+    run_days(&r, 31).await;
     r.recover().await.expect("requested");
     // carol's name is taken while the request waits; the request is made
     // as the operator, so no admin key authenticates.
@@ -486,7 +540,7 @@ async fn a_recovery_past_its_seventy_two_hours_and_not_completed_is_overdue() {
         disabled_at: None,
         pending: false,
     });
-    r.clock.advance(72 * HOUR);
+    run_days(&r, 3).await;
     let err = r.app.recovery_sweep(r.tenant()).await.unwrap_err();
     assert!(
         matches!(err, AppError::RecoverRefused(RecoverRefusal::PersonTaken)),
@@ -514,7 +568,7 @@ async fn recovery_is_refused_while_an_act_against_an_admin_is_open() {
         .await
         .expect("alice's admin entry, under sole_admin at once");
     r.app.web_ensure_keys(&alice).await.expect("alice's keys");
-    r.clock.advance(8 * DAY);
+    run_days(&r, 8).await;
     let session = r.session("alice", Capacity::Admin).await;
     r.app
         .allow_web_email_with_reason(
@@ -529,7 +583,7 @@ async fn recovery_is_refused_while_an_act_against_an_admin_is_open() {
         )
         .await
         .expect("alice un-flags bob");
-    r.clock.advance(31 * DAY);
+    run_days(&r, 31).await;
     assert_eq!(refusal(r.recover().await), RecoverRefusal::DisputeOpen);
 }
 
@@ -540,7 +594,7 @@ async fn recovery_is_refused_while_an_act_against_an_admin_is_open() {
 #[tokio::test]
 async fn recovery_is_refused_while_this_process_counts_an_authentication_row_it_could_not_write() {
     let (r, bobs) = rig().await;
-    r.clock.advance(31 * DAY);
+    run_days(&r, 31).await;
     r.store.fail_authentication_writes(true);
     r.app
         .whoami(bobs.value.as_str())
@@ -568,7 +622,7 @@ async fn recovery_is_refused_while_this_process_counts_an_authentication_row_it_
 #[tokio::test]
 async fn a_sign_in_whose_row_failed_still_cancels_a_recovery_and_never_reads_as_dormancy() {
     let (r, bobs) = rig().await;
-    r.clock.advance(31 * DAY);
+    run_days(&r, 31).await;
     r.recover().await.expect("requested");
     r.clock.advance(HOUR);
     r.store.fail_authentication_writes(true);
@@ -576,7 +630,7 @@ async fn a_sign_in_whose_row_failed_still_cancels_a_recovery_and_never_reads_as_
         .whoami(bobs.value.as_str())
         .await
         .expect("bob signs in; his row is not written");
-    r.clock.advance(72 * HOUR);
+    run_days(&r, 3).await;
     let err = r.app.recovery_sweep(r.tenant()).await.unwrap_err();
     assert!(
         matches!(
@@ -632,9 +686,9 @@ async fn a_completed_recovery_leaves_no_live_admin_key_in_the_tenant() {
         )
         .await
         .expect("an admin key whose link waits on bob");
-    r.clock.advance(31 * DAY);
+    run_days(&r, 31).await;
     r.recover().await.expect("requested");
-    r.clock.advance(72 * HOUR);
+    run_days(&r, 3).await;
     let sweep = r.app.recovery_sweep(r.tenant()).await.expect("sweep");
     assert_eq!(sweep.completed.len(), 1);
     let held = r
@@ -702,7 +756,7 @@ async fn a_whoami_by_a_key_only_the_upgrade_window_admits_never_reads_as_admin_a
         )
         .await
         .expect("an admin key whose link waits on bob");
-    r.clock.advance(31 * DAY);
+    run_days(&r, 31).await;
     let sweep = r
         .app
         .suspend_unlinked_admin_keys(&[r.tenant()])

@@ -117,8 +117,9 @@ SQLX_MIGRATIONS = "_sqlx_migrations"
 # Deployment tables: fenced like every table (ENABLE, FORCE, a policy) but holding no tenant
 # column and no tenant data, so the per-tenant row probes skip them. key_authentications_installed
 # is one row, the time the authentication table was installed, read by every role to bound its
-# coverage (ADR-0097, answer 24; migration 0076).
-DEPLOYMENT_TABLES: frozenset[str] = frozenset({"key_authentications_installed"})
+# coverage (ADR-0097, answer 24; migration 0076). server_heartbeat_days holds one row per day the
+# server ran, deployment wide (ADR-0097, answer 35; migration 0090).
+DEPLOYMENT_TABLES: frozenset[str] = frozenset({"key_authentications_installed", "server_heartbeat_days"})
 SQLX_MIGRATIONS_DDL = """CREATE TABLE IF NOT EXISTS _sqlx_migrations (
     version BIGINT PRIMARY KEY,
     description TEXT NOT NULL,

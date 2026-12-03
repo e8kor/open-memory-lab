@@ -126,6 +126,29 @@ impl Label {
     }
 }
 
+/// What a `recall_events` row records (#479; the operator's decision of
+/// 2026-12-03 in ADR-0054): a recall, or an MCP `resources/read` of a
+/// document or a skill, which keeps no query text and labels nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventKind {
+    Recall,
+    ResourceRead,
+}
+
+impl EventKind {
+    /// The kind as `recall_events.kind` and `GET /v2/usage/events` spell it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Recall => "recall",
+            Self::ResourceRead => "resource_read",
+        }
+    }
+}
+
+/// The `pipeline` a resource read's row names: no pipeline ranked it.
+pub const RESOURCE_READ_PIPELINE: &str = "resources-read";
+
 /// One recall as `recall_events` stores it (ADR-0054 d2). `query_text` is
 /// the NFC query, always handed over; the writer keeps it only where the
 /// tenant opted in before `created_at` (d3).
@@ -152,6 +175,9 @@ pub struct RecallEvent {
     /// The release the recall was served from,
     /// [`crate::types::RecallResult::release_id`] (ADR-0085 d12).
     pub release_id: Option<Uuid>,
+    /// A recall, or a resource read whose `query_digest` is its URI's and
+    /// whose `query_text` is never stored (#479).
+    pub kind: EventKind,
 }
 
 /// A key's committed act that may label its recent recall: a get by id, a
@@ -225,6 +251,8 @@ pub struct StoredLabel {
 /// One event as `GET /v2/usage/events` serves it to a tenant admin.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredEvent {
+    /// `recall` or `resource_read` (#479).
+    pub kind: String,
     pub recall_id: Uuid,
     pub created_at: EventTime,
     pub key_id: Uuid,

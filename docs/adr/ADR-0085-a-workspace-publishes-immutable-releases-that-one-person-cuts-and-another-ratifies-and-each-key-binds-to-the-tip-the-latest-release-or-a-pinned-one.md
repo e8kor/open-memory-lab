@@ -1185,3 +1185,27 @@ operator, 2026-12-01**.
   - *Rejected:* issuing the key and letting R4 lapse it on its first read, which answers success for
     a key that never reads at `tip` and leaves the doctor to report it at once.
 - **r3-new-4 is deferred to v0.9.1 by the operator, 2026-12-01:** a disabled person's linked tenant keys, and a release-bound person's key's test run against the tip, stay as they are until then.
+
+## The operator's decision of 2026-12-03: a disabled person's linked keys (r3-new-4; #563)
+
+Decided by the operator on 2026-12-03, answering r3-new-4, which fix round 4 deferred. It is
+**decided by the operator, 2026-12-03**, and is not the recommendation, which was to suspend the
+keys as ADR-0097 does for admin keys.
+
+- **R7 — A tenant key linked to a disabled person reads as `latest` (amends d7, R1 and R4).** A key
+  that is not a user key and whose link to a person has been accepted (ADR-0085 d16) reads through
+  `latest` while that person is disabled, whatever its stored binding at `tip`: it keeps working
+  and loses the tip, as R4 has a lapsed `reviewer_tip` key do. The check runs on every request from
+  the person's disabled state read then, so enabling the person gives the tip back; the stored
+  binding is not changed. A pinned key keeps its pins, which are not the tip.
+  - **Readings, taken by the build and recorded here before the code.** (1) Every item served
+    to such a key is marked `reviewer_tip_lapsed: true`, the mark R4 already serves, and the
+    doctor's `binding.reviewer_tip_lapsed` names the key, so no new field or line is added.
+    (2) Such a key runs no test run against the tip, whatever its binding: `against` is refused
+    naming `person_disabled`, as an agent key's tip run outside an in-progress workspace is
+    refused `agent_not_at_tip` (ADR-0086 d2). (3) A user key under the person's own root is
+    already cut off by the disable (ADR-0068 d8) and is not read here.
+  - **Cost.** A linked tenant key's request reads its person's root and disabled state, two store
+    reads that only linked keys pay.
+  - *Rejected:* suspending the keys, the recommendation, which ends reads that `latest` still
+    serves.

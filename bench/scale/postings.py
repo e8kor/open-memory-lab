@@ -9,12 +9,15 @@ A throwaway PostgreSQL cluster must be running (PGHOST, PGPORT, PGUSER: a
 superuser), and the driver built (`cargo build --release -p oml-pg --example
 search_scale`; SEARCH_SCALE names its path). Each run:
 
-1. creates a database owned by a fresh owner role, migrates it through 0020
-   as that role with `oml.serving_role` set, as `PgStore::migrate` does;
-2. loads one tenant's synthetic memories (gen.py, the scale lane's
-   generator) into its partition, computing each row's stored lexemes with
-   0020's `oml_search_vector`, as a write does;
-3. applies 0021 and times it: the fill of every row's postings and counts;
+1. creates a database owned by a fresh owner role and migrates it, every
+   migration, through the driver's `migrate` command, which is
+   `PgStore::migrate` as the lead's boot runs it;
+2. creates the tenant's partitions with the driver's `provision` command, as
+   the lead does for a new tenant, then loads one tenant's synthetic memories
+   (gen.py, the scale lane's generator) through the `memories` parent, so the
+   triggers write each row's stored lexemes, postings and counts as a write
+   does, and times that load (it is the fill of the postings too);
+3. vacuums the postings partition;
 4. measures the space of the postings, their two indexes and the counts;
 5. runs the scale lane's 330 queries over leaf, project and universe scopes
    through `search_scale` (PgStore::retrieve, warm) for `bm25`, for
@@ -67,6 +70,12 @@ def su(db: str = "postgres") -> psycopg.Connection:
     return psycopg.connect(dsn(SUPER, db), autocommit=True)
 
 
+def migrate_all(db: str, owner: str, serving: str) -> None:
+    """Every migration, through the adapter: the driver's `migrate` command."""
+    subprocess.run([DRIVER, "migrate", url_of(serving, db), url_of(owner, db)],
+                   capture_output=True, text=True, check=True)
+
+
 def migrate(db: str, owner: str, serving: str, through: int) -> None:
     with psycopg.connect(dsn(owner, db), autocommit=True) as c:
         c.execute(S.SQL("SET oml.serving_role = {}").format(S.Literal(serving)))
@@ -91,12 +100,23 @@ def apply_0021(db: str, owner: str, serving: str) -> float:
         return time.perf_counter() - t0
 
 
+def provision(db: str, owner: str, serving: str, tenant: uuid.UUID) -> None:
+    """The tenant's partitions of `memories`, `search_postings`, `similar_keys` and the
+    telemetry, as the lead creates a new tenant's."""
+    subprocess.run([DRIVER, "provision", url_of(serving, db), url_of(owner, db), str(tenant)],
+                   capture_output=True, text=True, check=True)
+
+
+def url_of(user: str, db: str) -> str:
+    return f"postgres://{user}@{HOST}:{PORT}/{db}"
+
+
 COLS = ["id", "tenant_id", "workspace_id", "claim", "claim_digest", "status", "created_event_id",
         "claim_key", "author_principal", "author_key_id", "version", "kind", "is_tip",
         "body_bytes", "retirement", "severity"]
 
 
-def load(db: str, owner: str, rows: int, seed: int):
+def load(db: str, owner: str, serving: str, rows: int, seed: int):
     r = random.Random(seed)
     t = uuid.UUID(int=r.getrandbits(128), version=4)
     tree = gen.make_tree(r, rows)
@@ -111,12 +131,13 @@ def load(db: str, owner: str, rows: int, seed: int):
             for j, leaf in enumerate(tree.leaves[p]):
                 c.execute("INSERT INTO workspaces (id, tenant_id, parent_id, status, name) "
                           "VALUES (%s, %s, %s, 'protected', %s)", (leaf, t, p, f"p{i}-l{j}"))
+    provision(db, owner, serving, t)
     p = "memories_t_" + t.hex
     with psycopg.connect(dsn(owner, db), autocommit=True) as c:
-        c.execute("SET maintenance_work_mem = '1GB'")
+        # The bench loads rows no journal holds, as the scale lane always did.
         c.execute("ALTER TABLE memories DROP CONSTRAINT IF EXISTS memories_created_event_id_fkey")
-        c.execute(f"CREATE TABLE {p} (LIKE memories INCLUDING DEFAULTS INCLUDING CONSTRAINTS "
-                  "INCLUDING STORAGE)")
+    with su(db) as c:  # a superuser passes the partition's row security
+        c.execute("SET maintenance_work_mem = '1GB'")
         c.execute(f"CREATE TEMP TABLE staging (LIKE {p} INCLUDING DEFAULTS)")
         c.execute("ALTER TABLE staging ALTER COLUMN search_vector DROP NOT NULL, "
                   "ALTER COLUMN search_len DROP NOT NULL")
@@ -125,28 +146,10 @@ def load(db: str, owner: str, rows: int, seed: int):
             for row in gen.rows(rows, t, tree, seed, keys):
                 cp.write_row([row[k] for k in COLS])
         cols = ", ".join(COLS)
-        c.execute(f"INSERT INTO {p} ({cols}, search_vector, search_len) "
-                  f"SELECT {cols}, v, length(v) FROM (SELECT *, oml_search_vector(claim) AS v "
-                  "FROM staging) s")
+        # Through the parent, so the triggers write the lexemes, the postings and the counts.
+        c.execute(f"INSERT INTO memories ({cols}) SELECT {cols} FROM staging")
         load_s = time.perf_counter() - t0
-        for ddl in [
-            f"ALTER TABLE {p} ADD CONSTRAINT {p}_pkey PRIMARY KEY (tenant_id, id)",
-            f"CREATE INDEX {p}_workspace ON {p} (tenant_id, workspace_id, status)",
-            f"CREATE INDEX {p}_claim_fts ON {p} USING gin (to_tsvector('simple', claim))",
-            f"CREATE UNIQUE INDEX {p}_claim_version ON {p} (tenant_id, workspace_id, claim_key, "
-            "version) WHERE status IN ('held', 'promoted', 'demoted')",
-            f"CREATE UNIQUE INDEX {p}_served_tip ON {p} (tenant_id, workspace_id, claim_key) "
-            "WHERE is_tip AND status = 'promoted'",
-            f"CREATE INDEX {p}_author ON {p} (tenant_id, author_key_id, created_at DESC)",
-            f"ALTER TABLE {p} ENABLE ROW LEVEL SECURITY",
-            f"ALTER TABLE {p} FORCE ROW LEVEL SECURITY",
-            f"CREATE POLICY tenant_isolation ON {p} USING (tenant_id = NULLIF(current_setting("
-            "'oml.tenant_id', true), '')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting("
-            "'oml.tenant_id', true), '')::uuid)",
-            f"ALTER TABLE memories ATTACH PARTITION {p} FOR VALUES IN ('{t}')",
-            f"ANALYZE {p}",
-        ]:
-            c.execute(ddl)
+        c.execute(f"ANALYZE {p}")
     return t, tree, keys, load_s
 
 
@@ -298,11 +301,10 @@ def main() -> None:
     result = {"rows": a.rows, "seed": a.seed, "date": time.strftime("%Y-%m-%d"),
               "postgres": su().execute("SHOW server_version").fetchone()[0]}
     try:
-        migrate(db, owner, serving, 20)
-        t, tree, keys, load_s = load(db, owner, a.rows, a.seed)
+        migrate_all(db, owner, serving)
+        t, tree, keys, load_s = load(db, owner, serving, a.rows, a.seed)
         result["load_s"] = round(load_s, 1)
         result["workspaces"] = len(tree.all())
-        result["fill_0021_s"] = round(apply_0021(db, owner, serving), 2)
         with psycopg.connect(dsn(owner, db), autocommit=True) as c:
             c.execute(f"VACUUM ANALYZE search_postings_t_{t.hex}")
         result["space"] = sizes(db, owner, t)
@@ -336,7 +338,7 @@ def main() -> None:
         # (kind, token_id) over every posting, with the scope and the state
         # filtered from the heap, in place of the served covering index.
         part = "search_postings_t_" + t.hex
-        served_def = "(kind, token_id, workspace_id) INCLUDE (memory_kind, memory_id, weight, " \
+        served_def = "(kind, token_id, workspace_id) INCLUDE (memory_kind, memory_id, ordinal, weight, " \
                      "doc_len, tenant_id) WHERE state = 1"
         with psycopg.connect(dsn(owner, db), autocommit=True) as c:
             c.execute("SET maintenance_work_mem = '1GB'")
@@ -387,7 +389,7 @@ def main() -> None:
                 c.execute(S.SQL("DROP ROLE IF EXISTS {}").format(S.Identifier(serving)))
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(result, indent=1) + "\n")
-    print(json.dumps({k: result[k] for k in ("rows", "fill_0021_s", "readable_rows")}))
+    print(json.dumps({k: result[k] for k in ("rows", "load_s", "readable_rows")}))
 
 
 if __name__ == "__main__":

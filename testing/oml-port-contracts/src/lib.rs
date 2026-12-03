@@ -6961,6 +6961,7 @@ fn listing(scope: ListingScope) -> ListingFilter {
         until: None,
         author: None,
         as_of: None,
+        bodies: true,
     }
 }
 
@@ -6983,6 +6984,63 @@ fn listed_row(
             author_key_id,
             "a claim",
         )
+    }
+}
+
+/// A body-less listing serves the rows a full one serves, in its order,
+/// each with its size, digest and title and no body (#486).
+pub async fn a_body_less_listing_serves_the_same_rows_and_sizes_without_their_bodies<
+    S: JournalStore,
+>(
+    store: &S,
+) {
+    let mut rig = ChainRig::new(486);
+    rig.seed_chain(store, 0).await;
+    let wa = Uuid::from_u128(0xB486);
+    let author = Uuid::from_u128(0xD486);
+    let rows: Vec<MemoryRecord> = (1..=3u8)
+        .map(|n| MemoryRecord {
+            body: format!("the passage number {n} names the dock"),
+            body_digest: sha256_digest_string(
+                format!("the passage number {n} names the dock").as_bytes(),
+            ),
+            body_bytes: format!("the passage number {n} names the dock").len() as u64,
+            ..listed_row(486, 0xC480 + u128::from(n), wa, author, n)
+        })
+        .collect();
+    for m in &rows {
+        hold(&mut rig, store, m.clone()).await.expect("hold");
+    }
+    let scope = ListingScope::Own {
+        key_ids: vec![author],
+        masked: Vec::new(),
+    };
+    let full = store
+        .list_memories(rig_tenant(486), &listing(scope.clone()), None, 50)
+        .await
+        .expect("list");
+    let bare = store
+        .list_memories(
+            rig_tenant(486),
+            &ListingFilter {
+                bodies: false,
+                ..listing(scope)
+            },
+            None,
+            50,
+        )
+        .await
+        .expect("list");
+    assert_eq!(page_ids(&bare), page_ids(&full), "the same rows, in order");
+    assert_eq!(full.len(), 3);
+    for (b, f) in bare.iter().zip(&full) {
+        assert!(!f.body.is_empty());
+        assert_eq!(b.body, "", "no body");
+        assert_eq!(
+            (b.body_bytes, &b.body_digest, b.version, &b.claim_key),
+            (f.body_bytes, &f.body_digest, f.version, &f.claim_key),
+            "its size and digest as stored"
+        );
     }
 }
 
@@ -10183,6 +10241,81 @@ pub async fn the_scan_backlog_counts_promoted_instructions_whose_approver_is_not
     );
 }
 
+/// `stranded_skills` names each skill whose held successor replaces a
+/// version that is no longer its claim's promoted tip, in a claim with no
+/// promoted tip left, once by workspace and name: never a skill whose held
+/// successor waits on its promoted tip, nor a stranded row of another kind,
+/// and at most `limit` (ADR-0080 R21; #481).
+pub async fn stranded_skills_names_a_held_successor_of_a_demoted_skill_alone<S: JournalStore>(
+    store: &S,
+) {
+    let mut rig = ChainRig::new(481);
+    rig.seed_chain(store, 0).await;
+    let tenant = rig.tenant_id;
+    let wa = Uuid::from_u128(0xE2);
+    let key = Uuid::from_u128(0xE5);
+    let skill = |id: u128, name: &str| MemoryRecord {
+        kind: MemoryKind::Skill,
+        kind_fields: Some(Box::new(KindFields::Skill {
+            name: name.to_owned(),
+            description: format!("Runs {name}"),
+        })),
+        claim_key: format!("skill/{name}"),
+        ..held_memory(tenant, wa, Uuid::from_u128(id), "rita", key, name)
+    };
+    let deploy = skill(0x4811, "deploy");
+    let lint = skill(0x4812, "lint");
+    let note = MemoryRecord {
+        claim_key: "the crane lifts ten tonnes".to_owned(),
+        ..held_memory(
+            tenant,
+            wa,
+            Uuid::from_u128(0x4813),
+            "rita",
+            key,
+            "the crane",
+        )
+    };
+    for m in [&deploy, &lint, &note] {
+        hold_and_promote(&mut rig, store, m.clone()).await;
+    }
+    for (target, id) in [(&deploy, 0x4821), (&lint, 0x4822), (&note, 0x4823)] {
+        hold(
+            &mut rig,
+            store,
+            successor_of(target, Uuid::from_u128(id), "a revision", false),
+        )
+        .await
+        .expect("a held successor");
+    }
+    assert!(
+        store
+            .stranded_skills(tenant, 10)
+            .await
+            .expect("read")
+            .is_empty(),
+        "every successor waits on its promoted tip"
+    );
+    for target in [&deploy, &note] {
+        demote(&mut rig, store, target.memory_id, None, None)
+            .await
+            .expect("demote");
+    }
+    assert_eq!(
+        store.stranded_skills(tenant, 10).await.expect("read"),
+        vec![(wa, "deploy".to_owned())],
+        "the demoted skill alone, never lint or the note"
+    );
+    assert!(
+        store
+            .stranded_skills(tenant, 0)
+            .await
+            .expect("read")
+            .is_empty(),
+        "at most limit"
+    );
+}
+
 /// A promotion stores the approving verdict that ratified the version on
 /// its row, read back exactly, a first version's and a successor's alike;
 /// a held version holds none, a successor's ratification leaves the
@@ -11310,6 +11443,112 @@ pub async fn a_public_set_folds_the_flag_and_every_access_read_names_the_public_
     );
 }
 
+/// A contest's restoration of an admin entry, un-flagged or removed, keeps
+/// the `admin_since` the act took away rather than the restoration's time,
+/// on both the change and the re-insertion (ADR-0097 d8, d11; #536).
+pub async fn a_restored_admin_entry_keeps_the_admin_since_it_is_given<S: JournalStore>(store: &S) {
+    use oml_app::types::WebEntry;
+    let mut rig = ChainRig::new(536);
+    rig.seed_chain(store, 0).await;
+    let t = rig.tenant_id;
+    let email = oml_app::domain::web::Email::parse("carol@example.com").expect("an email");
+    let entry = |admin: bool| WebEntry {
+        tenant_id: t,
+        email: email.clone(),
+        user: Name::parse("carol").expect("a name"),
+        admin,
+        google_subject: None,
+        github_subject: None,
+        added_by: Uuid::from_u128(0x5360),
+        terms_version: None,
+        disabled_at: None,
+        pending: false,
+    };
+    async fn since<S: JournalStore>(store: &S, t: Uuid) -> Option<oml_app::domain::EventTime> {
+        store
+            .admin_standing(t)
+            .await
+            .expect("standing")
+            .persons
+            .into_iter()
+            .find(|p| p.user.as_str() == "carol")
+            .map(|p| p.admin_since)
+    }
+    rig.commit(
+        store,
+        event_types::WEB_EMAIL_ALLOWED,
+        json!({ "user": "carol", "admin": true }),
+        MetadataFold::WebEmailAllowed(entry(true)),
+        None,
+    )
+    .await
+    .expect("an admin entry");
+    let original = since(store, t).await.expect("carol is an admin person");
+    // An un-flag, then its contest's restoration.
+    rig.commit(
+        store,
+        event_types::WEB_EMAIL_CHANGED,
+        json!({ "user": "carol", "admin": false }),
+        MetadataFold::WebEmailChanged {
+            entry: entry(false),
+            keep_an_admin: false,
+        },
+        None,
+    )
+    .await
+    .expect("the un-flag");
+    assert_eq!(since(store, t).await, None);
+    rig.commit(
+        store,
+        event_types::WEB_EMAIL_CHANGED,
+        json!({ "user": "carol", "admin": true }),
+        MetadataFold::WebEntryRestored {
+            fold: Box::new(MetadataFold::WebEmailChanged {
+                entry: entry(true),
+                keep_an_admin: true,
+            }),
+            email_hash: email.digest(),
+            admin_since: original.clone(),
+        },
+        None,
+    )
+    .await
+    .expect("the restoration of the flag");
+    assert_eq!(
+        since(store, t).await,
+        Some(original.clone()),
+        "after an un-flag"
+    );
+    // A removal, then its contest's restoration.
+    rig.commit(
+        store,
+        event_types::WEB_EMAIL_REMOVED,
+        json!({ "user": "carol", "admin": true }),
+        MetadataFold::WebEmailRemoved {
+            email_hash: email.digest(),
+            keep_an_admin: false,
+        },
+        None,
+    )
+    .await
+    .expect("the removal");
+    assert_eq!(since(store, t).await, None);
+    rig.commit(
+        store,
+        event_types::WEB_EMAIL_ALLOWED,
+        json!({ "user": "carol", "admin": true }),
+        MetadataFold::WebEntryRestored {
+            fold: Box::new(MetadataFold::WebEmailAllowed(entry(true))),
+            email_hash: email.digest(),
+            admin_since: original.clone(),
+        },
+        None,
+    )
+    .await
+    .expect("the restoration of the entry");
+    assert_eq!(since(store, t).await, Some(original), "after a removal");
+}
+
 pub async fn an_admin_act_moves_once_and_its_confirmation_lets_the_pending_key_in<
     S: JournalStore,
 >(
@@ -11404,6 +11643,32 @@ pub async fn an_admin_act_moves_once_and_its_confirmation_lets_the_pending_key_i
             .len(),
         1
     );
+    // A pending act's first of two confirmations changes its effect alone
+    // (ADR-0097 d5; amendment of 2026-12-03, answer 33).
+    let kept_effect = json!({
+        "key_id": key.key_id.to_string(),
+        "grants": [],
+        "confirmations": { "reviewer": "rhea" },
+    });
+    rig.commit(
+        store,
+        event_types::ADMIN_ACT,
+        json!({ "act_id": act_id.to_string() }),
+        MetadataFold::AdminActEffectKept {
+            act_id,
+            effect: kept_effect.clone(),
+        },
+        None,
+    )
+    .await
+    .expect("the first confirmation kept");
+    let stored = store
+        .admin_act(t, act_id)
+        .await
+        .expect("read")
+        .expect("act");
+    assert_eq!(stored.state, AdminActState::PendingConfirmation);
+    assert_eq!(stored.effect, kept_effect);
     let confirmed = AdminActRecord {
         state: AdminActState::Confirmed,
         confirmed_by_person: Some(Name::parse("bob").expect("a name")),
@@ -11450,6 +11715,21 @@ pub async fn an_admin_act_moves_once_and_its_confirmation_lets_the_pending_key_i
         .is_err(),
         "a confirmed act is declined by no later envelope"
     );
+    assert!(
+        rig.commit(
+            store,
+            event_types::ADMIN_ACT,
+            json!({ "act_id": act_id.to_string() }),
+            MetadataFold::AdminActEffectKept {
+                act_id,
+                effect: json!({}),
+            },
+            None,
+        )
+        .await
+        .is_err(),
+        "a confirmed act keeps no later confirmation"
+    );
     assert_eq!(store.chain_head(t).await.expect("head"), head);
 }
 
@@ -11488,8 +11768,15 @@ pub async fn the_authentication_table_counts_a_key_a_day_and_a_recovery_settles_
         0,
         "an agent key is no admin authentication"
     );
+    for day in ["2026-01-03", "2026-01-01", "2026-01-02", "2026-01-01"] {
+        store.record_heartbeat(day).await.expect("a heartbeat");
+    }
     let coverage = store.authentication_coverage().await.expect("coverage");
-    assert_eq!(coverage.oldest_day.as_deref(), Some("2026-01-01"));
+    assert_eq!(
+        coverage.heartbeat_days,
+        ["2026-01-01", "2026-01-02", "2026-01-03"],
+        "each day once, oldest first"
+    );
     assert_eq!(
         store
             .purge_authentications(t, "2026-01-02")
@@ -11598,6 +11885,10 @@ where
     ))
     .await;
     Box::pin(an_investigation_counts_its_reads_and_closes_once(
+        &new_store().await,
+    ))
+    .await;
+    Box::pin(a_restored_admin_entry_keeps_the_admin_since_it_is_given(
         &new_store().await,
     ))
     .await;
@@ -11775,6 +12066,12 @@ where
         the_scan_backlog_counts_promoted_instructions_whose_approver_is_not_a_person(
             &new_store().await,
         ),
+    )
+    .await;
+    Box::pin(stranded_skills_names_a_held_successor_of_a_demoted_skill_alone(&new_store().await))
+        .await;
+    Box::pin(
+        a_body_less_listing_serves_the_same_rows_and_sizes_without_their_bodies(&new_store().await),
     )
     .await;
     Box::pin(a_grant_or_denial_the_schema_refuses_commits_nothing(
@@ -15231,6 +15528,59 @@ pub async fn an_instruction_outside_the_offered_set_is_never_a_hit<S: JournalSto
     );
 }
 
+/// An offered instruction demoted after the core offered it is no
+/// candidate and counts in no statistic: every retriever answers exactly
+/// what it answers when that instruction is not offered, the same rows
+/// with the same scores (ADR-0092 d3, d4; #497).
+pub async fn an_offered_instruction_demoted_before_the_read_counts_in_nothing<S: JournalStore>(
+    store: &S,
+) {
+    let mut rig = ChainRig::new(497);
+    rig.seed_chain(store, 0).await;
+    let (_, _, wa, _) = retriever_fixture(&mut rig, store, false).await;
+    let offered = instruction_fixture(&mut rig, store, wa).await;
+    let gone = Uuid::from_u128(0xF42);
+    demote(&mut rig, store, gone, None, None)
+        .await
+        .expect("demote the offered skill");
+    let kept: Vec<(Uuid, MemoryKind)> = offered
+        .iter()
+        .copied()
+        .filter(|(id, _)| *id != gone)
+        .collect();
+    let asked = [MemoryKind::Memory, MemoryKind::Skill, MemoryKind::Guardrail];
+    for kind in store.retrievers() {
+        for query in LAW_QUERIES
+            .iter()
+            .copied()
+            .chain(["rollback release friday"])
+        {
+            let stale = run(
+                store,
+                rig.tenant_id,
+                kind,
+                &kinds_scope(wa, &offered, &asked),
+                query,
+                MatchMode::Any,
+            )
+            .await;
+            let fresh = run(
+                store,
+                rig.tenant_id,
+                kind,
+                &kinds_scope(wa, &kept, &asked),
+                query,
+                MatchMode::Any,
+            )
+            .await;
+            assert_eq!(
+                stale.candidates, fresh.candidates,
+                "{kind:?} {query:?}: a demoted offered instruction moved the answer"
+            );
+        }
+    }
+}
+
 /// The words every leak class of [`crowd`] says: those of the law queries.
 const LEAKY: &str = "billing deploy friday invoices tenant service rollback release";
 /// The text of the served tip that replaces [`crowd`]'s replaced version.
@@ -17300,6 +17650,7 @@ where
     )
     .await;
     an_instruction_outside_the_offered_set_is_never_a_hit(&new_store().await).await;
+    an_offered_instruction_demoted_before_the_read_counts_in_nothing(&new_store().await).await;
     a_test_is_never_a_hit_and_never_counts_even_when_the_scope_names_its_kind(&new_store().await)
         .await;
     the_keyword_retrievers_match_all_or_any_word_on_every_store(&new_store().await).await;
