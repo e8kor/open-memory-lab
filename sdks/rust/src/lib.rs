@@ -3750,6 +3750,29 @@ impl<T: Transport> Client<T> {
         Ok(all)
     }
 
+    /// `GET /v2/admin/releases?reason=&workspace=&state=`: the tenant's
+    /// releases, read with a reason the server journals (ADR-0085 d13, A2
+    /// of 2026-11-30).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn admin_releases(
+        &self,
+        call: &Call<'_>,
+        reason: &str,
+        workspace: Option<&str>,
+        state: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut path = format!("/v2/admin/releases?reason={}", encode(reason));
+        if let Some(workspace) = workspace {
+            path.push_str(&format!("&workspace={}", encode(workspace)));
+        }
+        if let Some(state) = state {
+            path.push_str(&format!("&state={}", encode(state)));
+        }
+        self.get(Some(call), path).await
+    }
+
     /// `POST /v2/admin/fixes`: `body` is `{act, target, reason, body?}`
     /// (ADR-0089 d15; ADR-0096 d5).
     ///

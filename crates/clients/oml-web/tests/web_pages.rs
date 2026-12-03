@@ -13384,3 +13384,69 @@ async fn the_keys_page_shows_a_keys_binding_and_its_person_narrows_it_at_once_an
         "tip"
     );
 }
+
+/// The Fix tab rolls a release back without a typed id (ADR-0089, note of
+/// 2026-12-03; #555): it asks for the reason first, then lists the
+/// workspace's published releases read with that reason, here none; a
+/// chosen release's review names it and the act and posts it as its
+/// target; and the post reaches `POST /v2/admin/fixes`, whose refusal of
+/// a release that is not published is drawn, never refused by the page.
+#[tokio::test]
+async fn the_fix_tab_lists_published_releases_after_a_reason_and_reviews_a_release_rollback() {
+    let rig = rig().await;
+    rig.allow("boss@example.com", "boss", true).await;
+    let boss = signed_in(&rig, "sub-boss", "boss@example.com").await;
+    let tab = "/web/admin/workspace?workspace=universe&view=fix";
+    let (status, _, page) = send(&rig.router, get(tab, Some(&boss))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Roll a release back"), "{page}");
+    assert!(page.contains(r#"name="release_reason""#), "{page}");
+    assert!(page.contains("List published releases"), "{page}");
+    let (status, _, listed) = send(
+        &rig.router,
+        get(&format!("{tab}&release_reason=ticket+41"), Some(&boss)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert!(listed.contains("No published release here."), "{listed}");
+    let release = "00000000-0000-4000-8000-0000000000aa";
+    let (_, _, review) = send(
+        &rig.router,
+        get(
+            &format!(
+                "{tab}&release_reason=ticket+41&release={release}%7Cv1&act=release_withdraw&step=review_release"
+            ),
+            Some(&boss),
+        ),
+    )
+    .await;
+    assert!(review.contains("Withdraw release v1?"), "{review}");
+    assert!(
+        review.contains(&format!(r#"name="target" value="{release}""#)),
+        "{review}"
+    );
+    assert!(
+        review.contains(r#"name="act" value="release_withdraw""#),
+        "{review}"
+    );
+    let (_, _, fresh) = send(&rig.router, get(tab, Some(&boss))).await;
+    let csrf = csrf_of(&fresh);
+    let (status, _, answer) = send(
+        &rig.router,
+        post(
+            "/web/admin/fixes",
+            &[
+                ("csrf_token", &csrf),
+                ("action", "fix"),
+                ("workspace", "universe"),
+                ("act", "release_withdraw"),
+                ("target", release),
+                ("reason", "ticket 41"),
+            ],
+            Some(&boss),
+        ),
+    )
+    .await;
+    assert_ne!(status, StatusCode::SEE_OTHER, "{answer}");
+    assert!(!answer.contains("act is demote"), "{answer}");
+}

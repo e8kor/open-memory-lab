@@ -870,3 +870,24 @@ on 2026-12-01 (F2-1): each is **decided by the operator, 2026-12-01**.
   the import is still rolled back. A store failure or a moved head still refuses the act.
   *Rejected:* refusing the whole rollback, which decision 7 rejects because it blocks containment;
   building a retirement's demotion, which d16 does not have.
+
+## Note of 2026-12-03: the admin Fix tab rolls a release back (#555; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-03, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night", reading N3). The admin workspace page's Fix tab
+offered the four claim fixes alone; `release_withdraw` and `release_repoint` (A3 of 2026-11-30)
+were reachable from the API and the CLI only. #555 adds them to the tab.
+
+- **The choice.** The tab's **Roll a release back** form asks for the reason first, then lists the
+  workspace's published releases as radio choices, read through `GET /v2/admin/releases` with that
+  reason, `workspace` and `state=published`, which journals the read as A2 says. No release id is
+  typed. The act is withdraw or re-point; a review step names the release and the act, and the
+  post sends `POST /v2/admin/fixes` with the release as `target`, as `<user>-admin`.
+- **Import rollback is not offered yet.** N3 also lists the tenant's ended imports. No route serves
+  an admin the tenant's imports: `GET /v2/imports` lists a person's own imports to their web
+  session and a key's own to any other key (ADR-0096 d6). Adding that read is a widening of what
+  an admin sees and is left for the operator; `oml admin fix import-rollback <import>` stays the way to
+  roll an import back. The recommended reading is that `GET /v2/imports` as an admin key counting as a
+  person lists every import of the tenant, metadata only, journalling nothing, as the admin's key
+  listing of a person does.
+- **Rejected alternative.** An admin Releases view first (ADR-0083 d9), with the fixes on it.

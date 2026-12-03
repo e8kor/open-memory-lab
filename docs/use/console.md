@@ -93,6 +93,16 @@ version, the reason and the time. **Confirm** keeps what the fix serves, marked 
 approves. Each asks first. Where the fix lies outside this account's root and the admin acted for
 this same person, the page offers no act and says another person settles it.
 
+## Roll a release back from the admin Fix tab
+
+The admin workspace page's **Fix** tab also rolls a release back. **Roll a release back** asks for
+the reason first, since listing the releases is an admin read the server journals with it, then
+lists the workspace's published releases to choose from, with **withdraw** or **re-point** latest
+to the chosen one. A review step names the release and the act before the fix posts. The fix
+waits like any other for a person with reviewer on the workspace, other than the admin's own
+person. An import rollback stays an act of `oml admin fix import-rollback <import>`
+([ADR-0089](../adr/ADR-0089-an-admin-fixes-a-production-workspace-at-once-by-a-marked-break-glass-act-that-a-person-confirms-or-reverts-afterwards.md), note of 2026-12-03).
+
 ## A workspace's brief and status
 
 A workspace page's **Brief** kind lists the approved memories an agent connected there is served
