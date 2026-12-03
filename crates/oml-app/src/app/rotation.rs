@@ -121,20 +121,15 @@ where
                 .rotate_held_key(&caller, target, grace_seconds, reason, prev.as_ref())
                 .await;
         }
-        if !itself {
-            let refusal = if caller.role == Role::Admin {
-                None
-            } else if matches!(
+        // A person's session rotates the roles `issue_own_key` admits.
+        if !itself
+            && caller.role != Role::Admin
+            && !matches!(
                 target.role,
                 Role::Contributor | Role::Reader | Role::Submitter
-            ) {
-                None
-            } else {
-                Some(KeyRotationRefusal::NotPersonsRole)
-            };
-            if let Some(refusal) = refusal {
-                return Err(AppError::KeyRotation(refusal));
-            }
+            )
+        {
+            return Err(AppError::KeyRotation(KeyRotationRefusal::NotPersonsRole));
         }
         // An admin's rotation is a neutral admin act, its envelope first in
         // the rotation's chain (ADR-0097 d9, d14's note).
