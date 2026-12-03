@@ -3450,8 +3450,8 @@ pub struct ScanBacklog {
     /// Served instruction-class tips whose approving key was not a
     /// person's, or that carry no approval: approved before #391 made an
     /// instruction a person's to approve (ADR-0080 d16; #436). Read off the
-    /// row's `approver_used_by`, so a person's key that had a crew is not
-    /// counted (#460).
+    /// row's `approver_person`, so a `used_by: person` key that had a crew
+    /// or a profile is counted (#460).
     pub instructions_without_person_approval: u64,
     /// Held versions that replace a version which is no longer their
     /// claim's promoted tip, so no verdict can approve them: a demoted

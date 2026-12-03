@@ -10075,6 +10075,12 @@ where
                 let approval = Some(Box::new(Approval {
                     used_by: key.used_by,
                     same_user: Some(same_user),
+                    person: Some(oml_domain::is_person_reviewer(
+                        key.role,
+                        key.used_by,
+                        key.crew_id.is_some(),
+                        key.profile.is_some(),
+                    )),
                     at: verdict_event.envelope.at.clone(),
                     fix: None,
                 }));

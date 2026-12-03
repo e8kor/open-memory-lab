@@ -2090,6 +2090,7 @@ fn apply_fold(
                 memory.approval = Some(Box::new(crate::types::Approval {
                     used_by: oml_domain::UsedBy::Person,
                     same_user: Some(false),
+                    person: Some(true),
                     at,
                     fix: Some(crate::types::FixMark {
                         fix_id: fix.fix_id,
@@ -6019,7 +6020,7 @@ impl JournalStore for MemStore {
                     && m.is_tip
                     && !m.retirement
                     && m.kind.class().needs_person()
-                    && m.approval.as_ref().map(|a| a.used_by) != Some(UsedBy::Person)
+                    && m.approval.as_ref().and_then(|a| a.person) != Some(true)
             })
             .count();
         Ok(crate::ports::ScanBacklog {

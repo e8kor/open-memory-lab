@@ -2668,7 +2668,7 @@ const MEMORY_COLUMNS: &str = "m.id, m.tenant_id, m.workspace_id, m.claim_key, m.
      AS promoted_at_signed, \
      to_char(m.decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS decided_at_signed, \
-     m.approver_used_by, m.approver_same_user, m.admin_fix_id, m.admin_fix_confirmed, m.admin_fix_same_user, \
+     m.approver_used_by, m.approver_same_user, m.approver_person, m.admin_fix_id, m.admin_fix_confirmed, m.admin_fix_same_user, \
      m.admin_fix_reverted, \
      CASE WHEN m.admin_fix_id IS NOT NULL THEN (SELECT f.act FROM admin_fixes f \
           WHERE f.tenant_id = m.tenant_id AND f.id = m.admin_fix_id) END AS admin_fix_act, \
@@ -2987,6 +2987,7 @@ fn approval_from_row(row: &PgRow) -> Result<Option<Approval>, StoreError> {
         return Ok(Some(Approval {
             used_by: UsedBy::Person,
             same_user: Some(same_user.unwrap_or(false)),
+            person: Some(true),
             at: EventTime::parse(&at).map_err(backend)?,
             fix: Some(oml_app::types::FixMark {
                 fix_id,
@@ -3005,6 +3006,7 @@ fn approval_from_row(row: &PgRow) -> Result<Option<Approval>, StoreError> {
     Ok(Some(Approval {
         used_by: used_by_from_str(&used_by)?,
         same_user: row.try_get("approver_same_user").map_err(backend)?,
+        person: row.try_get("approver_person").map_err(backend)?,
         at: EventTime::parse(&at).map_err(backend)?,
         fix: None,
     }))
@@ -4072,13 +4074,15 @@ async fn insert_memory(
     if let Some(approval) = m.approval.as_deref() {
         sqlx::query(
             "UPDATE memories SET approver_used_by = $3, approver_same_user = $4, \
-             approved_at = ($5)::timestamptz WHERE tenant_id = $1 AND id = $2",
+             approved_at = ($5)::timestamptz, approver_person = $6 \
+             WHERE tenant_id = $1 AND id = $2",
         )
         .bind(m.tenant_id)
         .bind(m.memory_id)
         .bind(approval.used_by.as_str())
         .bind(approval.same_user)
         .bind(approval.at.as_str())
+        .bind(approval.person)
         .execute(&mut **tx)
         .await
         .map_err(backend)?;
@@ -4165,8 +4169,8 @@ async fn promote_memory(
         Some(_) => {
             "UPDATE memories SET status = 'promoted', is_tip = true, \
              promoted_at = ($3)::timestamptz, approver_used_by = $4, \
-             approver_same_user = $5, approved_at = ($6)::timestamptz \
-             WHERE tenant_id = $1 AND id = $2"
+             approver_same_user = $5, approved_at = ($6)::timestamptz, \
+             approver_person = $7 WHERE tenant_id = $1 AND id = $2"
         }
         None => {
             "UPDATE memories SET status = 'promoted', is_tip = true, \
@@ -4181,7 +4185,8 @@ async fn promote_memory(
         promote = promote
             .bind(approval.used_by.as_str())
             .bind(approval.same_user)
-            .bind(approval.at.as_str());
+            .bind(approval.at.as_str())
+            .bind(approval.person);
     }
     promote.execute(&mut **tx).await.map_err(backend)?;
     sqlx::query("DELETE FROM review_queue WHERE tenant_id = $1 AND memory_id = $2")
@@ -11519,8 +11524,10 @@ impl JournalStore for PgStore {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
         // The instruction class is read off the domain, as the queue read
-        // reads it; `approver_used_by` is the approving key's attestation,
-        // and a row with none is counted (ADR-0080 d16; #436).
+        // reads it; `approver_person` is whether the approving key was a
+        // person's reviewer key, so a person's key that had a crew or a
+        // profile is counted, and a row with none is counted (ADR-0080
+        // d16; #436, #460).
         let instructions: Vec<&str> = MemoryKind::ALL
             .iter()
             .filter(|k| k.class().needs_person())
@@ -11551,7 +11558,7 @@ impl JournalStore for PgStore {
                                                       AND q.memory_id = m.id)), \
                     count(*) FILTER (WHERE status = 'promoted' AND is_tip \
                                        AND NOT retirement AND kind = ANY($3::text[]) \
-                                       AND approver_used_by IS DISTINCT FROM 'person'), \
+                                       AND approver_person IS NOT TRUE), \
                     count(*) FILTER (WHERE status = 'held' AND replaces_artifact_id IS NOT NULL \
                                        AND NOT EXISTS (SELECT 1 FROM memories t \
                                                         WHERE t.tenant_id = m.tenant_id \

@@ -2078,6 +2078,12 @@ pub struct Approval {
     /// as the promotion's event marks it (ADR-0055 d7); `None` on a version
     /// ratified before the mark.
     pub same_user: Option<bool>,
+    /// Whether the approving key was a person's reviewer key at the
+    /// verdict: reviewer, used by a person, no crew, no profile
+    /// ([`oml_domain::is_person_reviewer`]); `None` on a row promoted
+    /// before migration 0095 whose verdict the journal does not name
+    /// (ADR-0080 d16; #460).
+    pub person: Option<bool>,
     /// The verdict's `at`.
     pub at: EventTime,
     /// The admin fix the version is served because of: `approver.act` is

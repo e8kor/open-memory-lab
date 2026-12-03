@@ -1120,6 +1120,9 @@ where
             Approval {
                 used_by: UsedBy::Person,
                 same_user: Some(false),
+                // An admin's edit is served as the fix marks it, used by a
+                // person, as instruction_approvals read it before #460.
+                person: Some(true),
                 at: submitted.envelope.at.clone(),
                 fix: None,
             },
@@ -1795,6 +1798,12 @@ where
             Approval {
                 used_by: key.used_by,
                 same_user: Some(same_user),
+                person: Some(oml_domain::is_person_reviewer(
+                    key.role,
+                    key.used_by,
+                    key.crew_id.is_some(),
+                    key.profile.is_some(),
+                )),
                 at: verdict.envelope.at.clone(),
                 fix: None,
             },
