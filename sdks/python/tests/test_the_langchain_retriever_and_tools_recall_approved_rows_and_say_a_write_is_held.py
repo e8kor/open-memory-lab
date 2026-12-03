@@ -117,6 +117,16 @@ def test_a_retried_remember_call_sends_the_same_idempotency_key_and_another_call
     assert len({keys[0], keys[2], keys[3], keys[5]}) == 4
 
 
+def test_a_provider_that_reuses_a_tool_call_id_for_a_new_fact_writes_it_under_a_new_key():
+    oml = FakeOml()
+    remember, _ = oml_tools(oml, workspace="sdk")
+    for text in ("first fact", "first fact", "a second fact"):
+        remember.invoke({"name": "oml_write", "args": {"text": text}, "id": "call_1", "type": "tool_call"})
+    keys = [args["idempotency_key"] for name, args in oml.calls if name == "write"]
+    assert keys[0] == keys[1], "a retry of the same call writes once"
+    assert keys[0] != keys[2], "a new fact under a reused id is not a digest mismatch"
+
+
 def test_the_recall_description_says_approved_and_that_unreviewed_hits_are_marked_when_included():
     _, recall = oml_tools(FakeOml())
     assert "approved memories" in recall.description
