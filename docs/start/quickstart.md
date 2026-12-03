@@ -186,6 +186,8 @@ OML_API_KEY=$C oml read --query "deploy Friday"
 
 The memory is now `promoted`, and every key with read access to `crew` finds it, with no flag.
 
+Both agent keys read through the binding `latest`, the default for an agent key outside a user root. `crew` is an open workspace with no published release, so they read its promoted tip, and the `--json` answer marks each hit `binding_fallback: "tip"`. Once a second person publishes a release of a workspace, `latest` keys read that release and nothing newer ([releases and bindings](../concepts/releases-and-bindings.md)).
+
 ## What the run showed
 
 The write waited for a reviewer, and the reviewer had to be someone other than the author. Approval changed who could read the memory, not how it ranks. The cost is a delay between writing and recall; [why a write is held](../concepts/why-a-write-is-held.md) explains what that buys.
