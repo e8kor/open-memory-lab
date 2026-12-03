@@ -89,7 +89,7 @@ A key's role fixes its grants: `contributor` takes `reader` and `submitter`, at 
 
 ## Deny, cut off, replace, disconnect
 
-Grants cannot change after issue, and there is no revoke or list verb for keys: issue a new key under a new name. A live key can take a permanent **denial**, which wins over every grant on that subtree from the key's next request:
+Grants cannot change after issue, and there is no list verb for keys: issue a new key under a new name. `oml keys revoke <key> --reason <why>` ends a key at once, with its OAuth tokens and connect codes, and nothing cascades to the keys it issued ([roles and keys](../architecture/roles-and-keys.md#issuing-keys)). A live key can also take a permanent **denial**, which wins over every grant on that subtree from the key's next request:
 
 ```sh
 oml deny set <key> <workspace> [--reason <text>]
@@ -103,7 +103,7 @@ It is journaled as `key.denied`; on an admin key it is refused.
 - **Move or clear a key's expiry or rate:** `oml keys limit <key> --expires <instant>` or `--no-expiry`, `--requests-per-minute <n>` or `--no-rate-limit`, with an admin key other than the key itself. An admin key takes neither limit, so naming one is refused. An expired key whose date is moved later works again.
 - **End one connection:** `oml keys disconnect <key> <connection-id> [--reason <text>]`.
 
-An admin key cannot be cut off today, by a denial or by an expiry: keep the admin credentials file on one machine. Deny a key whose value is lost and replace it.
+An admin key takes no denial and no expiry; another admin key revokes it with `oml keys revoke`, and that revocation is final. Keep the admin credentials file on one machine. Deny a key whose value is lost and replace it.
 
 A denial on a person's `<user>-web` session key also stops their console issuing a key, minting a connect code and cutting a key off, each refused as `access.verb_ceiling` with `details.reason: session_key_denied`. It ends no session and denies none of the person's agent keys: the person still signs in, sees their keys, signs out, downloads their export and files a deletion request, and their agents keep working. The export holds every memory in the person's root, a workspace the denial names included. The Keys and Start pages draw none of the three forms for that person and say in one sentence that their web session is restricted and that an administrator can do the three for them. To stop the person and their agents together, disable them on the admin page's Quotas view.
 

@@ -21,6 +21,11 @@ files hold into a maintenance key with `oml keys convert-self`, so no service ke
 (ADR-0097 d18; docs/operations/upgrades.md). A tag whose own role source exists and declares
 no `KEY_ROLES` is refused, as one whose scanner declares no rule set is; an earlier tag without the
 constant reads as having no `maintenance` role.
+
+A stable tag in `WITHDRAWN` never deployed, so it is never the previous release of a later one:
+the next release is compared with the tag before it and carries the markers the withdrawn tag's
+notes did. v0.8.6 is withdrawn: its deployer rehearsal stopped at `GET /v2/whoami`, so v0.8.7 is
+the release a deployer upgrades to from v0.8.5 and carries `maintenance-key` again.
 """
 from __future__ import annotations
 
@@ -39,6 +44,11 @@ KEY_ROLES = re.compile(r'^pub const KEY_ROLES: &\[&str\] = &\[([^\]]*)\];', re.M
 RULESET = re.compile(r'^pub const RULESET: &str = "([^"]+)";', re.M)
 TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$")
 STABLE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+# Stable tags that never deployed, each with why; never the previous release of a later tag.
+WITHDRAWN = {
+    "v0.8.6": "its deployer rehearsal stopped at GET /v2/whoami, which refused the admin key the "
+              "first start suspended as unlinked; v0.8.7 fixes it",
+}
 
 
 def ruleset_of(source: str) -> str | None:
@@ -109,7 +119,10 @@ def required(root: Path, tag: str) -> list[tuple[str, str]]:
     has_roles = git(root, "ls-tree", "--name-only", tag, "--", ROLE_SOURCE).strip()
     if has_roles and roles_at(root, tag) is None:
         raise RuntimeError(f"{ROLE_SOURCE} at {tag} declares no `pub const KEY_ROLES`")
-    tags = [t for t in git(root, "tag", "--list", "v*").split() if core(t, STABLE) is not None]
+    tags = [
+        t for t in git(root, "tag", "--list", "v*").split()
+        if core(t, STABLE) is not None and t not in WITHDRAWN
+    ]
     before = previous_tag(tag, tags)
     if before is None:
         return []

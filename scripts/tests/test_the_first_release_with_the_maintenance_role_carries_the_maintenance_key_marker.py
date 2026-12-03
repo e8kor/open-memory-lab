@@ -39,12 +39,12 @@ def repo(history):
 
 class MaintenanceMarker(unittest.TestCase):
     def test_the_release_that_adds_the_role_requires_the_marker_and_the_next_does_not(self):
-        d, root = repo([("v0.8.5", False), ("v0.8.6", True), ("v0.8.7", True)])
+        d, root = repo([("v1.0.5", False), ("v1.0.6", True), ("v1.0.7", True)])
         with d:
-            wanted = M.required(root, "v0.8.6")
+            wanted = M.required(root, "v1.0.6")
             self.assertEqual([m for m, _ in wanted], [M.MAINTENANCE_MARKER])
-            self.assertIn("new at v0.8.6, absent at v0.8.5", wanted[0][1])
-            self.assertEqual(M.required(root, "v0.8.7"), [])
+            self.assertIn("new at v1.0.6, absent at v1.0.5", wanted[0][1])
+            self.assertEqual(M.required(root, "v1.0.7"), [])
 
     def test_a_release_before_the_role_requires_no_marker(self):
         d, root = repo([("v0.8.4", False), ("v0.8.5", False)])

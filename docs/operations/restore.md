@@ -33,8 +33,9 @@ A restore has two hazards:
   than the one the server signed. The restored journal is a consistent, signed prefix, so it verifies
   from inside. Only a head kept outside the server shows what the restore discarded.
 - **It can bring back erased content.** A backup taken before an erase holds the content and the wrapped
-  key that the erase destroyed. No verb erases in this build ([ADR-0005](https://github.com/e8kor/open-memory-lab/blob/main/docs/adr/ADR-0005-erasure-by-crypto-shredding.md) is designed, not built), so this
-  hazard starts when erasure does.
+  key that the erase destroyed. An admin fix's erase shreds content since v0.8.6
+  ([admin limits](../architecture/roles-and-keys.md#admin-limits)), so a restore from a backup older
+  than an erase brings that content back.
 
 A lost lake, or other derived data, is not a restore scenario. The lake is derived from the journal.
 

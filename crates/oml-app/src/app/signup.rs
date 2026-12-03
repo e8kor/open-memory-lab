@@ -891,7 +891,11 @@ where
         person: PersonAsk,
     ) -> Result<(Whoami, Option<Person>), AppError> {
         let (key, admit) = match bearer {
-            Bearer::Key(value) => (self.key_of_value(value).await?, true),
+            // A key value admits the one suspension `/v2/whoami` reaches: an
+            // admin key suspended as unlinked, or waiting on its link, as
+            // [`Self::whoami`] reads it (ADR-0097 d21, the production
+            // migration).
+            Bearer::Key(value) => (self.key_of_value_admitting(value, true).await?.0, true),
             Bearer::Connection(caller) => (caller.key.clone(), true),
             Bearer::Session(caller) => (caller.key.clone(), false),
         };
