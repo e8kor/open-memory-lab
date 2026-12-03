@@ -7126,7 +7126,13 @@ where
                 .await?
         };
         let released = self.release_rows(caller, &bound, &[]).await?;
-        let scope_root = self.in_progress_root(tenant_id, workspace).await?;
+        // Read once, and only when there is a member to judge, so an empty
+        // brief costs no store call.
+        let scope_root = if edged.is_empty() {
+            None
+        } else {
+            self.in_progress_root(tenant_id, workspace).await?
+        };
         let mut served_ids = BTreeSet::new();
         let mut members = Vec::new();
         for memory in edged {
