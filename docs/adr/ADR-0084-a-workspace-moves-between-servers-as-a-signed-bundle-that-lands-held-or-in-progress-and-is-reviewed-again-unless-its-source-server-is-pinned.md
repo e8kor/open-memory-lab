@@ -889,8 +889,7 @@ marked **taken autonomously overnight, for operator confirmation**.
   bare keys beside `/2`, which would keep the trial verification #466 replaces.
 - **R4c — The import's check (taken autonomously overnight, for operator confirmation).** The
   intervals must start at seq 1, follow one another with no gap or overlap, and end with the one
-  open interval, whose key is the manifest's signing key; anything else is `bundle.malformed`
-  (`event_keys`). Each carried event is verified under the key whose interval holds its seq; an
+  open interval; anything else is `bundle.malformed` (`event_keys`). Each carried event is verified under the key whose interval holds its seq; an
   event outside every interval, or one that does not verify under that key, is
   `bundle.signature_invalid`. The bundle carries no rotation event (R12), so the earlier keys are
   vouched for by the manifest's signature, under the key `--expect-key` or the source's pin

@@ -47,7 +47,7 @@ pub struct FileEntry {
     pub sha256: String,
 }
 
-/// The manifest's signature: Ed25519 over `oml-bundle/1\n` and the RFC 8785
+/// The manifest's signature: Ed25519 over `oml-bundle/2\n` and the RFC 8785
 /// form of the manifest without its `signature` member (d5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +61,18 @@ pub struct ManifestSignature {
     pub public_key: String,
     /// `ed25519:` and 128 lowercase hex characters, as the chain spells it.
     pub sig: String,
+}
+
+/// One journal key of the source chain and the seqs it was in force for:
+/// `from_seq` through `until_seq`, `null` for the key in force at the
+/// export (ADR-0084 R4a of 2026-12-03).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventKey {
+    /// The public key, lowercase hex.
+    pub public_key: String,
+    pub from_seq: u64,
+    pub until_seq: Option<u64>,
 }
 
 /// The bundle manifest (d1). Every member is always present; an absent
@@ -84,9 +96,10 @@ pub struct Manifest {
     /// The exporting principal's pseudonym in this bundle (d4): the only
     /// author whose versions carry their source event (R1, 2026-11-17).
     pub exporter_pseudonym: String,
-    /// The journal public keys, lowercase hex, whose signatures the carried
-    /// events bear (reading R4: a chain may span a key rotation).
-    pub event_keys: Vec<String>,
+    /// The source chain's journal keys, each with the seqs it was in force
+    /// for, in seq order (R4a of 2026-12-03: a chain may span a key
+    /// rotation, and each event verifies under the key in force at its seq).
+    pub event_keys: Vec<EventKey>,
     /// Every file after the manifest, in layout order.
     pub files: Vec<FileEntry>,
     pub signature: Option<ManifestSignature>,

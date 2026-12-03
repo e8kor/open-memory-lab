@@ -114,7 +114,7 @@ fn an_unknown_format_is_refused_as_format_unknown() {
     let tar = with_entry("manifest.json", |b| {
         String::from_utf8(b)
             .unwrap()
-            .replace("oml-bundle/1", "oml-bundle/2")
+            .replace("oml-bundle/2", "oml-bundle/1")
             .into_bytes()
     });
     assert_eq!(code(read(&tar)), "bundle.format_unknown");
@@ -306,7 +306,11 @@ fn a_tampered_signature_is_refused_as_signature_invalid() {
 fn a_manifest_re_signed_by_another_key_is_refused_only_under_expect_key() {
     let other = ed25519_dalek::SigningKey::from_bytes(&[7_u8; 32]);
     let mut c = contents();
-    c.manifest.event_keys = vec![hex::encode(test_key().verifying_key().as_bytes())];
+    c.manifest.event_keys = vec![oml_bundle::EventKey {
+        public_key: hex::encode(test_key().verifying_key().as_bytes()),
+        from_seq: 1,
+        until_seq: None,
+    }];
     let mut tar = Vec::new();
     write_bundle(&c, &other, &mut tar).expect("writes");
     read(&tar).expect("integrity alone verifies under any key");
@@ -717,4 +721,56 @@ fn a_verdict_naming_a_version_the_bundle_does_not_carry_is_refused_as_malformed(
         err.to_string().contains("verdict_on_absent_version"),
         "{err}"
     );
+}
+
+// ---- #466: `event_keys` names the seqs each journal key was in force
+// (ADR-0084 R4a to R4c of 2026-12-03).
+
+fn rotated(event_signer: &ed25519_dalek::SigningKey, keys: Vec<oml_bundle::EventKey>) -> Vec<u8> {
+    let mut c = contents();
+    let oml_bundle::VersionEntry::Version(own) = &c.versions[0] else {
+        panic!("the fixture's first version");
+    };
+    c.events = vec![event_for(own, event_signer, "evt-1")];
+    c.manifest.event_keys = keys;
+    let mut tar = Vec::new();
+    write_bundle(&c, &test_key(), &mut tar).expect("writes");
+    tar
+}
+
+fn span(
+    key: &ed25519_dalek::SigningKey,
+    from_seq: u64,
+    until_seq: Option<u64>,
+) -> oml_bundle::EventKey {
+    oml_bundle::EventKey {
+        public_key: hex::encode(key.verifying_key().as_bytes()),
+        from_seq,
+        until_seq,
+    }
+}
+
+#[test]
+fn an_event_signed_before_a_rotation_verifies_under_the_key_in_force_at_its_seq() {
+    let old = ed25519_dalek::SigningKey::from_bytes(&[3_u8; 32]);
+    let keys = vec![span(&old, 1, Some(3)), span(&test_key(), 4, None)];
+    read(&rotated(&old, keys.clone())).expect("the event at seq 2 is the old key's");
+    // The same event under the key not in force at seq 2 is refused, though
+    // that key is listed.
+    assert_eq!(
+        code(read(&rotated(&test_key(), keys))),
+        "bundle.signature_invalid"
+    );
+}
+
+#[test]
+fn event_keys_with_a_gap_or_two_open_intervals_are_malformed() {
+    let old = ed25519_dalek::SigningKey::from_bytes(&[3_u8; 32]);
+    for keys in [
+        vec![span(&old, 1, Some(2)), span(&test_key(), 4, None)],
+        vec![span(&old, 1, None), span(&test_key(), 4, None)],
+        vec![span(&old, 2, None)],
+    ] {
+        assert_eq!(code(read(&rotated(&old, keys))), "bundle.malformed");
+    }
 }

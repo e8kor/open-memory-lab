@@ -206,7 +206,7 @@ The routes under `/v2/uploads` ([ADR-0004](../adr/ADR-0004-bodies-and-attachment
 
 | Code | HTTP | Fires when |
 |---|---|---|
-| `bundle.format_unknown` | 422 | The manifest names a format other than `oml-bundle/1`. |
+| `bundle.format_unknown` | 422 | The manifest names a format other than `oml-bundle/2`; an `oml-bundle/1` bundle, from a server before v0.9.1, is exported again. |
 | `bundle.layout` | 422 | An entry outside the fixed layout, out of order, or missing. |
 | `bundle.path_unsafe` | 422 | An entry path with `..`, an absolute path, a symlink or a hard link. |
 | `bundle.too_large` | 413 | The unpacked size, the entry count or one entry is over its limit; the server's total is `uploads.max_bytes`. |
