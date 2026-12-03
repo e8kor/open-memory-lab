@@ -113,7 +113,10 @@ call. The write is still held for review.
   running `oml`. The cost: no memory or guardrails load at session start, no checked guardrail
   is enforced, and nothing is captured; `oml doctor` warns while it is set. A guardrail check
   that fails or stalls past 5 seconds already lets the call through, with one line on stderr
-  naming the cause.
+  naming the cause. Both live in the plugin's `hooks.json`, so the plugin must be updated with the
+  CLI: an older cached plugin still blocks on a stall and ignores the variable. The variable can
+  also come from a repository's `.claude/settings.json` `env` or an agent's `settings.local.json`,
+  so a session that reads its own settings is the one to run `oml doctor`.
 
 ## Install without the CLI
 
