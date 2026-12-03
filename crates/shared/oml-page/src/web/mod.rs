@@ -1111,6 +1111,37 @@ mod tests {
         assert!(refusal("access.not_found", "x").contains(r#"<p><a href="/web">Back</a></p>"#));
     }
 
+    /// Below 600px the To do badge leaves the first row, which holds the
+    /// mark, the scope word, who and the switch, and ends the nav's rows
+    /// beside Sign out, so the account name is not cut to make room for it
+    /// (#499; BrandHeader, Widths).
+    #[test]
+    fn at_phone_width_the_todo_badge_ends_the_navs_rows_so_the_name_keeps_the_first_row() {
+        let sheet = include_str!("web.css");
+        let phone = sheet
+            .split("@media (max-width:599px){")
+            .skip(1)
+            .map(|block| block.split("}}").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("}");
+        let rule = |selector: &str| {
+            phone
+                .split('}')
+                .filter_map(|rule| rule.rsplit_once('{'))
+                .filter(|(s, _)| s.split(',').any(|s| s.trim() == selector))
+                .map(|(_, d)| d.to_owned())
+                .collect::<Vec<_>>()
+                .join(";")
+        };
+        assert!(rule("header.top .who").contains("order:1"), "{phone}");
+        assert!(rule("header.top .end form").contains("order:4"), "{phone}");
+        let badge = rule("header.top .oml-todo-b");
+        assert!(
+            badge.contains("order:4") && !badge.contains("order:1"),
+            "the badge sits with Sign out, not in the first row: {badge:?}"
+        );
+    }
+
     /// Who is signed in stays in the bar at every width: no rule of the
     /// stylesheet hides the name, the tenant or the scope word, and the
     /// nav wraps instead of scrolling inside itself (BrandHeader, Widths).
