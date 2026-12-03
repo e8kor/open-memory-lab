@@ -124,6 +124,12 @@ where
         body: &Bytes,
     ) -> Result<Response, OAuthError> {
         require_media(headers, JSON)?;
+        if let Some(pointer) = crate::json_members::repeated_member(body) {
+            return Err(OAuthError::validation(
+                "invalid_client_metadata",
+                &format!("the registration repeats the member {pointer}: send each member once"),
+            ));
+        }
         st.require_writes_open()?;
         let registered = st.app.register(body).await.map_err(map_oauth_error)?;
         Ok(json_response(

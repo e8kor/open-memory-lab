@@ -26,6 +26,7 @@ mod federation;
 mod fixes;
 mod gates;
 mod imports;
+mod json_members;
 pub mod mcp;
 mod metering;
 pub mod oauth;
@@ -1792,6 +1793,7 @@ where
             .map_err(|e| map_app_error(e, ErrorContext::Write))?;
         refuse_workarea_header(headers, "/workspace")?;
         require_json(headers)?;
+        refuse_repeated_member(body)?;
         let parsed = (|| {
             let mut value: Value = serde_json::from_slice(body).map_err(not_the_shape)?;
             let replaces = value.as_object_mut().and_then(|o| o.remove("replaces"));
@@ -5229,7 +5231,17 @@ fn parse_json<T: serde::de::DeserializeOwned>(
     body: &Bytes,
 ) -> Result<T, ApiError> {
     require_json(headers)?;
+    refuse_repeated_member(body)?;
     serde_json::from_slice(body).map_err(not_the_shape)
+}
+
+/// A JSON body that repeats a member is refused naming it, before any
+/// reading of it (ADR-0079, note of 2026-12-03; #354).
+fn refuse_repeated_member(body: &[u8]) -> Result<(), ApiError> {
+    match json_members::repeated_member(body) {
+        Some(pointer) => Err(ApiError::duplicate_member(&pointer)),
+        None => Ok(()),
+    }
 }
 
 /// [`parse_json`] for a body v0.4.0 renamed fields of: `renamed` sees the
@@ -5242,6 +5254,7 @@ fn parse_json_renamed<T: serde::de::DeserializeOwned>(
     renamed: impl Fn(&Value) -> Result<(), ApiError>,
 ) -> Result<T, ApiError> {
     require_json(headers)?;
+    refuse_repeated_member(body)?;
     let value: Value = serde_json::from_slice(body).map_err(not_the_shape)?;
     renamed(&value)?;
     serde_json::from_value(value).map_err(not_the_shape)

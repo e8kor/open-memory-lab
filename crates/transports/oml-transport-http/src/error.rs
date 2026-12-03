@@ -127,6 +127,17 @@ impl ApiError {
         .with_details(json!({ "field": field, "renamed_to": renamed_to }))
     }
 
+    /// A body that repeats a member in one object: `request.validation`
+    /// naming the repeat's JSON Pointer in `details.field`, with
+    /// `details.reason: duplicate_member`, before the body is read (ADR-0079,
+    /// note of 2026-12-03; #354).
+    pub fn duplicate_member(pointer: &str) -> Self {
+        Self::validation(format!(
+            "the request body repeats the member {pointer}: send each member once"
+        ))
+        .with_details(json!({ "field": pointer, "reason": "duplicate_member" }))
+    }
+
     pub fn idempotency_key_required() -> Self {
         Self::new(
             StatusCode::BAD_REQUEST,

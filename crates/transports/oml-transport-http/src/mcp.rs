@@ -700,6 +700,21 @@ where
             call.rpc_error(PARSE_ERROR);
             return rpc_error(&Value::Null, PARSE_ERROR, "parse error");
         };
+        // A repeated member is refused before the message's id or tool is
+        // read (ADR-0079, note of 2026-12-03; #354).
+        if let Some(pointer) = crate::json_members::repeated_member(body) {
+            call.rpc_error(INVALID_REQUEST);
+            return rpc_error_data(
+                &Value::Null,
+                INVALID_REQUEST,
+                &format!("the message repeats the member {pointer}: send each member once"),
+                &json!({
+                    "code": "request.validation",
+                    "field": pointer,
+                    "reason": "duplicate_member",
+                }),
+            );
+        }
         if message.is_array() {
             call.rpc_error(INVALID_REQUEST);
             return rpc_error(
