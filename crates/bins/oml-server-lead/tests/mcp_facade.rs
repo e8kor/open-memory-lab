@@ -4024,6 +4024,93 @@ async fn oml_workspace_serves_the_policy_the_live_proposals_and_the_brief_as_cla
     drop_db(&db).await;
 }
 
+/// A `latest` key's brief over MCP `oml_workspace` agrees with the HTTP
+/// workspace read: in an open workspace with no published release each
+/// member is the promoted tip marked `binding_fallback: tip` on both, with
+/// the same version and text (ADR-0085 d6, D2; ADR-0046 d9; finding
+/// pr572-1).
+#[tokio::test]
+async fn the_brief_over_mcp_oml_workspace_agrees_with_the_http_read() {
+    let Some((router, db)) = fresh_router().await else {
+        return;
+    };
+    let ((writer, reviewer, reader, crew), admin) =
+        crew_and_admin(&router, &["submitter", "reader"]).await;
+    let artifact = ratified(&router, &writer, &reviewer).await;
+    let mut curators = Vec::new();
+    for name in ["dora", "dan"] {
+        let (status, key) = send(
+            &router,
+            "POST",
+            "/v2/keys",
+            Some(&admin),
+            Some(&format!("issue-{name}")),
+            Some(&json!({
+                "role": "reviewer", "name": name, "principal": name,
+                "grants": [{"workspace": crew, "role": "reviewer"}, {"workspace": crew, "role": "reader"}],
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{key}");
+        curators.push(key["value"].as_str().expect("value").to_owned());
+    }
+    let (status, edge) = send(
+        &router,
+        "POST",
+        "/v2/edges",
+        Some(&curators[0]),
+        Some("brief-1"),
+        Some(&json!({"kind": "brief", "from_artifact_id": artifact, "to_workspace_id": crew})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{edge}");
+    let id = edge["edge_id"].as_str().expect("edge id");
+    let (status, ratified_edge) = send(
+        &router,
+        "POST",
+        &format!("/v2/edges/{id}/ratify"),
+        Some(&curators[1]),
+        Some("brief-2"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ratified_edge}");
+
+    // The reader is an agent's key, at `latest` by default (ADR-0085 d7).
+    let (status, http) = send(
+        &router,
+        "GET",
+        &format!("/v2/workspaces/{crew}"),
+        Some(&reader),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{http}");
+    let result = call_tool(
+        &router,
+        &reader,
+        1,
+        "oml_workspace",
+        json!({"workspace": crew.to_string()}),
+    )
+    .await;
+    let mcp = &result["structuredContent"]["brief"];
+    let http_items = http["brief"]["items"].as_array().expect("items");
+    let mcp_items = mcp["items"].as_array().expect("items");
+    assert_eq!(http_items.len(), 1, "{http}");
+    assert_eq!(mcp_items.len(), http_items.len(), "{result}");
+    for (h, m) in http_items.iter().zip(mcp_items) {
+        assert_eq!(h["binding_fallback"], "tip", "{http}");
+        for field in ["artifact_id", "version", "text", "binding_fallback"] {
+            assert_eq!(m[field], h[field], "{field}: {result}");
+        }
+    }
+    assert_eq!(mcp["budget"], http["brief"]["budget"]);
+    assert_eq!(mcp.get("skipped"), http["brief"].get("skipped"));
+    drop_db(&db).await;
+}
+
 /// A capacity credential never reaches `/mcp`: even with oml-web's client
 /// secret it is `auth.invalid` `session_outside_web`, while the same
 /// credential reads `/v2/whoami`, so the refusal is the facade's, not a
