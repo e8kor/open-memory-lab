@@ -175,7 +175,8 @@ Decided, not built.
     member, and ADR-0030 d3's and ADR-0080 d10's serving of held items does not apply. This amends
     ADR-0030 d2, d3 and ADR-0080 d10.
   - **What reads the manifest.** Recall, the listing, get, the skill and guardrail reads, and the
-    MCP prompts and resources (amends ADR-0037 d5).
+    MCP prompts and resources (amends ADR-0037 d5). *(Amended 2026-12-03 by the operator: the workspace
+    brief too, member by member; the decision of 2026-12-03 at the end of this record.)*
   - **Served tip.** ADR-0025 d8's served tip is, for a `tip` key, the default or overlay tip as
     today. For a release-bound key it is the bound release's member, with an admin fix overlaid
     (next bullet). A claim with no member is not served to that key.
@@ -1189,3 +1190,35 @@ operator, 2026-12-01**.
   - *Rejected:* issuing the key and letting R4 lapse it on its first read, which answers success for
     a key that never reads at `tip` and leaves the doctor to report it at once.
 - **r3-new-4 is deferred to v0.9.1 by the operator, 2026-12-01:** a disabled person's linked tenant keys, and a release-bound person's key's test run against the tip, stay as they are until then.
+
+## The operator's decision of 2026-12-03 (the workspace brief)
+
+The review of PR #572 (finding pr572-1) found that the workspace brief, served by the workspace
+read, `oml_workspace` and the session-start hook, admitted its members by read access alone, so a
+`latest` or pinned key read tips outside its release. The operator decided on 2026-12-03; it is
+**decided by the operator, 2026-12-03**.
+
+- **B11 — The workspace brief reads the manifest member by member (amends d6's "What reads the
+  manifest").** A `latest` or pinned key's brief resolves each member's workspace under its binding,
+  as recall does: a released workspace serves the version of the member's claim its release
+  serves, an admin fix's overlay in its place, and nothing where the release holds none; an open
+  workspace with no published release serves the promoted tip, marked `binding_fallback: tip`; a
+  public node outside the key's scope with none is skipped and named `none_published` in
+  `brief.skipped`. A `tip` key, a `reviewer_tip` key and R1(a)'s person keys read the tip brief.
+  - **Refused, not omitted.** Where a member lies in a `protected` or `frozen` workspace of the
+    key's own scope with approved content and no published release, the whole workspace read is
+    refused `release.none_published`, as D2 refuses recall there. A brief with no such member
+    refuses nothing. *Rejected:* serving the workspace's structure with the brief left out and
+    marked, which gives the one read two answers to the same state.
+  - **A superseded edge.** A brief edge names a version; for a release-bound key it serves the
+    release's version of that claim even after a newer version superseded the one the edge names,
+    since the release is that key's view of the claim. A `tip` key's brief drops it, as before.
+  - **Metadata is outside the binding.** The claim keys, ids and version numbers of versions a
+    key's release does not hold may reach it in the events tail, the claim and brief edge listings
+    and a write's `similar` list; never their text or title. The commitments page states that
+    bound.
+  - **Two text bounds beside it (decided by the operator, 2026-12-03; finding r578-1).** A
+    release's notes (d10) show the line diffs between published releases to any key that reads
+    the workspace, and a candidate's to the person and service keys D3 admits; a `history`
+    export (B6) is a person's act and carries every approved version whatever the key's binding.
+    Both stay as built, and the commitments page names both as bounds.
