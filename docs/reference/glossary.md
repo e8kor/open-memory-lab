@@ -1,6 +1,6 @@
 ---
 status: Stable
-verified: 2026-11-19
+verified: 2026-12-03
 answers: "the terms the OML docs use and what each means"
 ---
 
@@ -46,3 +46,7 @@ answers: "the terms the OML docs use and what each means"
 | **latest** | The binding that reads a workspace's newest published, not withdrawn release and never another key's held item; built in v0.9.0 ([ADR-0085](../adr/ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md) d6). |
 | **pin** | The binding that reads one published release by its label, such as `payments.dev@1.3.0`; built in v0.9.0 ([ADR-0085](../adr/ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md) d6). |
 | **admin fix** | An admin's marked act that demotes, edits, retires or erases content at once, which another person confirms or reverts afterwards; built in v0.8.4, with the release withdraw and re-point fixes, the import rollback and the overlays on releases in v0.9.0 ([ADR-0089](../adr/ADR-0089-an-admin-fixes-a-production-workspace-at-once-by-a-marked-break-glass-act-that-a-person-confirms-or-reverts-afterwards.md)). |
+| **admin act** | An act an admin key takes outside content review, journalled as one `admin.act` record. Narrowing acts, such as a denial or a revocation, take effect at once; widening acts, such as a new key, a grant or a higher limit, wait until a second admin person confirms them, or take effect at once and marked `sole_admin` in a tenant that has only ever had one admin person; built in v0.8.6 ([roles and keys](../architecture/roles-and-keys.md#admin-acts)). |
+| **admin person** | A person whose admin flag the tenant has accepted. Every admin key is issued to one and authenticates nothing until that person accepts its link; a person who confirms another's act must have held the flag for seven days; built in v0.8.6 ([roles and keys](../architecture/roles-and-keys.md#admin-acts)). |
+| **maintenance key** | A key for a service that reads the counts `oml doctor` reads and runs a rescan, with no grant, no connect code and no other route, so that no service needs an admin key; built in v0.8.6 ([roles and keys](../architecture/roles-and-keys.md#the-maintenance-role-and-the-server-issuer)). |
+| **public workspace** | A `protected` or `frozen` workspace an admin marked public, so that every key of the tenant whose role reads, reads its approved items without a grant, marked `via: "public"` in recall; setting it is a widening admin act; built in v0.8.6 ([workspaces](../architecture/workspaces.md#public-workspaces)). |
