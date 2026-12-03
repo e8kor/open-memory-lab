@@ -3103,11 +3103,14 @@ async fn oml_read_recall_steering_items_carry_text_and_tokens_not_body() {
     // One claim-item shape: the base fields plus text, and a score and the
     // matched words on hits only — never the ring's body (mcp-plugin.md, the
     // claim item; ADR-0025 d12; ADR-0049 d6).
+    // The agent's key reads at `latest` in a workspace with no release, so
+    // every item is the tip marked as HTTP marks it (ADR-0085 D2).
     let base = [
         "anchor",
         "approved_at",
         "approver",
         "artifact_id",
+        "binding_fallback",
         "claim_key",
         "created_at",
         "format",
@@ -3801,9 +3804,12 @@ async fn every_oml_read_mode_returns_claim_items_with_text_under_mode() {
     assert_eq!(fields(&got), ["items", "mode"], "{got}");
     assert_eq!(got["mode"], "get");
     assert_eq!(item_ids(&got), std::slice::from_ref(&stored), "{got}");
+    // The reader is an agent's key at `latest` in a workspace with no
+    // release, so each item is the tip marked as HTTP marks it (ADR-0085
+    // D2).
     assert_eq!(
         fields(&got["items"][0]),
-        with(&["attachments", "derives_from"])
+        with(&["attachments", "binding_fallback", "derives_from"])
     );
     assert_eq!(got["items"][0]["text"], QUOTE);
 
@@ -3821,7 +3827,7 @@ async fn every_oml_read_mode_returns_claim_items_with_text_under_mode() {
     );
     let hit = &recalled["hits"][0];
     assert_eq!(hit["artifact_id"], stored.as_str(), "{recalled}");
-    assert_eq!(fields(hit), with(&["matched", "score"]));
+    assert_eq!(fields(hit), with(&["binding_fallback", "matched", "score"]));
     assert_eq!(hit["text"], QUOTE);
 
     // The own-work list carries text; the catalog, the default, carries

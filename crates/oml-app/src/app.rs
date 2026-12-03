@@ -7102,8 +7102,11 @@ where
         // Each workspace a member lives in that the key reads, by how it
         // reaches it: a public node it reads by its flag alone is `public`,
         // as recall reaches one (ADR-0098 d3; decision 2 of 2026-11-29).
+        // A `tip` key reads the tip brief as before, at no added store call.
+        let bound_read = caller.binding().release_bound() || caller.run_release.is_some();
         let mut reach: Vec<(Uuid, oml_domain::binding::Reach)> = Vec::new();
-        for memory in &edged {
+        let resolved: &[MemoryRecord] = if bound_read { &edged } else { &[] };
+        for memory in resolved {
             if reach.iter().any(|(w, _)| *w == memory.workspace_id) {
                 continue;
             }
