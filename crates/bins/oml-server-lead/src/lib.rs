@@ -1908,6 +1908,21 @@ async fn startup_names(
             sweep.converted
         );
     }
+    // The root-reach row: grants in another person's root wait on a
+    // pending act, and connections from admin-minted codes there end
+    // (ADR-0097, the production migration; amendment of 2026-12-03,
+    // answer 34).
+    let reach = app
+        .pend_root_reach(tenants)
+        .await
+        .map_err(|e| format!("admin.root_reach_upgrade: {e}"))?;
+    if reach.grants_pended + reach.connections_revoked > 0 {
+        eprintln!(
+            "oml-server: {} keys' grants in another person's root wait on a second admin person, \
+             and {} connections from admin-minted connect codes were revoked, at start (ADR-0097)",
+            reach.grants_pended, reach.connections_revoked
+        );
+    }
     if sweep.investigations_closed > 0 {
         eprintln!(
             "oml-server: {} open investigations closed at start, their keys counting as no person \

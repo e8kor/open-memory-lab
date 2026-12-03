@@ -347,7 +347,11 @@ refuses stay open. In a one-admin tenant neither changes anything, because there
 admin person to confirm. Since v0.9.1 the second item is built: at each start the server closes
 every open investigation whose opening key counts as no person or is no admin key, journalled as
 `admin.investigation_closed` with `cause: upgrade` under `oml-server`, and prints how many it
-closed; the root-reach item stays deferred (#537).
+closed. The root-reach item is built too: in a tenant that is not `sole_admin`, a grant a key holds
+on a node in another person's root from before admin acts is revoked, `grant.revoked {cause:
+upgrade}`, into a pending `add_grant` act of the server's that a second admin person confirms to
+re-issue it, and a connection opened from a connect code an admin key minted for a key in a person's
+root before admin acts is revoked; the start prints both counts (#537).
 
 ### The unlinked admin key suspended at the first start
 

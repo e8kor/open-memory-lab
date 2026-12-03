@@ -19,6 +19,7 @@ use oml_app::doubles::{
 use oml_app::ports::Clock as _;
 use oml_app::ports::ConnectionStore as _;
 use oml_app::ports::JournalStore as _;
+use oml_app::ports::MetadataFold;
 use oml_app::ports::WebStore as _;
 use oml_app::types::{
     AdminActRefusal, AppError, AuthorizeOutcome, AuthorizeParams, Bearer, BootstrapRequest,
@@ -6704,4 +6705,156 @@ async fn a_sole_admin_rotation_of_a_persons_key_applies_at_once_and_its_decline_
         "the previous value is restored"
     );
     assert!(!authenticates(&r, &rotated.value).await);
+}
+
+/// Seals one event on the tenant's head with the rig's signing key and
+/// commits it with `fold`, as a build before admin acts journalled it: for
+/// a grant that names no act.
+async fn seal_legacy(r: &Rig, event_type: &str, payload: serde_json::Value, fold: MetadataFold) {
+    use oml_app::domain::{EventDraft, next_envelope, sign};
+    use oml_app::ports::{CommitRequest, OutboxRow};
+    let events = r.journal().await;
+    let draft = EventDraft {
+        tenant_id: r.boot.tenant_id,
+        event_id: Uuid::from_u128(0x5370_0000_0000_0000_0000_0000_0000_0001),
+        event_type: event_type.to_owned(),
+        principal: "legacy".to_owned(),
+        api_key_id: None,
+        at: r.clock.now(),
+        payload,
+    };
+    let envelope = next_envelope(events.last(), draft).expect("a lawful draft");
+    let event = sign(
+        envelope,
+        &oml_app::ed25519_dalek::SigningKey::from_bytes(&TEST_SEED),
+    )
+    .expect("signing");
+    let seq = event.envelope.seq;
+    r.store
+        .commit(CommitRequest {
+            outbox: OutboxRow {
+                event_id: event.envelope.event_id,
+                topic: event_type.to_owned(),
+                payload: serde_json::json!({ "seq": seq }),
+            },
+            event,
+            fold,
+            idempotency: None,
+            ceiling: None,
+            written: None,
+        })
+        .await
+        .expect("the legacy commit");
+}
+
+/// At the first start of a tenant that is not `sole_admin`, a grant a key
+/// holds in another person's root from before admin acts is revoked into a
+/// pending `add_grant` act of the server's, `cause: upgrade`, which a second
+/// admin person's confirmation re-issues; a grant an admin act issued is
+/// left as it is, and a later start does nothing (ADR-0097, the production
+/// migration; amendment of 2026-12-03, answer 34; #537).
+#[tokio::test]
+async fn the_first_start_pends_a_legacy_grant_in_another_persons_root_until_a_second_admin_confirms()
+ {
+    let r = rig().await;
+    r.admin_person("alice").await;
+    let (carol, _) = r
+        .app
+        .allow_web_email(r.admin(), &entry_of("carol", false))
+        .await
+        .expect("carol's entry");
+    r.app.web_ensure_keys(&carol).await.expect("carol's keys");
+    let agent = r
+        .app
+        .issue_key(r.admin(), &agent_req())
+        .await
+        .expect("a tenant agent key");
+    let carol_root = r
+        .store
+        .resolve_name(r.boot.tenant_id, NamedKind::Workspace, &name("carol"))
+        .await
+        .expect("a read")
+        .expect("carol's root");
+    let legacy = oml_app::domain::access::Grant {
+        grant_id: Uuid::from_u128(0x5370_0000_0000_0000_0000_0000_0000_0002),
+        node: carol_root,
+        role: Role::Reader,
+        deny: Vec::new(),
+        covers: Covers::Subtree,
+        create: false,
+    };
+    seal_legacy(
+        &r,
+        event_types::GRANT_ISSUED,
+        serde_json::json!({
+            "key_id": agent.key_id.to_string(),
+            "grant_id": legacy.grant_id.to_string(),
+            "workspace_node_id": carol_root.to_string(),
+            "role": "reader",
+        }),
+        MetadataFold::GrantIssued {
+            key_id: agent.key_id,
+            grant: legacy.clone(),
+        },
+    )
+    .await;
+    let on_carol = |r: &Rig| {
+        let store = r.store.clone();
+        let tenant = r.boot.tenant_id;
+        let key = agent.key_id;
+        async move {
+            store
+                .key_access(tenant, key)
+                .await
+                .expect("a read")
+                .expect("access")
+                .grants
+                .iter()
+                .filter(|g| g.grant.node == carol_root)
+                .count()
+        }
+    };
+    assert_eq!(on_carol(&r).await, 1);
+    // Under `sole_admin` the row changes nothing.
+    let none = r
+        .app
+        .pend_root_reach(&[r.boot.tenant_id])
+        .await
+        .expect("a start");
+    assert_eq!(none.grants_pended, 0);
+    r.admin_person("bob").await;
+    r.clock.advance(8 * DAY);
+    let sweep = r
+        .app
+        .pend_root_reach(&[r.boot.tenant_id])
+        .await
+        .expect("the first start");
+    assert_eq!(sweep.grants_pended, 1, "{sweep:?}");
+    assert_eq!(on_carol(&r).await, 0, "the grant waits on the act");
+    let act = last_act(&r, "add_grant").await;
+    assert_eq!(act.state, AdminActState::PendingConfirmation);
+    assert_eq!(
+        act.cause.map(|c| c.as_str()),
+        Some("upgrade"),
+        "the server's act"
+    );
+    assert_eq!(act.actor_person, None);
+    let again = r
+        .app
+        .pend_root_reach(&[r.boot.tenant_id])
+        .await
+        .expect("a later start");
+    assert_eq!(again.grants_pended, 0, "nothing is left to pend");
+    let bob = r.admin_session("bob").await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("carol's agent"))
+        .await
+        .expect("bob confirms");
+    assert_eq!(on_carol(&r).await, 1, "the confirmation re-issues it");
+    let after = r
+        .app
+        .pend_root_reach(&[r.boot.tenant_id])
+        .await
+        .expect("a start after the confirmation");
+    assert_eq!(after.grants_pended, 0, "a re-issued grant names its act");
 }

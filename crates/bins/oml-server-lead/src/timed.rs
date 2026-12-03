@@ -1919,6 +1919,13 @@ impl<J: WebStore> WebStore for Timed<J> {
         timed("live_reading_keys", self.inner.live_reading_keys(tenant_id))
     }
 
+    fn live_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send {
+        timed("live_keys", self.inner.live_keys(tenant_id))
+    }
+
     fn live_tip_agent_keys(
         &self,
         tenant_id: Uuid,

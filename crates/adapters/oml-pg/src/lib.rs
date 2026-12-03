@@ -14571,6 +14571,11 @@ impl WebStore for PgStore {
         .await
     }
 
+    async fn live_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        self.keys_where(tenant_id, "revoked_at IS NULL AND role <> 'admin'", |q| q)
+            .await
+    }
+
     async fn live_tip_agent_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
         self.keys_where(
             tenant_id,

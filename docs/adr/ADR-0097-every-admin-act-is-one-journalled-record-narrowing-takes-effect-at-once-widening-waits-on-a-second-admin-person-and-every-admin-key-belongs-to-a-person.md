@@ -1410,9 +1410,8 @@ Each is built as this record and its amendments already decide it; no rule chang
   opening key counts as no person, or is no admin key now (a `maintenance` key included), as
   `admin.investigation_closed {cause: upgrade}` sealed by `oml-server` with no key, in the same
   per-tenant chain as the unlinked admin key sweep, its chain head read before the investigations.
-  A revoked key's investigation is left as it stands. The root-reach row (admin-issued keys,
-  capacity grants and connections in another person's root made pending) stays deferred: how an
-  existing grant and an open connection are held pending is not decided.
+  A revoked key's investigation is left as it stands. The root-reach row was deferred here
+  until the operator decided it the same day (amendment of 2026-12-03, answer 34).
 
 ## Amendment of 2026-12-03: the v0.9.1 lane's questions (decided by the operator)
 
@@ -1463,10 +1462,15 @@ takes it. Readings the build takes beyond the answers are marked **reading**.
     person's root is revoked into a pending `add_grant` act's effect, `grant.revoked` naming the act,
     and re-issued at that act's confirmation. A connection opened from a connect code an admin
     minted for a key in a person's root is revoked, `connection.revoked {cause: upgrade}`.
-    - **Readings.** The acts are journalled under the server's reserved key with `cause:
-      upgrade`. The admin-issued keys of the row are not changed: a key already authenticating is
-      not made pending, since the answer names grants and connections only. A `sole_admin` tenant
-      changes nothing, as the migration table says.
+    - **Readings.** The acts are the server's, sealed under `oml-server` with no key acting and
+      `cause: upgrade`; a revoked connection is journalled `connection.revoked` with `cause:
+      admin`, naming the act, since its cause column admits no other. The row reads every start
+      but touches only what predates admin acts: a grant whose `grant.issued`, or a code whose
+      `connection.code_issued`, names an act (one an admin act issued since v0.8.6, this row's
+      own re-issue among them) is left as it is, so a later start finds nothing. The re-issued
+      grants take new ids. The admin-issued keys of the row are not changed: a key already
+      authenticating is not made pending, since the answer names grants and connections only. A
+      `sole_admin` tenant changes nothing, as the migration table says.
 35. **Recovery coverage counts heartbeat days (#531; amends answer 24).** The server writes one
     heartbeat row per UTC day it runs, deployment wide, and records an install marker. A day with a
     heartbeat counts as covered whether or not any key authenticated that day; coverage is the

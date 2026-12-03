@@ -2846,6 +2846,15 @@ pub trait WebStore: JournalStore {
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
 
+    /// Every live key of the tenant whose role is not `admin`, whatever its
+    /// credential, in name order: the keys whose grants the first start's
+    /// root-reach row reads (ADR-0097, the production migration; amendment
+    /// of 2026-12-03, answer 34).
+    fn live_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
+
     /// Every key of the tenant `issuer` issued, revoked ones included, in
     /// name order: doctor reads the server issuer's issuances against the
     /// four session-key shapes (ADR-0097 d18).
