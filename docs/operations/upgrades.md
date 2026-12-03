@@ -83,6 +83,17 @@ spellings that a new server refuses, and each refusal names the new spelling.
 Update the plugin with `claude plugin update oml@open-memory-lab`. Then set its `url` and `api_key` with
 `/plugin configure oml@open-memory-lab`. The plugin serves no tools until both are set.
 
+## Upgrading to v0.9.1
+
+### Migration 0090: the days the server ran
+
+Migration 0090 adds `server_heartbeat_days`, one row per UTC day the server ran, and fills it with
+every day `key_authentications` holds a row for, reading each tenant's rows under its own row
+security. From then on each start and the minute sweep write today's day. `oml operator recover`
+reads its 30 days from the contiguous run of these days, so a day on which no key authenticated no
+longer shortens the coverage; a day the server did not run still does (ADR-0097, answer 35 of
+2026-12-03; #531). The migration writes at most 30 rows and rewrites none, under the 5 s lock bound.
+
 ## Upgrading to v0.9.0
 
 ### An unflagged export of a shared workspace exports its latest release
@@ -344,7 +355,14 @@ Two items in ADR-0097's migration table are deferred to v0.8.8 (#537; first to v
 2026-11-28 (D27). In a multi-admin tenant, the admin-issued keys, grants and connections in
 another person's root are not made pending, and the investigations opened by keys that d16 now
 refuses stay open. In a one-admin tenant neither changes anything, because there is no second
-admin person to confirm.
+admin person to confirm. Since v0.9.1 the second item is built: at each start the server closes
+every open investigation whose opening key counts as no person or is no admin key, journalled as
+`admin.investigation_closed` with `cause: upgrade` under `oml-server`, and prints how many it
+closed. The root-reach item is built too: in a tenant that is not `sole_admin`, a grant a key holds
+on a node in another person's root from before admin acts is revoked, `grant.revoked {cause:
+upgrade}`, into a pending `add_grant` act of the server's that a second admin person confirms to
+re-issue it, and a connection opened from a connect code an admin key minted for a key in a person's
+root before admin acts is revoked; the start prints both counts (#537).
 
 ### The unlinked admin key suspended at the first start
 

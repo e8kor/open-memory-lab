@@ -4867,6 +4867,25 @@ async fn apply_fold(
         MetadataFold::AdminAct(act) => {
             fold_admin_act(tx, tenant_id, &act, seq, at).await?;
         }
+        MetadataFold::AdminActEffectKept { act_id, effect } => {
+            // A pending act's first of two confirmations (ADR-0097 d5;
+            // amendment of 2026-12-03, answer 33).
+            let kept = sqlx::query(
+                "UPDATE admin_acts SET effect = $3 \
+                  WHERE tenant_id = $1 AND id = $2 AND state = 'pending_confirmation'",
+            )
+            .bind(tenant_id)
+            .bind(act_id)
+            .bind(&effect)
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if kept.rows_affected() != 1 {
+                return Err(StoreError::Backend(format!(
+                    "admin act {act_id} is not pending"
+                )));
+            }
+        }
         MetadataFold::AdminFixRecorded(fix) => {
             // The fix's row, unconfirmed, and its mark on the version it
             // made the served tip: used by a person, unconfirmed, never
@@ -5426,6 +5445,25 @@ async fn apply_fold(
                 ));
             }
             fold_sole_admin(tx, tenant_id).await?;
+        }
+        MetadataFold::WebEntryRestored {
+            fold,
+            email_hash,
+            admin_since,
+        } => {
+            Box::pin(apply_fold(tx, tenant_id, event_id, seq, at, *fold)).await?;
+            // The restored flag keeps the acceptance the act took away, so
+            // the seven-day count does not restart (ADR-0097 d8, d11; #536).
+            sqlx::query(
+                "UPDATE web_emails SET admin_since = ($3)::timestamptz \
+                 WHERE tenant_id = $1 AND email_hash = $2 AND admin_since IS NOT NULL",
+            )
+            .bind(tenant_id)
+            .bind(email_hash.0.to_vec())
+            .bind(admin_since.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
         }
         MetadataFold::WebEmailAccepted {
             email_hash,
@@ -7322,6 +7360,7 @@ async fn meter_plan(
         | MetadataFold::FindingsRecorded { .. }
         | MetadataFold::WebEmailAllowed(_)
         | MetadataFold::WebEmailChanged { .. }
+        | MetadataFold::WebEntryRestored { .. }
         | MetadataFold::WebEmailAccepted { .. }
         | MetadataFold::WebEmailRemoved { .. }
         | MetadataFold::AdminRead
@@ -7336,6 +7375,7 @@ async fn meter_plan(
         | MetadataFold::AdminFixRecorded(_)
         | MetadataFold::AdminFixSettled { .. }
         | MetadataFold::AdminAct(_)
+        | MetadataFold::AdminActEffectKept { .. }
         // An import's end moves no meter: each version it wrote was
         // metered by its own commit (ADR-0084 d15).
         | MetadataFold::WorkspaceImported(_)
@@ -11954,11 +11994,17 @@ impl JournalStore for PgStore {
             .execute(&mut *tx)
             .await
             .map_err(backend)?;
-        let oldest: Option<String> =
-            sqlx::query_scalar("SELECT to_char(min(day), 'YYYY-MM-DD') FROM key_authentications")
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(backend)?;
+        // The newest heartbeat days, oldest first (0090; answer 35 of
+        // 2026-12-03).
+        let mut heartbeat_days: Vec<String> = sqlx::query_scalar(
+            "SELECT to_char(day, 'YYYY-MM-DD') FROM server_heartbeat_days \
+              ORDER BY day DESC LIMIT $1",
+        )
+        .bind(oml_app::types::HEARTBEAT_DAYS_READ)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        heartbeat_days.reverse();
         let installed: String = sqlx::query_scalar(
             "SELECT to_char(installed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
                FROM key_authentications_installed",
@@ -11968,9 +12014,21 @@ impl JournalStore for PgStore {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         Ok(oml_app::types::AuthenticationCoverage {
-            oldest_day: oldest,
+            heartbeat_days,
             installed_at: EventTime::parse(&installed).map_err(backend)?,
         })
+    }
+
+    async fn record_heartbeat(&self, day: &str) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO server_heartbeat_days (day) VALUES (($1)::date) \
+             ON CONFLICT (day) DO NOTHING",
+        )
+        .bind(day)
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(())
     }
 
     async fn purge_authentications(
@@ -14626,6 +14684,11 @@ impl WebStore for PgStore {
             |q| q,
         )
         .await
+    }
+
+    async fn live_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        self.keys_where(tenant_id, "revoked_at IS NULL AND role <> 'admin'", |q| q)
+            .await
     }
 
     async fn live_tip_agent_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {

@@ -161,7 +161,7 @@ where
                     "window": {
                         "days": RECOVERY_DORMANCY_DAYS,
                         "since_day": since_day,
-                        "coverage_since": coverage.since().map(|t| t.as_str().to_owned()),
+                        "coverage_since": coverage.since(&now).map(|t| t.as_str().to_owned()),
                     },
                     "completes_after": completes_after,
                 }),
@@ -550,8 +550,20 @@ where
         Ok((requested.len() as u64, overdue as u64))
     }
 
-    /// The whole days the server authentication table covers now, deployment
-    /// wide (`auth.log_coverage`, answer 24): 0 with no row held.
+    /// Records today as a day the server ran (ADR-0097 d19; answer 35 of
+    /// 2026-12-03; 0090): the lead's start and its minute sweep call it, so
+    /// a day with no authentication still counts as covered.
+    ///
+    /// # Errors
+    /// The store's.
+    pub async fn record_heartbeat(&self) -> Result<(), AppError> {
+        let now = self.clock.now();
+        Ok(self.journal.record_heartbeat(&now.as_str()[..10]).await?)
+    }
+
+    /// The whole days recovery's coverage reaches back now, deployment wide
+    /// (`auth.log_coverage`, answer 24 as answer 35 of 2026-12-03 amends
+    /// it): 0 with no recent heartbeat.
     ///
     /// # Errors
     /// The store's.

@@ -311,6 +311,14 @@ pub enum MetadataFold {
     /// `pending_act` of the key the act issued, which authenticates from
     /// this commit on (d23).
     AdminAct(Box<crate::types::AdminActRecord>),
+    /// `admin.act` re-journalled with its state unchanged: a pending act's
+    /// first of two confirmations, kept in its `effect` while it waits on
+    /// the other (ADR-0097 d5; amendment of 2026-12-03, answer 33). The
+    /// store refuses an act that is not pending.
+    AdminActEffectKept {
+        act_id: Uuid,
+        effect: Value,
+    },
     /// `key.revoked`: the key resolves by its hash no more; its row, grants
     /// and denials stay as history. The store refuses a revocation of a key
     /// it does not hold (roles-and-keys.md key lifecycle; ADR-0025 d2). It
@@ -575,6 +583,17 @@ pub enum MetadataFold {
         /// Refuse, with [`StoreError::LastAdminEntry`], un-flagging the
         /// tenant's last admin entry (ADR-0070 d5).
         keep_an_admin: bool,
+    },
+    /// A contest's or a reversed settlement's restoration of an admin
+    /// entry (`web.email_allowed` or `web.email_changed`, applied as
+    /// `fold`), whose admin flag then keeps the acceptance time the act took
+    /// away, `admin_since`, rather than the restoration's, so the restored
+    /// admin person counts for a second admin person's confirmation as
+    /// before the act (ADR-0097 d8, d11; #536).
+    WebEntryRestored {
+        fold: Box<MetadataFold>,
+        email_hash: Sha256Hash,
+        admin_since: EventTime,
     },
     /// `web.email_accepted`: the pending entry of `email_hash`, naming
     /// `user` with the admin flag `admin`, signs in from this commit on. The
@@ -2085,13 +2104,17 @@ pub trait JournalStore: Retriever + Send + Sync {
         since_day: &str,
     ) -> impl Future<Output = Result<u64, StoreError>> + Send;
 
-    /// What the authentication table covers, deployment wide (answer 24):
-    /// the oldest retained row's day, bounded below by the time the table
-    /// was installed, and when that was. `None` for the oldest day while
-    /// no row is held.
+    /// What recovery's coverage reads, deployment wide (answer 24, as
+    /// answer 35 of 2026-12-03 amends it): the newest heartbeat days, at
+    /// most [`HEARTBEAT_DAYS_READ`](crate::types::HEARTBEAT_DAYS_READ),
+    /// oldest first, and when the authentication table was installed.
     fn authentication_coverage(
         &self,
     ) -> impl Future<Output = Result<crate::types::AuthenticationCoverage, StoreError>> + Send;
+
+    /// Records `day`, `YYYY-MM-DD`, as a day the server ran; a day already
+    /// held is kept (ADR-0097 d19; answer 35 of 2026-12-03; 0090).
+    fn record_heartbeat(&self, day: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     /// Deletes the tenant's authentication rows of a day before
     /// `before_day` and answers how many (answer 24's purge sweep).
@@ -2846,6 +2869,15 @@ pub trait WebStore: JournalStore {
     /// (ADR-0085 d8). Reserved keys are revoked at issuance and not among
     /// them.
     fn live_reading_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
+
+    /// Every live key of the tenant whose role is not `admin`, whatever its
+    /// credential, in name order: the keys whose grants the first start's
+    /// root-reach row reads (ADR-0097, the production migration; amendment
+    /// of 2026-12-03, answer 34).
+    fn live_keys(
         &self,
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
