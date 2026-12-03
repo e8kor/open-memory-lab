@@ -2278,3 +2278,219 @@ async fn a_skill_hit_is_one_the_scope_offers_with_its_prompt_and_resource() {
             .all(|h| h.served.memory.kind == MemoryKind::Memory)
     );
 }
+
+impl World {
+    /// An instruction of `kind` written by `key` on `node`, held; a
+    /// guardrail asks at `should`.
+    async fn instruction(
+        &self,
+        key: &IssuedKey,
+        idem: &str,
+        kind: MemoryKind,
+        body: &str,
+        node: Uuid,
+    ) -> Uuid {
+        self.app
+            .submit_memory(
+                key.value.as_str(),
+                &SubmitRequest {
+                    origin: None,
+                    on_similar: Default::default(),
+                    valid_from: None,
+                    valid_until: None,
+                    anchor: None,
+                    idempotency_key: idem.to_owned(),
+                    claim_key: Some(format!("claim-{idem}")),
+                    verb: None,
+                    kind,
+                    body: body.to_owned(),
+                    workspace: Some(node.into()),
+                    derives_from: Vec::new(),
+                    severity: (kind == MemoryKind::Guardrail)
+                        .then_some(oml_app::domain::guardrail::Severity::Should),
+                    rule: None,
+                    kind_fields: None,
+                    format: None,
+                    title: None,
+                },
+            )
+            .await
+            .expect("an instruction")
+            .receipt
+            .memory_id
+    }
+
+    /// The guardrail set `key` loads at `node`, as (artifact, unreviewed).
+    async fn guardrails_at(&self, key: &IssuedKey, node: Uuid) -> Vec<(Uuid, bool)> {
+        let mut set: Vec<(Uuid, bool)> = self
+            .app
+            .guardrails(
+                key.value.as_str(),
+                &oml_app::types::GuardrailRequest {
+                    workspace: Some(node.into()),
+                    include_own_held: false,
+                },
+            )
+            .await
+            .expect("the guardrail read")
+            .guardrails
+            .into_iter()
+            .map(|g| (g.artifact_id, g.unreviewed))
+            .collect();
+        set.sort();
+        set
+    }
+
+    /// The steering list a recall at `node` serves `key`, as (artifact,
+    /// held).
+    async fn steering_at(&self, key: &IssuedKey, node: Uuid) -> Vec<(Uuid, bool)> {
+        let mut list: Vec<(Uuid, bool)> =
+            recall_kinds(self, key, node, "rollouts", vec![MemoryKind::Steering])
+                .await
+                .steering
+                .into_iter()
+                .map(|s| (s.memory.memory_id, s.memory.status == MemoryStatus::Held))
+                .collect();
+        list.sort();
+        list
+    }
+
+    /// A reader agent key on `crew` whose guardrail scope is `workspace`.
+    async fn workspace_scoped(&self) -> IssuedKey {
+        self.app
+            .issue_key(
+                self.boot.admin_key.value.as_str(),
+                &IssueKeyRequest {
+                    profile: None,
+                    role: Role::Reader,
+                    name: fresh_key_name(),
+                    principal: "nora".to_owned(),
+                    used_by: Some(UsedBy::Agent),
+                    default_workspace: None,
+                    crew: None,
+                    grants: vec![grant(self.crew, Role::Reader)],
+                    connect_code: false,
+                    user: None,
+                    guardrail_scope: Some(oml_app::domain::guardrail::GuardrailScope::Workspace),
+                    expiry: None,
+                    requests_per_minute: None,
+                    person: None,
+                    create_workspaces: Vec::new(),
+                    binding: None,
+                },
+            )
+            .await
+            .expect("a workspace-scoped key")
+    }
+}
+
+/// A `tip` key at an ancestor of an in-progress root is served the held
+/// guardrail and the held steering below it, marked, as it is offered the
+/// held skill there; a sibling of the root is served nothing of it, and a
+/// key whose guardrail scope is `workspace` keeps its own node alone
+/// (ADR-0080 d16, the note of 2026-12-03; #458).
+#[tokio::test]
+async fn a_tip_key_at_an_in_progress_ancestor_is_served_the_held_guardrail_and_steering_below_it() {
+    let w = world().await;
+    w.mark(w.proj).await;
+    let rule = w
+        .instruction(
+            &w.ann,
+            "g1",
+            MemoryKind::Guardrail,
+            "Ask before draining a pool.",
+            w.proj,
+        )
+        .await;
+    let steering = w
+        .instruction(
+            &w.ann,
+            "s1",
+            MemoryKind::Steering,
+            "Prefer the canary pool for rollouts.",
+            w.proj,
+        )
+        .await;
+    assert_eq!(
+        w.guardrails_at(&w.bob, w.crew).await,
+        vec![(rule, true)],
+        "at the root's parent, marked"
+    );
+    assert_eq!(
+        w.steering_at(&w.bob, w.crew).await,
+        vec![(steering, true)],
+        "at the root's parent, held"
+    );
+    assert!(
+        w.guardrails_at(&w.bob, w.side).await.is_empty(),
+        "a sibling"
+    );
+    assert!(w.steering_at(&w.bob, w.side).await.is_empty(), "a sibling");
+    let narrow = w.workspace_scoped().await;
+    assert!(
+        w.guardrails_at(&narrow, w.crew).await.is_empty(),
+        "guardrail_scope workspace keeps the node's own alone"
+    );
+    assert!(
+        w.steering_at(&narrow, w.crew).await.is_empty(),
+        "guardrail_scope workspace keeps the node's own alone"
+    );
+}
+
+/// Guardrails and steering served from below the scope node join the
+/// scope's own as a union: a promoted rule on the scope node and a held
+/// one below are both served, and nothing is dropped for a clash
+/// (ADR-0080 d16, the note of 2026-12-03; #458).
+#[tokio::test]
+async fn instructions_from_below_the_scope_join_the_scopes_own_as_a_union() {
+    let w = world().await;
+    w.mark(w.proj).await;
+    let own_rule = w
+        .instruction(
+            &w.ann,
+            "g0",
+            MemoryKind::Guardrail,
+            "Ask before draining a pool.",
+            w.crew,
+        )
+        .await;
+    let own_steering = w
+        .instruction(
+            &w.ann,
+            "s0",
+            MemoryKind::Steering,
+            "Prefer the canary pool for rollouts.",
+            w.crew,
+        )
+        .await;
+    for id in [own_rule, own_steering] {
+        w.app
+            .post_verdict(w.person.value.as_str(), id, Verdict::Approve, None)
+            .await
+            .expect("pat approves");
+    }
+    let below_rule = w
+        .instruction(
+            &w.ann,
+            "g1",
+            MemoryKind::Guardrail,
+            "Ask before resizing a cluster.",
+            w.proj,
+        )
+        .await;
+    let below_steering = w
+        .instruction(
+            &w.bob,
+            "s1",
+            MemoryKind::Steering,
+            "Stage rollouts behind a feature flag.",
+            w.proj,
+        )
+        .await;
+    let mut rules = vec![(own_rule, false), (below_rule, true)];
+    rules.sort();
+    assert_eq!(w.guardrails_at(&w.bob, w.crew).await, rules);
+    let mut steering = vec![(own_steering, false), (below_steering, true)];
+    steering.sort();
+    assert_eq!(w.steering_at(&w.ann, w.crew).await, steering);
+}
