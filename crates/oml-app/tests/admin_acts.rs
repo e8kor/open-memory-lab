@@ -6275,3 +6275,76 @@ async fn an_admin_connect_code_for_a_key_in_a_persons_root_voids_nothing_until_c
         "nine minutes after the confirmation the code still redeems"
     );
 }
+
+/// At the first start an open investigation whose opening key the admin
+/// read's person gate refuses is closed, `admin.investigation_closed
+/// {cause: upgrade}` sealed by the server, and one opened by a key that
+/// counts as a person stays open; a later start closes nothing (ADR-0097
+/// d16, the production migration; #537).
+#[tokio::test]
+async fn the_first_start_closes_open_investigations_opened_by_a_key_the_person_gate_refuses() {
+    let r = rig().await;
+    r.admin_person("alice").await;
+    let unlinked = r.linked_admin_key("alice").await;
+    let kept = r.linked_admin_key("alice").await;
+    let gone = r
+        .app
+        .open_investigation(unlinked.value.as_str(), "a leak on the crew page")
+        .await
+        .expect("an investigation while the key is linked");
+    let open = r
+        .app
+        .open_investigation(kept.value.as_str(), "an audit")
+        .await
+        .expect("an investigation of a linked key");
+    let alice = r.admin_session("alice").await;
+    r.app
+        .unlink_key_from_person(Bearer::Session(&alice), unlinked.key_id.into())
+        .await
+        .expect("unlinked: the key now counts as no person");
+    let before = r.journal().await.len();
+    let sweep = r
+        .app
+        .suspend_unlinked_admin_keys(&[r.boot.tenant_id])
+        .await
+        .expect("the first start");
+    assert_eq!(sweep.investigations_closed, 1, "{sweep:?}");
+    let closed: Vec<_> = r.journal().await[before..]
+        .iter()
+        .filter(|e| e.envelope.event_type == event_types::ADMIN_INVESTIGATION_CLOSED)
+        .cloned()
+        .collect();
+    assert_eq!(closed.len(), 1);
+    let payload = &closed[0].envelope.payload;
+    assert_eq!(
+        payload["investigation_id"],
+        gone.investigation_id.to_string()
+    );
+    assert_eq!(payload["cause"], "upgrade");
+    assert_eq!(closed[0].envelope.api_key_id, None, "sealed by the server");
+    let held = |id| {
+        let store = r.store.clone();
+        let tenant = r.boot.tenant_id;
+        async move {
+            store
+                .investigation(tenant, id)
+                .await
+                .expect("read")
+                .expect("held")
+        }
+    };
+    assert!(held(gone.investigation_id).await.closed_at.is_some());
+    assert!(
+        held(open.investigation_id).await.closed_at.is_none(),
+        "a linked key's investigation stays open"
+    );
+    let again = r
+        .app
+        .suspend_unlinked_admin_keys(&[r.boot.tenant_id])
+        .await
+        .expect("a later start");
+    assert_eq!(
+        again.investigations_closed, 0,
+        "a later start closes nothing"
+    );
+}

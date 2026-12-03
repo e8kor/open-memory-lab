@@ -100,6 +100,10 @@ pub struct UpgradeSweep {
     pub suspended: u64,
     pub revoked: u64,
     pub converted: u64,
+    /// Open investigations closed because the key that opened them is one
+    /// the admin read's person gate refuses (ADR-0097 d16, the production
+    /// migration; #537).
+    pub investigations_closed: u64,
 }
 
 impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
@@ -319,11 +323,69 @@ where
                 last = Some(event.clone());
                 links.push((event, fold));
             }
+            if at_start {
+                // Read after the head, as the keys are, so an investigation
+                // opened between the two reads fails this commit's chain.
+                for (investigation_id, key_id) in self.unpersoned_investigations(tenant_id).await? {
+                    sweep.investigations_closed += 1;
+                    let event = self.seal(
+                        last.as_ref(),
+                        tenant_id,
+                        event_types::ADMIN_INVESTIGATION_CLOSED,
+                        "oml-server",
+                        None,
+                        json!({
+                            "investigation_id": investigation_id.to_string(),
+                            "cause": AdminActCause::Upgrade.as_str(),
+                        }),
+                    )?;
+                    last = Some(event.clone());
+                    links.push((
+                        event,
+                        MetadataFold::InvestigationClosed {
+                            investigation_id,
+                            key_id,
+                        },
+                    ));
+                }
+            }
             if !links.is_empty() {
                 self.commit_links(links).await?;
             }
         }
         Ok(sweep)
+    }
+
+    /// The open investigations of `tenant_id` whose opening key the admin
+    /// read's person gate refuses (ADR-0097 d16): a key that counts as no
+    /// person, or one that is no admin key now, a `maintenance` key among
+    /// them, which never reads. A revoked key reads nothing already, and its
+    /// investigation is left as it stands. Each is answered with its
+    /// opening key, which its close names (the production migration's row
+    /// of investigations; #537).
+    async fn unpersoned_investigations(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<(Uuid, Uuid)>, AppError> {
+        let mut found = Vec::new();
+        for open in self.journal.investigations(tenant_id, None, true).await? {
+            if open.closed_at.is_some() {
+                continue;
+            }
+            let Some(key) = self.journal.key(tenant_id, open.key_id).await? else {
+                continue;
+            };
+            if key.revoked_at.is_some() {
+                continue;
+            }
+            let refused = key.role != Role::Admin
+                || key.used_by == oml_domain::UsedBy::Service
+                || self.counted_person_of(&key).await?.is_none();
+            if refused {
+                found.push((open.investigation_id, open.key_id));
+            }
+        }
+        Ok(found)
     }
 
     /// The act an entry change by `admin` is, as d8 and d21 class it, for

@@ -344,7 +344,10 @@ Two items in ADR-0097's migration table are deferred to v0.8.8 (#537; first to v
 2026-11-28 (D27). In a multi-admin tenant, the admin-issued keys, grants and connections in
 another person's root are not made pending, and the investigations opened by keys that d16 now
 refuses stay open. In a one-admin tenant neither changes anything, because there is no second
-admin person to confirm.
+admin person to confirm. Since v0.9.1 the second item is built: at each start the server closes
+every open investigation whose opening key counts as no person or is no admin key, journalled as
+`admin.investigation_closed` with `cause: upgrade` under `oml-server`, and prints how many it
+closed; the root-reach item stays deferred (#537).
 
 ### The unlinked admin key suspended at the first start
 

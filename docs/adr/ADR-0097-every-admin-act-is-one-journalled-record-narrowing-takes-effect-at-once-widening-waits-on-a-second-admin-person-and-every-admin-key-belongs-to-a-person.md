@@ -1405,3 +1405,11 @@ Each is built as this record and its amendments already decide it; no rule chang
   mint for a connector key in a person's root on a tenant with two admin persons, over the
   authorization page: the pending code voids no earlier code and redeems nothing, and once a second
   admin person confirms it twenty minutes after the mint, its ten minutes run from the confirmation.
+- **The investigation row of the production migration is built (d16; answer 27; #537, in
+  part).** At each start, before the lead serves, the server closes every open investigation whose
+  opening key counts as no person, or is no admin key now (a `maintenance` key included), as
+  `admin.investigation_closed {cause: upgrade}` sealed by `oml-server` with no key, in the same
+  per-tenant chain as the unlinked admin key sweep, its chain head read before the investigations.
+  A revoked key's investigation is left as it stands. The root-reach row (admin-issued keys,
+  capacity grants and connections in another person's root made pending) stays deferred: how an
+  existing grant and an open connection are held pending is not decided.
