@@ -209,6 +209,100 @@ fn parse_sig(s: &str) -> Result<Signature, String> {
     Ok(Signature::from_bytes(&raw))
 }
 
+/// One key's interval of a chain: in force from the first seq through the
+/// second, open at the head (ADR-0002, the amendment of 2026-12-03, d7a).
+pub type KeySpan = (VerifyingKey, u64, Option<u64>);
+
+/// The chain's key schedule from its `system.signing_key_rotated` events
+/// (chain-format.md, "The verifier holds a key set"): with no rotation, the
+/// confirmed key that verifies the first event; otherwise each rotation's
+/// old key up to the seq before it and its new key from it, each planned
+/// rotation's `cross_sig` verifying under its old key, which must be the
+/// key in force before it; every run of spans joined by planned rotations
+/// needs one confirmed key. A failure names the seq and why; a chain with
+/// no rotation whose first event no confirmed key verifies has an empty
+/// schedule.
+pub fn key_schedule(
+    tenant_id: &str,
+    events: &[TailEvent],
+    keys: &[VerifyingKey],
+) -> Result<Vec<KeySpan>, String> {
+    let first = events.first().ok_or("the tail served no events")?;
+    let mut spans: Vec<KeySpan> = Vec::new();
+    let mut planned_links: Vec<bool> = Vec::new();
+    for event in events
+        .iter()
+        .filter(|e| e.event_type == "system.signing_key_rotated")
+    {
+        let at = format!("the rotation at seq {}", event.seq);
+        let key = |field: &str| {
+            event.payload[field]
+                .as_str()
+                .ok_or_else(|| format!("{at} names no {field}"))
+                .and_then(parse_verifying_key)
+        };
+        let (old, new) = (key("old_public_key")?, key("new_public_key")?);
+        if event.payload["old_key_id"].as_str() != Some(fingerprint(&old).as_str())
+            || event.payload["new_key_id"].as_str() != Some(fingerprint(&new).as_str())
+        {
+            return Err(format!("{at}: a key id is not its key's fingerprint"));
+        }
+        let planned = match event.payload["rotation"].as_str() {
+            Some("planned") => {
+                let sig = event.payload["cross_sig"]
+                    .as_str()
+                    .ok_or_else(|| format!("{at}: a planned rotation carries no cross_sig"))
+                    .and_then(parse_sig)?;
+                let message = format!(
+                    "oml-signing-key-rotation:{}:{}",
+                    fingerprint(&new),
+                    hex::encode(new.to_bytes())
+                );
+                old.verify(message.as_bytes(), &sig)
+                    .map_err(|_| format!("{at}: cross_sig does not verify under the old key"))?;
+                true
+            }
+            Some("unplanned") => false,
+            _ => return Err(format!("{at}: rotation is neither planned nor unplanned")),
+        };
+        match spans.last_mut() {
+            None => spans.push((old, first.seq, Some(event.seq - 1))),
+            Some(current) if current.0 == old => current.2 = Some(event.seq - 1),
+            Some(_) => {
+                return Err(format!(
+                    "{at}: its old key is not the key in force before it"
+                ));
+            }
+        }
+        spans.push((new, event.seq, None));
+        planned_links.push(planned);
+    }
+    if spans.is_empty() {
+        let signed_bytes = canonical_bytes(&first.signed_object(tenant_id))?;
+        let sig = parse_sig(&first.sig)?;
+        // No confirmed key verifies the first event: an empty schedule, and
+        // each event then reports its own step 3 break.
+        return Ok(keys
+            .iter()
+            .find(|k| k.verify(&signed_bytes, &sig).is_ok())
+            .map(|key| vec![(*key, first.seq, None)])
+            .unwrap_or_default());
+    }
+    let mut run_start = 0;
+    for i in 0..spans.len() {
+        if i + 1 == spans.len() || !planned_links[i] {
+            if !spans[run_start..=i].iter().any(|s| keys.contains(&s.0)) {
+                return Err(format!(
+                    "the key in force from seq {} is in no authenticated set, and no cross-signature reaches it from one",
+                    spans[run_start].1
+                ));
+            }
+            run_start = i + 1;
+        }
+    }
+    Ok(spans)
+}
+
 fn truncate(s: &str, n: usize) -> &str {
     match s.char_indices().nth(n) {
         Some((i, _)) => &s[..i],
@@ -264,6 +358,36 @@ pub fn verify_chain(
     if events.is_empty() {
         breaks.push("the tail served no events; a tenant chain opens at seq 1".to_owned());
     }
+    // Step 3's key in force at each seq, from the chain's rotations
+    // (ADR-0002, the amendment of 2026-12-03, d7a).
+    let schedule = if events.is_empty() {
+        Vec::new()
+    } else {
+        match key_schedule(tenant_id, events, keys) {
+            Ok(spans) => {
+                if spans.len() > 1 {
+                    notes.push(format!(
+                        "step 3: the chain spans {} journal keys, each event verified under the key in force at its seq: {}",
+                        spans.len(),
+                        spans
+                            .iter()
+                            .map(|(k, from, until)| format!(
+                                "{} from seq {from}{}",
+                                fingerprint(k),
+                                until.map_or_else(String::new, |u| format!(" to {u}"))
+                            ))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                }
+                spans
+            }
+            Err(e) => {
+                breaks.push(format!("step 3: {e}"));
+                Vec::new()
+            }
+        }
+    };
 
     for (i, event) in events.iter().enumerate() {
         let want_seq = i as u64 + 1;
@@ -317,18 +441,37 @@ pub fn verify_chain(
             ));
         }
 
-        // Step 3: sig verifies under some key in the authenticated set —
-        // per-event key attribution is by trial verification.
+        // Step 3: sig verifies under the key in force at its seq, as the
+        // chain's rotations bound them; a schedule that did not build is
+        // one break already.
         match parse_sig(&event.sig) {
             Err(e) => breaks.push(format!("step 3: {label}: {e}")),
             Ok(sig) => {
-                let verified_by = keys
+                let in_force = schedule
                     .iter()
-                    .position(|key| key.verify(&signed_bytes, &sig).is_ok());
-                match verified_by {
-                    Some(k) => key_events[k] += 1,
+                    .find(|(_, from, until)| {
+                        *from <= event.seq && until.is_none_or(|u| event.seq <= u)
+                    })
+                    .map(|(k, _, _)| k);
+                match in_force {
+                    Some(key) if key.verify(&signed_bytes, &sig).is_ok() => {
+                        if let Some(k) = keys.iter().position(|c| c == key) {
+                            key_events[k] += 1;
+                        }
+                    }
+                    Some(_) => breaks.push(format!(
+                        "step 3: {label}: signature does not verify under the key in force at its seq"
+                    )),
+                    None if schedule.is_empty() => {
+                        match keys.iter().position(|key| key.verify(&signed_bytes, &sig).is_ok()) {
+                            Some(k) => key_events[k] += 1,
+                            None => breaks.push(format!(
+                                "step 3: {label}: signature verifies under no key in the authenticated set"
+                            )),
+                        }
+                    }
                     None => breaks.push(format!(
-                        "step 3: {label}: signature verifies under no key in the authenticated set"
+                        "step 3: {label}: no key is in force at its seq"
                     )),
                 }
             }
@@ -394,5 +537,99 @@ pub fn verify_chain(
             .zip(key_events)
             .map(|(key, n)| (fingerprint(key), n))
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    //! `oml audit verify-chain` over a chain that spans a journal key
+    //! rotation (ADR-0002, the amendment of 2026-12-03, d7a; #466).
+
+    use super::*;
+    use ed25519_dalek::{Signer as _, SigningKey};
+
+    const TENANT: &str = "00000000-0000-0000-0000-00000000007e";
+
+    fn append(chain: &mut Vec<TailEvent>, event_type: &str, payload: Value, by: &SigningKey) {
+        let prev_hash = chain
+            .last()
+            .map_or_else(|| ZERO_PREV_HASH.to_owned(), |e| e.hash.clone());
+        let mut event = TailEvent {
+            seq: chain.len() as u64 + 1,
+            event_id: format!("00000000-0000-0000-0000-{:012}", chain.len() + 1),
+            event_type: event_type.to_owned(),
+            prev_hash,
+            hash: String::new(),
+            sig: String::new(),
+            principal: "oml-server".to_owned(),
+            api_key_id: None,
+            at: "2026-12-03T23:00:00.000000Z".to_owned(),
+            payload,
+        };
+        let bytes = canonical_bytes(&event.signed_object(TENANT)).unwrap();
+        event.hash = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
+        event.sig = hex::encode(by.sign(&bytes).to_bytes());
+        chain.push(event);
+    }
+
+    fn rotation(old: &SigningKey, new: &SigningKey, vouching: &SigningKey) -> Value {
+        let (o, n) = (old.verifying_key(), new.verifying_key());
+        let message = format!(
+            "oml-signing-key-rotation:{}:{}",
+            fingerprint(&n),
+            hex::encode(n.to_bytes())
+        );
+        json!({
+            "old_key_id": fingerprint(&o),
+            "old_public_key": hex::encode(o.to_bytes()),
+            "new_key_id": fingerprint(&n),
+            "new_public_key": hex::encode(n.to_bytes()),
+            "rotation": "planned",
+            "cross_sig": hex::encode(vouching.sign(message.as_bytes()).to_bytes()),
+            "ceremony_ref": null,
+        })
+    }
+
+    fn chain(old: &SigningKey, new: &SigningKey, vouching: &SigningKey) -> Vec<TailEvent> {
+        let mut chain = Vec::new();
+        append(&mut chain, "tenant.genesis", json!({"name": "acme"}), old);
+        append(&mut chain, "workspace.create", json!({"n": 1}), old);
+        append(
+            &mut chain,
+            "system.signing_key_rotated",
+            rotation(old, new, vouching),
+            new,
+        );
+        append(&mut chain, "workspace.create", json!({"n": 2}), new);
+        chain
+    }
+
+    #[test]
+    fn a_rotated_chain_verifies_from_either_confirmed_key() {
+        let (old, new) = (
+            SigningKey::from_bytes(&[1; 32]),
+            SigningKey::from_bytes(&[2; 32]),
+        );
+        let events = chain(&old, &new, &old);
+        for key in [old.verifying_key(), new.verifying_key()] {
+            let report = verify_chain(TENANT, &events, 4, &[key]);
+            assert!(report.verified(), "breaks: {:?}", report.breaks);
+        }
+    }
+
+    #[test]
+    fn a_forged_rotation_fails_step_3() {
+        let (old, forger) = (
+            SigningKey::from_bytes(&[1; 32]),
+            SigningKey::from_bytes(&[9; 32]),
+        );
+        let events = chain(&old, &forger, &forger);
+        let report = verify_chain(TENANT, &events, 4, &[old.verifying_key()]);
+        assert!(
+            report.breaks.iter().any(|b| b
+                == "step 3: the rotation at seq 3: cross_sig does not verify under the old key"),
+            "{:?}",
+            report.breaks
+        );
     }
 }
