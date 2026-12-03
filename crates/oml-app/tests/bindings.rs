@@ -2891,3 +2891,168 @@ async fn the_reviewer_tip_and_r1_person_keys_still_read_the_tip_brief() {
     assert_eq!(brief_ids(&brief), vec![newer]);
     assert!(brief.items.iter().all(|m| m.binding_fallback));
 }
+
+/// `team`'s own writer and reviewer: tom proposes, tess ratifies.
+async fn team_curators(r: &Rig) -> (IssuedKey, IssuedKey) {
+    let tom = r
+        .key(
+            Role::Contributor,
+            "tom",
+            vec![grant("team", Role::Reader), grant("team", Role::Submitter)],
+        )
+        .await;
+    let tess = r
+        .key(
+            Role::Reviewer,
+            "tess",
+            vec![grant("team", Role::Reviewer), grant("team", Role::Reader)],
+        )
+        .await;
+    (tom, tess)
+}
+
+/// A member a `latest` key wrote in a protected public node it reads only
+/// by the node's flag is skipped and named, as its recall skips the node;
+/// authorship does not widen the key's scope (decision 2 of 2026-11-29;
+/// ADR-0085 B11; finding r578-5).
+#[tokio::test]
+async fn a_latest_keys_own_member_in_a_public_node_it_reads_by_its_flag_is_skipped_as_recall_skips_it()
+ {
+    let r = rig().await;
+    let kai = r
+        .key(
+            Role::Contributor,
+            "kai",
+            vec![grant("team", Role::Reader), grant("shared", Role::Submitter)],
+        )
+        .await;
+    let own = r
+        .app
+        .submit_memory(
+            kai.value.as_str(),
+            &submit(
+                "kai-note",
+                "the shared glossary spells colour the British way",
+                "shared",
+                MemoryKind::Memory,
+            ),
+        )
+        .await
+        .expect("submit")
+        .receipt
+        .memory_id;
+    r.app
+        .post_verdict(r.reviewer.value.as_str(), own, Verdict::Approve, None)
+        .await
+        .expect("approve");
+    r.alice_marks("shared").await;
+    let (tom, tess) = team_curators(&r).await;
+    briefed_by(&r, tom.value.as_str(), tess.value.as_str(), own, "team").await;
+    let record = r
+        .store
+        .key(r.boot.tenant_id, kai.key_id)
+        .await
+        .expect("a read")
+        .expect("the key");
+    assert_eq!(record.binding.binding, Binding::Latest);
+    let brief = brief_of(&r, kai.value.as_str(), "team")
+        .await
+        .expect("served, the public node skipped as recall skips it");
+    assert!(brief.items.is_empty(), "{:?}", brief_ids(&brief));
+    assert_eq!(brief.skipped.len(), 1, "{:?}", brief.skipped);
+    let result = r
+        .app
+        .recall(kai.value.as_str(), &recall("colour", Some("team")))
+        .await
+        .expect("recall skips the node");
+    assert!(result.hits.iter().all(|h| h.served.memory.memory_id != own));
+}
+
+/// A claim first approved after the cut and ratified into the brief serves
+/// nothing to a `latest` key, whose release does not hold it (ADR-0085
+/// B11; finding r578-6).
+#[tokio::test]
+async fn a_latest_keys_brief_serves_nothing_for_a_claim_its_release_lacks() {
+    let r = rig().await;
+    publish_at(&r, "shared", "1.0.0").await;
+    let late = r
+        .approved(
+            "late",
+            "the shared glossary late entry names a term",
+            "shared",
+            MemoryKind::Memory,
+        )
+        .await;
+    briefed(&r, late).await;
+    let key = latest_reader(&r, "shared").await;
+    let brief = brief_of(&r, key.value.as_str(), "shared")
+        .await
+        .expect("the workspace read");
+    assert!(brief.items.is_empty(), "{:?}", brief_ids(&brief));
+}
+
+/// An admin fix overlays a released member in a `latest` key's brief: an
+/// edit serves the admin's version, a retirement serves nothing (ADR-0089
+/// d5; ADR-0085 d6, B11; finding r578-6).
+#[tokio::test]
+async fn a_latest_keys_brief_serves_an_admin_fix_over_the_released_member() {
+    let r = rig().await;
+    publish_at(&r, "shared", "1.0.0").await;
+    briefed(&r, r.approved).await;
+    let key = latest_reader(&r, "shared").await;
+    let edit = fixed(
+        &r,
+        oml_app::types::FixAct::Edit,
+        r.approved,
+        Some("the shared glossary names every approved term"),
+    )
+    .await;
+    let brief = brief_of(&r, key.value.as_str(), "shared")
+        .await
+        .expect("the workspace read");
+    assert_eq!(brief_ids(&brief), vec![edit], "the admin's version");
+    assert_eq!(
+        brief.items[0].memory.approval.as_ref().map(|a| a.act()),
+        Some("admin_fix")
+    );
+    fixed(&r, oml_app::types::FixAct::Retire, edit, None).await;
+    let brief = brief_of(&r, key.value.as_str(), "shared")
+        .await
+        .expect("the workspace read");
+    assert!(brief.items.is_empty(), "{:?}", brief_ids(&brief));
+}
+
+/// In an open workspace with no published release a `latest` key's brief
+/// serves the promoted tip, each item marked `binding_fallback` (ADR-0085
+/// D2, B11; finding r578-6).
+#[tokio::test]
+async fn a_latest_keys_brief_in_an_open_workspace_with_no_release_is_the_tip_marked() {
+    let r = rig().await;
+    let (tom, tess) = team_curators(&r).await;
+    let note = r
+        .app
+        .submit_memory(
+            tom.value.as_str(),
+            &submit(
+                "team-note",
+                "the team note names the glossary",
+                "team",
+                MemoryKind::Memory,
+            ),
+        )
+        .await
+        .expect("submit")
+        .receipt
+        .memory_id;
+    r.app
+        .post_verdict(tess.value.as_str(), note, Verdict::Approve, None)
+        .await
+        .expect("approve");
+    briefed_by(&r, tom.value.as_str(), tess.value.as_str(), note, "team").await;
+    let key = latest_reader(&r, "team").await;
+    let brief = brief_of(&r, key.value.as_str(), "team")
+        .await
+        .expect("the tip, marked");
+    assert_eq!(brief_ids(&brief), vec![note]);
+    assert!(brief.items.iter().all(|m| m.binding_fallback));
+}
