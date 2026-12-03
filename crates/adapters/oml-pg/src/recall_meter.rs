@@ -19,8 +19,8 @@
 //! has already told as lost.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
@@ -56,8 +56,18 @@ pub struct PgRecallMeter {
     /// pass in flight, or refused and not yet told. What a stop that cannot
     /// wait leaves unwritten.
     unaccounted: Arc<AtomicU64>,
+    /// Counts the store refused in the pass in flight, by the reason, taken
+    /// off `unaccounted` and not yet told: the writer tells one line a reason
+    /// when the pass ends, and a stop that cannot wait tells them first.
+    refused: Refused,
     lost: Lost,
 }
+
+/// The counts a pass's refused sums lost, by the store's reason.
+type Refused = Arc<Mutex<BTreeMap<String, u64>>>;
+
+/// How often a writer that has stopped tells the counts handed to it since.
+const DEAD_WRITER_TELLS_EVERY: Duration = Duration::from_secs(30);
 
 impl std::fmt::Debug for PgRecallMeter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -72,15 +82,34 @@ impl PgRecallMeter {
         let (queue, rx) = mpsc::channel(QUEUE);
         let dropped = Arc::new(AtomicU64::new(0));
         let unaccounted = Arc::new(AtomicU64::new(0));
+        let refused = Refused::default();
         let meter = Arc::new(Self {
             queue,
             dropped: Arc::clone(&dropped),
             unaccounted: Arc::clone(&unaccounted),
+            refused: Arc::clone(&refused),
             lost: Arc::clone(&lost),
         });
+        let writer = tokio::spawn(write(
+            store,
+            rx,
+            Arc::clone(&dropped),
+            Arc::clone(&unaccounted),
+            refused,
+            Arc::clone(&lost),
+        ));
+        // Returned in the writer's place: it ends when the writer does, and
+        // tells while the writer is dead, which the lead would otherwise
+        // learn at the stop alone (#342).
         (
             meter,
-            tokio::spawn(write(store, rx, dropped, unaccounted, lost)),
+            tokio::spawn(supervise(
+                writer,
+                dropped,
+                unaccounted,
+                lost,
+                DEAD_WRITER_TELLS_EVERY,
+            )),
         )
     }
 
@@ -104,20 +133,31 @@ impl PgRecallMeter {
             self.queue.send(Msg::Flush(done)).await.is_ok() && wait.await.is_ok()
         })
         .await;
-        if written == Ok(true) {
-            return Ok(());
-        }
+        // Counts the store refused in a pass this stop interrupts, taken off
+        // `unaccounted` and not yet told: told here, so none ends untold.
+        tell_refused(&self.refused, &self.lost);
         // Claims what the writer has not told of; a late writer then finds
-        // nothing of these to tell a second time.
+        // nothing of these to tell a second time. After an answered flush
+        // this is what a drop that landed after the pass's `dropped` swap
+        // left, neither written nor told: the stop tells it too, so it never
+        // returns `Ok` over counts that were lost.
         self.dropped.swap(0, Ordering::Relaxed);
         let unwritten = self.unaccounted.swap(0, Ordering::Relaxed);
         if unwritten > 0 {
             (self.lost)(
                 unwritten,
-                "the lead stopped before the writer had written them",
+                if written == Ok(true) {
+                    "the queue dropped them after the writer's last pass"
+                } else {
+                    "the lead stopped before the writer had written them"
+                },
             );
         }
-        Err(unwritten)
+        if unwritten == 0 && written == Ok(true) {
+            Ok(())
+        } else {
+            Err(unwritten)
+        }
     }
 }
 
@@ -169,6 +209,7 @@ async fn write(
     mut queue: mpsc::Receiver<Msg>,
     dropped: Arc<AtomicU64>,
     unaccounted: Arc<AtomicU64>,
+    refused: Refused,
     tell: Lost,
 ) {
     while let Some(first) = queue.recv().await {
@@ -203,13 +244,184 @@ async fn write(
                 Err(e) => {
                     let taken = account(&unaccounted, count);
                     if taken > 0 {
-                        tell(taken, &e.to_string());
+                        *refused
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .entry(e.to_string())
+                            .or_default() += taken;
                     }
                 }
             }
         }
+        // One line a reason for the pass, not one per account's day: a store
+        // that fails fast would otherwise log a line per active account per
+        // pass (#342).
+        tell_refused(&refused, &tell);
         for done in flushes {
             let _ = done.send(());
         }
+    }
+}
+
+/// Tells each reason's total of the counts the store refused, once, and
+/// forgets them.
+fn tell_refused(refused: &Refused, tell: &Lost) {
+    let taken = std::mem::take(
+        &mut *refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    for (reason, count) in taken {
+        tell(count, &reason);
+    }
+}
+
+/// Watches the writer. It ends when the writer does, the queue's senders
+/// gone. When the writer stops any other way (a panic), its queue is closed
+/// and every later count is dropped, so this tells the counts handed over
+/// and not written at once and again every `every` while the lead runs, not
+/// only at the stop.
+async fn supervise(
+    writer: tokio::task::JoinHandle<()>,
+    dropped: Arc<AtomicU64>,
+    unaccounted: Arc<AtomicU64>,
+    tell: Lost,
+    every: Duration,
+) {
+    let Err(why) = writer.await else { return };
+    loop {
+        dropped.swap(0, Ordering::Relaxed);
+        let lost = unaccounted.swap(0, Ordering::Relaxed);
+        if lost > 0 {
+            tell(lost, &format!("the recall meter's writer stopped ({why})"));
+        }
+        tokio::time::sleep(every).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Told = Arc<Mutex<Vec<(u64, String)>>>;
+
+    fn teller() -> (Lost, Told) {
+        let told: Told = Arc::default();
+        let heard = Arc::clone(&told);
+        (
+            Arc::new(move |n, why| heard.lock().expect("lock").push((n, why.to_owned()))),
+            told,
+        )
+    }
+
+    #[tokio::test]
+    async fn a_writer_that_panics_is_told_as_lost_while_the_lead_runs_not_only_at_the_stop() {
+        let (tell, told) = teller();
+        let unaccounted = Arc::new(AtomicU64::new(3));
+        let writer = tokio::spawn(async { panic!("the writer died") });
+        let watch = tokio::spawn(supervise(
+            writer,
+            Arc::new(AtomicU64::new(0)),
+            Arc::clone(&unaccounted),
+            tell,
+            Duration::from_millis(20),
+        ));
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(told.lock().expect("lock").len(), 1, "told at once, and once");
+        // Counts handed to the dead queue after it: told on the next round.
+        unaccounted.fetch_add(2, Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let heard = told.lock().expect("lock").clone();
+        assert_eq!(
+            heard.iter().map(|(n, _)| n).sum::<u64>(),
+            5,
+            "every count is told, none twice: {heard:?}"
+        );
+        assert!(
+            heard.iter().all(|(_, why)| why.contains("writer stopped")),
+            "{heard:?}"
+        );
+        watch.abort();
+    }
+
+    #[tokio::test]
+    async fn a_writer_that_ends_because_every_sender_is_gone_is_told_of_nothing() {
+        let (tell, told) = teller();
+        let writer = tokio::spawn(async {});
+        supervise(
+            writer,
+            Arc::default(),
+            Arc::new(AtomicU64::new(4)),
+            tell,
+            Duration::from_millis(5),
+        )
+        .await;
+        assert!(told.lock().expect("lock").is_empty());
+    }
+
+    /// A meter with no store: a task answers flushes and writes nothing, as a
+    /// writer does that has taken every count it was handed.
+    fn meter_with_a_flush_answerer() -> (PgRecallMeter, Told) {
+        let (tell, told) = teller();
+        let (queue, mut rx) = mpsc::channel(8);
+        tokio::spawn(async move {
+            while let Some(msg) = rx.recv().await {
+                if let Msg::Flush(done) = msg {
+                    let _ = done.send(());
+                }
+            }
+        });
+        let meter = PgRecallMeter {
+            queue,
+            dropped: Arc::default(),
+            unaccounted: Arc::default(),
+            refused: Refused::default(),
+            lost: tell,
+        };
+        (meter, told)
+    }
+
+    #[tokio::test]
+    async fn a_stop_whose_flush_answers_tells_a_count_dropped_after_the_writers_last_pass() {
+        let (meter, told) = meter_with_a_flush_answerer();
+        // A drop that landed after the pass's `dropped.swap(0)`: accepted,
+        // neither written nor told, and the flush then answers.
+        meter.unaccounted.fetch_add(1, Ordering::Relaxed);
+        meter.dropped.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(meter.flush_at_stop(Duration::from_secs(1)).await, Err(1));
+        assert_eq!(
+            told.lock().expect("lock").clone(),
+            vec![(
+                1,
+                "the queue dropped them after the writer's last pass".to_owned()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stop_whose_flush_answers_with_nothing_outstanding_is_ok_and_tells_nothing() {
+        let (meter, told) = meter_with_a_flush_answerer();
+        assert_eq!(meter.flush_at_stop(Duration::from_secs(1)).await, Ok(()));
+        assert!(told.lock().expect("lock").is_empty());
+    }
+
+    #[tokio::test]
+    async fn refused_sums_are_told_as_one_line_a_reason_and_a_stop_tells_them_first() {
+        let (tell, told) = teller();
+        let refused = Refused::default();
+        for (reason, n) in [("store down", 3_u64), ("store down", 4), ("row refused", 1)] {
+            *refused
+                .lock()
+                .expect("lock")
+                .entry(reason.to_owned())
+                .or_default() += n;
+        }
+        tell_refused(&refused, &tell);
+        assert_eq!(
+            told.lock().expect("lock").clone(),
+            vec![(1, "row refused".to_owned()), (7, "store down".to_owned())]
+        );
+        tell_refused(&refused, &tell);
+        assert_eq!(told.lock().expect("lock").len(), 2, "told once");
     }
 }

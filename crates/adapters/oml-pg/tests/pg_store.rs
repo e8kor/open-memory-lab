@@ -692,6 +692,47 @@ async fn a_stop_in_the_middle_of_a_pass_tells_the_counts_the_store_refused_earli
     drop_dbs(&created).await;
 }
 
+/// A pass that the store refuses several sums of tells one line for them,
+/// with the reason's total, not a line per account's day: a store that fails
+/// fast would otherwise log about one line per active account per pass
+/// (ADR-0071 d8; #342).
+#[tokio::test]
+async fn a_pass_tells_the_counts_the_store_refused_as_one_line_a_reason() {
+    use oml_app::ports::RecallMeter as _;
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    let store = fresh_store(&created).await;
+    let account = Uuid::from_u128(0xACC5);
+    let at = oml_app::domain::EventTime::parse("2026-11-12T10:00:00.000000Z").expect("a time");
+    let (meter, told) = recall_meter(&store);
+    // Three tenants the store does not hold: three sums, one reason, handed
+    // before the writer's first take so they are one pass.
+    for tenant in 1..=3_u128 {
+        for _ in 0..2 {
+            meter.count(Uuid::from_u128(0xDEAD_0000 + tenant), account, &at);
+        }
+    }
+    assert_eq!(
+        meter
+            .flush_at_stop(std::time::Duration::from_secs(20))
+            .await,
+        Ok(())
+    );
+    let told = told.lock().expect("told lock").clone();
+    assert_eq!(told_len_total(&told), 6, "{told:?}");
+    assert!(
+        told.len() < 3,
+        "fewer lines than the three refused sums: {told:?}"
+    );
+    drop_dbs(&created).await;
+}
+
+fn told_len_total(told: &[(u64, String)]) -> u64 {
+    told.iter().map(|(n, _)| n).sum()
+}
+
 /// The connection laws the double proves, against the real store: the
 /// connection folds run inside the commit's transaction under the tenant's
 /// `oml.tenant_id`, and a refused fold commits nothing (postgres-schema.md
