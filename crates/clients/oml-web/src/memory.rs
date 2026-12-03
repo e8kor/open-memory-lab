@@ -562,23 +562,15 @@ pub async fn admin_page(
         }
     };
     // The kinds of the workspace's top label: the author's own root, and
-    // one read of any other (design notes row 20); the policy is read by
-    // the reference they give.
+    // one read of any other (design notes row 20), beside the change. The
+    // policy comes with the admin read, so the page spends no third round
+    // on it (#362; ADR-0070 d8).
     let admin = session.credential(Capacity::Admin);
-    let roots = Roots::default()
+    let learn = Roots::default()
         .with_own(read.user.as_deref())
-        .learn(&web, &admin, &calls, [read.workspace_path.as_str()])
-        .await;
-    let policy = async {
-        let ids = calls.next_ids();
-        web.api
-            .workspace(&call(&admin, &ids), &roots.reference(&read.workspace_path))
-            .await
-            .ok()
-            .and_then(|w| w.policy)
-            .and_then(|p| p.k)
-    };
-    let ((changed, was_version), policy) = tokio::join!(replaced, policy);
+        .learn(&web, &admin, &calls, [read.workspace_path.as_str()]);
+    let ((changed, was_version), roots) = tokio::join!(replaced, learn);
+    let policy = read.policy.as_ref().and_then(|p| p.k);
     let user = session
         .whoami
         .user

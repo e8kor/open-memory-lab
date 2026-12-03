@@ -152,6 +152,11 @@ pub(crate) fn admin_memory_json(m: &AdminMemory, full: bool) -> Value {
             json!(m.memory.replaces.map(|r| r.to_string())),
         );
         obj.insert("plaintext_digest".to_owned(), json!(m.memory.body_digest));
+        // The workspace's review policy, as a workspace read serves it
+        // (#362; ADR-0070 d8).
+        if let Some(policy) = &m.policy {
+            obj.insert("policy".to_owned(), policy.clone());
+        }
         obj.insert(
             "verdicts".to_owned(),
             json!(

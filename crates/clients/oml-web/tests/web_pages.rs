@@ -3399,6 +3399,11 @@ async fn the_admin_memory_page_renders_the_admin_read_with_its_attribution() {
         "{page}"
     );
     assert!(page.contains("No verdict yet."), "{page}");
+    // The review policy comes with the admin read (#362).
+    assert!(
+        page.contains("0 of the 1 approval this workspace's review policy asks for."),
+        "{page}"
+    );
     assert!(
         page.contains(&format!(r#"href="/web/admin/curate?memory={memory}""#)),
         "{page}"

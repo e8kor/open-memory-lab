@@ -1184,6 +1184,10 @@ pub struct AdminRead {
     /// text (ADR-0065 d8).
     #[serde(default)]
     pub scan_finding: Option<String>,
+    /// The workspace's review policy, on the read of one memory; absent
+    /// from a search row and from an API before v0.9.1 (#362).
+    #[serde(default)]
+    pub policy: Option<ReviewPolicy>,
 }
 
 /// `POST /v1/memories` and `POST /v1/memories/{artifact_id}/supersede`:

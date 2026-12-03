@@ -94,10 +94,11 @@ def sync_detailed(
     """One memory of the tenant with its text and full attribution, a universe claim with its source.
 
      Requires: admin key role (ADR-0045 d21). The fields of the search plus derives_from, replaces, every
-    verdict with its reviewing key, principal, reason and time, and plaintext_digest; ADR-0044 d9's
-    served view does not apply. Requires an open investigation of the admin key in ?investigation=, else
-    admin.investigation_required naming investigation (ADR-0089 d10). Journalled as memory.admin_read
-    with the one artifact_id and the investigation_id. Served on the lead only. Since v0.5.0.
+    verdict with its reviewing key, principal, reason and time, plaintext_digest, and the workspace's
+    review policy (since v0.9.1, #362); ADR-0044 d9's served view does not apply. Requires an open
+    investigation of the admin key in ?investigation=, else admin.investigation_required naming
+    investigation (ADR-0089 d10). Journalled as memory.admin_read with the one artifact_id and the
+    investigation_id. Served on the lead only. Since v0.5.0.
 
     Args:
         artifact_id (str):
@@ -141,10 +142,11 @@ def sync(
     """One memory of the tenant with its text and full attribution, a universe claim with its source.
 
      Requires: admin key role (ADR-0045 d21). The fields of the search plus derives_from, replaces, every
-    verdict with its reviewing key, principal, reason and time, and plaintext_digest; ADR-0044 d9's
-    served view does not apply. Requires an open investigation of the admin key in ?investigation=, else
-    admin.investigation_required naming investigation (ADR-0089 d10). Journalled as memory.admin_read
-    with the one artifact_id and the investigation_id. Served on the lead only. Since v0.5.0.
+    verdict with its reviewing key, principal, reason and time, plaintext_digest, and the workspace's
+    review policy (since v0.9.1, #362); ADR-0044 d9's served view does not apply. Requires an open
+    investigation of the admin key in ?investigation=, else admin.investigation_required naming
+    investigation (ADR-0089 d10). Journalled as memory.admin_read with the one artifact_id and the
+    investigation_id. Served on the lead only. Since v0.5.0.
 
     Args:
         artifact_id (str):
@@ -183,10 +185,11 @@ async def asyncio_detailed(
     """One memory of the tenant with its text and full attribution, a universe claim with its source.
 
      Requires: admin key role (ADR-0045 d21). The fields of the search plus derives_from, replaces, every
-    verdict with its reviewing key, principal, reason and time, and plaintext_digest; ADR-0044 d9's
-    served view does not apply. Requires an open investigation of the admin key in ?investigation=, else
-    admin.investigation_required naming investigation (ADR-0089 d10). Journalled as memory.admin_read
-    with the one artifact_id and the investigation_id. Served on the lead only. Since v0.5.0.
+    verdict with its reviewing key, principal, reason and time, plaintext_digest, and the workspace's
+    review policy (since v0.9.1, #362); ADR-0044 d9's served view does not apply. Requires an open
+    investigation of the admin key in ?investigation=, else admin.investigation_required naming
+    investigation (ADR-0089 d10). Journalled as memory.admin_read with the one artifact_id and the
+    investigation_id. Served on the lead only. Since v0.5.0.
 
     Args:
         artifact_id (str):
@@ -228,10 +231,11 @@ async def asyncio(
     """One memory of the tenant with its text and full attribution, a universe claim with its source.
 
      Requires: admin key role (ADR-0045 d21). The fields of the search plus derives_from, replaces, every
-    verdict with its reviewing key, principal, reason and time, and plaintext_digest; ADR-0044 d9's
-    served view does not apply. Requires an open investigation of the admin key in ?investigation=, else
-    admin.investigation_required naming investigation (ADR-0089 d10). Journalled as memory.admin_read
-    with the one artifact_id and the investigation_id. Served on the lead only. Since v0.5.0.
+    verdict with its reviewing key, principal, reason and time, plaintext_digest, and the workspace's
+    review policy (since v0.9.1, #362); ADR-0044 d9's served view does not apply. Requires an open
+    investigation of the admin key in ?investigation=, else admin.investigation_required naming
+    investigation (ADR-0089 d10). Journalled as memory.admin_read with the one artifact_id and the
+    investigation_id. Served on the lead only. Since v0.5.0.
 
     Args:
         artifact_id (str):

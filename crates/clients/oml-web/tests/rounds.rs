@@ -561,3 +561,57 @@ async fn a_path_typed_in_the_field_is_refused_without_a_listing_call() {
         answered.body
     );
 }
+
+/// The admin one-memory page takes the review policy from the admin read
+/// and learns the top label beside nothing else: the session check, the
+/// admin read, then the label's tree read, and no workspace read in a third
+/// round (#362; ADR-0070 d8).
+#[tokio::test]
+async fn the_admin_memory_page_reads_the_policy_with_the_admin_read_and_no_workspace() {
+    let script: Script = |record| {
+        if let Some(answer) = session(record) {
+            return answer;
+        }
+        if record.starts_with("GET /v2/admin/memories/6f1c2d4e-0000-4000-8000-0000000000a1") {
+            let read = json!({
+                "artifact_id": "6f1c2d4e-0000-4000-8000-0000000000a1", "claim_key": "c1", "version": 1, "state": "held",
+                "workspace_path": "team/notes", "text": "the zebra note", "key": "alice-laptop",
+                "created_at": "2026-12-01T10:00:00Z", "verdicts": [],
+                "policy": {"k": 2, "required_roles": ["reviewer"]},
+            });
+            (200, read, None)
+        } else if record.starts_with("GET /v2/workspaces/team/tree") {
+            let tree = json!({"items": [{
+                "id": "w1", "name": "team", "parent_id": UNIVERSE, "path": "team",
+                "status": "development", "mode": "standard", "user_root": false,
+            }], "next_cursor": null, "truncated": false});
+            (200, tree, None)
+        } else {
+            (500, envelope("internal.error"), None)
+        }
+    };
+    let answered = page(script, "/web/admin/memory?id=6f1c2d4e-0000-4000-8000-0000000000a1").await;
+    assert_eq!(
+        answered.status,
+        StatusCode::OK,
+        "{:?} {}",
+        answered.calls,
+        answered.body.split("<main").nth(1).unwrap_or_default()
+    );
+    assert!(
+        answered
+            .body
+            .contains("0 of the 2 approvals this workspace's review policy asks for."),
+        "{}",
+        answered.body
+    );
+    assert!(
+        !answered
+            .calls
+            .iter()
+            .any(|c| c.starts_with("GET /v2/workspaces/team ")
+                || c.starts_with("GET /v2/workspaces/team?")),
+        "{:?}",
+        answered.calls
+    );
+}

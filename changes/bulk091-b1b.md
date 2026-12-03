@@ -3,3 +3,5 @@
 **The API reference states how an impossible calendar day is read.** Every `date-time` the API reads, a key's expiry among them, reads a day its month does not hold as the day that many days on (`2026-11-31` is `2026-12-01`), as [ADR-0079](adr/ADR-0079-a-key-ends-on-a-date-and-is-held-to-a-request-rate-both-set-at-issuance-and-changed-only-by-an-admin-key-that-is-not-the-key-itself.md) records; the HTTP API page's conventions now say it once (#354).
 
 **At phone width the To do badge leaves the header's first row.** Below 600px the badge ends the nav's rows beside Sign out, so the account name keeps the first row's room on the admin side (#499).
+
+**The admin read of one memory serves its workspace's review policy.** `GET /v2/admin/memories/{artifact_id}` answers `policy`, the object the workspace read serves, so the admin one-memory page reads it in the same round as the memory and no longer spends a third round on `GET /v2/workspaces/{w}` (ADR-0070 d8, #362).

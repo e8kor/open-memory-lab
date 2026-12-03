@@ -2115,7 +2115,7 @@ export interface paths {
         };
         /**
          * One memory of the tenant with its text and full attribution, a universe claim with its source.
-         * @description Requires: admin key role (ADR-0045 d21). The fields of the search plus derives_from, replaces, every verdict with its reviewing key, principal, reason and time, and plaintext_digest; ADR-0044 d9's served view does not apply. Requires an open investigation of the admin key in ?investigation=, else admin.investigation_required naming investigation (ADR-0089 d10). Journalled as memory.admin_read with the one artifact_id and the investigation_id. Served on the lead only. Since v0.5.0.
+         * @description Requires: admin key role (ADR-0045 d21). The fields of the search plus derives_from, replaces, every verdict with its reviewing key, principal, reason and time, plaintext_digest, and the workspace's review policy (since v0.9.1, #362); ADR-0044 d9's served view does not apply. Requires an open investigation of the admin key in ?investigation=, else admin.investigation_required naming investigation (ADR-0089 d10). Journalled as memory.admin_read with the one artifact_id and the investigation_id. Served on the lead only. Since v0.5.0.
          */
         get: operations["adminReadMemory"];
         put?: never;
@@ -11951,6 +11951,8 @@ export interface operations {
                         derives_from?: string[];
                         replaces?: string | null;
                         plaintext_digest?: string;
+                        /** @description The version's workspace's review policy, the object GET /v2/workspaces/{workspace} serves, so the admin one-memory page reads it in the same round (ADR-0070 d8; #362). Since v0.9.1. */
+                        policy?: components["schemas"]["ReviewPolicy"];
                         verdicts?: {
                             verdict?: string;
                             key?: string;

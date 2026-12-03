@@ -19195,6 +19195,28 @@ async fn each_admin_read_names_its_investigation() {
     );
 }
 
+/// The admin read of one memory serves its workspace's review policy, the
+/// object the workspace read serves, so the admin one-memory page needs no
+/// third round to read it (#362; ADR-0070 d8).
+#[tokio::test]
+async fn the_admin_read_of_one_memory_serves_its_workspaces_review_policy() {
+    let (_store, app, boot, _writer, _reader, _v1, v2) = two_promoted_versions().await;
+    let admin = boot.admin_key.value.as_str();
+    let opened = app
+        .open_investigation(admin, "ticket 43: the policy beside a version")
+        .await
+        .expect("open");
+    let read = app
+        .admin_read(admin, v2, Some(opened.investigation_id))
+        .await
+        .expect("read");
+    let info = app
+        .workspace_info(admin, Some(Reference::Id(read.memory.workspace_id)))
+        .await
+        .expect("the workspace read");
+    assert_eq!(read.policy.as_ref(), Some(&info.policy));
+}
+
 #[tokio::test]
 async fn an_investigation_reason_the_scan_vetoes_opens_nothing() {
     let (store, app, boot, _writer, _reader, _v1, _v2) = two_promoted_versions().await;

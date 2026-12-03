@@ -1517,3 +1517,55 @@ async fn the_rotate_act_costs_its_measured_store_calls() {
     // commit.
     assert_eq!(rotated.store_calls(), 12, "{}", rotated.line);
 }
+
+/// The admin read of one memory serves the workspace's review policy, so
+/// the admin one-memory page spends no third round on `GET
+/// /v2/workspaces/{w}` (#362; ADR-0070 d8): the read grows by the policy's
+/// gate-list read, which the item asks for, and the page loses a request
+/// that cost more. Printed, so the count the report states is the one
+/// measured.
+#[tokio::test]
+async fn the_admin_read_of_one_memory_serves_the_policy_in_its_measured_store_calls() {
+    let rig = rig().await;
+    held_in_workspaces(&rig, 1).await;
+    let admin = web(&rig.alice, "admin");
+    let opened = send(
+        &rig.router,
+        Request::post("/v2/admin/investigations"),
+        r#"{"reason":"ticket 44: one memory's policy"}"#,
+        &admin,
+        true,
+    )
+    .await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
+    let investigation = opened.body["investigation_id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let search = send(
+        &rig.router,
+        Request::post("/v2/admin/memories/search"),
+        &format!(r#"{{"investigation":"{investigation}","limit":1}}"#),
+        &admin,
+        true,
+    )
+    .await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.body);
+    let id = search.body["items"][0]["artifact_id"]
+        .as_str()
+        .expect("the held row")
+        .to_owned();
+    let read = get(
+        &rig.router,
+        &format!("/v2/admin/memories/{id}?investigation={investigation}"),
+        &admin,
+        true,
+    )
+    .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(read.body["policy"]["k"], 1, "{}", read.body);
+    // Measured 2026-12-03: 15, of which the policy is one, its gate-list
+    // read (`App::gate_list`); the page's dropped workspace read cost more.
+    println!("store calls: admin read of one memory {}", read.store_calls());
+    assert_eq!(read.store_calls(), 15, "{}", read.line);
+}
