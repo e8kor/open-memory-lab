@@ -2675,7 +2675,12 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
         }
 
         Command::Keys {
-            command: KeysCommand::ConnectCode { key_ref, ttl, reason },
+            command:
+                KeysCommand::ConnectCode {
+                    key_ref,
+                    ttl,
+                    reason,
+                },
         } => {
             let client = resolve(cli, &stored)?;
             let path = format!("/v2/keys/{}/connect-codes", segment(key_ref)?);

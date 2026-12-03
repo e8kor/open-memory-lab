@@ -2369,7 +2369,14 @@ impl<T: Transport> Client<T> {
         body: Option<&Value>,
     ) -> Result<(R, bool), Error> {
         let response = self
-            .respond(method, call, path, idempotency_key, body, "application/json")
+            .respond(
+                method,
+                call,
+                path,
+                idempotency_key,
+                body,
+                "application/json",
+            )
             .await?;
         let status = response.status().as_u16();
         // `204 No Content` decodes as JSON `null`, so an `Option` answer

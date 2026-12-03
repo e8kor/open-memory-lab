@@ -50,9 +50,10 @@ fn recipients(sent: &str) -> Result<Vec<String>, String> {
             "recipients names at most {RECIPIENTS_MAX} age public keys"
         ));
     }
-    if let Some(bad) = lines.iter().find(|l| {
-        !l.starts_with("age1") || !l.bytes().all(|b| b.is_ascii_alphanumeric())
-    }) {
+    if let Some(bad) = lines
+        .iter()
+        .find(|l| !l.starts_with("age1") || !l.bytes().all(|b| b.is_ascii_alphanumeric()))
+    {
         return Err(format!(
             "recipients line {:?} is not an age public key (age1…)",
             bad.chars().take(16).collect::<String>()

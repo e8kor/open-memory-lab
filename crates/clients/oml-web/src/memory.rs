@@ -566,9 +566,12 @@ pub async fn admin_page(
     // policy comes with the admin read, so the page spends no third round
     // on it (#362; ADR-0070 d8).
     let admin = session.credential(Capacity::Admin);
-    let learn = Roots::default()
-        .with_own(read.user.as_deref())
-        .learn(&web, &admin, &calls, [read.workspace_path.as_str()]);
+    let learn = Roots::default().with_own(read.user.as_deref()).learn(
+        &web,
+        &admin,
+        &calls,
+        [read.workspace_path.as_str()],
+    );
     let ((changed, was_version), roots) = tokio::join!(replaced, learn);
     let policy = read.policy.as_ref().and_then(|p| p.k);
     let user = session

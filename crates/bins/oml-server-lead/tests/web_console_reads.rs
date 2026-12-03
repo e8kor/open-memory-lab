@@ -1566,6 +1566,9 @@ async fn the_admin_read_of_one_memory_serves_the_policy_in_its_measured_store_ca
     assert_eq!(read.body["policy"]["k"], 1, "{}", read.body);
     // Measured 2026-12-03: 15, of which the policy is one, its gate-list
     // read (`App::gate_list`); the page's dropped workspace read cost more.
-    println!("store calls: admin read of one memory {}", read.store_calls());
+    println!(
+        "store calls: admin read of one memory {}",
+        read.store_calls()
+    );
     assert_eq!(read.store_calls(), 15, "{}", read.line);
 }

@@ -13214,8 +13214,14 @@ async fn the_workspace_page_exports_the_subtree_to_named_age_recipients_after_a_
     assert_eq!(status, StatusCode::OK, "{review}");
     assert_builder_copy(&review);
     assert!(review.contains("<h1>Export alice?</h1>"), "{review}");
-    assert!(review.contains("Read as <code>alice-web</code>."), "{review}");
-    assert!(review.contains(&format!("<li><code>{RECIPIENT}</code></li>")), "{review}");
+    assert!(
+        review.contains("Read as <code>alice-web</code>."),
+        "{review}"
+    );
+    assert!(
+        review.contains(&format!("<li><code>{RECIPIENT}</code></li>")),
+        "{review}"
+    );
     assert!(review.contains(">Export</button>"), "{review}");
     let exported_before = rig
         .store

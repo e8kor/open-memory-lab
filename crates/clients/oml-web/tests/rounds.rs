@@ -590,7 +590,11 @@ async fn the_admin_memory_page_reads_the_policy_with_the_admin_read_and_no_works
             (500, envelope("internal.error"), None)
         }
     };
-    let answered = page(script, "/web/admin/memory?id=6f1c2d4e-0000-4000-8000-0000000000a1").await;
+    let answered = page(
+        script,
+        "/web/admin/memory?id=6f1c2d4e-0000-4000-8000-0000000000a1",
+    )
+    .await;
     assert_eq!(
         answered.status,
         StatusCode::OK,
