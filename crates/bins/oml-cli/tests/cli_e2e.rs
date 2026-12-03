@@ -3047,9 +3047,13 @@ async fn the_session_start_hook_injects_the_steering_and_the_agents_own_recent_w
     );
 
     let context = context_of(&stdout);
+    // The agent's key reads at `latest` in an open workspace with no
+    // release, so its steering is the tip, marked (ADR-0085 D2).
     assert_eq!(
         section(&context, "Steering in force:"),
-        ["- metals-crew-sourcing: Quote every supplier price with its source and its date."]
+        [
+            "- [tip, not a release] metals-crew-sourcing: Quote every supplier price with its source and its date."
+        ]
     );
     assert_eq!(
         section(&context, SUBMISSIONS),
@@ -3068,7 +3072,9 @@ async fn the_session_start_hook_injects_the_steering_and_the_agents_own_recent_w
         hits,
         [
             "- [held] accra-metals-price-anchor: Accra Metals anchors the Q1-2027 price at 412 USD/t.",
-            "- [promoted] supplier-quote-am-7741: Supplier Accra Metals quoted 412 USD/t for Q1-2027 delivery.",
+            // The promoted hit is the tip a `latest` key reads with no
+            // release, marked (ADR-0085 D2).
+            "- [promoted] [tip, not a release] supplier-quote-am-7741: Supplier Accra Metals quoted 412 USD/t for Q1-2027 delivery.",
         ],
         "each entry is one line, its whitespace collapsed"
     );
@@ -3077,7 +3083,7 @@ async fn the_session_start_hook_injects_the_steering_and_the_agents_own_recent_w
         format!(
             "OML memory for this session, from {}, workspace {}.\n{REMEMBER}\n{RECALL}\n{FRAMING}\n\n\
              Steering in force:\n\
-             - metals-crew-sourcing: Quote every supplier price with its source and its date.\n\n\
+             - [tip, not a release] metals-crew-sourcing: Quote every supplier price with its source and its date.\n\n\
              {SUBMISSIONS}\n\
              - [held] accra-metals-price-anchor v1\n\
              - [promoted] supplier-quote-am-7741 v1\n\n\
@@ -6931,9 +6937,11 @@ async fn the_session_start_hook_prints_the_default_workspaces_brief_before_the_s
         &context,
         "Brief of this workspace, agreed by its reviewers:",
     );
+    // The key is an agent's at `latest` in an open workspace with no
+    // release, so the member is the tip, marked (ADR-0085 D2).
     assert_eq!(
         brief,
-        ["- sourcing-rule: Quote every supplier price with its source."]
+        ["- [tip, not a release] sourcing-rule: Quote every supplier price with its source."]
     );
     let (at_brief, at_steering) = (
         context.find("Brief of this workspace").expect("the brief"),
