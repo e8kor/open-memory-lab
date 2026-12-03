@@ -1906,6 +1906,43 @@ async fn an_admin_retire_fix_serves_nothing_of_the_member_to_a_latest_key() {
     ));
 }
 
+/// A get by id under a release binding reads the one member of its
+/// claim, never the release's whole manifest, and still serves a member and
+/// refuses a version the release does not hold (ADR-0085 d6; #550).
+#[tokio::test]
+async fn a_get_by_id_under_a_release_reads_the_one_member_not_the_manifest() {
+    let r = rig().await;
+    published(&r).await;
+    let later = r
+        .approved(
+            "later",
+            "a later glossary note the release does not hold",
+            "shared",
+            MemoryKind::Memory,
+        )
+        .await;
+    let key = latest_reader(&r, "shared").await;
+    let before = r.store.manifest_reads();
+    let got = r
+        .app
+        .get_memory(key.value.as_str(), r.approved)
+        .await
+        .expect("the member by id");
+    assert_eq!(got.memory.memory_id, r.approved);
+    assert!(
+        matches!(
+            r.app.get_memory(key.value.as_str(), later).await,
+            Err(AppError::NotFound)
+        ),
+        "a version the release does not hold is not served"
+    );
+    assert_eq!(
+        r.store.manifest_reads(),
+        before,
+        "neither get read the whole manifest"
+    );
+}
+
 /// A release's proposal and publication reach the events tail of a key
 /// that reads the workspace, so a CI key learns of a candidate there, and
 /// the served events name no person (ADR-0085 d4; A5 of 2026-11-30).

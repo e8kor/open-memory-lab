@@ -917,6 +917,53 @@ pub async fn gate_records_runs_reports_and_gate_lists_read_back<S: JournalStore>
     }
 }
 
+/// One member is read by its claim, the same row the whole manifest
+/// holds for it; a claim, a workspace or a release the manifest does not
+/// hold reads none (ADR-0085 d6; #550).
+pub async fn one_member_is_read_by_its_claim_as_the_manifest_holds_it<S: JournalStore>(store: S) {
+    let mut t = tree(&store, 8005).await;
+    let members = vec![member(t.team, "b", 2), member(t.child, "a", 1)];
+    let release = t.propose(&store, t.team, 1, members.clone()).await;
+    let whole = store
+        .release_members(t.tenant_id, release)
+        .await
+        .expect("members");
+    for m in &whole {
+        assert_eq!(
+            store
+                .release_member(t.tenant_id, release, m.workspace_id, &m.claim_key)
+                .await
+                .expect("a member"),
+            Some(m.clone()),
+            "{}",
+            m.claim_key
+        );
+    }
+    for (workspace, key, release_id) in [
+        (t.team, "a", release),
+        (t.child, "b", release),
+        (t.other, "b", release),
+        (t.team, "b", Uuid::from_u128(0xBE1E_FFFF)),
+    ] {
+        assert_eq!(
+            store
+                .release_member(t.tenant_id, release_id, workspace, key)
+                .await
+                .expect("a read"),
+            None,
+            "{key} in {workspace}"
+        );
+    }
+    assert_eq!(
+        store
+            .release_member(Uuid::from_u128(0xDEAD), release, t.team, "b")
+            .await
+            .expect("a read"),
+        None,
+        "another tenant reads none"
+    );
+}
+
 /// Every release port law, each over a fresh store from `make`.
 pub async fn run_release_suite<S, F, Fut>(make: F)
 where
@@ -929,6 +976,10 @@ where
     Box::pin(latest_resolves_over_ancestors_skips_withdrawn_and_follows_a_re_point(make().await))
         .await;
     Box::pin(a_re_point_clears_by_its_own_fix_and_a_publish_supersedes_it(make().await)).await;
+    Box::pin(one_member_is_read_by_its_claim_as_the_manifest_holds_it(
+        make().await,
+    ))
+    .await;
     Box::pin(gate_records_runs_reports_and_gate_lists_read_back(
         make().await,
     ))

@@ -12955,6 +12955,17 @@ impl JournalStore for PgStore {
         Ok(rows)
     }
 
+    async fn release_member(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        workspace_id: Uuid,
+        claim_key: &str,
+    ) -> Result<Option<oml_app::domain::release::ReleaseMember>, StoreError> {
+        self.pg_release_member(tenant_id, release_id, workspace_id, claim_key)
+            .await
+    }
+
     async fn latest_published(
         &self,
         tenant_id: Uuid,

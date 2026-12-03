@@ -2475,6 +2475,18 @@ pub trait JournalStore: Retriever + Send + Sync {
         release_id: Uuid,
     ) -> impl Future<Output = Result<Vec<oml_domain::release::ReleaseMember>, StoreError>> + Send;
 
+    /// The one member of `release_id` for the claim `claim_key` in
+    /// `workspace_id`, `None` when the manifest holds none: what a get by
+    /// id under a release binding reads instead of the whole manifest
+    /// (ADR-0085 d6; #550).
+    fn release_member(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        workspace_id: Uuid,
+        claim_key: &str,
+    ) -> impl Future<Output = Result<Option<oml_domain::release::ReleaseMember>, StoreError>> + Send;
+
     /// The release a `latest` binding reads for `workspace_id` (ADR-0085 d6,
     /// d13): over the node and its ancestors, each node's live admin
     /// re-point or else its newest published release, and the newest of

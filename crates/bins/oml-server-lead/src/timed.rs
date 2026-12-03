@@ -659,6 +659,21 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn release_member(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        workspace_id: Uuid,
+        claim_key: &str,
+    ) -> impl Future<Output = Result<Option<oml_app::domain::release::ReleaseMember>, StoreError>> + Send
+    {
+        timed(
+            "release_member",
+            self.inner
+                .release_member(tenant_id, release_id, workspace_id, claim_key),
+        )
+    }
+
     fn latest_published(
         &self,
         tenant_id: Uuid,

@@ -12280,11 +12280,9 @@ where
                         ReadKind::Ordinary,
                     )
                     .await?;
-                // A released workspace serves its members alone (d6).
-                let released = self.release_rows(&caller, &bound, &[]).await?;
-                if released.workspaces.contains(&memory.workspace_id)
-                    && !released.ids.contains(&memory.memory_id)
-                {
+                // A released workspace serves its members alone (d6),
+                // read for this one claim (#550).
+                if self.release_serves(&caller, &bound, &memory).await? == Some(false) {
                     return Err(AppError::NotFound);
                 }
                 (
