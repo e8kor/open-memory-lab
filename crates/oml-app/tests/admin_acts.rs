@@ -4309,6 +4309,63 @@ async fn a_contested_removal_restores_an_entry_its_person_signs_in_with() {
     r.person_session("carol", Capacity::Web).await;
 }
 
+/// A contest of an un-flag or a removal restores the admin person with the
+/// `admin_since` the act took away, so the restored admin counts as a
+/// second admin person as they did before the act, and the seven-day count
+/// does not restart at the restoration (ADR-0097 d8, d11; #536).
+#[tokio::test]
+async fn a_contest_keeps_the_restored_admins_original_admin_since() {
+    for act_name in ["unflag_admin", "remove_admin"] {
+        let (r, _) = three_admins().await;
+        let since = || async {
+            r.store
+                .admin_standing(r.boot.tenant_id)
+                .await
+                .expect("standing")
+                .persons
+                .into_iter()
+                .find(|p| p.user.as_str() == "carol")
+                .map(|p| p.admin_since)
+        };
+        let original = since().await.expect("carol is an admin person");
+        r.clock.advance(DAY);
+        let alice = r.admin_session("alice").await;
+        if act_name == "unflag_admin" {
+            r.app
+                .allow_web_email_with_reason(
+                    Bearer::Session(&alice),
+                    &entry_of("carol", false),
+                    true,
+                    Some("a dispute"),
+                )
+                .await
+                .expect("alice un-flags carol");
+        } else {
+            r.app
+                .remove_web_email_with_reason(
+                    Bearer::Session(&alice),
+                    &entry_of("carol", true).email,
+                    true,
+                    Some("a dispute"),
+                )
+                .await
+                .expect("alice removes carol's entry");
+        }
+        assert_eq!(since().await, None, "{act_name}: carol is no admin person");
+        let act = last_act(&r, act_name).await;
+        r.clock.advance(DAY);
+        r.app
+            .contest_admin_act_as(r.boot.tenant_id, &name("carol"), act.act_id)
+            .await
+            .expect("carol contests from the contest-only sign-in");
+        assert_eq!(
+            since().await,
+            Some(original.clone()),
+            "{act_name}: the restored entry keeps carol's original admin_since"
+        );
+    }
+}
+
 /// An empty or whitespace reason is no reason: a widening act that waits
 /// is refused `/reason required` for it, as a confirmation is (ADR-0097
 /// d26; review finding surface-3).

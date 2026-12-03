@@ -576,6 +576,17 @@ pub enum MetadataFold {
         /// tenant's last admin entry (ADR-0070 d5).
         keep_an_admin: bool,
     },
+    /// A contest's or a reversed settlement's restoration of an admin
+    /// entry (`web.email_allowed` or `web.email_changed`, applied as
+    /// `fold`), whose admin flag then keeps the acceptance time the act took
+    /// away, `admin_since`, rather than the restoration's, so the restored
+    /// admin person counts for a second admin person's confirmation as
+    /// before the act (ADR-0097 d8, d11; #536).
+    WebEntryRestored {
+        fold: Box<MetadataFold>,
+        email_hash: Sha256Hash,
+        admin_since: EventTime,
+    },
     /// `web.email_accepted`: the pending entry of `email_hash`, naming
     /// `user` with the admin flag `admin`, signs in from this commit on. The
     /// store refuses an entry it does not hold, one that is not pending, one

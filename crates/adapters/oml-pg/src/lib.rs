@@ -5396,6 +5396,25 @@ async fn apply_fold(
             }
             fold_sole_admin(tx, tenant_id).await?;
         }
+        MetadataFold::WebEntryRestored {
+            fold,
+            email_hash,
+            admin_since,
+        } => {
+            Box::pin(apply_fold(tx, tenant_id, event_id, seq, at, *fold)).await?;
+            // The restored flag keeps the acceptance the act took away, so
+            // the seven-day count does not restart (ADR-0097 d8, d11; #536).
+            sqlx::query(
+                "UPDATE web_emails SET admin_since = ($3)::timestamptz \
+                 WHERE tenant_id = $1 AND email_hash = $2 AND admin_since IS NOT NULL",
+            )
+            .bind(tenant_id)
+            .bind(email_hash.0.to_vec())
+            .bind(admin_since.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+        }
         MetadataFold::WebEmailAccepted {
             email_hash,
             user,
@@ -7291,6 +7310,7 @@ async fn meter_plan(
         | MetadataFold::FindingsRecorded { .. }
         | MetadataFold::WebEmailAllowed(_)
         | MetadataFold::WebEmailChanged { .. }
+        | MetadataFold::WebEntryRestored { .. }
         | MetadataFold::WebEmailAccepted { .. }
         | MetadataFold::WebEmailRemoved { .. }
         | MetadataFold::AdminRead

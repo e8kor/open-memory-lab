@@ -1388,3 +1388,15 @@ decision 19, **decided by the operator, 2026-11-29**.
     light lane beside it.
   - *Rejected:* adding two admin acts on the pattern #539 fixes, which would copy its fault into
     both.
+
+## Note of 2026-12-03: deferrals built in v0.9.1
+
+Each is built as this record and its amendments already decide it; no rule changes.
+
+- **A contest keeps the restored admin's original `admin_since` (d8, d11; #536).** An un-flag, a
+  removal and the decline of an accepted `sole_admin` flag record the target's `admin_since` in
+  the act's `before`, and a contest's restoration, or a settlement that reverses the act, puts
+  it back with the flag, so the restored admin person counts as a second admin person as before
+  the act and the seven-day count does not restart. The restoration's `web.email_allowed` or
+  `web.email_changed` carries `admin_since`. An act taken before v0.9.1 recorded none, and its
+  restoration still starts the count at the restoration.

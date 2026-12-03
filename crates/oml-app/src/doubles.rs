@@ -2337,6 +2337,18 @@ fn apply_fold(
             state.web_entries.insert(hash, entry);
             fold_admin_standing(state, hash, at, false);
         }
+        MetadataFold::WebEntryRestored {
+            fold,
+            email_hash,
+            admin_since,
+        } => {
+            apply_fold(state, tenant_id, *fold, seq, at)?;
+            // The restored flag keeps the acceptance the act took away
+            // (ADR-0097 d8, d11; #536).
+            if state.admin_since.contains_key(&email_hash.0) {
+                state.admin_since.insert(email_hash.0, admin_since);
+            }
+        }
         MetadataFold::WebEmailChanged {
             entry,
             keep_an_admin,

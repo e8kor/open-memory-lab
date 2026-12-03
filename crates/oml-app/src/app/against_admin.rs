@@ -110,6 +110,24 @@ where
     I: IdGen,
     Sc: Scanner,
 {
+    /// When `user`'s admin flag was accepted, as an act against their
+    /// standing records it in its effect's `before`, so a restoration gives
+    /// it back (ADR-0097 d8, d11; #536); `None` for no live admin person.
+    pub(crate) async fn admin_since_of(
+        &self,
+        tenant_id: Uuid,
+        user: &Name,
+    ) -> Result<Option<EventTime>, AppError> {
+        Ok(self
+            .journal
+            .admin_standing(tenant_id)
+            .await?
+            .persons
+            .into_iter()
+            .find(|p| &p.user == user)
+            .map(|p| p.admin_since))
+    }
+
     /// The live bearer admin keys belonging to `user`: linked to their root,
     /// or with a link to it pending (ADR-0097 d21).
     pub(crate) async fn admin_keys_of(
@@ -1057,6 +1075,21 @@ where
             if disabled_at.is_some() {
                 payload["disabled"] = json!(true);
             }
+            // The flag comes back with the acceptance the act took away, so
+            // the restored admin person counts as before the act; an act
+            // that recorded none restores at the restoration (ADR-0097 d8,
+            // d11; #536).
+            let fold = match subject("admin_since").and_then(|t| EventTime::parse(&t).ok()) {
+                Some(admin_since) => {
+                    payload["admin_since"] = json!(admin_since.as_str());
+                    MetadataFold::WebEntryRestored {
+                        fold: Box::new(fold),
+                        email_hash: req.email.digest(),
+                        admin_since,
+                    }
+                }
+                None => fold,
+            };
             self.push_link(by, act.act_id, links, event_type, payload, fold)?;
         }
         Ok(())

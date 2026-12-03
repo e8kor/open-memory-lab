@@ -1017,6 +1017,9 @@ where
                         return Ok(());
                     };
                     let prev = links.last().map(|(e, _)| e.clone()).expect("a link");
+                    // The flag's acceptance, so a contest restores it
+                    // (ADR-0097 d8, d11; #536).
+                    let admin_since = self.admin_since_of(tenant_id, &entry.user).await?;
                     let unflag = self
                         .begin_admin_act(
                             admin,
@@ -1027,7 +1030,8 @@ where
                             undo.reason,
                             json!({
                                 "before": { "email": req.email.as_str(), "user": entry.user.as_str(),
-                                            "admin": true, "disabled": entry.disabled_at.is_some() },
+                                            "admin": true, "disabled": entry.disabled_at.is_some(),
+                                            "admin_since": admin_since.as_ref().map(oml_domain::EventTime::as_str) },
                                 "after": { "user": entry.user.as_str(), "admin": false },
                             }),
                             Some(&prev),
