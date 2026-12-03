@@ -445,6 +445,9 @@ pub struct Caller {
     /// resolves its hits and its skill offer apart, and counts one read
     /// (ADR-0085 R4 reading (4); finding r3-new-3).
     reviewer_tip_counted: std::sync::atomic::AtomicBool,
+    /// Whether this request's D2 fallback is counted already in
+    /// `oml_binding_fallback_total`, for the same reason (#565).
+    fallback_counted: std::sync::atomic::AtomicBool,
 }
 
 impl Caller {
@@ -457,6 +460,7 @@ impl Caller {
             return Caller {
                 run_at_tip: false,
                 reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+                fallback_counted: std::sync::atomic::AtomicBool::new(false),
                 key,
                 grants: Vec::new(),
                 denials: Vec::new(),
@@ -495,6 +499,7 @@ impl Caller {
             public,
             run_at_tip: false,
             reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+            fallback_counted: std::sync::atomic::AtomicBool::new(false),
             key,
             denials: access.denials.into_iter().map(|d| d.denial).collect(),
             own_keys: Vec::new(),
@@ -516,6 +521,7 @@ impl Caller {
             key: self.key.clone(),
             run_at_tip: true,
             reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+            fallback_counted: std::sync::atomic::AtomicBool::new(false),
             grants: self.grants.clone(),
             denials: self.denials.clone(),
             reach: self.reach.clone(),
@@ -571,6 +577,15 @@ impl Caller {
     pub(crate) fn first_reviewer_tip_read(&self) -> bool {
         !self
             .reviewer_tip_counted
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether this is the request's first D2 fallback, which alone is
+    /// counted in `oml_binding_fallback_total`: a recall resolves its hits
+    /// and its skill offer apart (#565).
+    pub(crate) fn first_binding_fallback(&self) -> bool {
+        !self
+            .fallback_counted
             .swap(true, std::sync::atomic::Ordering::Relaxed)
     }
 

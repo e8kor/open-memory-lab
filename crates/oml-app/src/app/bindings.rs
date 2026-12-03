@@ -683,7 +683,11 @@ where
                 .insert(key.key_id);
         }
         if !d2_fallback.is_empty() {
-            self.observer.binding_fallback();
+            // One count a request, however many times the request resolves
+            // its binding (#565); the doctor's sets below are idempotent.
+            if caller.first_binding_fallback() {
+                self.observer.binding_fallback();
+            }
             let mut reads = self.binding_reads.lock().expect("binding reads");
             let reads = reads.entry(tenant_id).or_default();
             // A guardrail set served at the tip is decision 3's own line,

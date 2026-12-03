@@ -603,6 +603,67 @@ async fn a_latest_key_with_no_release_is_served_the_tip_marked_binding_fallback(
     let _ = tip;
 }
 
+/// A recall served the tip under D2 resolves its binding for its hits and
+/// again for its skill offer, and counts one fallback in
+/// `oml_binding_fallback_total` (ADR-0085 d12; #565).
+#[tokio::test]
+async fn a_fallback_recall_counts_once_in_the_fallback_metric() {
+    let r = rig().await;
+    let writer = r
+        .key(
+            Role::Contributor,
+            "tom",
+            vec![grant("team", Role::Reader), grant("team", Role::Submitter)],
+        )
+        .await;
+    let reviewer = r
+        .key(
+            Role::Reviewer,
+            "tess",
+            vec![grant("team", Role::Reviewer), grant("team", Role::Reader)],
+        )
+        .await;
+    let note = r
+        .app
+        .submit_memory(
+            writer.value.as_str(),
+            &submit(
+                "team-note",
+                "the team note names the glossary",
+                "team",
+                MemoryKind::Memory,
+            ),
+        )
+        .await
+        .expect("submit")
+        .receipt
+        .memory_id;
+    r.app
+        .post_verdict(reviewer.value.as_str(), note, Verdict::Approve, None)
+        .await
+        .expect("approve");
+    let key = latest_reader(&r, "team").await;
+    let before = r.told.fallback.load(Ordering::Relaxed);
+    let result = r
+        .app
+        .recall(key.value.as_str(), &recall("team note", Some("team")))
+        .await
+        .expect("recall");
+    assert!(!result.hits.is_empty());
+    assert!(result.hits.iter().all(|h| h.served.binding_fallback));
+    assert_eq!(
+        r.told.fallback.load(Ordering::Relaxed),
+        before + 1,
+        "one recall, one fallback"
+    );
+    // The next request counts again.
+    r.app
+        .recall(key.value.as_str(), &recall("team note", Some("team")))
+        .await
+        .expect("recall");
+    assert_eq!(r.told.fallback.load(Ordering::Relaxed), before + 2);
+}
+
 #[tokio::test]
 async fn a_protected_workspace_that_holds_no_approved_claim_is_not_refused() {
     let r = rig().await;
