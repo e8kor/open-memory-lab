@@ -10349,6 +10349,7 @@ where
                     .take(HITS_STORED)
                     .map(|h| (h.served.memory.memory_id, h.score))
                     .collect(),
+                kind: crate::telemetry::EventKind::Recall,
             })));
         }
         Ok(result)

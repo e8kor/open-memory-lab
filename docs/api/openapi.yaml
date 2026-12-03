@@ -7107,9 +7107,10 @@ components:
     RecallEvent:
       type: object
       additionalProperties: false
-      description: One recall as recorded (ADR-0054 d2).
-      required: [recall_id, created_at, key_id, principal, workspace_id, pipeline, access, query_digest, query_text, hits, labels]
+      description: One recall, or one MCP resources/read, as recorded (ADR-0054 d2; #479).
+      required: [kind, recall_id, created_at, key_id, principal, workspace_id, pipeline, access, query_digest, query_text, hits, labels]
       properties:
+        kind: { type: string, enum: [recall, resource_read], description: 'recall, or resource_read for an MCP resources/read of a document or a skill: its pipeline is resources-read, its access none, its query_digest the URI''s, its one hit the version served, its query_text always null, and it takes no label (#479). Since v0.9.1.' }
         recall_id: { type: string, format: uuid }
         created_at: { type: string }
         key_id: { type: string, format: uuid }

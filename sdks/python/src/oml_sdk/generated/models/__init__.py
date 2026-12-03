@@ -342,6 +342,7 @@ from .recall_budget_counter import RecallBudgetCounter
 from .recall_event import RecallEvent
 from .recall_event_access import RecallEventAccess
 from .recall_event_hits_item import RecallEventHitsItem
+from .recall_event_kind import RecallEventKind
 from .recall_event_labels_item import RecallEventLabelsItem
 from .recall_event_labels_item_label import RecallEventLabelsItemLabel
 from .recall_event_labels_item_source import RecallEventLabelsItemSource
@@ -934,6 +935,7 @@ __all__ = (
     "RecallEvent",
     "RecallEventAccess",
     "RecallEventHitsItem",
+    "RecallEventKind",
     "RecallEventLabelsItem",
     "RecallEventLabelsItemLabel",
     "RecallEventLabelsItemSource",

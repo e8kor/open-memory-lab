@@ -1072,6 +1072,12 @@ where
                 else {
                     return not_found(call);
                 };
+                if let Some(served) = contents["_meta"]["oml"]["artifact_id"]
+                    .as_str()
+                    .and_then(|a| uuid::Uuid::parse_str(a).ok())
+                {
+                    Self::log_resource_read(st, presented, uri, served).await;
+                }
                 return rpc_result(id, &json!({ "contents": [contents] }));
             }
             Err(UriRefusal::NotFound) => {
@@ -1105,6 +1111,7 @@ where
             return not_found(call);
         };
         let s = &skill.skill;
+        Self::log_resource_read(st, presented, uri, s.artifact_id).await;
         rpc_result(
             id,
             &json!({
@@ -1157,6 +1164,30 @@ where
         .await
         .map(|page| page.items)
         .unwrap_or_default()
+    }
+
+    /// Logs a served `resources/read` of `artifact_id` at `uri` in the recall
+    /// telemetry, kind `resource_read` (#479). A failure to record is logged
+    /// and never fails the read, as a recall's event never fails the recall
+    /// (ADR-0054 d2).
+    async fn log_resource_read(
+        st: &Self,
+        presented: Presented<'_>,
+        uri: &str,
+        artifact_id: uuid::Uuid,
+    ) {
+        let headers = ring_headers(presented);
+        let recorded = match crate::acting(&headers, presented.connection) {
+            Ok(acting) => st
+                .app
+                .record_resource_read(acting.bearer(), uri, artifact_id)
+                .await
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.message),
+        };
+        if let Err(reason) = recorded {
+            tracing::warn!(%reason, "a resource read was not recorded");
+        }
     }
 
     /// The `resources/list` entries of one page of the scoped listing,

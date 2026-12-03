@@ -3940,8 +3940,13 @@ export interface components {
             /** @description How long an event and its labels are kept: 30. */
             retention_days: number;
         };
-        /** @description One recall as recorded (ADR-0054 d2). */
+        /** @description One recall, or one MCP resources/read, as recorded (ADR-0054 d2; */
         RecallEvent: {
+            /**
+             * @description recall, or resource_read for an MCP resources/read of a document or a skill: its pipeline is resources-read, its access none, its query_digest the URI's, its one hit the version served, its query_text always null, and it takes no label (#479). Since v0.9.1.
+             * @enum {string}
+             */
+            kind: "recall" | "resource_read";
             /** Format: uuid */
             recall_id: string;
             created_at: string;
