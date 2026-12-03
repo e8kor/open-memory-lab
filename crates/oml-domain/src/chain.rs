@@ -178,6 +178,183 @@ pub enum VerifyError {
     GenesisReference(String),
     #[error("step 9: the stated chain head does not match the verified chain")]
     HeadMismatch,
+    #[error("step 3: the rotation at seq {seq} does not bound the chain's keys: {reason}")]
+    RotationInvalid { seq: u64, reason: &'static str },
+    #[error(
+        "step 3: the key in force from seq {from_seq} is in no confirmed key set, and no cross-signature reaches it from one"
+    )]
+    KeyUnconfirmed { from_seq: u64 },
+}
+
+/// One journal key's interval in a chain: in force from `from_seq` through
+/// `until_seq`, open (`None`) for the key in force at the head (ADR-0002,
+/// the amendment of 2026-12-03, d7a).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeySpan {
+    pub key: VerifyingKey,
+    pub from_seq: u64,
+    pub until_seq: Option<u64>,
+}
+
+/// Which key was in force at each seq of one chain, as its
+/// `system.signing_key_rotated` events bound them, each span reached from
+/// a confirmed key (chain-format.md, "The verifier holds a key set").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeySchedule {
+    spans: Vec<KeySpan>,
+}
+
+/// A rotation event's keys, as its payload names them.
+struct Rotation {
+    seq: u64,
+    old: VerifyingKey,
+    new: VerifyingKey,
+    /// Whether the old key's cross-signature vouches for the new key.
+    planned: bool,
+}
+
+fn payload_key(payload: &Value, field: &str) -> Option<VerifyingKey> {
+    let bytes = hex::decode(payload.get(field)?.as_str()?).ok()?;
+    VerifyingKey::from_bytes(&bytes.try_into().ok()?).ok()
+}
+
+fn rotation_of(event: &SignedEnvelope) -> Result<Rotation, VerifyError> {
+    let seq = event.envelope.seq;
+    let bad = |reason| VerifyError::RotationInvalid { seq, reason };
+    let p = &event.envelope.payload;
+    let old = payload_key(p, "old_public_key").ok_or(bad("old_public_key is not a key"))?;
+    let new = payload_key(p, "new_public_key").ok_or(bad("new_public_key is not a key"))?;
+    if p.get("old_key_id").and_then(Value::as_str) != Some(key_fingerprint(&old).as_str())
+        || p.get("new_key_id").and_then(Value::as_str) != Some(key_fingerprint(&new).as_str())
+    {
+        return Err(bad("a key id is not its key's fingerprint"));
+    }
+    let planned = match p.get("rotation").and_then(Value::as_str) {
+        Some("planned") => {
+            let sig = p
+                .get("cross_sig")
+                .and_then(Value::as_str)
+                .and_then(|h| hex::decode(h).ok())
+                .and_then(|b| Signature::from_slice(&b).ok())
+                .ok_or(bad("a planned rotation's cross_sig is not a signature"))?;
+            crate::keys::verify_rotation_cross_sig(&old, &new, &sig)
+                .map_err(|_| bad("cross_sig does not verify under the old key"))?;
+            true
+        }
+        Some("unplanned") => false,
+        _ => return Err(bad("rotation is neither planned nor unplanned")),
+    };
+    Ok(Rotation {
+        seq,
+        old,
+        new,
+        planned,
+    })
+}
+
+impl KeySchedule {
+    /// The schedule of the chain `events` belong to, from its rotation
+    /// events and `keys`, the confirmed set: with no rotation, the one key
+    /// of the set that verifies the first event; otherwise each rotation's
+    /// old key up to the seq before it and its new key from it, every
+    /// rotation's old key the key in force before it. Every span must be
+    /// confirmed, or reached from a confirmed one through planned
+    /// rotations, in either direction (chain-format.md).
+    ///
+    /// # Errors
+    /// [`VerifyError::Empty`], [`VerifyError::BadSignature`] when no
+    /// confirmed key verifies the first event of a chain with no rotation,
+    /// [`VerifyError::RotationInvalid`] and [`VerifyError::KeyUnconfirmed`].
+    pub fn build(events: &[SignedEnvelope], keys: &KeySet) -> Result<Self, VerifyError> {
+        let first = events.first().ok_or(VerifyError::Empty)?;
+        let rotations = events
+            .iter()
+            .filter(|e| e.envelope.event_type == event_types::SYSTEM_SIGNING_KEY_ROTATED)
+            .map(rotation_of)
+            .collect::<Result<Vec<_>, _>>()?;
+        let Some(head) = rotations.first() else {
+            let key =
+                keys.verify(&first.signed_bytes, &first.sig)
+                    .ok_or(VerifyError::BadSignature {
+                        seq: first.envelope.seq,
+                    })?;
+            return Ok(Self {
+                spans: vec![KeySpan {
+                    key: *key,
+                    from_seq: first.envelope.seq,
+                    until_seq: None,
+                }],
+            });
+        };
+        let mut spans = vec![KeySpan {
+            key: head.old,
+            from_seq: first.envelope.seq,
+            until_seq: None,
+        }];
+        for r in &rotations {
+            let current = spans.last_mut().expect("a span");
+            if current.key != r.old {
+                return Err(VerifyError::RotationInvalid {
+                    seq: r.seq,
+                    reason: "its old key is not the key in force before it",
+                });
+            }
+            current.until_seq = Some(r.seq - 1);
+            spans.push(KeySpan {
+                key: r.new,
+                from_seq: r.seq,
+                until_seq: None,
+            });
+        }
+        // Trust: each run of spans joined by planned rotations needs one
+        // confirmed key; an unplanned rotation starts a new run.
+        let confirmed = |k: &VerifyingKey| keys.keys.contains(k);
+        let mut run_start = 0;
+        for i in 0..spans.len() {
+            let ends_run = i + 1 == spans.len() || !rotations[i].planned;
+            if ends_run {
+                if !spans[run_start..=i].iter().any(|s| confirmed(&s.key)) {
+                    return Err(VerifyError::KeyUnconfirmed {
+                        from_seq: spans[run_start].from_seq,
+                    });
+                }
+                run_start = i + 1;
+            }
+        }
+        Ok(Self { spans })
+    }
+
+    /// The key in force at `seq`, `None` before the first span.
+    #[must_use]
+    pub fn key_at(&self, seq: u64) -> Option<&VerifyingKey> {
+        self.spans
+            .iter()
+            .find(|s| s.from_seq <= seq && s.until_seq.is_none_or(|u| seq <= u))
+            .map(|s| &s.key)
+    }
+
+    /// The spans, in seq order.
+    #[must_use]
+    pub fn spans(&self) -> &[KeySpan] {
+        &self.spans
+    }
+}
+
+/// The payload of a planned `system.signing_key_rotated` from `old` to
+/// `new`, `cross_sig` the old key's signature over
+/// [`crate::keys::rotation_message`] (event-catalog.md; ADR-0002, the
+/// amendment of 2026-12-03, d7b).
+#[must_use]
+pub fn rotation_payload(old: &VerifyingKey, new: &VerifyingKey, cross_sig: &Signature) -> Value {
+    serde_json::json!({
+        "old_key_id": key_fingerprint(old),
+        "old_public_key": hex::encode(old.as_bytes()),
+        "new_key_id": key_fingerprint(new),
+        "new_public_key": hex::encode(new.as_bytes()),
+        "rotation": "planned",
+        "cross_sig": hex::encode(cross_sig.to_bytes()),
+        "ceremony_ref": Value::Null,
+    })
 }
 
 /// Per-event checks: steps 3, 4, 6 and 7 of the chain-format.md procedure.
@@ -187,6 +364,25 @@ pub fn verify_event(event: &SignedEnvelope, keys: &KeySet) -> Result<(), VerifyE
     if keys.verify(&event.signed_bytes, &event.sig).is_none() {
         return Err(VerifyError::BadSignature { seq });
     }
+    verify_event_body(event)
+}
+
+/// Steps 3, 4, 6 and 7 with step 3 under `key` alone, the key in force at
+/// the event's seq (ADR-0002, the amendment of 2026-12-03, d7a).
+///
+/// # Errors
+/// As [`verify_event`].
+pub fn verify_event_under(event: &SignedEnvelope, key: &VerifyingKey) -> Result<(), VerifyError> {
+    if key.verify(&event.signed_bytes, &event.sig).is_err() {
+        return Err(VerifyError::BadSignature {
+            seq: event.envelope.seq,
+        });
+    }
+    verify_event_body(event)
+}
+
+fn verify_event_body(event: &SignedEnvelope) -> Result<(), VerifyError> {
+    let seq = event.envelope.seq;
     // Step 4: recompute the hash.
     if Sha256Hash::digest(&event.signed_bytes) != event.hash {
         return Err(VerifyError::HashMismatch { seq });
@@ -242,11 +438,18 @@ pub fn verify_chain(
         return Err(VerifyError::BadGenesis);
     }
 
-    // Steps 3, 4, 6, 7 per event; step 5 against the recomputed hashes.
+    // Steps 3, 4, 6, 7 per event, step 3 under the key in force at its
+    // seq; step 5 against the recomputed hashes.
+    let schedule = KeySchedule::build(events, keys)?;
     let mut prev_computed: Option<Sha256Hash> = None;
     let mut last_computed = Sha256Hash::ZERO;
     for event in events {
-        verify_event(event, keys)?;
+        let key = schedule
+            .key_at(event.envelope.seq)
+            .ok_or(VerifyError::BadSignature {
+                seq: event.envelope.seq,
+            })?;
+        verify_event_under(event, key)?;
         let computed = Sha256Hash::digest(&event.signed_bytes);
         if let Some(prev) = prev_computed
             && event.envelope.prev_hash != prev

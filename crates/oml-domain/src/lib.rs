@@ -76,8 +76,9 @@ pub mod vocab_edges;
 pub mod web;
 
 pub use chain::{
-    ChainError, ChainHead, EventDraft, KeySet, SignedEnvelope, VerifyError, next_envelope, sign,
-    verify_chain, verify_event, verify_genesis_reference,
+    ChainError, ChainHead, EventDraft, KeySchedule, KeySet, KeySpan, SignedEnvelope, VerifyError,
+    next_envelope, rotation_payload, sign, verify_chain, verify_event, verify_event_under,
+    verify_genesis_reference,
 };
 pub use envelope::{
     DigestParseError, Envelope, EventTime, Sha256Hash, TimeParseError, event_types,
