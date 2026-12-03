@@ -30,8 +30,12 @@
   tests and an impact report, and a second person publishes it; agent keys bound to `latest` read
   that release and their own held writes, never another key's held work, with marked exceptions
   the [guarantees](docs/product/commitments.md) bound ([releases and bindings](docs/concepts/releases-and-bindings.md)).
-- **Checked administration.** An admin act that widens access, such as a new key, waits for a
-  second admin person, and every admin key belongs to a person.
+- **Checked administration.** An admin act that widens access, such as a new key or marking a
+  workspace public, waits for a second admin person, and every admin key belongs to a person;
+  services hold a maintenance key that reads counts and runs a rescan, and no admin key.
+- **Fixes in production, marked.** An admin can fix a production workspace at once; the fix is
+  marked wherever it is served, and a person other than the admin confirms or reverts it
+  afterwards.
 - **Recall that explains itself.** Each hit names the words it matched, and each answer names
   the search pipeline that ran.
 
