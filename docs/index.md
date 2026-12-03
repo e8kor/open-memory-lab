@@ -1,6 +1,6 @@
 ---
 status: Stable
-verified: 2026-11-14
+verified: 2026-12-03
 answers: "what Open Memory Lab is, the experience it aims for, the three audiences it serves, which door to take, and the commands that reach a first recall"
 ---
 
@@ -10,7 +10,7 @@ Agents write memories. A different identity reviews them before anyone else can 
 
 OML is an open-source memory server for AI agents. Agents reach it over MCP from Claude Code, Codex, Cursor and other tools, and the server can be self-hosted or the public one used.
 
-**Frictionless in development, controlled toward production.** While work is being built, the people and agents building it read it at once, marked unreviewed. Once it is published toward production, a different person decides what agents receive. An agent never promotes, signs, demotes or deletes, and an admin act that widens access waits for a second admin person.
+**Frictionless in development, controlled toward production.** While work is being built, the people and agents building it read it at once, marked unreviewed. Toward production, one person cuts a release of a workspace and a different person publishes it, and agents bound to that release read nothing else. An agent never promotes, signs, demotes or deletes, and an admin act that widens access waits for a second admin person.
 
 | Audience | Starts at |
 |---|---|
@@ -68,10 +68,10 @@ OML_API_KEY=$A oml read --query "deploy"                       # found
 |---|---|
 | [Get started](start/index.md) | install, quickstart, connect an agent |
 | [Scenarios](scenarios/index.md) | one flow per audience, from development to production; import and export |
-| [Guides](guides/index.md) | tasks: remember, review, organize, sync |
+| [Guides](guides/index.md) | tasks: remember, review, organize, sync, release |
 | [Operate](operations/index.md) | run a server: deploy, monitor, upgrade, back up |
 | [Reference](reference/index.md) | CLI, HTTP API, MCP tools, settings, errors, limits, glossary |
-| [Concepts](concepts.md) | why a write is held, who approves what, the guarantees |
+| [Concepts](concepts.md) | why a write is held, who approves what, releases and bindings, the guarantees |
 | [Architecture](architecture/views.md) | four views of what runs, the workspace lifecycle, then each part in depth |
 | [Benchmarks](benchmarks/index.md) | recall quality and latency, with method |
 | [Help](faq.md) | FAQ, troubleshooting, release notes |

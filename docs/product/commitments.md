@@ -1,6 +1,6 @@
 ---
 status: Stable
-verified: 2026-12-02
+verified: 2026-12-03
 answers: "every guarantee OML makes, what enforces it, the bounds on it, and what OML does not claim"
 ---
 
@@ -32,6 +32,7 @@ Guarantee 6 depends on three deployment settings: `FORCE ROW LEVEL SECURITY` on 
 - **Durability.** Surviving a failover without losing acknowledged commits needs a standby that applies each commit before it is acknowledged. A standby that only receives commits does not survive its own operating-system crash. A single-node install is one machine's disk. The settings are on the [deployment page](../operations/deployment.md).
 - **Exactly-once lake writes.** This rests on the Delta library's transaction-identifier behavior, which has not been tested under load.
 - **Access changes.** A denied or revoked key or a withdrawn grant stops acting at the key's next request. The server recomputes access from the record on every request.
+- **Release-bound reads in production.** A key bound to `latest` or a pin is never served another key's held item. From a `protected` or `frozen` workspace other than `universe` it is served only the members of a release that a person other than the one who cut it published, with an admin fix's marked overlay in a member's place, and its own held writes; where such a workspace holds approved content and has no published release, the read is refused `release.none_published` rather than served the tip. The bound: the tip of such a workspace is served, each item marked `binding_fallback: "tip"`, on three paths. A `latest` key's guardrail set is read from the promoted tip, since an agent with no guardrails is less safe. A key used by a person who is an admin person, or who reviews the workspace, reads its tip. An admin, or a person who reviews the workspace, may issue an agent key at `tip` there, marked `reviewer_tip` and named by `oml doctor`, so that one person's approval reaches the agent with no release between; that key reads through `latest` from the first request after its issuer's person stops qualifying. In a tenant with one person, an admin's agent key at `tip` is marked `one_person`. See [releases and bindings](../concepts/releases-and-bindings.md).
 - **A second admin person for widening.** An admin act that widens access, such as issuing a key, adding a grant, minting a connect code, raising a limit, adding an admin or marking a workspace public, takes effect only when a second admin person, an admin for at least seven days, confirms it. The bound: a tenant that has never had two admin persons acts at once, and every such act is marked `sole_admin`; once it has had two, it never returns to that state, even after a drop to one; a time-boxed key of at most 24 hours in shared workspaces takes effect at once and is settled afterwards. See [roles and keys](../architecture/roles-and-keys.md#admin-acts).
 
 ## Provided, not measured
@@ -47,7 +48,7 @@ Each item works. Its quality has no figure yet.
 
 ## Not claimed
 
-- **That production agents read only published releases.** Release binding is designed and not built: today every key reads the newest approved version of what it may read ([workspace lifecycle](../architecture/lifecycle.md)).
+- **That every production agent reads only published releases.** A release governs only the keys bound to it. A key bound to `tip`, every key issued before v0.9.0 among them, reads the newest approved version of what it may read, and in an open workspace with no release a `latest` key reads the promoted tip, marked ([workspace lifecycle](../architecture/lifecycle.md)).
 - **That a memory is true.** Review attests process: who looked, under what policy, at which digests.
 - **That lineage is complete.** The author declares which memories a new one derives from. OML checks what was declared.
 - **Protection from the database administrator.** A superuser can reach what construction cannot. The chain makes their tampering evident within the bound above, not impossible.

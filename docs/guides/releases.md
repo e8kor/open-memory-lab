@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-11-29
-answers: "how two persons cut and publish a workspace release, what refuses a cut or a publish, how a withdrawal returns readers to the previous release, and what the doctor reports about releases"
+verified: 2026-12-03
+answers: "how two persons cut and publish a workspace release, what refuses a cut or a publish, how a withdrawal returns readers to the previous release, how a key is bound to a release, and what the doctor reports about releases"
 ---
 
 # Cut and publish a release
@@ -10,8 +10,9 @@ A release is a fixed list of a workspace's approved versions, its manifest. One 
 candidate, and a second person publishes it under a semantic-version label. Publishing is how an
 approval reaches the agents that read a workspace's published release rather than its newest
 approved versions ([ADR-0085](../adr/ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)).
-Reading through the `latest` and pinned bindings arrives with key bindings; this page covers the
-cut, the publish and the withdrawal.
+A key reads a release through its binding, `latest` or a pin; [releases and
+bindings](../concepts/releases-and-bindings.md) explains what each binding reads, and
+[bind a key](#bind-a-key-to-a-release) below has the commands.
 
 ## Who acts
 
@@ -85,9 +86,12 @@ oml workspaces impact payments --candidate <candidate-id>
 The test run evaluates every approved `test` case of the subtree on the server, under the calling
 key's own reads, and records the tests gate: `passed`, or `failed` naming each failing case. A
 CI service key runs it the same way. A run under a key that cannot read every workspace of the
-subtree is refused `gate.run_scope_insufficient`; a run against the tip or a published release is
-advisory and records no gate. A workspace runs at most 30 suites an hour, and a suite holds at
-most 200 cases.
+subtree is refused `gate.run_scope_insufficient`. Only a run against a candidate by a service key or
+a person who may publish it is a gate run; every other run, against the tip, a published release or
+a candidate, is advisory and records no gate. A workspace runs at most 30 gate runs and 30 advisory
+runs an hour, counted apart so advisory runs never use up the gate's, and a suite holds at most
+200 cases ([ADR-0086](../adr/ADR-0086-a-workspaces-tests-are-reviewed-claims-the-server-runs-under-the-callers-key-and-a-release-is-published-only-through-ordered-gates.md)
+decision 15, F1-2, R2).
 
 The impact report shows, over the workspaces the calling key reads, what the candidate changes for
 the workspaces that receive it: skills, guardrails and steering added, changed or retired; skill
@@ -112,6 +116,10 @@ person proposes another list and a second person ratifies it:
 oml workspaces gates propose payments --gate scan --gate impact
 oml workspaces gates ratify payments <proposal-id>
 ```
+
+A key of the proposer's person withdraws a pending proposal with `oml workspaces gates withdraw`,
+and another person's reviewer key rejects it with `oml workspaces gates reject`; either ends it
+without a ratification.
 
 `GET /v2/review/gates` lists the gates waiting on candidates a person's key would publish, and
 the gate lists it would ratify. A release published before the gates were built keeps its tests
@@ -175,4 +183,29 @@ oml workspaces restore payments --to 1.1.0
 `restore --to` writes, as the calling person's own held writes, a supersession back to that
 release's text for every claim that has moved since, and a retirement of every claim key the
 release did not have. Nothing served changes until each write is reviewed and the next release is
-cut and published, as with any change. A claim whose tip is not approved is skipped and named.
+cut and published, as with any change. A claim whose tip is not approved is skipped and named with
+its reason. The writes commit together, so one refusal writes none of them.
+
+## Bind a key to a release
+
+A key reads through its binding ([ADR-0085](../adr/ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)
+d5 to d7). A new agent or service key outside a user root defaults to `latest`; a person's key, a
+key in a user root and every key issued before v0.9.0 read at `tip`.
+
+```sh
+oml keys issue-agent payments-prod --principal agents/payments-prod --workspace payments --binding latest
+oml keys bind payments-prod pin --pin <workspace-id>=1.1.0
+```
+
+The key's issuer or its own person widens a binding, an admin only narrows one, with a reason, and
+a key never changes its own; each change is journalled `key.binding_set`. A pin names a published
+label and is never set to a withdrawn one; a key already pinned to a release that is later
+withdrawn keeps reading it, each item marked `withdrawn: true`, and `oml doctor` names it as
+`binding.pin_withdrawn`.
+
+A `latest` key whose read reaches a `protected` or `frozen` workspace with approved content and no
+published release is refused `release.none_published`. The tip is served there, marked
+`binding_fallback: "tip"`, only on the guardrail set, to a key used by a person who is an admin
+person or reviews the workspace, and to an agent key an admin or such a reviewer issued at `tip`,
+marked `reviewer_tip`. [Upgrades](../operations/upgrades.md#migration-0081-key-bindings) has each case
+and its doctor line.

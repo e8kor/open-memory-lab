@@ -25,7 +25,7 @@ The coordinator took this reading on the review of #443 by the accepted record; 
 [ADR-0085](ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)'s
 decisions of 2026-11-29).
 
-**Release:** built in v0.8.3; `binding` waits for ADR-0085
+**Release:** built in v0.8.3; in v0.9.0 a release-bound key's catalog reads its release's members (ADR-0085, #415); not built: the answer's `binding` naming the release per workspace
 
 **Twin parts** (ADR-0090 d18): this record adds no state. The postings and counts it extends to
 more kinds are derived, rebuilt from the replayed bodies as ADR-0052's are; the catalog and the

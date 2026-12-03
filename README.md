@@ -26,6 +26,9 @@
   lineage approves it, so one agent's mistake does not become the crew's fact.
 - **Provenance on every row.** Author, reviewer, source revision and valid time, in a signed
   history where nothing is deleted silently.
+- **Releases for production agents.** One person cuts a release of a workspace, it passes its
+  tests and an impact report, and a second person publishes it; agent keys bound to `latest` read
+  that release and no one's held work ([releases and bindings](docs/concepts/releases-and-bindings.md)).
 - **Checked administration.** An admin act that widens access, such as a new key, waits for a
   second admin person, and every admin key belongs to a person.
 - **Recall that explains itself.** Each hit names the words it matched, and each answer names
@@ -81,7 +84,7 @@ it is slower than the default above a few thousand memories in scope.
 ## Docs
 
 [Documentation](https://e8kor.github.io/open-memory-lab/) · [why a write is held](docs/concepts/why-a-write-is-held.md) ·
-[evaluate OML](docs/product/evaluate.md) · [release notes](docs/changelog.md) · [FAQ](docs/faq.md) ·
+[releases and bindings](docs/concepts/releases-and-bindings.md) · [evaluate OML](docs/product/evaluate.md) · [release notes](docs/changelog.md) · [FAQ](docs/faq.md) ·
 [design system](design/README.md)
 
 ## Help and contributing
