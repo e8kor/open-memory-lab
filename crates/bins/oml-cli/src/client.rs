@@ -609,7 +609,7 @@ mod tests {
 mod waiting_tests {
     use super::*;
 
-    fn limited(retry_after: Option<&str>) -> Result<ureq::Response, ureq::Error> {
+    fn limited(retry_after: Option<&str>) -> ureq::Error {
         let mut text = String::from("HTTP/1.1 429 Too Many Requests\r\n");
         if let Some(seconds) = retry_after {
             text.push_str(&format!("Retry-After: {seconds}\r\n"));
@@ -617,18 +617,18 @@ mod waiting_tests {
         text.push_str(
             "\r\n{\"error\":{\"code\":\"rate_limited\",\"message\":\"slow\",\"rule\":\"\"}}",
         );
-        Err(ureq::Error::Status(429, text.parse().expect("a response")))
+        ureq::Error::Status(429, text.parse().expect("a response"))
     }
 
-    fn ok() -> Result<ureq::Response, ureq::Error> {
-        Ok("HTTP/1.1 200 OK\r\n\r\n{\"next_after_seq\":null}"
+    fn ok() -> ureq::Response {
+        "HTTP/1.1 200 OK\r\n\r\n{\"next_after_seq\":null}"
             .parse()
-            .expect("a response"))
+            .expect("a response")
     }
 
     #[test]
     fn a_429_is_waited_out_by_its_retry_after_and_the_request_sent_again() {
-        let mut answers = vec![ok(), limited(Some("7")), limited(Some("1"))];
+        let mut answers = vec![Ok(ok()), Err(limited(Some("7"))), Err(limited(Some("1")))];
         let mut slept = Vec::new();
         let got = waiting_within(
             Duration::from_secs(600),
@@ -642,7 +642,11 @@ mod waiting_tests {
 
     #[test]
     fn a_retry_after_is_held_to_one_through_sixty_seconds() {
-        let mut answers = vec![ok(), limited(Some("0")), limited(Some("3600"))];
+        let mut answers = vec![
+            Ok(ok()),
+            Err(limited(Some("0"))),
+            Err(limited(Some("3600"))),
+        ];
         let mut slept = Vec::new();
         waiting_within(
             Duration::from_secs(600),
@@ -659,7 +663,7 @@ mod waiting_tests {
         let err = waiting_within(
             Duration::from_secs(5),
             |d| slept.push(d.as_secs()),
-            || Ok(limited(Some("2"))),
+            || Ok(Err(limited(Some("2")))),
         )
         .expect_err("the budget is spent");
         assert_eq!(slept, vec![2, 2], "two waits fit in 5 s, a third does not");
@@ -675,7 +679,7 @@ mod waiting_tests {
         let err = waiting_within(
             Duration::from_secs(600),
             |_| slept += 1,
-            || Ok(limited(None)),
+            || Ok(Err(limited(None))),
         )
         .expect_err("refused");
         assert_eq!(slept, 0);
