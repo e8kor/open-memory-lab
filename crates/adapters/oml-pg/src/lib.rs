@@ -4074,18 +4074,19 @@ async fn insert_memory(
     if let Some(approval) = m.approval.as_deref() {
         sqlx::query(
             "UPDATE memories SET approver_used_by = $3, approver_same_user = $4, \
-             approved_at = ($5)::timestamptz, approver_person = $6 \
-             WHERE tenant_id = $1 AND id = $2",
+             approved_at = ($5)::timestamptz WHERE tenant_id = $1 AND id = $2",
         )
         .bind(m.tenant_id)
         .bind(m.memory_id)
         .bind(approval.used_by.as_str())
         .bind(approval.same_user)
         .bind(approval.at.as_str())
-        .bind(approval.person)
         .execute(&mut **tx)
         .await
         .map_err(backend)?;
+        if let Some(person) = approval.person {
+            set_approver_person(tx, m.tenant_id, m.memory_id, person).await?;
+        }
     }
     Ok(())
 }
@@ -4098,6 +4099,36 @@ async fn enqueue_review(
     sqlx::query("INSERT INTO review_queue (memory_id, tenant_id) VALUES ($1, $2)")
         .bind(memory_id)
         .bind(tenant_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(backend)?;
+    Ok(())
+}
+
+/// Whether the approving key was a person's reviewer key, in its own
+/// statement, written only where the schema keeps it, as the migration laws
+/// send a schema before migration 0095 (ADR-0080 d16; #460).
+async fn set_approver_person(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    memory_id: Uuid,
+    person: bool,
+) -> Result<(), StoreError> {
+    let keeps: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_attribute \
+         WHERE attrelid = 'memories'::regclass AND attname = 'approver_person' \
+           AND NOT attisdropped)",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(backend)?;
+    if !keeps {
+        return Ok(());
+    }
+    sqlx::query("UPDATE memories SET approver_person = $3 WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant_id)
+        .bind(memory_id)
+        .bind(person)
         .execute(&mut **tx)
         .await
         .map_err(backend)?;
@@ -4122,9 +4153,9 @@ async fn end_held_memory(
     .bind(memory_id)
     .bind(status.as_str())
     .bind(at.as_str())
-        .execute(&mut **tx)
-        .await
-        .map_err(backend)?;
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
     sqlx::query("DELETE FROM review_queue WHERE tenant_id = $1 AND memory_id = $2")
         .bind(tenant_id)
         .bind(memory_id)
@@ -4169,8 +4200,8 @@ async fn promote_memory(
         Some(_) => {
             "UPDATE memories SET status = 'promoted', is_tip = true, \
              promoted_at = ($3)::timestamptz, approver_used_by = $4, \
-             approver_same_user = $5, approved_at = ($6)::timestamptz, \
-             approver_person = $7 WHERE tenant_id = $1 AND id = $2"
+             approver_same_user = $5, approved_at = ($6)::timestamptz \
+             WHERE tenant_id = $1 AND id = $2"
         }
         None => {
             "UPDATE memories SET status = 'promoted', is_tip = true, \
@@ -4185,10 +4216,12 @@ async fn promote_memory(
         promote = promote
             .bind(approval.used_by.as_str())
             .bind(approval.same_user)
-            .bind(approval.at.as_str())
-            .bind(approval.person);
+            .bind(approval.at.as_str());
     }
     promote.execute(&mut **tx).await.map_err(backend)?;
+    if let Some(person) = approval.and_then(|a| a.person) {
+        set_approver_person(tx, tenant_id, memory_id, person).await?;
+    }
     sqlx::query("DELETE FROM review_queue WHERE tenant_id = $1 AND memory_id = $2")
         .bind(tenant_id)
         .bind(memory_id)

@@ -83,7 +83,7 @@ async fn partition_for(conn: &mut PgConnection, tenant: Uuid) {
 /// agent's.
 #[tokio::test]
 async fn migration_0095_records_whether_each_promoted_versions_approver_was_a_persons_reviewer_key()
- {
+{
     let db = db_name("backfill");
     if !mint_database(&db).await {
         return;
@@ -120,7 +120,7 @@ async fn migration_0095_records_whether_each_promoted_versions_approver_was_a_pe
         .expect("crew");
     // (key, role, used_by, crew)
     let keys: [(u128, &str, &str, Option<Uuid>); 4] = [
-        (0xC951, "writer", "agent", None),
+        (0xC951, "contributor", "agent", None),
         (0xC952, "reviewer", "person", None),
         (0xC953, "reviewer", "person", Some(crew)),
         (0xC954, "reviewer", "agent", None),
@@ -144,28 +144,26 @@ async fn migration_0095_records_whether_each_promoted_versions_approver_was_a_pe
     }
     let author = Uuid::from_u128(0xC951);
     let mut seq = 10_i64;
-    let mut journal = async |conn: &mut PgConnection,
-                             event_type: &str,
-                             key: Option<Uuid>,
-                             payload: String| {
-        seq += 1;
-        let event = Uuid::from_u128(0xE095_0000 + u128::try_from(seq).expect("small"));
-        sqlx::query(
-            "INSERT INTO journal (tenant_id, seq, event_id, event_type, prev_hash, principal, \
+    let mut journal =
+        async |conn: &mut PgConnection, event_type: &str, key: Option<Uuid>, payload: String| {
+            seq += 1;
+            let event = Uuid::from_u128(0xE095_0000 + u128::try_from(seq).expect("small"));
+            sqlx::query(
+                "INSERT INTO journal (tenant_id, seq, event_id, event_type, prev_hash, principal, \
                                   payload, signed_bytes_hash, sig, signed_bytes, api_key_id) \
              VALUES ($1, $2, $3, $4, '\\x00', 'acme', $5::jsonb, '\\x00', '\\x00', '\\x00', $6)",
-        )
-        .bind(tenant)
-        .bind(seq)
-        .bind(event)
-        .bind(event_type)
-        .bind(payload)
-        .bind(key)
-        .execute(&mut *conn)
-        .await
-        .unwrap_or_else(|e| panic!("{event_type}: {e}"));
-        event
-    };
+            )
+            .bind(tenant)
+            .bind(seq)
+            .bind(event)
+            .bind(event_type)
+            .bind(payload)
+            .bind(key)
+            .execute(&mut *conn)
+            .await
+            .unwrap_or_else(|e| panic!("{event_type}: {e}"));
+            event
+        };
     // (version, the approving key or none for a fix, approver_used_by, what 0095 records)
     let rows: [(u128, Option<u128>, &str, bool); 4] = [
         (0xD951, Some(0xC952), "person", true),
