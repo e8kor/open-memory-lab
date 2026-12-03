@@ -7068,10 +7068,21 @@ where
     /// claim is a promoted served tip the caller reads, and cut by
     /// `brief.max_tokens` under recall's prefix rule (ADR-0046 d8, d9). A
     /// superseded or retired member drops out by itself.
+    ///
+    /// A `latest` or pinned key reads each member through its binding, as
+    /// recall, the listing and get do (ADR-0085 d6, D2, O2): a released
+    /// workspace serves the version of the member's claim its release
+    /// serves, an admin fix overlaid, and nothing where the release holds
+    /// none; a `protected` or `frozen` workspace of the key's scope with
+    /// approved content and no published release refuses the read
+    /// `release.none_published`; a public node outside the scope with none
+    /// is skipped and named; an open one with none serves the tip, each
+    /// item marked `binding_fallback: tip`.
     async fn brief(&self, caller: &Caller, workspace: Uuid) -> Result<Brief, AppError> {
+        let tenant_id = caller.key.tenant_id;
         let mut ratified: Vec<(u64, Uuid)> = self
             .journal
-            .brief_edges(caller.key.tenant_id, workspace)
+            .brief_edges(tenant_id, workspace)
             .await?
             .into_iter()
             .filter(|e| e.state == EdgeState::Ratified)
@@ -7079,29 +7090,71 @@ where
             .collect();
         brief_order(&mut ratified, |r| *r);
         let mut seen = BTreeSet::new();
-        let mut members = Vec::new();
+        let mut edged = Vec::new();
         for (_, artifact_id) in ratified {
             if !seen.insert(artifact_id) {
                 continue;
             }
-            let Some(memory) = self
-                .journal
-                .memory(caller.key.tenant_id, artifact_id)
-                .await?
-            else {
+            if let Some(memory) = self.journal.memory(tenant_id, artifact_id).await? {
+                edged.push(memory);
+            }
+        }
+        // Each workspace a member lives in that the key reads, by how it
+        // reaches it: a public node it reads by its flag alone is `public`,
+        // as recall reaches one (ADR-0098 d3; decision 2 of 2026-11-29).
+        let mut reach: Vec<(Uuid, oml_domain::binding::Reach)> = Vec::new();
+        for memory in &edged {
+            if reach.iter().any(|(w, _)| *w == memory.workspace_id) {
                 continue;
-            };
+            }
+            let ids = self.ancestry(tenant_id, memory.workspace_id).await?;
+            let by_grant =
+                effective_roles(&caller.grants, &caller.denials, &ids).contains(&Role::Reader);
+            if by_grant || caller.owns(memory.author_key_id) {
+                reach.push((memory.workspace_id, oml_domain::binding::Reach::Scope));
+            } else if caller.effective(&ids).contains(&Role::Reader) {
+                reach.push((memory.workspace_id, oml_domain::binding::Reach::Public));
+            }
+        }
+        let bound = if reach.is_empty() {
+            bindings::ServedBinding::default()
+        } else {
+            self.served_binding(caller, &reach, ReadKind::Ordinary)
+                .await?
+        };
+        let released = self.release_rows(caller, &bound, &[]).await?;
+        let scope_root = self.in_progress_root(tenant_id, workspace).await?;
+        let mut served_ids = BTreeSet::new();
+        let mut members = Vec::new();
+        for memory in edged {
+            if bound.skipped.contains(&memory.workspace_id) {
+                continue;
+            }
+            if released.workspaces.contains(&memory.workspace_id) {
+                // The version of the member's claim the release serves, an
+                // admin fix overlaid; the boundary does not hide a member
+                // (ADR-0085 d6, "Marks do not apply").
+                let Some(member) = released.rows.iter().find(|m| {
+                    m.workspace_id == memory.workspace_id && m.claim_key == memory.claim_key
+                }) else {
+                    continue;
+                };
+                if self.readable(caller, member).await? && served_ids.insert(member.memory_id) {
+                    members.push(member.clone());
+                }
+                continue;
+            }
             // A claim inside an in-progress subtree the brief's node is not
             // inside is left out, whenever its edge was made (ADR-0030 d2).
             if memory.status == MemoryStatus::Promoted
                 && memory.is_tip
                 && self.readable(caller, &memory).await?
                 && !crosses_into(
-                    self.in_progress_root(caller.key.tenant_id, workspace)
-                        .await?,
-                    self.in_progress_root(caller.key.tenant_id, memory.workspace_id)
+                    scope_root,
+                    self.in_progress_root(tenant_id, memory.workspace_id)
                         .await?,
                 )
+                && served_ids.insert(memory.memory_id)
             {
                 members.push(memory);
             }
@@ -7113,12 +7166,29 @@ where
         let budget = brief_cut(&tokens, self.brief_max_tokens);
         let mut items = Vec::with_capacity(budget.hits_served);
         for memory in members.into_iter().take(budget.hits_served) {
-            items.push(self.served(caller, memory).await?);
+            let mut served = self.served(caller, memory).await?;
+            served.binding_fallback = bound.falls_back(served.memory.workspace_id);
+            served.release_withdrawn = bound.withdrawn(served.memory.workspace_id);
+            served.reviewer_tip_lapsed = bound.lapsed;
+            items.push(served);
+        }
+        let mut skipped = Vec::new();
+        for skip in &bound.skipped {
+            let ancestry = self
+                .journal
+                .workspace_ancestry(tenant_id, *skip)
+                .await?
+                .unwrap_or_default();
+            skipped.push(crate::federation::SkippedSource {
+                workspace_id: *skip,
+                workspace_path: served_path(caller, &ancestry),
+                reason: "none_published",
+            });
         }
         Ok(Brief {
             items,
             budget,
-            skipped: Vec::new(),
+            skipped,
         })
     }
 

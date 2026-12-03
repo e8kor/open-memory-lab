@@ -7005,18 +7005,37 @@ pub fn workspace_view_json(info: &WorkspaceInfo) -> Value {
                 .map(transition_json)
                 .collect(),
         );
-        obj.insert(
-            "brief".to_owned(),
-            json!({
-                "items": info
-                    .brief
-                    .items
+        let mut brief = json!({
+            "items": info
+                .brief
+                .items
+                .iter()
+                .map(|m| memory_json(m, true))
+                .collect::<Vec<_>>(),
+            "budget": budget_json(&info.brief.budget),
+        });
+        // A `latest` or pinned key's members skipped in a public node with
+        // no published release, each named, as recall names them (ADR-0085
+        // d6; decision 2 of 2026-11-29); absent when none is.
+        if !info.brief.skipped.is_empty()
+            && let Some(obj) = brief.as_object_mut()
+        {
+            obj.insert(
+                "skipped".to_owned(),
+                info.brief
+                    .skipped
                     .iter()
-                    .map(|m| memory_json(m, true))
-                    .collect::<Vec<_>>(),
-                "budget": budget_json(&info.brief.budget),
-            }),
-        );
+                    .map(|s| {
+                        json!({
+                            "workspace_id": s.workspace_id,
+                            "workspace_path": s.workspace_path,
+                            "reason": s.reason,
+                        })
+                    })
+                    .collect(),
+            );
+        }
+        obj.insert("brief".to_owned(), brief);
     }
     value
 }
