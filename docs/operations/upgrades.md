@@ -83,6 +83,17 @@ spellings that a new server refuses, and each refusal names the new spelling.
 Update the plugin with `claude plugin update oml@open-memory-lab`. Then set its `url` and `api_key` with
 `/plugin configure oml@open-memory-lab`. The plugin serves no tools until both are set.
 
+## Upgrading to v0.9.1
+
+### Migration 0090: the days the server ran
+
+Migration 0090 adds `server_heartbeat_days`, one row per UTC day the server ran, and fills it with
+every day `key_authentications` holds a row for, reading each tenant's rows under its own row
+security. From then on each start and the minute sweep write today's day. `oml operator recover`
+reads its 30 days from the contiguous run of these days, so a day on which no key authenticated no
+longer shortens the coverage; a day the server did not run still does (ADR-0097, answer 35 of
+2026-12-03; #531). The migration writes at most 30 rows and rewrites none, under the 5 s lock bound.
+
 ## Upgrading to v0.9.0
 
 ### An unflagged export of a shared workspace exports its latest release

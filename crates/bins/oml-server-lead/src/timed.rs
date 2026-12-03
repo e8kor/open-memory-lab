@@ -1172,6 +1172,10 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn record_heartbeat(&self, day: &str) -> impl Future<Output = Result<(), StoreError>> + Send {
+        timed("record_heartbeat", self.inner.record_heartbeat(day))
+    }
+
     fn purge_authentications(
         &self,
         tenant_id: Uuid,

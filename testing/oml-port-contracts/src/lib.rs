@@ -11622,8 +11622,15 @@ pub async fn the_authentication_table_counts_a_key_a_day_and_a_recovery_settles_
         0,
         "an agent key is no admin authentication"
     );
+    for day in ["2026-01-03", "2026-01-01", "2026-01-02", "2026-01-01"] {
+        store.record_heartbeat(day).await.expect("a heartbeat");
+    }
     let coverage = store.authentication_coverage().await.expect("coverage");
-    assert_eq!(coverage.oldest_day.as_deref(), Some("2026-01-01"));
+    assert_eq!(
+        coverage.heartbeat_days,
+        ["2026-01-01", "2026-01-02", "2026-01-03"],
+        "each day once, oldest first"
+    );
     assert_eq!(
         store
             .purge_authentications(t, "2026-01-02")

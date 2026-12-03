@@ -4659,20 +4659,48 @@ pub(crate) const DAY_US: i64 = 86_400 * 1_000_000;
 /// install; with no row held it covers nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthenticationCoverage {
-    /// The oldest day any tenant's row holds, `YYYY-MM-DD`; `None` with no
-    /// row held.
-    pub oldest_day: Option<String>,
-    /// When the table was installed: the migration's time.
+    /// The newest days the server ran, `YYYY-MM-DD`, oldest first, at most
+    /// [`HEARTBEAT_DAYS_READ`] (0090; answer 35 of 2026-12-03).
+    pub heartbeat_days: Vec<String>,
+    /// When the authentication table was installed: 0076's time.
     pub installed_at: EventTime,
 }
 
+/// How many of the newest heartbeat days the coverage read takes: enough
+/// for recovery's 30 days and a margin, so the doctor's coverage reads at
+/// most this many days (answer 35 of 2026-12-03).
+pub const HEARTBEAT_DAYS_READ: i64 = 64;
+
 impl AuthenticationCoverage {
-    /// When the coverage starts: the oldest retained row's day, bounded
-    /// below by the install; `None` with no row held, which covers nothing.
+    /// When the coverage starts at `now` (answer 35 of 2026-12-03): the
+    /// first day of the contiguous run of heartbeat days that ends today or
+    /// yesterday, bounded below by the install; `None` when no heartbeat is
+    /// that recent, which covers nothing. A day with no heartbeat, the
+    /// server down all day, ends the run, failing closed.
     #[must_use]
-    pub fn since(&self) -> Option<EventTime> {
-        let day = self.oldest_day.as_deref()?;
-        let start = EventTime::parse(&format!("{day}T00:00:00.000000Z")).ok()?;
+    pub fn since(&self, now: &EventTime) -> Option<EventTime> {
+        let index = |day: &str| {
+            EventTime::parse(&format!("{day}T00:00:00.000000Z"))
+                .ok()
+                .map(|t| t.unix_micros().div_euclid(DAY_US))
+        };
+        let days: std::collections::BTreeSet<i64> = self
+            .heartbeat_days
+            .iter()
+            .filter_map(|d| index(d))
+            .collect();
+        let today = now.unix_micros().div_euclid(DAY_US);
+        let mut first = if days.contains(&today) {
+            today
+        } else if days.contains(&(today - 1)) {
+            today - 1
+        } else {
+            return None;
+        };
+        while days.contains(&(first - 1)) {
+            first -= 1;
+        }
+        let start = EventTime::from_unix_micros(first.saturating_mul(DAY_US))?;
         Some(if start.unix_micros() >= self.installed_at.unix_micros() {
             start
         } else {
@@ -4680,19 +4708,20 @@ impl AuthenticationCoverage {
         })
     }
 
-    /// The whole days covered at `now`, 0 with no row held.
+    /// The whole days covered at `now`, 0 when nothing is covered.
     #[must_use]
     pub fn days(&self, now: &EventTime) -> i64 {
-        self.since().map_or(0, |since| {
+        self.since(now).map_or(0, |since| {
             now.unix_micros().saturating_sub(since.unix_micros()) / DAY_US
         })
     }
 
-    /// Whether the table reaches back `days` whole days from `now`: never
-    /// with no row held, so a missing row is never read as dormancy.
+    /// Whether the coverage reaches back `days` whole days from `now`:
+    /// never with no recent heartbeat, so a missing day is never read as
+    /// dormancy.
     #[must_use]
     pub fn covers(&self, now: &EventTime, days: i64) -> bool {
-        self.since().is_some_and(|since| {
+        self.since(now).is_some_and(|since| {
             now.unix_micros().saturating_sub(since.unix_micros()) >= days.saturating_mul(DAY_US)
         })
     }

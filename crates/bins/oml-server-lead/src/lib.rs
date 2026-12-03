@@ -1908,6 +1908,11 @@ async fn startup_names(
             sweep.converted
         );
     }
+    // Today is a day the server ran (ADR-0097 d19; answer 35 of
+    // 2026-12-03).
+    app.record_heartbeat()
+        .await
+        .map_err(|e| format!("auth.heartbeat: {e}"))?;
     // The root-reach row: grants in another person's root wait on a
     // pending act, and connections from admin-minted codes there end
     // (ADR-0097, the production migration; amendment of 2026-12-03,

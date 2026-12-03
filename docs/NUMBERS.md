@@ -211,7 +211,7 @@ branch that reserved later renumbers.
 | migration | 0087 | `bulk090/integrate` |  | an import rollback's member fixes and their held marks (L-E; ADR-0089 d2, decision 7; #472) | reserved |
 | migration | 0088 | `bulk090/integrate` |  | an import's ledger and imported keys are per source workspace (fix round; ADR-0084 d8, d14; imports-1) | reserved |
 | migration | 0089 | `bulk090/integrate` |  | a pending gate-list proposal or ladder move ends withdrawn or rejected (fix round; ADR-0086 F1-1; gates-6) | reserved |
-| migration | 0090 | `bulk091/integrate` |  | reserved for v0.9.1 admin acts lane B1a (ADR-0097 follow-ups) | reserved |
+| migration | 0090 | `bulk091/integrate` | #531 | server heartbeat days, recovery's coverage (B1a; ADR-0097 d19, answer 35) | reserved |
 | migration | 0091 | `bulk091/integrate` |  | reserved for v0.9.1 admin acts lane B1a, second | reserved |
 | migration | 0092 | `bulk091/integrate` |  | reserved for v0.9.1 recall and bindings lane B2 | reserved |
 | migration | 0093 | `bulk091/integrate` |  | reserved for v0.9.1 recall and bindings lane B2, second | reserved |

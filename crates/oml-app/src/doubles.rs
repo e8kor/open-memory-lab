@@ -514,6 +514,9 @@ pub struct MemStore {
     /// When the authentication table was installed, deployment wide: the
     /// epoch until a test sets it (ADR-0097, answer 24).
     authentications_installed_at: Arc<Mutex<Option<EventTime>>>,
+    /// The days the server ran, deployment wide (0090; answer 35 of
+    /// 2026-12-03).
+    heartbeat_days: Arc<Mutex<BTreeSet<String>>>,
     /// Every authentication row write fails as a lost connection would,
     /// until disarmed (ADR-0097, answer 26 reading 2).
     fail_authentication_writes: Arc<AtomicBool>,
@@ -6275,24 +6278,14 @@ impl JournalStore for MemStore {
     async fn authentication_coverage(
         &self,
     ) -> Result<crate::types::AuthenticationCoverage, StoreError> {
-        let tenants: Vec<Arc<Mutex<TenantState>>> = self
-            .tenants
-            .lock()
-            .expect("tenants lock")
-            .values()
+        let held = self.heartbeat_days.lock().expect("heartbeat lock");
+        let keep = usize::try_from(crate::types::HEARTBEAT_DAYS_READ).unwrap_or(usize::MAX);
+        let heartbeat_days: Vec<String> = held
+            .iter()
+            .skip(held.len().saturating_sub(keep))
             .cloned()
             .collect();
-        let oldest_day = tenants
-            .iter()
-            .filter_map(|t| {
-                t.lock()
-                    .expect("tenant lock")
-                    .authentications
-                    .keys()
-                    .map(|(_, day)| day.clone())
-                    .min()
-            })
-            .min();
+        drop(held);
         let installed_at = self
             .authentications_installed_at
             .lock()
@@ -6306,9 +6299,17 @@ impl JournalStore for MemStore {
                 EventTime::parse(FIXED_CLOCK_START).expect("the fixed clock's start")
             });
         Ok(crate::types::AuthenticationCoverage {
-            oldest_day,
+            heartbeat_days,
             installed_at,
         })
+    }
+
+    async fn record_heartbeat(&self, day: &str) -> Result<(), StoreError> {
+        self.heartbeat_days
+            .lock()
+            .expect("heartbeat lock")
+            .insert(day.to_owned());
+        Ok(())
     }
 
     async fn purge_authentications(

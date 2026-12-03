@@ -2104,13 +2104,17 @@ pub trait JournalStore: Retriever + Send + Sync {
         since_day: &str,
     ) -> impl Future<Output = Result<u64, StoreError>> + Send;
 
-    /// What the authentication table covers, deployment wide (answer 24):
-    /// the oldest retained row's day, bounded below by the time the table
-    /// was installed, and when that was. `None` for the oldest day while
-    /// no row is held.
+    /// What recovery's coverage reads, deployment wide (answer 24, as
+    /// answer 35 of 2026-12-03 amends it): the newest heartbeat days, at
+    /// most [`HEARTBEAT_DAYS_READ`](crate::types::HEARTBEAT_DAYS_READ),
+    /// oldest first, and when the authentication table was installed.
     fn authentication_coverage(
         &self,
     ) -> impl Future<Output = Result<crate::types::AuthenticationCoverage, StoreError>> + Send;
+
+    /// Records `day`, `YYYY-MM-DD`, as a day the server ran; a day already
+    /// held is kept (ADR-0097 d19; answer 35 of 2026-12-03; 0090).
+    fn record_heartbeat(&self, day: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     /// Deletes the tenant's authentication rows of a day before
     /// `before_day` and answers how many (answer 24's purge sweep).

@@ -1477,3 +1477,10 @@ takes it. Readings the build takes beyond the answers are marked **reading**.
     contiguous run of heartbeat days ending today, bounded below by the install marker, and
     `log_too_short` is answered only when that run is under 30 days. A day with no heartbeat, the
     server down all day, is a gap and still shortens coverage, failing closed.
+    - **Readings.** The run may end yesterday as well as today, so a read just after midnight,
+      before the minute sweep writes the new day, is not a gap. The heartbeat is written at each
+      start and at each pass of the minute sweep, an insert that is a no-op once the day is held.
+      Migration 0090 fills the table with every day `key_authentications` holds, each tenant's
+      rows read under its own row security, since a day a key authenticated was a day the server
+      ran. The coverage read takes the newest 64 days, so doctor's `auth.log_coverage` reports at
+      most 63 days.

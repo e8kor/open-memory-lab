@@ -11942,11 +11942,17 @@ impl JournalStore for PgStore {
             .execute(&mut *tx)
             .await
             .map_err(backend)?;
-        let oldest: Option<String> =
-            sqlx::query_scalar("SELECT to_char(min(day), 'YYYY-MM-DD') FROM key_authentications")
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(backend)?;
+        // The newest heartbeat days, oldest first (0090; answer 35 of
+        // 2026-12-03).
+        let mut heartbeat_days: Vec<String> = sqlx::query_scalar(
+            "SELECT to_char(day, 'YYYY-MM-DD') FROM server_heartbeat_days \
+              ORDER BY day DESC LIMIT $1",
+        )
+        .bind(oml_app::types::HEARTBEAT_DAYS_READ)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        heartbeat_days.reverse();
         let installed: String = sqlx::query_scalar(
             "SELECT to_char(installed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
                FROM key_authentications_installed",
@@ -11956,9 +11962,21 @@ impl JournalStore for PgStore {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         Ok(oml_app::types::AuthenticationCoverage {
-            oldest_day: oldest,
+            heartbeat_days,
             installed_at: EventTime::parse(&installed).map_err(backend)?,
         })
+    }
+
+    async fn record_heartbeat(&self, day: &str) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO server_heartbeat_days (day) VALUES (($1)::date) \
+             ON CONFLICT (day) DO NOTHING",
+        )
+        .bind(day)
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(())
     }
 
     async fn purge_authentications(

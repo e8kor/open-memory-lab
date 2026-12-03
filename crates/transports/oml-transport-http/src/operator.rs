@@ -317,6 +317,11 @@ where
     /// finds the recovery settled, so a request completes once.
     pub async fn recovery_sweep(&self, tenants: &[Uuid]) -> RecoverySweepReport {
         let mut report = RecoverySweepReport::default();
+        // Today is a day the server ran, whether or not any key
+        // authenticates (ADR-0097 d19; answer 35 of 2026-12-03).
+        if let Err(e) = self.app.record_heartbeat().await {
+            report.failed.push(format!("heartbeat: {e}"));
+        }
         for &tenant in tenants {
             match self.app.purge_authentications(tenant).await {
                 Ok(n) => report.purged += n,
