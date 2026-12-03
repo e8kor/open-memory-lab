@@ -19,9 +19,10 @@ from pathlib import Path
 _GEN = (Path(__file__).resolve().parent.parent / "scripts" / "gen_design_records.py").read_text()
 BLOB = re.search(r'^BLOB = "([^"]+)"$', _GEN, re.M).group(1)
 
-INLINE = re.compile(r"(\]\()([^)\s]+)(\))")
+INLINE = re.compile(r"(\]\()([^)\s]+)((?:\s+(?:\"[^\"]*\"|'[^']*'))?\))")
+FENCE = re.compile(r"^[ \t]*(```|~~~)")
 REFERENCE = re.compile(r"^(\s*\[[^\]]+\]:\s*)(\S+)", re.M)
-RECORD = re.compile(r"adr/(ADR-\d{4}[^/]*\.md)")
+RECORD = re.compile(r"adr/([^/]+\.md)")
 ADR_DIR = Path(__file__).resolve().parent.parent / "docs" / "adr"
 RENAMED_ROW = re.compile(r"^\|\s*`(ADR-\d{4}[^`]*\.md)`\s*\|\s*\[`(ADR-\d{4}[^`]*\.md)`\]", re.M)
 
@@ -39,6 +40,8 @@ def missing(name: str) -> str | None:
     """Why a link to the record `name` is broken, or None when the file exists."""
     if (ADR_DIR / name).is_file():
         return None
+    if not name.startswith("ADR-"):
+        return f"{name} does not exist in docs/adr/"
     current = renamed().get(name)
     if current:
         return f"{name} was renamed to {current} (docs/adr/index.md, Renamed records)"
@@ -60,6 +63,22 @@ def to_blob(target: str, page: str) -> str:
 
 def rewrite(markdown: str, page: str) -> str:
     """`page` is the page's path inside docs/, such as architecture/overview.md."""
+    out, prose, fenced = [], [], False
+    for line in markdown.split("\n"):
+        if FENCE.match(line):
+            out.append(_links("\n".join(prose), page) if prose else None)
+            prose = []
+            fenced = not fenced
+            out.append(line)
+        elif fenced:
+            out.append(line)
+        else:
+            prose.append(line)
+    out.append(_links("\n".join(prose), page) if prose else None)
+    return "\n".join(x for x in out if x is not None)
+
+
+def _links(markdown: str, page: str) -> str:
     markdown = INLINE.sub(lambda m: m.group(1) + to_blob(m.group(2), page) + m.group(3), markdown)
     return REFERENCE.sub(lambda m: m.group(1) + to_blob(m.group(2), page), markdown)
 

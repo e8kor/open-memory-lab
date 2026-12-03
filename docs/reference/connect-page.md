@@ -41,7 +41,8 @@ the key's role and effective access give it:
 - where it holds submitter or reviewer(propose): "Everything it writes is held until someone other
   than its author reviews it."
 - for each granted workspace whose tenant policy permits `self_signed` rows: "In `<workspace>`, its
-  writes may be self-signed and readable there without review."
+  writes may be self-signed and readable there without review." Designed, not built: the server never
+  fills the list of such workspaces, so the line is never drawn.
 - last, always: "It cannot approve, demote, delete or administer anything."
 
 The buttons are Connect and Cancel. Client-supplied strings are HTML-escaped and shortened;

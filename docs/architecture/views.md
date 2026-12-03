@@ -8,7 +8,7 @@ answers: "the four architecture views of OML as built: who uses it and what it d
 
 Four views of one system, each answering one question. The context view says who and what OML talks to. The deployment view follows a request from the client to the disk. The two logical views follow a single memory through the review gate, and a single agent key to everything it is served. Every element is built; one drawn dashed is built and not installed. Designed records appear only in the table at the end, and the [workspace lifecycle](lifecycle.md) draws what was built since.
 
-In the figures, a solid box is a process or component, and a dashed box is built and not installed. A dashed arrow is a path taken only in one mode. A tinted box with an amber edge is the element the view turns on, and an amber dashed outline is a trust boundary. The pages linked under each view hold the contracts; the views hold no rule of their own.
+In the figures, a solid box is a process or component, and a dashed box is built and not installed. A dashed arrow is a path taken only in one mode. A tinted box with an amber edge is the element the view turns on, an untinted box with an amber edge is a bounded exception to it, such as the gate's in-progress box, and an amber dashed outline is a trust boundary. The pages linked under each view hold the contracts; the views hold no rule of their own.
 
 ## Context: who uses OML and what it depends on
 

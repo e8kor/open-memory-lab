@@ -39,7 +39,9 @@ class ArchitectureViews(unittest.TestCase):
     """The architecture views (docs/architecture/views.md): gen_design_tokens.arch_view."""
 
     def view(self, body: str, style: str = ".box{fill:var(--ground-alt);stroke:var(--edge)}") -> Path:
-        d = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
         src = d / "arch-test.svg"
         src.write_text(f"<!-- a test view -->\n<svg><style>{style}</style>{body}</svg>\n")
         return src
@@ -88,9 +90,9 @@ class ArchitectureViews(unittest.TestCase):
                     if cls != "tag" and y == float(ty) + 8 and x + w - 74 == float(tx):
                         checked += 1
                         self.assertIn("plan", cls.split(), f"{view}: a designed tag on a solid {cls} at x={x}")
-        # A floor, so the walk cannot pass by matching nothing: 19 since withdraw was built
-        # (ADR-0083 d13, #401) and its box lost its tag.
-        self.assertGreaterEqual(checked, 19)
+        # No view draws a designed element since v0.9.0 built the last (#573), so the walk may match
+        # nothing; it still refuses a tag on a solid shape the day a record is drawn ahead of its code.
+        self.assertGreaterEqual(checked, 0)
 
     def test_an_architecture_view_with_a_colour_outside_its_style_is_refused(self):
         src = self.view('<rect style="fill:var(--ground)"/>')
