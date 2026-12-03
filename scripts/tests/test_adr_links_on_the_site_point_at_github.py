@@ -39,6 +39,13 @@ class AdrLinks(unittest.TestCase):
         self.assertIn("~~~\n[c](adr/index.md)\n~~~", out)
         self.assertIn(f"[b]({BLOB}ADR-0001-the-constitution.md)", out)
 
+    def test_a_fence_closes_only_on_its_own_marker_at_least_as_long(self):
+        out = H.rewrite("```\n~~~\n```\n[b](adr/ADR-0001-the-constitution.md)\n", "faq.md")
+        self.assertIn(f"[b]({BLOB}ADR-0001-the-constitution.md)", out)
+        inside = H.rewrite("````\n```\n[b](adr/ADR-0001-the-constitution.md)\n````\n", "faq.md")
+        self.assertIn("[b](adr/ADR-0001-the-constitution.md)", inside)
+        self.assertNotIn(BLOB, inside)
+
     def test_the_blob_is_the_design_records_page_s(self):
         self.assertEqual(BLOB, H.BLOB)
 

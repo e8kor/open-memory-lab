@@ -76,23 +76,40 @@ class ArchitectureViews(unittest.TestCase):
                 desc = text.split("<desc", 1)[1].split("</desc>", 1)[0]
                 self.assertIn("designed", desc, view)
 
-    def test_every_box_or_region_carrying_a_designed_tag_is_drawn_dashed(self):
-        # A tag sits on the top edge of the shape it marks, 74 px left of its right edge and 8 px
-        # above it (design/diagrams/arch-*.svg); a tag beside an arrow or in a legend marks no shape.
+    @staticmethod
+    def walk_tags(text: str) -> tuple[int, list[str]]:
+        """(tags that sit on a shape, the solid shapes among them). A tag sits on the top edge of the
+        shape it marks, 74 px left of its right edge and 8 px above it (design/diagrams/arch-*.svg);
+        a tag beside an arrow or in a legend marks no shape."""
         shape = re.compile(r'<rect class="([^"]*)" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="[\d.]+"')
         tag = re.compile(r'<rect class="tag" x="([\d.]+)" y="([\d.]+)"')
+        shapes = [(c, float(x), float(y), float(w)) for c, x, y, w in shape.findall(text)]
+        checked, solid = 0, []
+        for tx, ty in tag.findall(text):
+            for cls, x, y, w in shapes:
+                if cls != "tag" and y == float(ty) + 8 and x + w - 74 == float(tx):
+                    checked += 1
+                    if "plan" not in cls.split():
+                        solid.append(f"a designed tag on a solid {cls} at x={x}")
+        return checked, solid
+
+    def test_the_tag_walk_passes_a_dashed_shape_and_refuses_a_solid_one(self):
+        tag = '<rect class="tag" x="126" y="92" width="64" height="16" rx="3"/>'
+        dashed = self.walk_tags('<rect class="box plan" x="0" y="100" width="200" height="50"/>' + tag)
+        self.assertEqual((1, []), dashed)
+        checked, solid = self.walk_tags('<rect class="box" x="0" y="100" width="200" height="50"/>' + tag)
+        self.assertEqual(1, checked)
+        self.assertEqual(1, len(solid))
+
+    def test_every_box_or_region_carrying_a_designed_tag_is_drawn_dashed(self):
         checked = 0
         for view in G.ARCH_VIEWS:
-            text = (G.DESIGN / "diagrams" / f"arch-{view}.svg").read_text()
-            shapes = [(c, float(x), float(y), float(w)) for c, x, y, w in shape.findall(text)]
-            for tx, ty in tag.findall(text):
-                for cls, x, y, w in shapes:
-                    if cls != "tag" and y == float(ty) + 8 and x + w - 74 == float(tx):
-                        checked += 1
-                        self.assertIn("plan", cls.split(), f"{view}: a designed tag on a solid {cls} at x={x}")
-        # No view draws a designed element since v0.9.0 built the last (#573), so the walk may match
-        # nothing; it still refuses a tag on a solid shape the day a record is drawn ahead of its code.
-        self.assertGreaterEqual(checked, 0)
+            n, solid = self.walk_tags((G.DESIGN / "diagrams" / f"arch-{view}.svg").read_text())
+            checked += n
+            self.assertEqual([], solid, view)
+        # v0.9.0 built the last designed element (#573), so no figure draws one. Raise this count
+        # when a record is drawn ahead of its code.
+        self.assertEqual(0, checked)
 
     def test_an_architecture_view_with_a_colour_outside_its_style_is_refused(self):
         src = self.view('<rect style="fill:var(--ground)"/>')

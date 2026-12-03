@@ -20,7 +20,7 @@ _GEN = (Path(__file__).resolve().parent.parent / "scripts" / "gen_design_records
 BLOB = re.search(r'^BLOB = "([^"]+)"$', _GEN, re.M).group(1)
 
 INLINE = re.compile(r"(\]\()([^)\s]+)((?:\s+(?:\"[^\"]*\"|'[^']*'))?\))")
-FENCE = re.compile(r"^[ \t]*(```|~~~)")
+FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 REFERENCE = re.compile(r"^(\s*\[[^\]]+\]:\s*)(\S+)", re.M)
 RECORD = re.compile(r"adr/([^/]+\.md)")
 ADR_DIR = Path(__file__).resolve().parent.parent / "docs" / "adr"
@@ -63,14 +63,18 @@ def to_blob(target: str, page: str) -> str:
 
 def rewrite(markdown: str, page: str) -> str:
     """`page` is the page's path inside docs/, such as architecture/overview.md."""
-    out, prose, fenced = [], [], False
+    out, prose, opener = [], [], None
     for line in markdown.split("\n"):
-        if FENCE.match(line):
+        m = FENCE.match(line)
+        if opener is None and m:
             out.append(_links("\n".join(prose), page) if prose else None)
             prose = []
-            fenced = not fenced
+            opener = m.group(1)
             out.append(line)
-        elif fenced:
+        elif opener is not None:
+            # CommonMark: only the same character, at least as long, with nothing after it, closes.
+            if m and m.group(1)[0] == opener[0] and len(m.group(1)) >= len(opener) and not line.strip(m.group(1)[0] + " \t"):
+                opener = None
             out.append(line)
         else:
             prose.append(line)
