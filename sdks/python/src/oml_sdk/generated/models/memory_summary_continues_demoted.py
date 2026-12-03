@@ -18,8 +18,7 @@ class MemorySummaryContinuesDemoted:
 
         Attributes:
             versions (list[int]): The claim's demoted versions below this one, ascending.
-            fix_ids (list[UUID]): The admin fixes that demoted any of them, oldest first; empty where the journal names
-                none.
+            fix_ids (list[UUID]): Every admin fix on the claim in its workspace, whichever version it names, oldest first.
     """
 
     versions: list[int]

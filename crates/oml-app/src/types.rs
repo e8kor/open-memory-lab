@@ -2355,9 +2355,8 @@ pub struct ServedMemory {
 pub struct ContinuesDemoted {
     /// The claim's demoted versions below this one, ascending.
     pub versions: Vec<u32>,
-    /// The admin fixes that demoted any of them, oldest first; empty where
-    /// no fix names one (a demotion by a release or import rollback is a
-    /// fix too, so empty means the journal names none).
+    /// Every admin fix on the claim in its workspace, whichever version
+    /// it names, oldest first (the operator, 2026-12-03).
     pub fix_ids: Vec<Uuid>,
 }
 

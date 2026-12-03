@@ -3506,7 +3506,7 @@ export interface components {
             continues_demoted?: {
                 /** @description The claim's demoted versions below this one, ascending. */
                 versions: number[];
-                /** @description The admin fixes that demoted any of them, oldest first; empty where the journal names none. */
+                /** @description Every admin fix on the claim in its workspace, whichever version it names, oldest first. */
                 fix_ids: string[];
             };
             /** @description The authoring principal; null on a version in universe served to a key outside its authoring key set, which is served with derives_from empty and workspace_path universe, so no field names its source (ADR-0044 d9). */

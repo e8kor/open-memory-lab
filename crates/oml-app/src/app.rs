@@ -9699,7 +9699,7 @@ where
 
     /// Sets `continues_demoted` on each served held version that replaces
     /// nothing yet is not its claim's first: the claim's demoted versions
-    /// below it and the fixes that demoted them, so the reviewer is told
+    /// below it and every admin fix on the claim, so the reviewer is told
     /// the claim was taken out of service before (ADR-0089 O8; #503). Reads
     /// the claim's versions per such row, and the tenant's fixes once when
     /// any row continues a demoted claim.
@@ -9727,17 +9727,13 @@ where
             if fixes.is_none() {
                 fixes = Some(self.journal.fixes(tenant_id, false).await?);
             }
-            let ids: BTreeSet<Uuid> = demoted.iter().map(|v| v.memory_id).collect();
             let fix_ids = fixes
                 .as_deref()
                 .unwrap_or_default()
                 .iter()
-                .filter(|f| {
-                    f.workspace_id == m.workspace_id
-                        && f.claim_key == m.claim_key
-                        && (ids.contains(&f.target_id)
-                            || f.replaced_id.is_some_and(|r| ids.contains(&r)))
-                })
+                // Every admin fix on the claim, whichever version it names
+                // (the operator, 2026-12-03).
+                .filter(|f| f.workspace_id == m.workspace_id && f.claim_key == m.claim_key)
                 .map(|f| f.fix_id)
                 .collect();
             s.continues_demoted = Some(Box::new(crate::types::ContinuesDemoted {
