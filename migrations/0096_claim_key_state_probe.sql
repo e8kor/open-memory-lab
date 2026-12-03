@@ -7,7 +7,7 @@
 -- rejected and erased ones too, since a claim key's version number is read off its greatest
 -- stored version. The unique index `memories_claim_version` holds the held, promoted and demoted
 -- versions alone (0005), so the aggregate, which names no state, cannot use it, and
--- `memories_workarea` finds the claim's workspace, not the claim: the statement read every row
+-- the workspace index on `(tenant_id, workspace_id, status)` (0009) finds the claim's workspace, not the claim: the statement read every row
 -- of the workspace, 17.6 ms at 63,002 versions on PostgreSQL 18 (#328), inside the head-conflict
 -- window of #100. This index answers it by an index-only probe of the claim's own entries: the
 -- three equality columns, then `version` and `status` as payload.

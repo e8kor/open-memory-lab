@@ -121,7 +121,9 @@ def test_a_provider_that_reuses_a_tool_call_id_for_a_new_fact_writes_it_under_a_
     oml = FakeOml()
     remember, _ = oml_tools(oml, workspace="sdk")
     for text in ("first fact", "first fact", "a second fact"):
-        remember.invoke({"name": "oml_write", "args": {"text": text}, "id": "call_1", "type": "tool_call"})
+        remember.invoke(
+            {"name": "oml_write", "args": {"text": text}, "id": "call_1", "type": "tool_call"}
+        )
     keys = [args["idempotency_key"] for name, args in oml.calls if name == "write"]
     assert keys[0] == keys[1], "a retry of the same call writes once"
     assert keys[0] != keys[2], "a new fact under a reused id is not a digest mismatch"
