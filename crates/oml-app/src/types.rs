@@ -2530,6 +2530,18 @@ pub struct ConnectCodeIssued {
     /// `<issuer>/mcp`, from `oauth.issuer`, the URL to enter as the custom
     /// connector.
     pub connector_url: String,
+    /// An admin key's mint is a widening admin act (ADR-0097 d5, d6): while
+    /// it is `pending_confirmation` the code opens nothing, voids nothing
+    /// and its life has not started; `None` for a person's own mint and
+    /// for the code inside an issued key, whose act the key answers (#576).
+    pub admin_act: Option<ActShown>,
+}
+
+/// An admin act as an answer names it, `{act_id, state}` (ADR-0097 d2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActShown {
+    pub act_id: Uuid,
+    pub state: oml_domain::admin_act::AdminActState,
 }
 
 #[derive(Debug, Clone)]

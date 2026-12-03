@@ -150,6 +150,7 @@ use crate::ports::{
 };
 use crate::telemetry::{HITS_STORED, Label, RecallEvent, Remembered, Telemetry, TelemetryItem};
 use crate::types::AdminActRefusal;
+use crate::types::ActShown;
 use crate::types::{
     AdminTodoCounts, BULK_VERDICT_MAX, BriefProposal, BriefProposalPage, BulkItem,
     BulkVerdictRequest, FindingVerdict, FoundBy, HELD_PAGE_MAX, HeldFilter, HeldItem,
@@ -3788,6 +3789,7 @@ where
             code: Some(symbols.grouped()),
             expires_at: code.expires_at.clone(),
             connector_url: oauth.resource().to_owned(),
+            admin_act: None,
         };
         (code, shown)
     }
@@ -14806,7 +14808,7 @@ where
         if target.pending_act.is_some() {
             return Err(AppError::AdminAct(AdminActRefusal::KeyPending));
         }
-        let (code, shown) = self.new_connect_code(oauth, key_id, ttl_secs);
+        let (code, mut shown) = self.new_connect_code(oauth, key_id, ttl_secs);
         let prev = self.head_at(tenant_id, head).await?;
         // An admin's mint is widening (ADR-0097 d5, d6): pending, the code
         // is shown once and voids, opens and lives nothing until a second
@@ -14838,6 +14840,12 @@ where
                     prev.as_ref(),
                 )
                 .await?;
+            // The answer names the act, so no caller reads a pending code
+            // as live or the key's earlier code as voided (#576).
+            shown.admin_act = Some(ActShown {
+                act_id: act.act_id(),
+                state: act.record.state,
+            });
             if act.pending() {
                 self.commit_with_act(Some(act), Vec::new()).await?;
                 return Ok(shown);

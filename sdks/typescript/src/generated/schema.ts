@@ -5406,6 +5406,13 @@ export interface components {
             expires_at: string;
             /** @description The URL to enter as the custom connector: <issuer>/mcp, from oauth.issuer, not from the address the CLI used. */
             connector_url: string;
+            /** @description In the 201 of POST /v2/keys/{key}/connect-codes for an admin key's mint alone, a widening admin act (ADR-0097 d5, d6). state pending_confirmation: the code opens no connection and the key's earlier codes still work until a second admin person confirms the act with POST /v2/admin/acts/{act}/confirm; the code's lifetime runs from the confirmation, so expires_at is not yet in force. state effective: the tenant has never had two live admin persons, and the mint took effect at once, marked sole_admin (ADR-0097 d10). Absent for a person's own mint and inside an issued key, whose own admin_act names the act. Since v0.9.1 (#576). */
+            admin_act?: {
+                /** Format: uuid */
+                act_id: string;
+                /** @enum {string} */
+                state: "effective" | "pending_confirmation";
+            };
         };
         /** @description One of a connector key's connections, never a token or a digest of one. Whether it is live, the client's name and its opening and revocation times are designed (docs/api/http-api.md, Keys). */
         Connection: {

@@ -64,6 +64,9 @@ async fn rig() -> Rig {
         clock.clone(),
         SeqIdGen::new(),
         MarkerScanner::default(),
+    )
+    .with_oauth_issuer(
+        oml_app::domain::oauth::Issuer::parse("https://oml.example.com").expect("a public origin"),
     );
     let boot = app
         .bootstrap_tenant(&BootstrapRequest {
@@ -6042,4 +6045,86 @@ async fn a_decline_sent_while_the_act_is_confirmed_is_refused_not_pending() {
         matches!(err, AppError::AdminAct(AdminActRefusal::NotPending)),
         "{err:?}"
     );
+}
+
+/// A connector key confirmed through a second admin person, so its code is
+/// live.
+async fn confirmed_connector_key(r: &Rig) -> IssuedKey {
+    let key = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &IssueKeyRequest {
+                connect_code: true,
+                ..agent_req()
+            },
+            Some("a connector for the crew"),
+        )
+        .await
+        .expect("a pending connector issuance");
+    let bob = r.admin_session("bob").await;
+    r.app
+        .confirm_admin_act(
+            Bearer::Session(&bob),
+            key.pending_act.expect("pending"),
+            Some("confirmed"),
+        )
+        .await
+        .expect("confirmed");
+    key
+}
+
+/// An admin's mint that waits on a second admin person answers its act,
+/// `pending_confirmation`, so no caller reads the code as live or the key's
+/// earlier code as voided before the confirmation (ADR-0097 d6; #576).
+#[tokio::test]
+async fn a_pending_connect_code_mint_answers_its_admin_act_and_voids_nothing_before_confirmation() {
+    let r = two_admins().await;
+    let key = confirmed_connector_key(&r).await;
+    let live = r
+        .app
+        .live_connect_code(r.admin(), key.key_id.into())
+        .await
+        .expect("a read")
+        .expect("the confirmed issuance's code");
+    let minted = r
+        .app
+        .mint_connect_code_with_reason(r.admin(), key.key_id.into(), None, Some("a new device"))
+        .await
+        .expect("a pending mint");
+    let act = minted.admin_act.expect("the mint's act");
+    assert_eq!(act.state, AdminActState::PendingConfirmation);
+    assert_eq!(last_act(&r, "mint_connect_code").await.act_id, act.act_id);
+    let still = r
+        .app
+        .live_connect_code(r.admin(), key.key_id.into())
+        .await
+        .expect("a read")
+        .expect("the earlier code is not voided");
+    assert_eq!(still.code_id, live.code_id);
+}
+
+/// Under `sole_admin` an admin's mint takes effect at once and answers its
+/// act `effective` (ADR-0097 d6, d10; #576).
+#[tokio::test]
+async fn a_sole_admin_connect_code_mint_answers_its_act_effective() {
+    let r = rig().await;
+    let key = r
+        .app
+        .issue_key(
+            r.admin(),
+            &IssueKeyRequest {
+                connect_code: true,
+                ..agent_req()
+            },
+        )
+        .await
+        .expect("a connector key");
+    let minted = r
+        .app
+        .mint_connect_code_with_reason(r.admin(), key.key_id.into(), None, None)
+        .await
+        .expect("a mint at once");
+    let act = minted.admin_act.expect("the mint's act");
+    assert_eq!(act.state, AdminActState::Effective);
 }

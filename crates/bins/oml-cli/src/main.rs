@@ -444,6 +444,11 @@ enum KeysCommand {
         /// workspace.
         #[arg(long, value_name = "DURATION")]
         ttl: Option<String>,
+        /// Why the code is minted; scanned and journalled with the mint.
+        /// Outside a tenant that has only ever had one admin person an
+        /// admin's mint waits on a second admin person and requires it.
+        #[arg(long)]
+        reason: Option<String>,
     },
     /// Set what a key reads through: tip, latest or a pin per workspace; its
     /// issuer or its own person widens, an admin only narrows, and a key never
@@ -2670,14 +2675,17 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
         }
 
         Command::Keys {
-            command: KeysCommand::ConnectCode { key_ref, ttl },
+            command: KeysCommand::ConnectCode { key_ref, ttl, reason },
         } => {
             let client = resolve(cli, &stored)?;
             let path = format!("/v2/keys/{}/connect-codes", segment(key_ref)?);
-            let body = match ttl {
+            let mut body = match ttl {
                 Some(ttl) => json!({ "ttl_seconds": parse_ttl(ttl).map_err(CliError::Local)? }),
                 None => json!({}),
             };
+            if let Some(reason) = reason {
+                body["reason"] = json!(reason);
+            }
             let (response, replayed) = client.post_replayable(&path, &body, &write_opts())?;
             let printed = minted_code_printed(key_ref, &response, replayed, cli.json);
             for line in &printed.stdout {

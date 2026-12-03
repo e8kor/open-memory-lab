@@ -107,6 +107,8 @@ from .close_web_deletion_body_outcome import CloseWebDeletionBodyOutcome
 from .close_web_deletion_response_200 import CloseWebDeletionResponse200
 from .confirm_admin_act_body import ConfirmAdminActBody
 from .connect_code import ConnectCode
+from .connect_code_admin_act import ConnectCodeAdminAct
+from .connect_code_admin_act_state import ConnectCodeAdminActState
 from .connection import Connection
 from .connection_client_kind import ConnectionClientKind
 from .connection_revoked_cause_type_1 import ConnectionRevokedCauseType1
@@ -708,6 +710,8 @@ __all__ = (
     "CloseWebDeletionResponse200",
     "ConfirmAdminActBody",
     "ConnectCode",
+    "ConnectCodeAdminAct",
+    "ConnectCodeAdminActState",
     "Connection",
     "ConnectionClientKind",
     "ConnectionRevokedCauseType1",
