@@ -152,7 +152,7 @@ pub fn doctor_lines(var: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     match var(BYPASS).filter(|v| !v.is_empty()).as_deref() {
         None | Some("0") => Vec::new(),
         Some("1") => vec![format!(
-            "warn hooks_off: {BYPASS}=1, so the oml plugin runs none of its hooks: no memory or guardrails load at session start and no tool call is checked; unset it and restart the session"
+            "warn hooks_off: {BYPASS}=1, so a plugin that carries the bypass runs none of its hooks: no memory or guardrails load at session start and no tool call is checked (a plugin older than the bypass ignores it and runs them: update it); unset it and restart the session"
         )],
         Some(other) => vec![format!(
             "warn hooks_off: {BYPASS} is {other:?}; it takes 1 or 0, so the hooks run"
@@ -687,8 +687,9 @@ mod home_tests {
         assert_eq!(off.len(), 1, "{off:?}");
         assert!(
             off[0].starts_with("warn hooks_off: OML_HOOK_DISABLE=1")
-                && off[0].contains("runs none of its hooks")
-                && off[0].contains("no tool call is checked"),
+                && off[0].contains("a plugin that carries the bypass runs none of its hooks")
+                && off[0].contains("no tool call is checked")
+                && off[0].contains("older than the bypass ignores it"),
             "{off:?}"
         );
         let odd = doctor_lines(&only(&[(BYPASS, "yes")]));

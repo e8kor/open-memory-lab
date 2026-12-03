@@ -585,6 +585,10 @@ pub struct MemStore {
     /// by every handle, so a law can hold how often a request looks its
     /// account's limits up (ADR-0071 d3, d5).
     account_profile_reads: Arc<AtomicU64>,
+    /// How many whole release manifests `release_members` read, shared by
+    /// every handle, so a law can hold that a get by id reads one member
+    /// (ADR-0085 d6; #550).
+    manifest_reads: Arc<AtomicU64>,
     /// How many widen-signal reads the store answered: a held signal's
     /// query forms, read on a `scope` recall in place of any count
     /// (ADR-0072 d8, d12, as built by #244).
@@ -736,6 +740,12 @@ impl MemStore {
     #[must_use]
     pub fn account_profile_reads(&self) -> u64 {
         self.account_profile_reads.load(Ordering::SeqCst)
+    }
+
+    /// How many whole release manifests every handle of this store read.
+    #[must_use]
+    pub fn manifest_reads(&self) -> u64 {
+        self.manifest_reads.load(Ordering::SeqCst)
     }
 
     /// Makes the next vocabulary read yield once before it reads (#244).
@@ -4163,8 +4173,12 @@ impl Retriever for MemStore {
             if m.retirement || !HIT_KINDS.contains(&m.kind) || !scope.kinds.contains(&m.kind) {
                 return false;
             }
+            // An offered row decided since the core offered it is no
+            // candidate, as the store's statements read it (#497).
+            let live = matches!(m.status, MemoryStatus::Promoted | MemoryStatus::Held);
             if INSTRUCTION_HIT_KINDS.contains(&m.kind) {
                 return instructions.contains(&m.memory_id)
+                    && live
                     && (kind == RetrieverKind::KeywordAll
                         || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)));
             }
@@ -4172,8 +4186,9 @@ impl Retriever for MemStore {
             // store's by-id statement reads it before its own `LIMIT`,
             // whatever the claim's tip (ADR-0085 d6; B2 of 2026-11-30).
             if instructions.contains(&m.memory_id) {
-                return (kind == RetrieverKind::KeywordAll
-                    || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)))
+                return live
+                    && (kind == RetrieverKind::KeywordAll
+                        || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)))
                     && scope.anchor.admits_row(m.anchor.as_deref(), m.origin_kind);
             }
             if !node_kinds.contains(&m.kind) {
@@ -5935,6 +5950,14 @@ impl JournalStore for MemStore {
         // The fixed-width timestamp orders as its string does; newest first.
         rows.sort_by_key(|m| std::cmp::Reverse(position(m)));
         rows.truncate(limit);
+        // A body-less listing carries no body, as PostgreSQL's selects
+        // none (#486).
+        if !filter.bodies {
+            for m in &mut rows {
+                m.body = String::new();
+                m.format.search_text = None;
+            }
+        }
         Ok(rows)
     }
 
@@ -7258,6 +7281,7 @@ impl JournalStore for MemStore {
         tenant_id: Uuid,
         release_id: Uuid,
     ) -> Result<Vec<oml_domain::release::ReleaseMember>, StoreError> {
+        self.manifest_reads.fetch_add(1, Ordering::SeqCst);
         let Some(tenant) = self.tenant_existing(tenant_id) else {
             return Ok(Vec::new());
         };
@@ -7267,6 +7291,64 @@ impl JournalStore for MemStore {
             .get(&release_id)
             .map(|(_, m)| m.clone())
             .unwrap_or_default())
+    }
+
+    async fn stranded_skills(
+        &self,
+        tenant_id: Uuid,
+        limit: usize,
+    ) -> Result<Vec<(Uuid, String)>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let tip_left = |m: &MemoryRecord| {
+            state.memories.values().any(|p| {
+                p.workspace_id == m.workspace_id
+                    && p.claim_key == m.claim_key
+                    && p.status == MemoryStatus::Promoted
+                    && p.is_tip
+            })
+        };
+        let named: BTreeSet<(Uuid, String)> = state
+            .memories
+            .values()
+            .filter(|m| {
+                m.status == MemoryStatus::Held
+                    && m.kind == MemoryKind::Skill
+                    && m.replaces.is_some_and(|r| {
+                        !state
+                            .memories
+                            .get(&r)
+                            .is_some_and(|t| t.status == MemoryStatus::Promoted && t.is_tip)
+                    })
+                    && !tip_left(m)
+            })
+            .filter_map(|m| match m.kind_fields.as_deref() {
+                Some(KindFields::Skill { name, .. }) => Some((m.workspace_id, name.clone())),
+                _ => None,
+            })
+            .collect();
+        Ok(named.into_iter().take(limit).collect())
+    }
+
+    async fn release_member(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        workspace_id: Uuid,
+        claim_key: &str,
+    ) -> Result<Option<oml_domain::release::ReleaseMember>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state.releases.get(&release_id).and_then(|(_, members)| {
+            members
+                .iter()
+                .find(|m| m.workspace_id == workspace_id && m.claim_key == claim_key)
+                .cloned()
+        }))
     }
 
     async fn latest_published(

@@ -101,6 +101,14 @@ fn report_json(
                 .collect(),
         );
         obj.insert("public_ineligible".to_owned(), json!(public.ineligible));
+        // Doctor's `skill.held_successor_stranded` (ADR-0080 R21; #481).
+        obj.insert(
+            "stranded_skills".to_owned(),
+            r.stranded_skills
+                .iter()
+                .map(|s| json!({ "workspace": s.workspace, "name": s.name }))
+                .collect(),
+        );
         // Doctor's `binding.fallback` and `release.none_published`, since
         // this process started (ADR-0085 d12, D2).
         obj.insert(

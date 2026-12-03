@@ -579,6 +579,18 @@ Decided, not built.
   `telemetry.query_text` `on` whose admin page has not shown the notice; and the interleaving
   share outside `[0, 0.1]`.
 
+- **Note of 2026-12-03: an MCP resource read is logged as a `recall_events` row (#479).** The
+  operator decided that an MCP `resources/read` of a document or a skill is recorded beside the
+  recalls, as a row of `kind` `resource_read` (migration 0092; every earlier row is `recall`):
+  pipeline `resources-read`, access `none`, the URI's digest as `query_digest`, the served
+  version as its one hit, and no query text whatever the tenant's opt-in, which a check holds.
+  The 30-day purge, row security, d2's drop counts and doctor's telemetry lines cover it, since
+  it is the same table. It is no recall: it takes no label, no feedback names it, the requery and
+  `no_use` passes, the replay, the unrecalled gauge and the lake's daily recall counts read
+  `recall` rows alone. `GET /v2/usage/events` serves each row's `kind`. Rejected: a separate
+  `resource_reads` table, which would need its own retention and doctor line, and an `mcp_call`
+  metric label alone, which keeps no per-read trace.
+
 ## Consequences
 
 - **Pages changed when this record is accepted**: [retrieval](../architecture/retrieval.md)

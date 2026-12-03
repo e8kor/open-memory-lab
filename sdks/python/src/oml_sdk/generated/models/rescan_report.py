@@ -24,6 +24,9 @@ if TYPE_CHECKING:
         RescanReportPublicWorkspacesItem,
     )
     from ..models.rescan_report_scanned_by_origin import RescanReportScannedByOrigin
+    from ..models.rescan_report_stranded_skills_item import (
+        RescanReportStrandedSkillsItem,
+    )
 
 
 T = TypeVar("T", bound="RescanReport")
@@ -71,6 +74,10 @@ class RescanReport:
             withdrawal's own transaction rules out: doctor's memory.withdrawn_in_queue (ADR-0083 d13).
         held_successors_stranded (int | Unset): Held successors of a version that is no longer its claim's promoted tip,
             so no verdict can approve them: doctor's memory.held_successor_stranded (ADR-0089 d16).
+        stranded_skills (list[RescanReportStrandedSkillsItem] | Unset): Skills whose bare command an unreviewed held
+            successor of a demoted version takes, the claim holding no promoted tip, by workspace path and name, at most
+            100: doctor's skill.held_successor_stranded (ADR-0080 R21, #481). Empty to a maintenance key, which names
+            nothing (ADR-0097 d18). Since v0.9.1.
         erased_keys_live (int | Unset): Erased versions whose data key is still live, which the erase's own transaction
             and the lake writer's fold rule out: doctor's lake.erased_key_live (ADR-0005 d2).
         investigations_open_long (int | Unset): Admin investigations open for more than seven days: doctor's
@@ -202,6 +209,7 @@ class RescanReport:
     instructions_without_person_approval: int | Unset = UNSET
     withdrawn_in_queue: int | Unset = UNSET
     held_successors_stranded: int | Unset = UNSET
+    stranded_skills: list[RescanReportStrandedSkillsItem] | Unset = UNSET
     erased_keys_live: int | Unset = UNSET
     investigations_open_long: int | Unset = UNSET
     investigations_past_pages: int | Unset = UNSET
@@ -317,6 +325,13 @@ class RescanReport:
         withdrawn_in_queue = self.withdrawn_in_queue
 
         held_successors_stranded = self.held_successors_stranded
+
+        stranded_skills: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.stranded_skills, Unset):
+            stranded_skills = []
+            for stranded_skills_item_data in self.stranded_skills:
+                stranded_skills_item = stranded_skills_item_data.to_dict()
+                stranded_skills.append(stranded_skills_item)
 
         erased_keys_live = self.erased_keys_live
 
@@ -503,6 +518,8 @@ class RescanReport:
             field_dict["withdrawn_in_queue"] = withdrawn_in_queue
         if held_successors_stranded is not UNSET:
             field_dict["held_successors_stranded"] = held_successors_stranded
+        if stranded_skills is not UNSET:
+            field_dict["stranded_skills"] = stranded_skills
         if erased_keys_live is not UNSET:
             field_dict["erased_keys_live"] = erased_keys_live
         if investigations_open_long is not UNSET:
@@ -651,6 +668,9 @@ class RescanReport:
             RescanReportPublicWorkspacesItem,
         )
         from ..models.rescan_report_scanned_by_origin import RescanReportScannedByOrigin
+        from ..models.rescan_report_stranded_skills_item import (
+            RescanReportStrandedSkillsItem,
+        )
 
         d = dict(src_dict)
 
@@ -741,6 +761,17 @@ class RescanReport:
         withdrawn_in_queue = d.pop("withdrawn_in_queue", UNSET)
 
         held_successors_stranded = d.pop("held_successors_stranded", UNSET)
+
+        _stranded_skills = d.pop("stranded_skills", UNSET)
+        stranded_skills: list[RescanReportStrandedSkillsItem] | Unset = UNSET
+        if _stranded_skills is not UNSET:
+            stranded_skills = []
+            for stranded_skills_item_data in _stranded_skills:
+                stranded_skills_item = RescanReportStrandedSkillsItem.from_dict(
+                    stranded_skills_item_data
+                )
+
+                stranded_skills.append(stranded_skills_item)
 
         erased_keys_live = d.pop("erased_keys_live", UNSET)
 
@@ -944,6 +975,7 @@ class RescanReport:
             instructions_without_person_approval=instructions_without_person_approval,
             withdrawn_in_queue=withdrawn_in_queue,
             held_successors_stranded=held_successors_stranded,
+            stranded_skills=stranded_skills,
             erased_keys_live=erased_keys_live,
             investigations_open_long=investigations_open_long,
             investigations_past_pages=investigations_past_pages,

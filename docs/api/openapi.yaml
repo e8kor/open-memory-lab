@@ -7115,9 +7115,10 @@ components:
     RecallEvent:
       type: object
       additionalProperties: false
-      description: One recall as recorded (ADR-0054 d2).
-      required: [recall_id, created_at, key_id, principal, workspace_id, pipeline, access, query_digest, query_text, hits, labels]
+      description: One recall, or one MCP resources/read, as recorded (ADR-0054 d2; #479).
+      required: [kind, recall_id, created_at, key_id, principal, workspace_id, pipeline, access, query_digest, query_text, hits, labels]
       properties:
+        kind: { type: string, enum: [recall, resource_read], description: 'recall, or resource_read for an MCP resources/read of a document or a skill: its pipeline is resources-read, its access none, its query_digest the URI''s, its one hit the version served, its query_text always null, and it takes no label (#479). Since v0.9.1.' }
         recall_id: { type: string, format: uuid }
         created_at: { type: string }
         key_id: { type: string, format: uuid }
@@ -8949,6 +8950,16 @@ components:
         instructions_without_person_approval: { type: integer, minimum: 0, description: 'After this call, served instruction-class versions (promoted steering, guardrail and skill tips, retirements aside) whose approving key was not a person''s reviewer key, or that carry no approval: approved before an instruction became a person''s to approve. A person reviews one again by superseding it; the replaced version is then no tip and not counted. Read off the row''s approver_used_by, so a person''s key that had a crew is not counted. Doctor''s instruction_approvals (ADR-0080 d16, #436). Since v0.8.3.' }
         withdrawn_in_queue: { type: integer, minimum: 0, description: 'After this call, withdrawn versions still in a review queue, which a withdrawal''s own transaction rules out: doctor''s memory.withdrawn_in_queue (ADR-0083 d13).' }
         held_successors_stranded: { type: integer, minimum: 0, description: 'Held successors of a version that is no longer its claim''s promoted tip, so no verdict can approve them: doctor''s memory.held_successor_stranded (ADR-0089 d16).' }
+        stranded_skills:
+          type: array
+          maxItems: 100
+          description: 'Skills whose bare command an unreviewed held successor of a demoted version takes, the claim holding no promoted tip, by workspace path and name, at most 100: doctor''s skill.held_successor_stranded (ADR-0080 R21, #481). Empty to a maintenance key, which names nothing (ADR-0097 d18). Since v0.9.1.'
+          items:
+            type: object
+            required: [workspace, name]
+            properties:
+              workspace: { type: string }
+              name: { type: string }
         erased_keys_live: { type: integer, minimum: 0, description: 'Erased versions whose data key is still live, which the erase''s own transaction and the lake writer''s fold rule out: doctor''s lake.erased_key_live (ADR-0005 d2).' }
         investigations_open_long: { type: integer, minimum: 0, description: 'Admin investigations open for more than seven days: doctor''s admin.investigation_open_long (ADR-0089 d10).' }
         investigations_past_pages: { type: integer, minimum: 0, description: 'Open admin investigations past 50 pages, a placeholder: doctor''s admin.investigation_pages (ADR-0097 d16).' }

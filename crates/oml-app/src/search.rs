@@ -214,6 +214,13 @@ impl Pipeline {
         }
     }
 
+    /// Every name this build serves, in [`Self::ALL`]'s order, comma
+    /// separated: the list an unknown name's refusal offers (#387).
+    #[must_use]
+    pub fn known() -> String {
+        Self::ALL.map(Self::as_str).join(", ")
+    }
+
     /// The pipeline a name spells, or `None` for a name this build does not
     /// know.
     #[must_use]
@@ -471,7 +478,8 @@ impl RerankPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SearchConfigError {
     #[error(
-        "search.enabled names {0:?}, which this build does not serve (known: keyword-all, keyword-any, bm25, bm25-trigram, bm25-postings, bm25-rerank, sparse, bm25-sparse, bm25-postings-time)"
+        "search.enabled names {0:?}, which this build does not serve (known: {known})",
+        known = Pipeline::known()
     )]
     Unknown(String),
     #[error("search.enabled is empty: a deployment serves at least one pipeline")]
@@ -1477,6 +1485,19 @@ mod tests {
             assert_eq!(Pipeline::parse(p.as_str()), Some(p));
         }
         assert_eq!(Pipeline::parse("hybrid"), None);
+    }
+
+    #[test]
+    fn the_unknown_pipeline_error_names_every_pipeline_this_build_serves() {
+        let message = SearchConfigError::Unknown("hybrid".into()).to_string();
+        let known = message
+            .split("(known: ")
+            .nth(1)
+            .and_then(|rest| rest.strip_suffix(')'))
+            .expect("the message ends with its list of known names");
+        let listed: Vec<&str> = known.split(", ").collect();
+        let served: Vec<&str> = Pipeline::ALL.iter().map(|p| p.as_str()).collect();
+        assert_eq!(listed, served, "the list is Pipeline::ALL, in its order");
     }
 
     #[test]

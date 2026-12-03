@@ -913,17 +913,19 @@ where
     /// and `resources/read` (ADR-0081 d6): `params` as `GET /v1/memories`
     /// takes them, `kind` set here, the rows as the app serves them, so a
     /// resource's size is its body's bytes and no text crosses the ring
-    /// as JSON.
+    /// as JSON. `bodies` false reads no body, for `resources/list` (#486).
     pub(crate) async fn documents_inner(
         st: &Self,
         params: &[(String, String)],
         headers: &HeaderMap,
         connection: Option<&Caller>,
+        bodies: bool,
     ) -> Result<oml_app::types::MemoryPage, ApiError> {
         let acting = acting(headers, connection)?;
         let mut params = params.to_vec();
         params.push(("kinds".to_owned(), "document".to_owned()));
-        let req = list_request(&params)?;
+        let mut req = list_request(&params)?;
+        req.bodies = bodies;
         st.app
             .list_memories(acting.bearer(), &req)
             .await
@@ -5760,6 +5762,7 @@ fn list_request(params: &[(String, String)]) -> Result<ListRequest, ApiError> {
         anchor: AnchorFilter::default(),
         author: None,
         as_of: None,
+        bodies: true,
     };
     let mut anchor_repo = None;
     let mut anchor_path_prefix = None;

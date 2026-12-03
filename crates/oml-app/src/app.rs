@@ -67,7 +67,9 @@ pub use pages::{
 };
 pub use public::{PublicNodeStats, PublicStats};
 pub use release_todo::{RELEASE_TODO_MAX, ReleaseTodo, UnreleasedRow};
-pub use rescan::{RESCAN_MAX_EVENTS, RescanHit, RescanReport};
+pub use rescan::{
+    RESCAN_MAX_EVENTS, RescanHit, RescanReport, STRANDED_SKILLS_NAMED, StrandedSkill,
+};
 pub use search::SearchSettings;
 pub use signup::{
     DRAWS_MAX, PendingEmail, Person, PersonAsk, SignupState, StartStatus, UserDisabled, UserRow,
@@ -445,6 +447,9 @@ pub struct Caller {
     /// resolves its hits and its skill offer apart, and counts one read
     /// (ADR-0085 R4 reading (4); finding r3-new-3).
     reviewer_tip_counted: std::sync::atomic::AtomicBool,
+    /// Whether this request's D2 fallback is counted already in
+    /// `oml_binding_fallback_total`, for the same reason (#565).
+    fallback_counted: std::sync::atomic::AtomicBool,
 }
 
 impl Caller {
@@ -457,6 +462,7 @@ impl Caller {
             return Caller {
                 run_at_tip: false,
                 reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+                fallback_counted: std::sync::atomic::AtomicBool::new(false),
                 key,
                 grants: Vec::new(),
                 denials: Vec::new(),
@@ -495,6 +501,7 @@ impl Caller {
             public,
             run_at_tip: false,
             reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+            fallback_counted: std::sync::atomic::AtomicBool::new(false),
             key,
             denials: access.denials.into_iter().map(|d| d.denial).collect(),
             own_keys: Vec::new(),
@@ -516,6 +523,7 @@ impl Caller {
             key: self.key.clone(),
             run_at_tip: true,
             reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+            fallback_counted: std::sync::atomic::AtomicBool::new(false),
             grants: self.grants.clone(),
             denials: self.denials.clone(),
             reach: self.reach.clone(),
@@ -571,6 +579,15 @@ impl Caller {
     pub(crate) fn first_reviewer_tip_read(&self) -> bool {
         !self
             .reviewer_tip_counted
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether this is the request's first D2 fallback, which alone is
+    /// counted in `oml_binding_fallback_total`: a recall resolves its hits
+    /// and its skill offer apart (#565).
+    pub(crate) fn first_binding_fallback(&self) -> bool {
+        !self
+            .fallback_counted
             .swap(true, std::sync::atomic::Ordering::Relaxed)
     }
 
@@ -7984,6 +8001,7 @@ where
             anchor: req.anchor.clone(),
             author: req.author,
             as_of: req.as_of.clone(),
+            bodies: req.bodies,
         };
         // One row past the page says whether another page exists.
         let mut rows = self
@@ -10337,6 +10355,7 @@ where
                     .take(HITS_STORED)
                     .map(|h| (h.served.memory.memory_id, h.score))
                     .collect(),
+                kind: crate::telemetry::EventKind::Recall,
             })));
         }
         Ok(result)
@@ -11898,6 +11917,7 @@ where
             anchor: crate::types::AnchorFilter::default(),
             author: None,
             as_of: None,
+            bodies: true,
         };
         let current = self.scanner.version().map(str::to_owned);
         let mut rows = Vec::new();
@@ -12267,11 +12287,9 @@ where
                         ReadKind::Ordinary,
                     )
                     .await?;
-                // A released workspace serves its members alone (d6).
-                let released = self.release_rows(&caller, &bound, &[]).await?;
-                if released.workspaces.contains(&memory.workspace_id)
-                    && !released.ids.contains(&memory.memory_id)
-                {
+                // A released workspace serves its members alone (d6),
+                // read for this one claim (#550).
+                if self.release_serves(&caller, &bound, &memory).await? == Some(false) {
                     return Err(AppError::NotFound);
                 }
                 (

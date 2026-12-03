@@ -648,6 +648,32 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn stranded_skills(
+        &self,
+        tenant_id: Uuid,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<(Uuid, String)>, StoreError>> + Send {
+        timed(
+            "stranded_skills",
+            self.inner.stranded_skills(tenant_id, limit),
+        )
+    }
+
+    fn release_member(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        workspace_id: Uuid,
+        claim_key: &str,
+    ) -> impl Future<Output = Result<Option<oml_app::domain::release::ReleaseMember>, StoreError>> + Send
+    {
+        timed(
+            "release_member",
+            self.inner
+                .release_member(tenant_id, release_id, workspace_id, claim_key),
+        )
+    }
+
     fn latest_published(
         &self,
         tenant_id: Uuid,
