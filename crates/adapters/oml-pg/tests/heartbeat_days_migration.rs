@@ -46,8 +46,16 @@ async fn the_days_keys_authenticated_before_0090_become_heartbeat_days_in_every_
         conn.apply(migration).await.expect("the migrations apply");
     }
     for (n, (tenant, name, days)) in [
-        (Uuid::from_u128(0xA090), "acme", vec!["2026-11-01", "2026-11-03"]),
-        (Uuid::from_u128(0xB090), "globex", vec!["2026-11-02", "2026-11-03"]),
+        (
+            Uuid::from_u128(0xA090),
+            "acme",
+            vec!["2026-11-01", "2026-11-03"],
+        ),
+        (
+            Uuid::from_u128(0xB090),
+            "globex",
+            vec!["2026-11-02", "2026-11-03"],
+        ),
     ]
     .into_iter()
     .enumerate()
