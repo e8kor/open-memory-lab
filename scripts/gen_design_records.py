@@ -25,13 +25,13 @@ OUT = docgen.DOCS / "reference" / "design-records.md"
 BLOB = "https://github.com/e8kor/open-memory-lab/blob/main/docs/adr/"
 
 CATEGORIES = {
-    "Trust and governance": [1, 7, 9, 10, 12, 30, 55, 65, 74, 85, 86, 88, 89, 93, 98],
+    "Trust and governance": [1, 7, 9, 10, 12, 30, 55, 65, 74, 85, 86, 88, 89, 93, 97, 98],
     "Storage and data": [2, 3, 4, 5, 17, 60, 90],
     "Search and recall": [13, 48, 49, 52, 53, 54, 59, 72, 92],
     "Writing and review": [11, 20, 21, 50, 56, 87],
     "Sources and sync": [47, 57, 61, 62, 63],
-    "Integrations and agents": [14, 22, 25, 28, 29, 31, 37, 38, 39, 40, 67, 76, 77, 80, 81, 94],
-    "Operations and security": [15, 16, 23, 26, 33, 34, 41, 42, 43, 44, 45, 46, 58, 71, 79, 82, 83, 84],
+    "Integrations and agents": [14, 22, 25, 28, 29, 31, 37, 38, 39, 40, 67, 76, 77, 80, 81, 94, 95],
+    "Operations and security": [15, 16, 23, 26, 33, 34, 41, 42, 43, 44, 45, 46, 58, 71, 79, 82, 83, 84, 96],
     "Architecture and platform": [6, 8, 18, 19, 24, 66, 70, 91],
 }
 BLURB = {
@@ -46,11 +46,33 @@ BLURB = {
 }
 
 
-# Records the page leaves out although they are accepted: ADR-0064, ADR-0080 to ADR-0087,
-# ADR-0089 to ADR-0093 and ADR-0095 to ADR-0098 are decided and not built (ADR-0088 is deferred, not decided), and
-# ADR-0066 is about how this repository tracks work, which readers of the site do not need.
-HELD_BACK = {64, 66, 80, 81, 82, 83, 84, 85, 86, 87, 89, 90, 91, 92, 93, 95, 96, 97, 98}
+# Records the page leaves out although they are accepted: ADR-0064 and ADR-0090 are decided and not
+# built (ADR-0088 is deferred, not decided), and ADR-0066 is about how this repository tracks work,
+# which readers of the site do not need. ADR-0080 to ADR-0087, ADR-0089 and ADR-0091 to ADR-0098 are
+# listed: v0.8.3 to v0.8.6 built ADR-0080 to ADR-0084 and ADR-0089 to ADR-0098, some with a part
+# that waited on ADR-0085, v0.8.7 carries every change of v0.8.6, and v0.9.0 builds releases and
+# key bindings (ADR-0085), tests and gates (ADR-0086), the impact report (ADR-0087), release-mode
+# export and the import completions (ADR-0084), and the release overlays and import rollback
+# (ADR-0089 d2, d5).
+HELD_BACK = {64, 66, 90}
 
+
+# Listed records the ADR index reads as built only in part, with what is not built yet, in words a
+# reader of the site follows. A record named here that the page does not list fails the run.
+PARTLY = {
+    80: "offering held guardrails and steering down the workspace tree as served instructions",
+    81: "escaping hidden characters in a document's text, and files, PDFs and binary documents",
+    83: "the Gate overrides group of the To do page, and the release and import rollback acts on the "
+        "console's Fix form",
+    85: "the binding shown and changed on the personal Keys page, the key bindings gauge, release "
+        "notes written as a document at publish, and the SDK helpers for releases and bindings",
+    86: "the test runs meter in the usage reads, the ledger and the console",
+    89: "the release and import rollback acts on the console's Fix form, which the API and the CLI "
+        "take",
+    92: "the release a release-bound key's catalog names for each workspace it reads",
+    97: "rotating another admin's or a person's key under a confirmation, and a grant into an "
+        "in-progress workspace, which is refused today",
+}
 
 RENAMED_ROW = re.compile(r"^\|\s*`(ADR-\d{4}[^`]*\.md)`\s*\|\s*\[`(ADR-\d{4}[^`]*\.md)`\]", re.M)
 
@@ -91,6 +113,15 @@ def render() -> tuple[str, list[str]]:
             _, title, status, fname = recs[n]
             out.append(f"| [{docgen.strip_handles(title).replace('|', '\\|')}]({BLOB}{fname}) |")
         out.append("")
+    problems += [f"PARTLY names ADR-{n:04d}, which the page does not list" for n in PARTLY if n not in recs]
+    out.append("## Records this release builds in part\n")
+    out.append("These records, built in v0.8.3 to v0.9.0, are built only in part; each names what is not built "
+               "yet. Older records carry their own partial status in the Release column of "
+               f"the [record index]({BLOB}index.md).\n")
+    for n in sorted(x for x in PARTLY if x in recs):
+        _, title, _, fname = recs[n]
+        out.append(f"- [{docgen.strip_handles(title)}]({BLOB}{fname}): not built yet, {PARTLY[n]}.")
+    out.append("")
     moved = renamed()
     problems += [f"renamed record {cur} does not exist" for _, cur in moved if cur not in {r[3] for r in every.values()}]
     if moved:

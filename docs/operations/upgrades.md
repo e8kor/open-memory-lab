@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-12-01
-answers: "how to upgrade an OML server: how migrations run, v0.9.0's export default, federation read at each source's latest release, key bindings and the doctor's tip agent key line, what a tenant with one person must do, the attestation an imported version's approval needs, the import targets and the gates a publish passes, and what migrations 0080 to 0089 cost, v0.8.6's migrations 0070 to 0079, the unlinked admin key suspended at the first start, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
+verified: 2026-12-02
+answers: "how to upgrade an OML server: how migrations run, v0.9.0's export default, federation read at each source's latest release, key bindings and the doctor's tip agent key line, what a tenant with one person must do, the attestation an imported version's approval needs, the import targets and the gates a publish passes, and what migrations 0080 to 0089 cost, the v0.8.7 hotfix that a v0.8.5 server upgrades to with v0.8.6's steps, v0.8.6's migrations 0070 to 0079, the unlinked admin key suspended at the first start, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
 ---
 
 # Upgrade OML
@@ -235,6 +235,18 @@ existing tenant. Each holds rows a person's act wrote, so the scans are short; a
 table is the one to watch, and a lock wait on `workspace_transitions` fails the start with 0089
 named.
 
+## Upgrading to v0.8.7
+
+v0.8.6 never deployed: `GET /v2/whoami` refused the admin key its first start suspended as
+unlinked, so the deployer's `maintenance-key` post-step stopped before `POST /v2/keys/self/convert`.
+v0.8.7 fixes that route and adds no migration. From v0.8.5, upgrade straight to v0.8.7 with
+[Upgrading to v0.8.6](#upgrading-to-v086), every step in its order and v0.8.7 wherever it names the
+release: v0.8.6's migrations 0070 to 0079 run at the first start, and the v0.8.7 notes carry the
+`maintenance-key` marker. A server that ran v0.8.6 replaces the binary, and a deployer upgrading
+from v0.8.6 runs the `maintenance-key` step again: it converts a deployer key v0.8.6 left suspended,
+and answers 200 unchanged for one already converted. None of ADR-0097's deferrals is in this
+hotfix: #534, #535, #536 and #537, and the recovery coverage limit #531, wait for v0.8.8.
+
 ## Upgrading to v0.8.6
 
 ### Upgrade in order: one admin, an unlinked CLI admin key
@@ -328,7 +340,7 @@ of 2026-11-28, D27).
    sign-in address (d21). A script that calls either without them, such as an `oml-devops`
    provisioning step, is refused `request.validation` and claims nothing.
 
-Two items in ADR-0097's migration table are deferred to v0.8.7 by the operator's decision of
+Two items in ADR-0097's migration table are deferred to v0.8.8 (#537; first to v0.8.7) by the operator's decision of
 2026-11-28 (D27). In a multi-admin tenant, the admin-issued keys, grants and connections in
 another person's root are not made pending, and the investigations opened by keys that d16 now
 refuses stay open. In a one-admin tenant neither changes anything, because there is no second
@@ -495,7 +507,10 @@ From the first start of v0.8.6 the server writes a key's row at its first authen
 UTC day, an admin person's sign-in included, one upsert per key per day, and a sweep each minute
 deletes rows of a day more than 30 days back. This is the one log the server keeps
 ([ADR-0042](../adr/ADR-0042-every-request-logs-one-line-under-an-id-the-caller-may-name-and-metrics-stay-off-the-public-port.md) d8, as amended on 2026-11-28): ids and a count, never a principal, address or
-request id. The request log itself stays stderr JSON lines.
+request id. The request log itself stays stderr JSON lines. A key the upgrade window alone admits, an
+admin key suspended as unlinked or one whose link waits on its person, writes no row when it reads
+`GET /v2/whoami`, links itself or converts itself, so it never counts as admin activity to recovery
+(from v0.8.7).
 
 The table covers nothing on the upgrade's first day, so `oml operator recover` refuses
 `log_too_short` for the first 30 days after the upgrade, and `oml doctor` warns

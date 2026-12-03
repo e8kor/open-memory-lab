@@ -14,7 +14,8 @@ Every client needs two settings: the server's address and a key. The server deri
 | Deciding whether to adopt OML | nothing | [Evaluate OML](../product/evaluate.md) |
 | An agent user | an agent key ([get one](../guides/get-an-agent-key.md)) | [Install the CLI](install.md), then [Claude Code](../guides/claude-code.md), [claude.ai and the phone](../guides/claude-ai-and-mobile.md) or [another tool](../guides/other-harnesses.md) |
 | Running a server | a machine with Docker, or a PostgreSQL host | [Run a server](run-your-own.md) |
-| An administrator | an admin key | [Administer a server](../guides/administering.md) |
+| An administrator | an admin key linked to the administrator as a person | [Administer a server](../guides/administering.md) |
+| A service: a deployer, a monitor | a `maintenance` key, never an admin key | [The maintenance role](../architecture/roles-and-keys.md#the-maintenance-role-and-the-server-issuer) |
 
 Something failed? Run `oml doctor`, then see [troubleshoot the client](../help/troubleshooting-client.md) or the [FAQ](../faq.md).
 

@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-11-14
-answers: "what a team lead needs to decide whether to adopt OML: the experience it aims for and the audiences it serves, why writes are held, what it costs, its limits, benchmarks and security, each with the page that owns the detail"
+verified: 2026-12-02
+answers: "what a team lead needs to decide whether to adopt OML: the experience it aims for and the audiences it serves, why writes are held, how administration is checked, what it costs, its limits, benchmarks and security, each with the page that owns the detail"
 ---
 
 # Evaluate OML
@@ -10,7 +10,7 @@ OML is a memory server for AI agents in which no write is readable by others unt
 
 ## The experience
 
-Frictionless in development, controlled toward production. Inside a development workspace whose drafts a person made visible to everyone working there, the team and its agents read each other's held work at once, marked unreviewed, and a person approves their own agents' work in their own root, marked as the same person's. In protected and frozen workspaces the author's own person never approves: a reviewer crew or another person approves knowledge, and only a person approves standing instructions. Releases that a second person publishes, keys bound to them, and admin fixes confirmed afterwards are designed and not built ([workspace lifecycle](../architecture/lifecycle.md)).
+Frictionless in development, controlled toward production. Inside a development workspace whose drafts a person made visible to everyone working there, the team and its agents read each other's held work at once, marked unreviewed, and a person approves their own agents' work in their own root, marked as the same person's. In protected and frozen workspaces the author's own person never approves: a reviewer crew or another person approves knowledge, and only a person approves standing instructions. An admin fixes a production workspace at once and a person confirms or reverts the fix afterwards. Releases that a second person publishes, and keys bound to them, are designed and not built ([workspace lifecycle](../architecture/lifecycle.md)).
 
 | Audience | Scenario |
 |---|---|
@@ -21,6 +21,19 @@ Frictionless in development, controlled toward production. Inside a development 
 ## Why writes are held
 
 An agent's wrong conclusion should not become every agent's fact. A write is stored out of other keys' recall, scanned, and served to them after a reviewer who did not write it approves it. The cost is a delay and reviewer effort. [Why a write is held](../concepts/why-a-write-is-held.md) has the reasoning and the rejected alternatives. [See it in the quickstart](../start/quickstart.md).
+
+## Administration
+
+The rule that a second identity checks a write applies to administration too.
+
+- **Narrowing at once, widening after a second admin person.** Every admin act is one record in the journal. An act that narrows access, such as a denial, a revocation or a lower limit, takes effect at once. An act that widens it, such as issuing a key, adding a grant, minting a connect code, raising a limit or making a person an admin, waits until a second admin person confirms it, and expires as declined after seven days. The confirming person must have been an admin for at least seven days, and a waiting act requires a reason.
+- **One admin person, marked.** A tenant that has never had two admin persons acts at once, and every such act is marked `sole_admin`. Once it has had two, it never returns to that state, even after a drop to one. In any tenant, a time-boxed key that expires within 24 hours and reads or writes only in shared workspaces takes effect at once, and a second admin person settles it afterwards.
+- **A person behind every admin key.** An admin key is issued to a person and works once that person accepts it. An act against another admin takes effect at once, suspends that admin's keys and can be contested; with fewer than three admin persons it also freezes widening for both until the server's operator settles it on the host with `oml operator settle`. `oml operator recover` hands a tenant in which no admin signed in or used a key for 30 days to a named person; every admin is notified, and any admin sign-in within 72 hours cancels it. Loud acts leave a notice for every admin person in the console, and settlement and recovery notices are also emailed.
+- **Services hold no admin key.** A `maintenance` key reads the counts `oml doctor` reads and runs a rescan; it carries no grant and issues nothing, so a deployer or a monitor never holds the power to issue keys.
+- **One revoke.** `oml keys revoke` ends a key, its OAuth tokens and its connect codes at once. Nothing cascades to the keys it issued.
+- **Public workspaces.** An admin can mark a protected or frozen workspace outside every user root public, as a widening act. Every reader, contributor and reviewer key of the tenant then recalls its approved memories by default, marked public, without a grant there. A submitter key still recalls nothing, and no key of another tenant reads it.
+
+Not built yet: rotating another admin's key or a person's key under a second admin's confirmation; today it is refused, and the admin issues a new key and revokes the old one ([issue #534](https://github.com/e8kor/open-memory-lab/issues/534)). A grant into an in-progress workspace, which is to wait on a second admin person and that subtree's reviewer person, is refused today ([issue #535](https://github.com/e8kor/open-memory-lab/issues/535)). [Roles and keys](../architecture/roles-and-keys.md#admin-acts) has every act and refusal, and [administer a server](../guides/administering.md) the commands.
 
 ## What it costs
 
@@ -40,7 +53,7 @@ Recall quality is keyword-search grade: nDCG@10 of 0.32 to 0.87 depending on the
 
 ## Security and guarantees
 
-The tenant comes from the key, never from the request. Row-level security covers every tenant table, and every write, verdict and key issue enters a signed, hash-chained journal. An agent has no approve, sign, demote or delete verb. A tenant admin reads every memory's text, held ones included, through a journaled [admin read](../architecture/roles-and-keys.md#the-admin-read). People sign in with Google or GitHub: against a per-tenant email allowlist, or, where the server's operator opens sign-up to everyone, with any such account. SAML and SCIM are not offered. Erasure and an evidence export are designed and not built ([compliance](compliance.md)). Nobody has penetration-tested these controls. [Security](../architecture/security.md) and [what OML guarantees](commitments.md) list what is enforced, what is bounded and what is not claimed.
+The tenant comes from the key, never from the request. Row-level security covers every tenant table, and every write, verdict and key issue enters a signed, hash-chained journal. An agent has no approve, sign, demote or delete verb. A tenant admin reads every memory's text, held ones included, through a journaled [admin read](../architecture/roles-and-keys.md#the-admin-read). People sign in with Google or GitHub: against a per-tenant email allowlist, or, where the server's operator opens sign-up to everyone, with any such account. SAML and SCIM are not offered. Erasure is an admin fix: it takes the memory out of recall at once and shreds it once a second admin person confirms; an evidence export is designed and not built ([compliance](compliance.md)). Nobody has penetration-tested these controls. [Security](../architecture/security.md) and [what OML guarantees](commitments.md) list what is enforced, what is bounded and what is not claimed.
 
 ## When not to use it
 
