@@ -813,11 +813,13 @@ pub fn recall_own_held_sql() -> String {
 /// The offered instructions' part of the v0.5.0 recall statement
 /// (ADR-0092 d3): `$2` the candidates by id, `$3` the query, `$4` `k`,
 /// the anchor's binds from `$5`; the rows of the instructions the core
-/// admitted, in any state, every query word held.
+/// admitted, still promoted or held, so one decided after the core read it
+/// is no candidate (#497), every query word held.
 #[must_use]
 pub fn recall_instructions_sql() -> String {
     keyword_all_sql(
-        "m.tenant_id = $1 AND m.id = ANY($2::uuid[]) AND NOT m.retirement /*anchor*/",
+        "m.tenant_id = $1 AND m.id = ANY($2::uuid[]) AND NOT m.retirement \
+         AND m.status IN ('promoted', 'held') /*anchor*/",
         "$3",
         "$4",
     )
@@ -880,7 +882,8 @@ pub const WIDEN_LINEAGE: &str = "WITH RECURSIVE \
 /// the own held author keys ([`held_authors`]) and `$5` their nodes:
 /// promoted served tips on
 /// the readable nodes, and the own held rows of the keys on theirs, never a
-/// retirement version (ADR-0025 d4, d8; ADR-0049 d2). Row security stays the
+/// retirement version (ADR-0025 d4, d8; ADR-0049 d2), and the offered
+/// instructions by id in `$4`, still promoted or held (ADR-0092 d3; #497). Row security stays the
 /// fence beneath it (ADR-0034 d11). A version whose valid time ended at or
 /// before the request's now, bound as `$NOW` (an `int8`; the least `int8`
 /// under `include_expired`), is outside it: a leakproof comparison of a
@@ -894,7 +897,7 @@ const SEARCH_SCOPE: &str = "m.tenant_id = $1 AND NOT m.retirement \
              AND (m.author_key_id = ANY($4::uuid[]) \
                OR (m.scan_finding IS NULL \
                    AND encode(substring(sha256(convert_to(COALESCE(m.scanned_under, '') || '/' || m.workspace_id::text, 'UTF8')) FROM 1 FOR 16), 'hex')::uuid = ANY($4::uuid[])))))) \
-         OR m.id = ANY($4::uuid[]))";
+         OR (m.id = ANY($4::uuid[]) AND m.status IN ('promoted', 'held')))";
 
 /// The author keys a held search statement binds: the own key set, and,
 /// for each node inside an in-progress subtree (`any_author_nodes`), the
@@ -1508,11 +1511,13 @@ const POSTINGS_EXPIRED: &str = "SELECT m.id, m.search_len FROM memories m \
        AND m.is_tip AND NOT m.retirement AND m.workspace_id = ANY($2::uuid[]) \
        AND m.kind = ANY($3::text[])";
 
-/// The offered instructions `$2` (ADR-0092 d3, d4) with their lengths, in
-/// any state the core admitted them in: each counts in BM25's statistics
-/// as an own held row does, read by the primary key.
+/// The offered instructions `$2` (ADR-0092 d3, d4) with their lengths,
+/// still promoted or held, so one decided after the core offered it counts
+/// in no statistic (#497): each counts in BM25's statistics as an own held
+/// row does, read by the primary key.
 const POSTINGS_INSTRUCTIONS: &str = "SELECT m.id, m.search_len FROM memories m \
-     WHERE m.tenant_id = $1 AND m.id = ANY($2::uuid[]) AND NOT m.retirement";
+     WHERE m.tenant_id = $1 AND m.id = ANY($2::uuid[]) AND NOT m.retirement \
+       AND m.status IN ('promoted', 'held')";
 
 /// Each token of `$3`'s document frequency among the own held rows `$2`,
 /// from their postings by the `(memory_id)` index.
@@ -1652,7 +1657,7 @@ fn bm25_postings_units_sql_within(anchor: &str) -> String {
          ranked AS (SELECT memory_id, ordinal, sum(c) AS score, array_agg(w ORDER BY w COLLATE \"C\") AS words \
                     FROM scored GROUP BY memory_id, ordinal) \
          SELECT r.memory_id AS id, r.ordinal, COALESCE(d.body_bytes, m.body_bytes) AS body_bytes, \
-                r.score::float4 AS score, r.words AS matched, top.more_passages \
+                m.kind, r.score::float4 AS score, r.words AS matched, top.more_passages \
          FROM ranked r JOIN top ON top.memory_id = r.memory_id AND top.ordinal = r.ordinal \
          JOIN memories m ON m.tenant_id = $1 AND m.id = r.memory_id \
          LEFT JOIN document_passages d \
@@ -3018,7 +3023,8 @@ fn approval_from_row(row: &PgRow) -> Result<Option<Approval>, StoreError> {
 /// A row's `kind` column as the kind it names; a kind this build does not
 /// know fails the read by name rather than being guessed.
 /// A statement that selects no `kind` leaves it to [`PgStore::fill_kinds`],
-/// which reads every candidate's kind before the list is returned.
+/// which reads every candidate's kind before the list is returned; the
+/// `time` and postings statements select it, and skip that read (#497).
 fn kind_of_row(row: &PgRow) -> Result<MemoryKind, StoreError> {
     let Ok(kind) = row.try_get::<String, _>("kind") else {
         return Ok(MemoryKind::Memory);
@@ -8284,6 +8290,8 @@ impl PgStore {
             };
         // The offered instructions count as the own held rows do, and are
         // candidates when their kind is asked (ADR-0092 d3, d4).
+        // Only those still promoted or held are read (#497).
+        let mut live_offered: BTreeSet<Uuid> = BTreeSet::new();
         if !scope.instructions.is_empty() {
             let offered: Vec<(Uuid, i32)> = sqlx::query_as(POSTINGS_INSTRUCTIONS)
                 .bind(scope.tenant_id)
@@ -8291,6 +8299,7 @@ impl PgStore {
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(backend)?;
+            live_offered.extend(offered.iter().map(|(id, _)| *id));
             held.extend(
                 offered
                     .into_iter()
@@ -8314,7 +8323,13 @@ impl PgStore {
             .iter()
             .filter(|(.., kind)| scope.kinds.contains(&kind.as_str()))
             .map(|(id, ..)| *id)
-            .chain(scope.candidate_instructions.iter().copied())
+            .chain(
+                scope
+                    .candidate_instructions
+                    .iter()
+                    .copied()
+                    .filter(|id| live_offered.contains(id)),
+            )
             .collect();
         held_ids.sort_unstable();
         held_ids.dedup();
@@ -8710,7 +8725,18 @@ impl Retriever for PgStore {
                     .collect::<Result<Vec<_>, _>>()?
             }
         };
-        let candidates = Self::fill_kinds(&mut tx, tenant_id, candidates).await?;
+        // `time` and the postings statement select each candidate's kind;
+        // every other list reads it by the primary key (#497).
+        let kinds_selected = match kind {
+            RetrieverKind::Time => true,
+            RetrieverKind::Bm25Postings => access == Access::Postings,
+            _ => false,
+        };
+        let candidates = if kinds_selected {
+            candidates
+        } else {
+            Self::fill_kinds(&mut tx, tenant_id, candidates).await?
+        };
         tx.commit().await.map_err(backend)?;
         Ok(Retrieved {
             terms,
@@ -9160,7 +9186,16 @@ impl PgStore {
                     .map(|(id, ..)| id)
                     .collect()
             };
-        held.extend(scope.candidate_instructions.iter().copied());
+        // The offered instructions still promoted or held (#497).
+        if !scope.candidate_instructions.is_empty() {
+            let live: Vec<(Uuid, i32)> = sqlx::query_as(POSTINGS_INSTRUCTIONS)
+                .bind(scope.tenant_id)
+                .bind(scope.candidate_instructions)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(backend)?;
+            held.extend(live.into_iter().map(|(id, _)| id));
+        }
         let tokens: Vec<i64> = query.sparse.iter().map(|t| i64::from(t.token_id)).collect();
         let weights: Vec<f64> = query.sparse.iter().map(|t| f64::from(t.weight)).collect();
         let pieces: Vec<&str> = query.sparse.iter().map(|t| t.piece.as_str()).collect();

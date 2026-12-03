@@ -15357,6 +15357,59 @@ pub async fn an_instruction_outside_the_offered_set_is_never_a_hit<S: JournalSto
     );
 }
 
+/// An offered instruction demoted after the core offered it is no
+/// candidate and counts in no statistic: every retriever answers exactly
+/// what it answers when that instruction is not offered, the same rows
+/// with the same scores (ADR-0092 d3, d4; #497).
+pub async fn an_offered_instruction_demoted_before_the_read_counts_in_nothing<S: JournalStore>(
+    store: &S,
+) {
+    let mut rig = ChainRig::new(497);
+    rig.seed_chain(store, 0).await;
+    let (_, _, wa, _) = retriever_fixture(&mut rig, store, false).await;
+    let offered = instruction_fixture(&mut rig, store, wa).await;
+    let gone = Uuid::from_u128(0xF42);
+    demote(&mut rig, store, gone, None, None)
+        .await
+        .expect("demote the offered skill");
+    let kept: Vec<(Uuid, MemoryKind)> = offered
+        .iter()
+        .copied()
+        .filter(|(id, _)| *id != gone)
+        .collect();
+    let asked = [MemoryKind::Memory, MemoryKind::Skill, MemoryKind::Guardrail];
+    for kind in store.retrievers() {
+        for query in LAW_QUERIES
+            .iter()
+            .copied()
+            .chain(["rollback release friday"])
+        {
+            let stale = run(
+                store,
+                rig.tenant_id,
+                kind,
+                &kinds_scope(wa, &offered, &asked),
+                query,
+                MatchMode::Any,
+            )
+            .await;
+            let fresh = run(
+                store,
+                rig.tenant_id,
+                kind,
+                &kinds_scope(wa, &kept, &asked),
+                query,
+                MatchMode::Any,
+            )
+            .await;
+            assert_eq!(
+                stale.candidates, fresh.candidates,
+                "{kind:?} {query:?}: a demoted offered instruction moved the answer"
+            );
+        }
+    }
+}
+
 /// The words every leak class of [`crowd`] says: those of the law queries.
 const LEAKY: &str = "billing deploy friday invoices tenant service rollback release";
 /// The text of the served tip that replaces [`crowd`]'s replaced version.
@@ -17426,6 +17479,7 @@ where
     )
     .await;
     an_instruction_outside_the_offered_set_is_never_a_hit(&new_store().await).await;
+    an_offered_instruction_demoted_before_the_read_counts_in_nothing(&new_store().await).await;
     a_test_is_never_a_hit_and_never_counts_even_when_the_scope_names_its_kind(&new_store().await)
         .await;
     the_keyword_retrievers_match_all_or_any_word_on_every_store(&new_store().await).await;

@@ -14347,3 +14347,170 @@ async fn person_disabled_answers_for_its_own_tenant_alone_under_row_security() {
     );
     drop_dbs(&created).await;
 }
+
+/// `user`'s console session in the tenant `admin` bootstraps, an admin
+/// entry when `is_admin`.
+async fn signed_in_pg(
+    app: &PgApp,
+    admin: &str,
+    user: &str,
+    is_admin: bool,
+) -> oml_app::types::WebSessionRecord {
+    let (entry, _) = app
+        .allow_web_email(
+            admin,
+            &oml_app::types::WebEmailRequest {
+                email: oml_app::domain::web::Email::parse(&format!("{user}@example.com"))
+                    .expect("an email"),
+                user: name(user),
+                admin: is_admin,
+            },
+        )
+        .await
+        .expect("the entry is added");
+    app.web_ensure_keys(&entry).await.expect("the session keys");
+    let token = app
+        .web_session_open(&entry, 3600, None)
+        .await
+        .expect("the session opens")
+        .token;
+    app.web_session(&token)
+        .await
+        .expect("a read")
+        .expect("a live session")
+}
+
+/// Over PostgreSQL's `SAME_PERSON_OUTSIDE_ROOT`, as over the double: outside
+/// alice's root, an unlink of her tenant writer key between its write and
+/// the verdict does not lift R2 by person, so her session reviewer is
+/// refused, and the row is neither listed nor served to it (ADR-0001 d5;
+/// ADR-0085 d16, amended 2026-11-18; #448, #497).
+#[tokio::test]
+async fn an_unlink_between_the_write_and_the_verdict_keeps_the_persons_reviewer_off_the_row_on_postgres()
+ {
+    use oml_app::app::Capacity;
+    use oml_app::types::Bearer;
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    let store = fresh_store(&created).await;
+    let app = app_over_pg(&store);
+    let boot = bootstrap_pg(&app, "unlink").await;
+    let admin = boot.admin_key.value.as_str();
+    let team = workspace_pg(&app, admin, "team", boot.root_workspace_id).await;
+    let ops_session = signed_in_pg(&app, admin, "ops", true).await;
+    let ops = app
+        .web_caller(&ops_session, Capacity::Admin)
+        .await
+        .expect("the console admin");
+    let alice = signed_in_pg(&app, admin, "alice", false).await;
+    let writer = app
+        .issue_key(
+            admin,
+            &oml_app::types::IssueKeyRequest {
+                profile: None,
+                role: Role::Contributor,
+                name: name("alice-team"),
+                principal: "alice/team".to_owned(),
+                used_by: Some(oml_app::domain::UsedBy::Person),
+                default_workspace: Some(team.into()),
+                crew: None,
+                grants: [Role::Submitter, Role::Reader]
+                    .into_iter()
+                    .map(|role| oml_app::types::GrantRequest {
+                        node: team.into(),
+                        role,
+                        deny: Vec::new(),
+                        covers: Covers::Subtree,
+                        create: false,
+                    })
+                    .collect(),
+                connect_code: false,
+                user: None,
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                person: None,
+                create_workspaces: Vec::new(),
+                binding: None,
+            },
+        )
+        .await
+        .expect("alice's tenant writer key");
+    app.link_key_to_person(
+        Bearer::Session(&ops),
+        writer.key_id.into(),
+        &name("alice"),
+        Some("the person holds this key"),
+    )
+    .await
+    .expect("linked, pending");
+    let web = app
+        .web_caller(&alice, Capacity::Web)
+        .await
+        .expect("alice's console");
+    app.accept_key_link(Bearer::Session(&web), writer.key_id.into())
+        .await
+        .expect("alice accepts");
+    let mut req = kind_submit(
+        "t9",
+        MemoryKind::Memory,
+        "The team deploys on Tuesdays.",
+        None,
+        None,
+    );
+    req.workspace = Some(team.into());
+    let id = app
+        .submit_memory(writer.value.as_str(), &req)
+        .await
+        .expect("held")
+        .receipt
+        .memory_id;
+    app.unlink_key_from_person(Bearer::Session(&ops), writer.key_id.into())
+        .await
+        .expect("unlinked");
+    app.grant_review_capacity(&ops, &name("alice"), team.into())
+        .await
+        .expect("the review designation");
+    let review = app
+        .web_caller(&alice, Capacity::Review)
+        .await
+        .expect("alice-review");
+    let err = app
+        .post_verdict(
+            Bearer::Session(&review),
+            id,
+            oml_app::types::Verdict::Approve,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::SamePerson), "{err:?}");
+    let listed = app
+        .review_held(
+            Bearer::Session(&review),
+            &oml_app::types::HeldListingRequest {
+                workspace: None,
+                author_key: None,
+                claim_key_prefix: None,
+                cursor: None,
+                limit: 50,
+                needs: None,
+            },
+        )
+        .await
+        .expect("the listing");
+    assert!(
+        listed.items.iter().all(|i| i.served.memory.memory_id != id),
+        "not listed to alice's reviewer"
+    );
+    assert!(
+        app.review_next(Bearer::Session(&review))
+            .await
+            .expect("serve")
+            .is_none(),
+        "not served to alice's reviewer"
+    );
+    drop_dbs(&created).await;
+}

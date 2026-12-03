@@ -4144,8 +4144,12 @@ impl Retriever for MemStore {
             if m.retirement || !HIT_KINDS.contains(&m.kind) || !scope.kinds.contains(&m.kind) {
                 return false;
             }
+            // An offered row decided since the core offered it is no
+            // candidate, as the store's statements read it (#497).
+            let live = matches!(m.status, MemoryStatus::Promoted | MemoryStatus::Held);
             if INSTRUCTION_HIT_KINDS.contains(&m.kind) {
                 return instructions.contains(&m.memory_id)
+                    && live
                     && (kind == RetrieverKind::KeywordAll
                         || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)));
             }
@@ -4153,8 +4157,9 @@ impl Retriever for MemStore {
             // store's by-id statement reads it before its own `LIMIT`,
             // whatever the claim's tip (ADR-0085 d6; B2 of 2026-11-30).
             if instructions.contains(&m.memory_id) {
-                return (kind == RetrieverKind::KeywordAll
-                    || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)))
+                return live
+                    && (kind == RetrieverKind::KeywordAll
+                        || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)))
                     && scope.anchor.admits_row(m.anchor.as_deref(), m.origin_kind);
             }
             if !node_kinds.contains(&m.kind) {
