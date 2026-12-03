@@ -33,7 +33,7 @@ Guarantee 6 depends on three deployment settings: `FORCE ROW LEVEL SECURITY` on 
 - **Exactly-once lake writes.** This rests on the Delta library's transaction-identifier behavior, which has not been tested under load.
 - **Access changes.** A denied or revoked key or a withdrawn grant stops acting at the key's next request. The server recomputes access from the record on every request.
 - **A second admin person for widening.** An admin act that widens access, such as issuing a key, adding a grant, minting a connect code, raising a limit, adding an admin or marking a workspace public, takes effect only when a second admin person, an admin for at least seven days, confirms it. The bound: a tenant that has never had two admin persons acts at once, and every such act is marked `sole_admin`; once it has had two, it never returns to that state, even after a drop to one; a time-boxed key of at most 24 hours in shared workspaces takes effect at once and is settled afterwards. See [roles and keys](../architecture/roles-and-keys.md#admin-acts).
-- **What a newer version reveals to a release-bound key.** A key bound to `latest` or a pin is never served the text or title of an approved version its release does not hold, outside the bounds stated for release-bound reads. The version's metadata is outside that guarantee: its claim key, id and version number can reach the key in the events tail, in the claim and brief edge listings, and in the similar memories a write answers with.
+- **What a newer version reveals to a release-bound key.** A key bound to `latest` or a pin is never served the text or title of an approved version its release does not hold, outside the bounds stated for release-bound reads. The bound has three parts. The version's metadata is outside the guarantee: its claim key, id and version number can reach the key in the events tail, in the claim and brief edge listings, and in the similar memories a write answers with. A release's notes show the line changes between two published releases to any key that reads the workspace, so a key pinned to an older release can read text a newer published release added; a proposed release's notes reach only person and service keys, the ones that run its checks. A history export is a person's act and carries every approved version that person reads, whatever the binding of the key that exports it.
 
 ## Provided, not measured
 
@@ -48,7 +48,7 @@ Each item works. Its quality has no figure yet.
 
 ## Not claimed
 
-- **That production agents read only published releases.** Release binding is designed and not built: today every key reads the newest approved version of what it may read ([workspace lifecycle](../architecture/lifecycle.md)).
+- **That every production agent reads only published releases.** A release governs only the keys bound to it. A key bound to `tip`, every key issued before release binding among them, reads the newest approved version of what it may read, and in an open workspace with no release a `latest` key reads the newest approved version, marked ([workspace lifecycle](../architecture/lifecycle.md)).
 - **That a memory is true.** Review attests process: who looked, under what policy, at which digests.
 - **That lineage is complete.** The author declares which memories a new one derives from. OML checks what was declared.
 - **Protection from the database administrator.** A superuser can reach what construction cannot. The chain makes their tampering evident within the bound above, not impossible.

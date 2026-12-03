@@ -1213,3 +1213,8 @@ read, `oml_workspace` and the session-start hook, admitted its members by read a
     key's release does not hold may reach it in the events tail, the claim and brief edge listings
     and a write's `similar` list; never their text or title. The commitments page states that
     bound.
+  - **Two text bounds beside it (decided by the operator, 2026-12-03; finding r578-1).** A
+    release's notes (d10) show the line diffs between published releases to any key that reads
+    the workspace, and a candidate's to the person and service keys D3 admits; a `history`
+    export (B6) is a person's act and carries every approved version whatever the key's binding.
+    Both stay as built, and the commitments page names both as bounds.

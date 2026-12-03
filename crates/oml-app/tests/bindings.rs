@@ -2923,7 +2923,10 @@ async fn a_latest_keys_own_member_in_a_public_node_it_reads_by_its_flag_is_skipp
         .key(
             Role::Contributor,
             "kai",
-            vec![grant("team", Role::Reader), grant("shared", Role::Submitter)],
+            vec![
+                grant("team", Role::Reader),
+                grant("shared", Role::Submitter),
+            ],
         )
         .await;
     let own = r
