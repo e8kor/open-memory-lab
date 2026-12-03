@@ -539,7 +539,9 @@ decision it reads.
   of its claim is left below it, holds no approved version, so it may take the bare `<name>`,
   marked unreviewed, as d10's held version 1 does. `oml doctor`'s existing
   `memory.held_successor_stranded` line counts it among the held versions whose target is no
-  longer their claim's promoted tip; a skill-specific line that names the skill is not built.
+  longer their claim's promoted tip. Built on 2026-12-03 (#481): `skill.held_successor_stranded` warns once for each
+  such skill, naming its workspace and name, at most 100 a read, to an admin key; a maintenance key
+  reads none, since it names nothing (ADR-0097 d18).
 
 ## Consequences
 

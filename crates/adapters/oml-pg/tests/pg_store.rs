@@ -692,6 +692,47 @@ async fn a_stop_in_the_middle_of_a_pass_tells_the_counts_the_store_refused_earli
     drop_dbs(&created).await;
 }
 
+/// A pass that the store refuses several sums of tells one line for them,
+/// with the reason's total, not a line per account's day: a store that fails
+/// fast would otherwise log about one line per active account per pass
+/// (ADR-0071 d8; #342).
+#[tokio::test]
+async fn a_pass_tells_the_counts_the_store_refused_as_one_line_a_reason() {
+    use oml_app::ports::RecallMeter as _;
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    let store = fresh_store(&created).await;
+    let account = Uuid::from_u128(0xACC5);
+    let at = oml_app::domain::EventTime::parse("2026-11-12T10:00:00.000000Z").expect("a time");
+    let (meter, told) = recall_meter(&store);
+    // Three tenants the store does not hold: three sums, one reason, handed
+    // before the writer's first take so they are one pass.
+    for tenant in 1..=3_u128 {
+        for _ in 0..2 {
+            meter.count(Uuid::from_u128(0xDEAD_0000 + tenant), account, &at);
+        }
+    }
+    assert_eq!(
+        meter
+            .flush_at_stop(std::time::Duration::from_secs(20))
+            .await,
+        Ok(())
+    );
+    let told = told.lock().expect("told lock").clone();
+    assert_eq!(told_len_total(&told), 6, "{told:?}");
+    assert!(
+        told.len() < 3,
+        "fewer lines than the three refused sums: {told:?}"
+    );
+    drop_dbs(&created).await;
+}
+
+fn told_len_total(told: &[(u64, String)]) -> u64 {
+    told.iter().map(|(n, _)| n).sum()
+}
+
 /// The connection laws the double proves, against the real store: the
 /// connection folds run inside the commit's transaction under the tenant's
 /// `oml.tenant_id`, and a refused fold commits nothing (postgres-schema.md
@@ -6481,8 +6522,8 @@ async fn a_v0_5_1_database_whose_root_is_stored_development_upgrades_through_001
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
     assert_eq!(
-        applied, 89,
-        "every migration through 0089_proposals_withdrawn_or_rejected"
+        applied, 96,
+        "every migration through 0096_claim_key_state_probe"
     );
     drop(conn);
     drop_dbs(&created).await;
@@ -8034,8 +8075,8 @@ async fn a_v0_5_4_database_with_memories_migrates_through_0020_storing_every_row
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
     assert_eq!(
-        applied, 89,
-        "every migration through 0089_proposals_withdrawn_or_rejected"
+        applied, 96,
+        "every migration through 0096_claim_key_state_probe"
     );
     drop(conn);
 
@@ -9041,8 +9082,8 @@ async fn a_v0_5_5_database_migrated_through_0021_ranks_as_one_written_after_it()
             .expect("versions");
     // The ledger's highest version is read (ADR-0030 d14).
     assert_eq!(
-        applied, 89,
-        "every migration through 0089_proposals_withdrawn_or_rejected"
+        applied, 96,
+        "every migration through 0096_claim_key_state_probe"
     );
     drop(conn);
 
@@ -10547,6 +10588,60 @@ async fn the_tip_probe_is_an_index_condition_for_the_serving_role_under_row_secu
     assert!(
         probe.contains("claim_key = m.claim_key") && probe.contains("Index Cond"),
         "the probe is an index condition on the claim: {plan}"
+    );
+    drop_dbs(&created).await;
+}
+
+/// A submit's and supersede's read of a claim key's state is an index-only
+/// probe of the claim's own entries as the serving role under row security,
+/// not a read of the workspace's rows: every claim key's state, every
+/// version and every status included, is on `memories_claim_chain` (migration
+/// 0096; #328). Equality on uuid and text is leakproof, so row security does
+/// not turn the index condition into a filter.
+#[tokio::test]
+async fn the_claim_key_state_read_is_an_index_only_probe_of_the_claims_own_entries() {
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    let store = fresh_search_store(&created).await;
+    let mut rig = ChainRig::new(596);
+    rig.seed_chain(&store, 0).await;
+    let wa = Uuid::from_u128(0xE5);
+    lexeme_rows(&mut rig, &store, wa).await;
+    let mut tx = store.pool().begin().await.expect("begin");
+    sqlx::query("SELECT set_config('oml.tenant_id', $1, true)")
+        .bind(rig.tenant_id.to_string())
+        .execute(&mut *tx)
+        .await
+        .expect("tenant");
+    sqlx::query("SET LOCAL enable_seqscan = off")
+        .execute(&mut *tx)
+        .await
+        .expect("seqscan off");
+    let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {}", oml_pg::CLAIM_KEY_STATE_SQL))
+        .bind(rig.tenant_id)
+        .bind(wa)
+        .bind("a-claim-key")
+        .fetch_all(&mut *tx)
+        .await
+        .expect("plan");
+    tx.commit().await.expect("commit");
+    let plan = plan.join("\n");
+    eprintln!("claim-key state plan as the serving role:\n{plan}");
+    assert!(
+        plan.contains("Index Only Scan"),
+        "the read is an index-only scan: {plan}"
+    );
+    let cond = plan
+        .lines()
+        .find(|l| l.contains("Index Cond"))
+        .unwrap_or_default();
+    assert!(
+        cond.contains("tenant_id =")
+            && cond.contains("workspace_id =")
+            && cond.contains("claim_key ="),
+        "the claim key is an index condition, beside the tenant and the workspace, not a filter: {plan}"
     );
     drop_dbs(&created).await;
 }
@@ -13820,8 +13915,8 @@ async fn migrations_0059_and_0060_apply_over_0058_with_a_document_row_and_count_
             .await
             .expect("versions");
     assert_eq!(
-        applied, 89,
-        "every migration through 0089_proposals_withdrawn_or_rejected"
+        applied, 96,
+        "every migration through 0096_claim_key_state_probe"
     );
     let (partitions, attached, valid, carries, validated): (i64, i64, bool, bool, bool) =
         sqlx::query_as(
@@ -14344,6 +14439,173 @@ async fn person_disabled_answers_for_its_own_tenant_alone_under_row_security() {
             .await
             .expect("a read"),
         "a name no entry holds"
+    );
+    drop_dbs(&created).await;
+}
+
+/// `user`'s console session in the tenant `admin` bootstraps, an admin
+/// entry when `is_admin`.
+async fn signed_in_pg(
+    app: &PgApp,
+    admin: &str,
+    user: &str,
+    is_admin: bool,
+) -> oml_app::types::WebSessionRecord {
+    let (entry, _) = app
+        .allow_web_email(
+            admin,
+            &oml_app::types::WebEmailRequest {
+                email: oml_app::domain::web::Email::parse(&format!("{user}@example.com"))
+                    .expect("an email"),
+                user: name(user),
+                admin: is_admin,
+            },
+        )
+        .await
+        .expect("the entry is added");
+    app.web_ensure_keys(&entry).await.expect("the session keys");
+    let token = app
+        .web_session_open(&entry, 3600, None)
+        .await
+        .expect("the session opens")
+        .token;
+    app.web_session(&token)
+        .await
+        .expect("a read")
+        .expect("a live session")
+}
+
+/// Over PostgreSQL's `SAME_PERSON_OUTSIDE_ROOT`, as over the double: outside
+/// alice's root, an unlink of her tenant writer key between its write and
+/// the verdict does not lift R2 by person, so her session reviewer is
+/// refused, and the row is neither listed nor served to it (ADR-0001 d5;
+/// ADR-0085 d16, amended 2026-11-18; #448, #497).
+#[tokio::test]
+async fn an_unlink_between_the_write_and_the_verdict_keeps_the_persons_reviewer_off_the_row_on_postgres()
+ {
+    use oml_app::app::Capacity;
+    use oml_app::types::Bearer;
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    let store = fresh_store(&created).await;
+    let app = app_over_pg(&store);
+    let boot = bootstrap_pg(&app, "unlink").await;
+    let admin = boot.admin_key.value.as_str();
+    let team = workspace_pg(&app, admin, "team", boot.root_workspace_id).await;
+    let ops_session = signed_in_pg(&app, admin, "ops", true).await;
+    let ops = app
+        .web_caller(&ops_session, Capacity::Admin)
+        .await
+        .expect("the console admin");
+    let alice = signed_in_pg(&app, admin, "alice", false).await;
+    let writer = app
+        .issue_key(
+            admin,
+            &oml_app::types::IssueKeyRequest {
+                profile: None,
+                role: Role::Contributor,
+                name: name("alice-team"),
+                principal: "alice/team".to_owned(),
+                used_by: Some(oml_app::domain::UsedBy::Person),
+                default_workspace: Some(team.into()),
+                crew: None,
+                grants: [Role::Submitter, Role::Reader]
+                    .into_iter()
+                    .map(|role| oml_app::types::GrantRequest {
+                        node: team.into(),
+                        role,
+                        deny: Vec::new(),
+                        covers: Covers::Subtree,
+                        create: false,
+                    })
+                    .collect(),
+                connect_code: false,
+                user: None,
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                person: None,
+                create_workspaces: Vec::new(),
+                binding: None,
+            },
+        )
+        .await
+        .expect("alice's tenant writer key");
+    app.link_key_to_person(
+        Bearer::Session(&ops),
+        writer.key_id.into(),
+        &name("alice"),
+        Some("the person holds this key"),
+    )
+    .await
+    .expect("linked, pending");
+    let web = app
+        .web_caller(&alice, Capacity::Web)
+        .await
+        .expect("alice's console");
+    app.accept_key_link(Bearer::Session(&web), writer.key_id.into())
+        .await
+        .expect("alice accepts");
+    let mut req = kind_submit(
+        "t9",
+        MemoryKind::Memory,
+        "The team deploys on Tuesdays.",
+        None,
+        None,
+    );
+    req.workspace = Some(team.into());
+    let id = app
+        .submit_memory(writer.value.as_str(), &req)
+        .await
+        .expect("held")
+        .receipt
+        .memory_id;
+    app.unlink_key_from_person(Bearer::Session(&ops), writer.key_id.into())
+        .await
+        .expect("unlinked");
+    app.grant_review_capacity(&ops, &name("alice"), team.into())
+        .await
+        .expect("the review designation");
+    let review = app
+        .web_caller(&alice, Capacity::Review)
+        .await
+        .expect("alice-review");
+    let err = app
+        .post_verdict(
+            Bearer::Session(&review),
+            id,
+            oml_app::types::Verdict::Approve,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::SamePerson), "{err:?}");
+    let listed = app
+        .review_held(
+            Bearer::Session(&review),
+            &oml_app::types::HeldListingRequest {
+                workspace: None,
+                author_key: None,
+                claim_key_prefix: None,
+                cursor: None,
+                limit: 50,
+                needs: None,
+            },
+        )
+        .await
+        .expect("the listing");
+    assert!(
+        listed.items.iter().all(|i| i.served.memory.memory_id != id),
+        "not listed to alice's reviewer"
+    );
+    assert!(
+        app.review_next(Bearer::Session(&review))
+            .await
+            .expect("serve")
+            .is_none(),
+        "not served to alice's reviewer"
     );
     drop_dbs(&created).await;
 }

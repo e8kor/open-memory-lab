@@ -6959,6 +6959,7 @@ fn listing(scope: ListingScope) -> ListingFilter {
         until: None,
         author: None,
         as_of: None,
+        bodies: true,
     }
 }
 
@@ -6981,6 +6982,63 @@ fn listed_row(
             author_key_id,
             "a claim",
         )
+    }
+}
+
+/// A body-less listing serves the rows a full one serves, in its order,
+/// each with its size, digest and title and no body (#486).
+pub async fn a_body_less_listing_serves_the_same_rows_and_sizes_without_their_bodies<
+    S: JournalStore,
+>(
+    store: &S,
+) {
+    let mut rig = ChainRig::new(486);
+    rig.seed_chain(store, 0).await;
+    let wa = Uuid::from_u128(0xB486);
+    let author = Uuid::from_u128(0xD486);
+    let rows: Vec<MemoryRecord> = (1..=3u8)
+        .map(|n| MemoryRecord {
+            body: format!("the passage number {n} names the dock"),
+            body_digest: sha256_digest_string(
+                format!("the passage number {n} names the dock").as_bytes(),
+            ),
+            body_bytes: format!("the passage number {n} names the dock").len() as u64,
+            ..listed_row(486, 0xC480 + u128::from(n), wa, author, n)
+        })
+        .collect();
+    for m in &rows {
+        hold(&mut rig, store, m.clone()).await.expect("hold");
+    }
+    let scope = ListingScope::Own {
+        key_ids: vec![author],
+        masked: Vec::new(),
+    };
+    let full = store
+        .list_memories(rig_tenant(486), &listing(scope.clone()), None, 50)
+        .await
+        .expect("list");
+    let bare = store
+        .list_memories(
+            rig_tenant(486),
+            &ListingFilter {
+                bodies: false,
+                ..listing(scope)
+            },
+            None,
+            50,
+        )
+        .await
+        .expect("list");
+    assert_eq!(page_ids(&bare), page_ids(&full), "the same rows, in order");
+    assert_eq!(full.len(), 3);
+    for (b, f) in bare.iter().zip(&full) {
+        assert!(!f.body.is_empty());
+        assert_eq!(b.body, "", "no body");
+        assert_eq!(
+            (b.body_bytes, &b.body_digest, b.version, &b.claim_key),
+            (f.body_bytes, &f.body_digest, f.version, &f.claim_key),
+            "its size and digest as stored"
+        );
     }
 }
 
@@ -10171,6 +10229,81 @@ pub async fn the_scan_backlog_counts_promoted_instructions_whose_approver_is_not
     assert_eq!(count().await, 1, "the replaced version is no served tip");
 }
 
+/// `stranded_skills` names each skill whose held successor replaces a
+/// version that is no longer its claim's promoted tip, in a claim with no
+/// promoted tip left, once by workspace and name: never a skill whose held
+/// successor waits on its promoted tip, nor a stranded row of another kind,
+/// and at most `limit` (ADR-0080 R21; #481).
+pub async fn stranded_skills_names_a_held_successor_of_a_demoted_skill_alone<S: JournalStore>(
+    store: &S,
+) {
+    let mut rig = ChainRig::new(481);
+    rig.seed_chain(store, 0).await;
+    let tenant = rig.tenant_id;
+    let wa = Uuid::from_u128(0xE2);
+    let key = Uuid::from_u128(0xE5);
+    let skill = |id: u128, name: &str| MemoryRecord {
+        kind: MemoryKind::Skill,
+        kind_fields: Some(Box::new(KindFields::Skill {
+            name: name.to_owned(),
+            description: format!("Runs {name}"),
+        })),
+        claim_key: format!("skill/{name}"),
+        ..held_memory(tenant, wa, Uuid::from_u128(id), "rita", key, name)
+    };
+    let deploy = skill(0x4811, "deploy");
+    let lint = skill(0x4812, "lint");
+    let note = MemoryRecord {
+        claim_key: "the crane lifts ten tonnes".to_owned(),
+        ..held_memory(
+            tenant,
+            wa,
+            Uuid::from_u128(0x4813),
+            "rita",
+            key,
+            "the crane",
+        )
+    };
+    for m in [&deploy, &lint, &note] {
+        hold_and_promote(&mut rig, store, m.clone()).await;
+    }
+    for (target, id) in [(&deploy, 0x4821), (&lint, 0x4822), (&note, 0x4823)] {
+        hold(
+            &mut rig,
+            store,
+            successor_of(target, Uuid::from_u128(id), "a revision", false),
+        )
+        .await
+        .expect("a held successor");
+    }
+    assert!(
+        store
+            .stranded_skills(tenant, 10)
+            .await
+            .expect("read")
+            .is_empty(),
+        "every successor waits on its promoted tip"
+    );
+    for target in [&deploy, &note] {
+        demote(&mut rig, store, target.memory_id, None, None)
+            .await
+            .expect("demote");
+    }
+    assert_eq!(
+        store.stranded_skills(tenant, 10).await.expect("read"),
+        vec![(wa, "deploy".to_owned())],
+        "the demoted skill alone, never lint or the note"
+    );
+    assert!(
+        store
+            .stranded_skills(tenant, 0)
+            .await
+            .expect("read")
+            .is_empty(),
+        "at most limit"
+    );
+}
+
 /// A promotion stores the approving verdict that ratified the version on
 /// its row, read back exactly, a first version's and a successor's alike;
 /// a held version holds none, a successor's ratification leaves the
@@ -11762,6 +11895,12 @@ where
         the_scan_backlog_counts_promoted_instructions_whose_approver_is_not_a_person(
             &new_store().await,
         ),
+    )
+    .await;
+    Box::pin(stranded_skills_names_a_held_successor_of_a_demoted_skill_alone(&new_store().await))
+        .await;
+    Box::pin(
+        a_body_less_listing_serves_the_same_rows_and_sizes_without_their_bodies(&new_store().await),
     )
     .await;
     Box::pin(a_grant_or_denial_the_schema_refuses_commits_nothing(
@@ -15218,6 +15357,59 @@ pub async fn an_instruction_outside_the_offered_set_is_never_a_hit<S: JournalSto
     );
 }
 
+/// An offered instruction demoted after the core offered it is no
+/// candidate and counts in no statistic: every retriever answers exactly
+/// what it answers when that instruction is not offered, the same rows
+/// with the same scores (ADR-0092 d3, d4; #497).
+pub async fn an_offered_instruction_demoted_before_the_read_counts_in_nothing<S: JournalStore>(
+    store: &S,
+) {
+    let mut rig = ChainRig::new(497);
+    rig.seed_chain(store, 0).await;
+    let (_, _, wa, _) = retriever_fixture(&mut rig, store, false).await;
+    let offered = instruction_fixture(&mut rig, store, wa).await;
+    let gone = Uuid::from_u128(0xF42);
+    demote(&mut rig, store, gone, None, None)
+        .await
+        .expect("demote the offered skill");
+    let kept: Vec<(Uuid, MemoryKind)> = offered
+        .iter()
+        .copied()
+        .filter(|(id, _)| *id != gone)
+        .collect();
+    let asked = [MemoryKind::Memory, MemoryKind::Skill, MemoryKind::Guardrail];
+    for kind in store.retrievers() {
+        for query in LAW_QUERIES
+            .iter()
+            .copied()
+            .chain(["rollback release friday"])
+        {
+            let stale = run(
+                store,
+                rig.tenant_id,
+                kind,
+                &kinds_scope(wa, &offered, &asked),
+                query,
+                MatchMode::Any,
+            )
+            .await;
+            let fresh = run(
+                store,
+                rig.tenant_id,
+                kind,
+                &kinds_scope(wa, &kept, &asked),
+                query,
+                MatchMode::Any,
+            )
+            .await;
+            assert_eq!(
+                stale.candidates, fresh.candidates,
+                "{kind:?} {query:?}: a demoted offered instruction moved the answer"
+            );
+        }
+    }
+}
+
 /// The words every leak class of [`crowd`] says: those of the law queries.
 const LEAKY: &str = "billing deploy friday invoices tenant service rollback release";
 /// The text of the served tip that replaces [`crowd`]'s replaced version.
@@ -17287,6 +17479,7 @@ where
     )
     .await;
     an_instruction_outside_the_offered_set_is_never_a_hit(&new_store().await).await;
+    an_offered_instruction_demoted_before_the_read_counts_in_nothing(&new_store().await).await;
     a_test_is_never_a_hit_and_never_counts_even_when_the_scope_names_its_kind(&new_store().await)
         .await;
     the_keyword_retrievers_match_all_or_any_word_on_every_store(&new_store().await).await;

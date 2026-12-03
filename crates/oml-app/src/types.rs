@@ -3623,6 +3623,10 @@ pub struct ListingFilter {
     /// On the tips scope: the tips at this instant and the held rows
     /// recorded by it, instead of today's tips (ADR-0059 d15, d19).
     pub as_of: Option<EventTime>,
+    /// Whether the rows carry their bodies. `false` selects none, nor the
+    /// search text, which carries a titled version's body; `body_bytes`
+    /// still says each body's size, as `resources/list` serves it (#486).
+    pub bodies: bool,
 }
 
 /// One state a listing admits: a status, whether the row must be its
@@ -3814,6 +3818,10 @@ pub struct ListRequest {
     /// refused with `own`, `author` and a tip or `promoted_since` clause
     /// (ADR-0059 d14, d19).
     pub as_of: Option<EventTime>,
+    /// Whether the rows carry their bodies: `false` for MCP's
+    /// `resources/list`, which serves each document's size and never its
+    /// text (ADR-0081 d6; #486). Every API listing sets `true`.
+    pub bodies: bool,
 }
 
 /// One listing page: summaries as the calling key is served them, and the

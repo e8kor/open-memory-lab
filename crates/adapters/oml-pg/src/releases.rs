@@ -26,6 +26,21 @@ pub(super) struct Actor<'a> {
 /// One `release_members` row as read.
 type MemberRow = (Uuid, Uuid, String, i32, String, String, Option<String>);
 
+fn member_from_row(
+    (memory_id, workspace_id, claim_key, version, kind, digest, severity): MemberRow,
+) -> Result<ReleaseMember, StoreError> {
+    Ok(ReleaseMember {
+        memory_id,
+        workspace_id,
+        claim_key,
+        version: u32::try_from(version).map_err(backend)?,
+        kind: MemoryKind::parse(&kind)
+            .ok_or_else(|| StoreError::Backend(format!("member kind {kind}")))?,
+        digest,
+        severity,
+    })
+}
+
 const TS: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'";
 
 fn release_columns() -> String {
@@ -587,22 +602,34 @@ impl super::PgStore {
         .await
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
-        rows.into_iter()
-            .map(
-                |(memory_id, workspace_id, claim_key, version, kind, digest, severity)| {
-                    Ok(ReleaseMember {
-                        memory_id,
-                        workspace_id,
-                        claim_key,
-                        version: u32::try_from(version).map_err(backend)?,
-                        kind: MemoryKind::parse(&kind)
-                            .ok_or_else(|| StoreError::Backend(format!("member kind {kind}")))?,
-                        digest,
-                        severity,
-                    })
-                },
-            )
-            .collect()
+        rows.into_iter().map(member_from_row).collect()
+    }
+
+    /// One member by its claim, through the manifest's unique
+    /// `(tenant_id, release_id, workspace_id, claim_key)` index (#550).
+    pub(super) async fn pg_release_member(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        workspace_id: Uuid,
+        claim_key: &str,
+    ) -> Result<Option<ReleaseMember>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let row: Option<MemberRow> = sqlx::query_as(
+            "SELECT memory_id, workspace_id, claim_key, version, kind, digest, severity \
+                   FROM release_members WHERE tenant_id = $1 AND release_id = $2 \
+                    AND workspace_id = $3 AND claim_key = $4",
+        )
+        .bind(tenant_id)
+        .bind(release_id)
+        .bind(workspace_id)
+        .bind(claim_key)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        row.map(member_from_row).transpose()
     }
 
     pub(super) async fn pg_latest_published(

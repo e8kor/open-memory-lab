@@ -683,7 +683,11 @@ where
                 .insert(key.key_id);
         }
         if !d2_fallback.is_empty() {
-            self.observer.binding_fallback();
+            // One count a request, however many times the request resolves
+            // its binding (#565); the doctor's sets below are idempotent.
+            if caller.first_binding_fallback() {
+                self.observer.binding_fallback();
+            }
             let mut reads = self.binding_reads.lock().expect("binding reads");
             let reads = reads.entry(tenant_id).or_default();
             // A guardrail set served at the tip is decision 3's own line,
@@ -937,6 +941,88 @@ where
         self.observer
             .release_read_join(started.elapsed().as_secs_f64());
         Ok(out)
+    }
+
+    /// Whether `memory` is served under `bound`: `None` when no release
+    /// serves its workspace, else whether the release serves this version,
+    /// by [`Self::release_rows`]'s rule read for its one claim (ADR-0085
+    /// d6; ADR-0089 d5): the member when it is the promoted tip or a
+    /// promoted version an unreverted admin fix does not overlay, the
+    /// fixing tip when one does, nothing for a retirement. A get by id
+    /// reads the one member of its claim, never the whole manifest (#550).
+    pub(crate) async fn release_serves(
+        &self,
+        caller: &Caller,
+        bound: &ServedBinding,
+        memory: &MemoryRecord,
+    ) -> Result<Option<bool>, AppError> {
+        let Some((_, release)) = bound
+            .released
+            .iter()
+            .find(|(w, _)| *w == memory.workspace_id)
+        else {
+            return Ok(None);
+        };
+        let tenant_id = caller.key().tenant_id;
+        let started = std::time::Instant::now();
+        let served = self
+            .release_served_of_claim(tenant_id, release.release_id, memory)
+            .await?;
+        self.observer
+            .release_read_join(started.elapsed().as_secs_f64());
+        Ok(Some(served == Some(memory.memory_id)))
+    }
+
+    /// The version `release_id` serves for `memory`'s claim, if any.
+    async fn release_served_of_claim(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        memory: &MemoryRecord,
+    ) -> Result<Option<Uuid>, AppError> {
+        let Some(entry) = self
+            .journal
+            .release_member(
+                tenant_id,
+                release_id,
+                memory.workspace_id,
+                &memory.claim_key,
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let member = if entry.memory_id == memory.memory_id {
+            Some(memory.clone())
+        } else {
+            self.journal.memory(tenant_id, entry.memory_id).await?
+        };
+        let Some(member) = member else {
+            return Ok(None);
+        };
+        if member.status == MemoryStatus::Promoted && member.is_tip {
+            return Ok((!member.retirement).then_some(member.memory_id));
+        }
+        let tip = self
+            .journal
+            .claim_tip(tenant_id, member.workspace_id, &member.claim_key)
+            .await?;
+        Ok(match tip {
+            Some(tip)
+                if tip.memory_id != member.memory_id
+                    && tip
+                        .approval
+                        .as_ref()
+                        .and_then(|a| a.fix)
+                        .is_some_and(|f| !f.reverted) =>
+            {
+                (!tip.retirement).then_some(tip.memory_id)
+            }
+            _ if member.status == MemoryStatus::Promoted && !member.retirement => {
+                Some(member.memory_id)
+            }
+            _ => None,
+        })
     }
 
     /// Whether the workspace's own promoted versions hold a claim (O2).

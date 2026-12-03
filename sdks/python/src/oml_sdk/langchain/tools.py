@@ -43,12 +43,15 @@ class _RememberArgs(BaseModel):
 
 
 def _idempotency_key(tool_call_id: str | None, arguments: dict[str, Any]) -> str:
-    """The write's idempotency key: from LangChain's tool-call id when it
-    supplies one, else from the arguments, so a retried call writes once."""
+    """The write's idempotency key: from LangChain's tool-call id together
+    with the arguments when it supplies an id, else from the arguments alone,
+    so a retried call writes once and a provider that reuses an id for a new
+    fact does not meet `idempotency.digest_mismatch`."""
+    given = json.dumps(arguments, sort_keys=True, ensure_ascii=False)
     if tool_call_id:
-        seed = "tool-call\0" + tool_call_id
+        seed = "tool-call\0" + tool_call_id + "\0" + given
     else:
-        seed = "arguments\0" + json.dumps(arguments, sort_keys=True, ensure_ascii=False)
+        seed = "arguments\0" + given
     return "oml-langchain-" + hashlib.sha256(seed.encode()).hexdigest()
 
 
@@ -67,8 +70,9 @@ def remember_tool(
 ) -> StructuredTool:
     """A tool that writes one claim through `OmlClient.write`, held on arrival.
 
-    The write's idempotency key derives from LangChain's tool-call id when the
-    call carries one, else from the arguments, so a retried call writes once."""
+    The write's idempotency key derives from LangChain's tool-call id and the
+    arguments when the call carries an id, else from the arguments, so a
+    retried call writes once."""
 
     def remember(text: str, claim_key: str | None = None, tool_call_id: str | None = None) -> str:
         arguments = {"text": text, "claim_key": claim_key, "workspace": workspace}

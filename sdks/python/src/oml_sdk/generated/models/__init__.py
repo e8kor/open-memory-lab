@@ -346,6 +346,7 @@ from .recall_budget_counter import RecallBudgetCounter
 from .recall_event import RecallEvent
 from .recall_event_access import RecallEventAccess
 from .recall_event_hits_item import RecallEventHitsItem
+from .recall_event_kind import RecallEventKind
 from .recall_event_labels_item import RecallEventLabelsItem
 from .recall_event_labels_item_label import RecallEventLabelsItemLabel
 from .recall_event_labels_item_source import RecallEventLabelsItemSource
@@ -415,6 +416,7 @@ from .rescan_report_findings_item_action import RescanReportFindingsItemAction
 from .rescan_report_flagged_creates_item import RescanReportFlaggedCreatesItem
 from .rescan_report_public_workspaces_item import RescanReportPublicWorkspacesItem
 from .rescan_report_scanned_by_origin import RescanReportScannedByOrigin
+from .rescan_report_stranded_skills_item import RescanReportStrandedSkillsItem
 from .restore_release_body import RestoreReleaseBody
 from .restore_release_response_200 import RestoreReleaseResponse200
 from .restore_release_response_200_items_item import RestoreReleaseResponse200ItemsItem
@@ -941,6 +943,7 @@ __all__ = (
     "RecallEvent",
     "RecallEventAccess",
     "RecallEventHitsItem",
+    "RecallEventKind",
     "RecallEventLabelsItem",
     "RecallEventLabelsItemLabel",
     "RecallEventLabelsItemSource",
@@ -1006,6 +1009,7 @@ __all__ = (
     "RescanReportFlaggedCreatesItem",
     "RescanReportPublicWorkspacesItem",
     "RescanReportScannedByOrigin",
+    "RescanReportStrandedSkillsItem",
     "RestoreReleaseBody",
     "RestoreReleaseResponse200",
     "RestoreReleaseResponse200ItemsItem",

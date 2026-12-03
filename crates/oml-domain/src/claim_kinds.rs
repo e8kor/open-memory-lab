@@ -117,21 +117,10 @@ fn one_line(text: &str, max: usize) -> bool {
 }
 
 /// Whether `c` hides or reorders text where a skill's name or description
-/// is printed: a C0 or C1 control, a bidi override or isolate (U+202A to
-/// U+202E, U+2066 to U+2069), or a zero-width character (U+200B to U+200D,
-/// U+2060, U+FEFF).
-#[must_use]
-pub fn hidden_character(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{202A}'..='\u{202E}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{200B}'..='\u{200D}'
-                | '\u{2060}'
-                | '\u{FEFF}'
-        )
-}
+/// is printed: the passage rule's one set (a C0 or C1 control, a bidi
+/// override or isolate, or a zero-width character), which a heading path
+/// is stripped of too (#484).
+pub use oml_passage::hidden_character;
 
 /// Whether `description` may describe a skill: one line of 1 to 1024
 /// characters, none of them a [`hidden_character`], since the description
