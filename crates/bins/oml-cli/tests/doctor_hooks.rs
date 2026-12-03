@@ -90,10 +90,16 @@ async fn oml_doctor_prints_hooks_off_when_the_bypass_is_set_and_nothing_when_it_
             .lines()
             .filter_map(|l| l.strip_prefix("hooks       : "))
             .collect();
-        assert_eq!(hooks, printed, "text and --json agree for {value:?}:\n{text}");
+        assert_eq!(
+            hooks, printed,
+            "text and --json agree for {value:?}:\n{text}"
+        );
         match value {
             None | Some("0" | "") => {
-                assert!(hooks.is_empty(), "{value:?} prints no hooks line: {hooks:?}");
+                assert!(
+                    hooks.is_empty(),
+                    "{value:?} prints no hooks line: {hooks:?}"
+                );
             }
             Some("1") => {
                 assert_eq!(hooks.len(), 1, "{hooks:?}");

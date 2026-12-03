@@ -672,9 +672,16 @@ mod waiting_tests {
     #[test]
     fn a_429_without_a_retry_after_is_refused_at_once() {
         let mut slept = 0;
-        let err = waiting_within(Duration::from_secs(600), |_| slept += 1, || Ok(limited(None)))
-            .expect_err("refused");
+        let err = waiting_within(
+            Duration::from_secs(600),
+            |_| slept += 1,
+            || Ok(limited(None)),
+        )
+        .expect_err("refused");
         assert_eq!(slept, 0);
-        assert!(matches!(err, CliError::Refused { status: 429, .. }), "{err:?}");
+        assert!(
+            matches!(err, CliError::Refused { status: 429, .. }),
+            "{err:?}"
+        );
     }
 }

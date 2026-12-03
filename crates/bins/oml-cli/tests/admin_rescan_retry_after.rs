@@ -54,7 +54,9 @@ async fn rescan(
         return (
             StatusCode::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, "1")],
-            axum::Json(json!({"error": {"code": "rate_limited", "message": "slow down", "rule": ""}})),
+            axum::Json(
+                json!({"error": {"code": "rate_limited", "message": "slow down", "rule": ""}}),
+            ),
         )
             .into_response();
     }
@@ -82,7 +84,13 @@ fn oml(url: &str, dir: &Path, args: &[&str]) -> Output {
         cmd.env_remove(name);
     }
     cmd.env("OML_CLI_CREDENTIALS", dir.join("credentials"))
-        .args(["--url", url, "--api-key", "oml_fixture_maintenance", "--json"])
+        .args([
+            "--url",
+            url,
+            "--api-key",
+            "oml_fixture_maintenance",
+            "--json",
+        ])
         .args(args)
         .output()
         .expect("the oml binary runs")
@@ -101,15 +109,27 @@ async fn run(test: &str, args: &'static [&'static str]) -> (Output, Vec<u64>) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_rescan_that_is_rate_limited_mid_journal_waits_and_resumes_from_its_cursor() {
     let (out, asked) = run("get", &["admin", "rescan"]).await;
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let report: Value = serde_json::from_slice(&out.stdout).expect("json");
     assert_eq!(report["scanned"], 9, "three windows of three: {report}");
-    assert_eq!(asked, vec![0, 5, 5, 10], "the refused window is asked again, not skipped");
+    assert_eq!(
+        asked,
+        vec![0, 5, 5, 10],
+        "the refused window is asked again, not skipped"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_recording_rescan_that_is_rate_limited_waits_and_resumes_from_its_cursor() {
     let (out, asked) = run("post", &["admin", "rescan", "--record-held"]).await;
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(asked, vec![0, 5, 5, 10]);
 }

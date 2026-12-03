@@ -327,7 +327,11 @@ mod tests {
             Duration::from_millis(20),
         ));
         tokio::time::sleep(Duration::from_millis(60)).await;
-        assert_eq!(told.lock().expect("lock").len(), 1, "told at once, and once");
+        assert_eq!(
+            told.lock().expect("lock").len(),
+            1,
+            "told at once, and once"
+        );
         // Counts handed to the dead queue after it: told on the next round.
         unaccounted.fetch_add(2, Ordering::Relaxed);
         tokio::time::sleep(Duration::from_millis(60)).await;

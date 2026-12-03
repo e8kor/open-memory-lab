@@ -57,7 +57,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", json!({ "migrated": applied }));
         } else {
             let [tenant] = rest else {
-                return Err("usage: search_scale provision <serving url> <owner url> <tenant id>".into());
+                return Err(
+                    "usage: search_scale provision <serving url> <owner url> <tenant id>".into(),
+                );
             };
             store
                 .create_tenant_partitions(Uuid::parse_str(tenant)?)
