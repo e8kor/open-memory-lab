@@ -113,6 +113,11 @@ def required(root: Path, tag: str) -> list[tuple[str, str]]:
 
     Raises RuntimeError when the tag's own scanner source declares no rule set, since no
     comparison can then be made."""
+    if git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
+        raise RuntimeError(
+            "the checkout is shallow, so it lacks the earlier tags and would find no previous release "
+            "and require no marker; fetch the full history (actions/checkout fetch-depth: 0)"
+        )
     now = ruleset_at(root, tag)
     if now is None:
         raise RuntimeError(f"{SCANNER_SOURCE} at {tag} declares no `pub const RULESET`")

@@ -946,6 +946,18 @@ const TIPS_TODAY: &str =
 /// The held part of [`SEARCH_SCOPE`], up to its author predicate.
 const HELD_TODAY: &str = "OR (m.status = 'held' AND m.workspace_id = ANY($5::uuid[])";
 
+/// The statement behind every submit's and supersede's read of a claim key's
+/// state: the greatest stored version of the claim key in a workspace, in
+/// every state, and whether any version is live or demoted. Equality on the
+/// three key columns, which `memories_claim_chain` (migration 0096) answers as
+/// an index-only probe of the claim's own entries; before it the statement
+/// read the workspace's rows (#328). Exported so the suite plans the
+/// statement the adapter runs.
+pub const CLAIM_KEY_STATE_SQL: &str = "SELECT max(version) AS greatest, \
+        coalesce(bool_or(status IN ('held', 'promoted')), false) AS live, \
+        coalesce(bool_or(status = 'demoted'), false) AS demoted \
+     FROM memories WHERE tenant_id = $1 AND workspace_id = $2 AND claim_key = $3";
+
 /// Whether `m` was its claim's tip at the instant `at`, an SQL
 /// `timestamptz` expression (ADR-0059 d15, d16, d20, d22): promoted at or
 /// before it, and the greatest version of its `workspace_id` and
@@ -11463,18 +11475,13 @@ impl JournalStore for PgStore {
     ) -> Result<ClaimKeyState, StoreError> {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
-        let row = sqlx::query(
-            "SELECT max(version) AS greatest, \
-                    coalesce(bool_or(status IN ('held', 'promoted')), false) AS live, \
-                    coalesce(bool_or(status = 'demoted'), false) AS demoted \
-             FROM memories WHERE tenant_id = $1 AND workspace_id = $2 AND claim_key = $3",
-        )
-        .bind(tenant_id)
-        .bind(workspace_id)
-        .bind(claim_key)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(backend)?;
+        let row = sqlx::query(CLAIM_KEY_STATE_SQL)
+            .bind(tenant_id)
+            .bind(workspace_id)
+            .bind(claim_key)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         let greatest: Option<i32> = row.try_get("greatest").map_err(backend)?;
         let version = |v: i32| {
