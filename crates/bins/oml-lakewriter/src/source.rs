@@ -649,7 +649,8 @@ impl Source {
                  count(*) FILTER (WHERE label = 'no_use') AS no_use \
                FROM recall_outcomes WHERE tenant_id = $1 GROUP BY recall_id, created_at) o \
                ON o.recall_id = e.recall_id AND o.created_at = e.created_at \
-             WHERE e.tenant_id = $1 AND e.created_at >= now() - interval '30 days' \
+             WHERE e.tenant_id = $1 AND e.kind = 'recall' \
+               AND e.created_at >= now() - interval '30 days' \
              GROUP BY 1, 2, 3 ORDER BY 1, 2, 3",
         )
         .bind(tenant)

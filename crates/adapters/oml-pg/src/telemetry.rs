@@ -23,7 +23,7 @@ use uuid::Uuid;
 use oml_app::domain::EventTime;
 use oml_app::ports::{StoreError, TelemetryMeter};
 use oml_app::telemetry::{
-    FeedbackLabels, INFERRED_LABELS_PER_DAY, LABEL_WINDOW_SECS, Label, LabelledQuery,
+    EventKind, FeedbackLabels, INFERRED_LABELS_PER_DAY, LABEL_WINDOW_SECS, Label, LabelledQuery,
     NO_USE_AFTER_SECS, REQUERY_WINDOW_SECS, RETENTION_DAYS, RecallEvent, Remembered, ServedRecall,
     StoredEvent, StoredLabel, Telemetry, TelemetryFuture, TelemetryItem,
 };
@@ -153,7 +153,7 @@ impl Telemetry for PgTelemetry {
             let row = sqlx::query(&format!(
                 "SELECT to_char(created_at AT TIME ZONE 'UTC', {AT}) AS at, hit_ids \
                  FROM recall_events \
-                 WHERE tenant_id = $1 AND recall_id = $2 AND key_id = $3 \
+                 WHERE tenant_id = $1 AND recall_id = $2 AND key_id = $3 AND kind = 'recall' \
                    AND created_at > now() - make_interval(secs => $4)"
             ))
             .bind(tenant_id)
@@ -197,7 +197,7 @@ impl Telemetry for PgTelemetry {
                 (Some(at.as_str().to_owned()), Some(id))
             });
             let rows = sqlx::query(&format!(
-                "SELECT e.recall_id, to_char(e.created_at AT TIME ZONE 'UTC', {AT}) AS at, \
+                "SELECT e.kind, e.recall_id, to_char(e.created_at AT TIME ZONE 'UTC', {AT}) AS at, \
                         e.key_id, e.principal, e.scope_workspace_id, e.pipeline, e.access, \
                         encode(e.query_digest, 'hex') AS digest, e.query_text, e.hit_ids, \
                         e.hit_scores, \
@@ -244,7 +244,7 @@ impl Telemetry for PgTelemetry {
                  FROM recall_events e \
                  JOIN recall_outcomes o ON o.tenant_id = e.tenant_id \
                   AND o.recall_id = e.recall_id AND o.created_at = e.created_at \
-                 WHERE e.tenant_id = $1 AND e.query_text IS NOT NULL \
+                 WHERE e.tenant_id = $1 AND e.kind = 'recall' AND e.query_text IS NOT NULL \
                    AND e.created_at > now() - make_interval(days => $2) \
                    AND o.artifact_id IS NOT NULL \
                  GROUP BY e.tenant_id, e.recall_id, e.created_at, e.key_id, \
@@ -310,6 +310,7 @@ fn stored_event(row: &PgRow) -> Result<StoredEvent, StoreError> {
         })
         .collect::<Result<Vec<_>, StoreError>>()?;
     Ok(StoredEvent {
+        kind: row.try_get("kind").map_err(backend)?,
         recall_id: row.try_get("recall_id").map_err(backend)?,
         created_at: time(row, "at")?,
         key_id: row.try_get("key_id").map_err(backend)?,
@@ -484,7 +485,10 @@ impl Writer {
                     continue;
                 };
                 insert_event(&mut tx, &e).await?;
-                requeried += requery(&mut tx, &e).await?;
+                // A resource read is no query, so it requeries nothing (#479).
+                if e.kind == EventKind::Recall {
+                    requeried += requery(&mut tx, &e).await?;
+                }
             }
             tx.commit().await?;
             Ok(requeried)
@@ -637,7 +641,7 @@ impl Writer {
                    (tenant_id, recall_id, created_at, artifact_id, label, source, at) \
                SELECT e.tenant_id, e.recall_id, e.created_at, NULL, 'no_use', 'inferred', now() \
                FROM recall_events e, bound \
-               WHERE e.tenant_id = $1 \
+               WHERE e.tenant_id = $1 AND e.kind = 'recall' \
                  AND e.created_at > COALESCE($4::timestamptz, now() - make_interval(secs => $3)) \
                  AND e.created_at <= bound.upto \
                  AND NOT EXISTS (SELECT 1 FROM recall_outcomes o \
@@ -698,7 +702,7 @@ impl Writer {
         let rows = sqlx::query(
             "WITH recalled AS ( \
                SELECT DISTINCT unnest(hit_ids) AS id FROM recall_events \
-                WHERE tenant_id = $1 \
+                WHERE tenant_id = $1 AND kind = 'recall' \
                   AND created_at > now() - make_interval(days => $2)) \
              SELECT CASE \
                       WHEN m.promoted_at > now() - interval '7 days' THEN 0 \
@@ -742,8 +746,8 @@ async fn insert_event(
         "INSERT INTO recall_events (tenant_id, recall_id, created_at, key_id, principal, \
              scope_workspace_id, source_workspace_id, pipeline, access, query_digest, \
              query_text, hit_ids, hit_scores, sources, federated_workspace_ids, \
-             reference_workspace_ids, release_id) \
-         VALUES ($1, $2, $3::timestamptz, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+             reference_workspace_ids, release_id, kind) \
+         VALUES ($1, $2, $3::timestamptz, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
     )
     .bind(e.tenant_id)
     .bind(e.recall_id)
@@ -755,13 +759,15 @@ async fn insert_event(
     .bind(e.pipeline)
     .bind(e.access)
     .bind(digest)
-    .bind(&e.query_text)
+    // A resource read keeps no query text, opted in or not (#479).
+    .bind((e.kind == EventKind::Recall).then_some(&e.query_text))
     .bind(ids)
     .bind(scores)
     .bind(e.federation.as_ref().map(|f| f.sources.clone()))
     .bind(e.federation.as_ref().map(|f| f.federated_workspace_ids.clone()))
     .bind(e.federation.as_ref().map(|f| f.reference_workspace_ids.clone()))
     .bind(e.release_id)
+    .bind(e.kind.as_str())
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -780,6 +786,7 @@ async fn requery(tx: &mut Transaction<'_, Postgres>, e: &RecallEvent) -> Result<
                 $5::timestamptz \
          FROM recall_events p \
          WHERE p.tenant_id = $1 AND p.key_id = $2 AND p.scope_workspace_id = $3 \
+           AND p.kind = 'recall' \
            AND p.recall_id <> $4 \
            AND p.created_at < $5::timestamptz \
            AND p.created_at >= $5::timestamptz - make_interval(secs => $6) \
@@ -820,7 +827,7 @@ async fn attach(
          SELECT e.tenant_id, e.recall_id, e.created_at, $2, $3, 'inferred', $4::timestamptz \
          FROM recall_events e \
          WHERE e.tenant_id = NULLIF(current_setting('oml.tenant_id', true), '')::uuid \
-           AND e.key_id = $1 AND $2 = ANY (e.hit_ids) \
+           AND e.key_id = $1 AND e.kind = 'recall' AND $2 = ANY (e.hit_ids) \
            AND e.created_at <= $4::timestamptz \
            AND e.created_at >= $4::timestamptz - make_interval(secs => $5) \
          ORDER BY e.created_at DESC LIMIT 1 \

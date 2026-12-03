@@ -1219,6 +1219,7 @@ where
             },
             author,
             as_of: None,
+            bodies: true,
         };
         let own = self
             .list_memories(Bearer::Session(web), &listing(true, req.workspace.clone()))

@@ -1597,13 +1597,16 @@ Kind: partitioned table, `PARTITION BY LIST (tenant_id)`.
 | `federated_workspace_ids` | `uuid[]` | null |  | The federated nodes a wide recall or a list searched beyond its scope. |
 | `reference_workspace_ids` | `uuid[]` | null |  | The reference set's nodes, whose statistics scored every hit, for the replay. |
 | `release_id` | `uuid` | null |  | The release a release-bound recall was served from; null otherwise. |
+| `kind` | `text` | not null | `'recall'::text` | recall, or resource_read for an MCP resources/read, which keeps no query text. |
 
 Checks:
 
 - `recall_events_access`: `CHECK (access = ANY (ARRAY['postings'::text, 'scan'::text, 'none'::text]))`
 - `recall_events_digest`: `CHECK (octet_length(query_digest) = 32)`
 - `recall_events_hits`: `CHECK (cardinality(hit_ids) = cardinality(hit_scores) AND cardinality(hit_ids) <= 20)`
+- `recall_events_kind`: `CHECK (kind = ANY (ARRAY['recall'::text, 'resource_read'::text]))`
 - `recall_events_pipeline`: `CHECK (pipeline ~ '^[a-z0-9-]{1,40}$'::text)`
+- `recall_events_resource_read_text`: `CHECK (kind = 'recall'::text OR query_text IS NULL)`
 
 Keys:
 

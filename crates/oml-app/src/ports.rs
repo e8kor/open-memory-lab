@@ -2456,6 +2456,17 @@ pub trait JournalStore: Retriever + Send + Sync {
         state: Option<oml_domain::release::ReleaseState>,
     ) -> impl Future<Output = Result<Vec<oml_domain::release::ReleaseRecord>, StoreError>> + Send;
 
+    /// The skills whose bare command a held successor of a demoted version
+    /// takes (ADR-0080 R21; #481): held `skill` versions that replace a
+    /// version which is no longer their claim's promoted tip, in a claim
+    /// with no promoted tip left, each `(workspace_id, skill name)` once,
+    /// ordered by both, at most `limit`.
+    fn stranded_skills(
+        &self,
+        tenant_id: Uuid,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<(Uuid, String)>, StoreError>> + Send;
+
     /// The manifest of `release_id`, in [`oml_domain::release::sort_members`]
     /// order; empty for a release this tenant does not hold (d1).
     fn release_members(
@@ -2463,6 +2474,18 @@ pub trait JournalStore: Retriever + Send + Sync {
         tenant_id: Uuid,
         release_id: Uuid,
     ) -> impl Future<Output = Result<Vec<oml_domain::release::ReleaseMember>, StoreError>> + Send;
+
+    /// The one member of `release_id` for the claim `claim_key` in
+    /// `workspace_id`, `None` when the manifest holds none: what a get by
+    /// id under a release binding reads instead of the whole manifest
+    /// (ADR-0085 d6; #550).
+    fn release_member(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        workspace_id: Uuid,
+        claim_key: &str,
+    ) -> impl Future<Output = Result<Option<oml_domain::release::ReleaseMember>, StoreError>> + Send;
 
     /// The release a `latest` binding reads for `workspace_id` (ADR-0085 d6,
     /// d13): over the node and its ancestors, each node's live admin

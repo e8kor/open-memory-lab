@@ -153,6 +153,7 @@ fn list(workspace: Option<&str>) -> ListRequest {
         cursor: None,
         author: None,
         as_of: None,
+        bodies: true,
     }
 }
 
@@ -600,6 +601,67 @@ async fn a_latest_key_with_no_release_is_served_the_tip_marked_binding_fallback(
     // A tip key reads the same rows unmarked.
     let tip = r.reader.value.as_str();
     let _ = tip;
+}
+
+/// A recall served the tip under D2 resolves its binding for its hits and
+/// again for its skill offer, and counts one fallback in
+/// `oml_binding_fallback_total` (ADR-0085 d12; #565).
+#[tokio::test]
+async fn a_fallback_recall_counts_once_in_the_fallback_metric() {
+    let r = rig().await;
+    let writer = r
+        .key(
+            Role::Contributor,
+            "tom",
+            vec![grant("team", Role::Reader), grant("team", Role::Submitter)],
+        )
+        .await;
+    let reviewer = r
+        .key(
+            Role::Reviewer,
+            "tess",
+            vec![grant("team", Role::Reviewer), grant("team", Role::Reader)],
+        )
+        .await;
+    let note = r
+        .app
+        .submit_memory(
+            writer.value.as_str(),
+            &submit(
+                "team-note",
+                "the team note names the glossary",
+                "team",
+                MemoryKind::Memory,
+            ),
+        )
+        .await
+        .expect("submit")
+        .receipt
+        .memory_id;
+    r.app
+        .post_verdict(reviewer.value.as_str(), note, Verdict::Approve, None)
+        .await
+        .expect("approve");
+    let key = latest_reader(&r, "team").await;
+    let before = r.told.fallback.load(Ordering::Relaxed);
+    let result = r
+        .app
+        .recall(key.value.as_str(), &recall("team note", Some("team")))
+        .await
+        .expect("recall");
+    assert!(!result.hits.is_empty());
+    assert!(result.hits.iter().all(|h| h.served.binding_fallback));
+    assert_eq!(
+        r.told.fallback.load(Ordering::Relaxed),
+        before + 1,
+        "one recall, one fallback"
+    );
+    // The next request counts again.
+    r.app
+        .recall(key.value.as_str(), &recall("team note", Some("team")))
+        .await
+        .expect("recall");
+    assert_eq!(r.told.fallback.load(Ordering::Relaxed), before + 2);
 }
 
 #[tokio::test]
@@ -1842,6 +1904,43 @@ async fn an_admin_retire_fix_serves_nothing_of_the_member_to_a_latest_key() {
         r.app.get_memory(key.value.as_str(), r.approved).await,
         Err(AppError::NotFound)
     ));
+}
+
+/// A get by id under a release binding reads the one member of its
+/// claim, never the release's whole manifest, and still serves a member and
+/// refuses a version the release does not hold (ADR-0085 d6; #550).
+#[tokio::test]
+async fn a_get_by_id_under_a_release_reads_the_one_member_not_the_manifest() {
+    let r = rig().await;
+    published(&r).await;
+    let later = r
+        .approved(
+            "later",
+            "a later glossary note the release does not hold",
+            "shared",
+            MemoryKind::Memory,
+        )
+        .await;
+    let key = latest_reader(&r, "shared").await;
+    let before = r.store.manifest_reads();
+    let got = r
+        .app
+        .get_memory(key.value.as_str(), r.approved)
+        .await
+        .expect("the member by id");
+    assert_eq!(got.memory.memory_id, r.approved);
+    assert!(
+        matches!(
+            r.app.get_memory(key.value.as_str(), later).await,
+            Err(AppError::NotFound)
+        ),
+        "a version the release does not hold is not served"
+    );
+    assert_eq!(
+        r.store.manifest_reads(),
+        before,
+        "neither get read the whole manifest"
+    );
 }
 
 /// A release's proposal and publication reach the events tail of a key

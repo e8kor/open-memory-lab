@@ -3940,8 +3940,13 @@ export interface components {
             /** @description How long an event and its labels are kept: 30. */
             retention_days: number;
         };
-        /** @description One recall as recorded (ADR-0054 d2). */
+        /** @description One recall, or one MCP resources/read, as recorded (ADR-0054 d2; */
         RecallEvent: {
+            /**
+             * @description recall, or resource_read for an MCP resources/read of a document or a skill: its pipeline is resources-read, its access none, its query_digest the URI's, its one hit the version served, its query_text always null, and it takes no label (#479). Since v0.9.1.
+             * @enum {string}
+             */
+            kind: "recall" | "resource_read";
             /** Format: uuid */
             recall_id: string;
             created_at: string;
@@ -5670,6 +5675,11 @@ export interface components {
             withdrawn_in_queue?: number;
             /** @description Held successors of a version that is no longer its claim's promoted tip, so no verdict can approve them: doctor's memory.held_successor_stranded (ADR-0089 d16). */
             held_successors_stranded?: number;
+            /** @description Skills whose bare command an unreviewed held successor of a demoted version takes, the claim holding no promoted tip, by workspace path and name, at most 100: doctor's skill.held_successor_stranded (ADR-0080 R21, #481). Empty to a maintenance key, which names nothing (ADR-0097 d18). Since v0.9.1. */
+            stranded_skills?: {
+                workspace: string;
+                name: string;
+            }[];
             /** @description Erased versions whose data key is still live, which the erase's own transaction and the lake writer's fold rule out: doctor's lake.erased_key_live (ADR-0005 d2). */
             erased_keys_live?: number;
             /** @description Admin investigations open for more than seven days: doctor's admin.investigation_open_long (ADR-0089 d10). */
