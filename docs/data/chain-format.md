@@ -54,10 +54,10 @@ Both are stored as `bytea`. The prefixes are the display and API spelling.
 
 A signing key's id is the lowercase hex SHA-256 of its 32 raw public key bytes.
 
-- **Rotation is journaled** as `system.signing_key_rotated` in the provider tenant's chain. It is the first event the new key signs. See [event catalog](event-catalog.md).
+- **Rotation is journaled** as `system.signing_key_rotated` in every tenant's chain whose head the old key signed, journalled by the lead at its first start under the new key. It is the first event the new key signs in that chain. See [event catalog](event-catalog.md) and [ADR-0002](../adr/ADR-0002-postgresql-system-of-record.md), the amendment of 2026-12-03.
 - **Planned rotation** carries `cross_sig`: a pure Ed25519 signature by the old key over the ASCII bytes `oml-signing-key-rotation:<new_key_id>:<new_public_key_hex>`. The old key vouches for the new one.
 - **Unplanned rotation** (old key lost or compromised) has no cross-signature. It carries a ceremony reference, and trust in the new key restarts out of band.
-- **The verifier holds a key set.** Events carry no key id. An event verifies if its `sig` verifies under some key in the authenticated set. The rotation events bound which key was current when.
+- **The verifier holds a key set.** Events carry no key id. The rotation events bound which key was in force when: each event verifies only under the key in force at its `seq`. A rotation names `old_public_key` and `new_public_key`; it verifies under the new key, its `cross_sig` under the old one, and its old key is the key in force before it. The set confirms at least one key of the chain; cross-signatures extend that trust to the rest. A chain that changes key with no rotation between does not verify.
 
 ## Authenticating the public key
 
@@ -73,7 +73,7 @@ Input: one tenant's events by ascending `seq`, each with its stored `signed_byte
 
 1. Check `seq` starts at 1 and increases by exactly 1.
 2. Check event 1 is `tenant.genesis` with `prev_hash` of 32 zero bytes.
-3. Verify each `sig` over the stored `signed_bytes` with pure Ed25519 against the key set. The event passes if some key verifies it.
+3. Build the key schedule from the chain's `system.signing_key_rotated` events and check that the set confirms one of its keys. With no rotation, the key in force is the set's key that verifies the genesis. Verify each `sig` over the stored `signed_bytes` with pure Ed25519 under the key in force at its `seq`.
 4. Compute SHA-256 of each `signed_bytes` and check it equals the stored `hash`.
 5. For each event after the first, check `prev_hash` equals the previous event's recomputed hash from step 4.
 6. Parse `signed_bytes` and check it is canonical: re-canonicalize and byte-compare.

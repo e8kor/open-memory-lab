@@ -185,7 +185,7 @@ Issuing an access token and refreshing are not events. They change no authority.
 
 | Event | Payload fields | Meaning |
 |---|---|---|
-| `system.signing_key_rotated` | `old_key_id`, `new_key_id`, `new_public_key`, `rotation`, `cross_sig`, `ceremony_ref` | The first event a new deployment signing key signs, in the provider tenant's chain. A `planned` rotation carries `cross_sig`. An `unplanned` rotation has a null `cross_sig` and a required `ceremony_ref`. See [chain format](chain-format.md). |
+| `system.signing_key_rotated` | `old_key_id`, `old_public_key`, `new_key_id`, `new_public_key`, `rotation`, `cross_sig`, `ceremony_ref` | The first event a new deployment signing key signs in a tenant's chain, by `oml-server`. Since v0.9.1 the lead journals it at start in every chain whose head the old key signed, from the `journal.previous_public_key` and `journal.previous_key_cross_sig` settings ([ADR-0002](../adr/ADR-0002-postgresql-system-of-record.md), the amendment of 2026-12-03). A `planned` rotation carries `cross_sig`, the old key's signature over `oml-signing-key-rotation:<new_key_id>:<new_public_key>`. An `unplanned` rotation has a null `cross_sig` and a required `ceremony_ref`; the start journals none. See [chain format](chain-format.md). |
 | `system.names_assigned` | `rule`, `names`, `crews` | Names the rows that predate names, once per chain. `names` lists each row with its `kind` (`workspace`, `key` or `tenant`), `id`, `name` and `prior_name`. `crews` lists the crew records made from older workspace events. |
 
 ## Former names
