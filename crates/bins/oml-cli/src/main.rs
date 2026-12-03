@@ -8041,6 +8041,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     let mut lifecycle = lifecycle_doctor(rescan_read.as_ref());
     lifecycle.extend(public_doctor(rescan_read.as_ref()));
     lifecycle.extend(flagged_creates_doctor(rescan_read.as_ref()));
+    lifecycle.extend(stranded_skills_doctor(rescan_read.as_ref()));
     lifecycle.extend(binding_doctor(rescan_read.as_ref()));
     lifecycle.extend(operator_token_doctor(ready.as_ref()));
     let lifecycle_warn = lifecycle.iter().any(|line| line.starts_with("warn"));
@@ -9306,6 +9307,32 @@ fn flagged_creates_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
         ));
     }
     lines
+}
+
+/// Doctor's `skill.held_successor_stranded` (ADR-0080 R21; #481), from the
+/// admin rescan window: one warning per skill whose bare command an
+/// unreviewed held successor of a demoted version takes, naming the skill
+/// and its workspace; the count of every stranded held version is
+/// `memory.held_successor_stranded`'s. A server before the list, a key that
+/// could not read the window and a maintenance key's empty list print
+/// nothing.
+fn stranded_skills_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
+    let Some(Ok(report)) = read else {
+        return Vec::new();
+    };
+    let Some(skills) = report.get("stranded_skills").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    skills
+        .iter()
+        .map(|s| {
+            format!(
+                "warn skill.held_successor_stranded: {} in {} is served under its bare command from an unreviewed held successor of a demoted version, which no verdict can approve; its author withdraws it or a reviewer rejects it",
+                s["name"].as_str().unwrap_or("?"),
+                s["workspace"].as_str().unwrap_or("?"),
+            )
+        })
+        .collect()
 }
 
 /// Doctor's lifecycle lines (ADR-0089 d16, notes of 2026-11-18; ADR-0085
@@ -11033,6 +11060,27 @@ mod tests {
             uploads_doctor(None),
             vec!["not read: set OML_METRICS_URL to the lead's metrics listener".to_owned()]
         );
+    }
+
+    #[test]
+    fn the_doctor_names_each_skill_a_stranded_held_successor_serves_bare() {
+        let report = json!({
+            "held_successors_stranded": 3,
+            "stranded_skills": [
+                { "workspace": "universe.team", "name": "deploy" },
+                { "workspace": "universe.lab", "name": "probe" },
+            ],
+        });
+        assert_eq!(
+            stranded_skills_doctor(Some(&Ok(report))),
+            vec![
+                "warn skill.held_successor_stranded: deploy in universe.team is served under its bare command from an unreviewed held successor of a demoted version, which no verdict can approve; its author withdraws it or a reviewer rejects it".to_owned(),
+                "warn skill.held_successor_stranded: probe in universe.lab is served under its bare command from an unreviewed held successor of a demoted version, which no verdict can approve; its author withdraws it or a reviewer rejects it".to_owned(),
+            ]
+        );
+        assert!(stranded_skills_doctor(Some(&Ok(json!({ "stranded_skills": [] })))).is_empty());
+        assert!(stranded_skills_doctor(Some(&Ok(json!({})))).is_empty());
+        assert!(stranded_skills_doctor(None).is_empty());
     }
 
     #[test]

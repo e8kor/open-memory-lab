@@ -648,6 +648,17 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn stranded_skills(
+        &self,
+        tenant_id: Uuid,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<(Uuid, String)>, StoreError>> + Send {
+        timed(
+            "stranded_skills",
+            self.inner.stranded_skills(tenant_id, limit),
+        )
+    }
+
     fn latest_published(
         &self,
         tenant_id: Uuid,

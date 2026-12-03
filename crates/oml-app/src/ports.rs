@@ -2456,6 +2456,17 @@ pub trait JournalStore: Retriever + Send + Sync {
         state: Option<oml_domain::release::ReleaseState>,
     ) -> impl Future<Output = Result<Vec<oml_domain::release::ReleaseRecord>, StoreError>> + Send;
 
+    /// The skills whose bare command a held successor of a demoted version
+    /// takes (ADR-0080 R21; #481): held `skill` versions that replace a
+    /// version which is no longer their claim's promoted tip, in a claim
+    /// with no promoted tip left, each `(workspace_id, skill name)` once,
+    /// ordered by both, at most `limit`.
+    fn stranded_skills(
+        &self,
+        tenant_id: Uuid,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<(Uuid, String)>, StoreError>> + Send;
+
     /// The manifest of `release_id`, in [`oml_domain::release::sort_members`]
     /// order; empty for a release this tenant does not hold (d1).
     fn release_members(

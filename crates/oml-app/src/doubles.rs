@@ -7250,6 +7250,45 @@ impl JournalStore for MemStore {
             .unwrap_or_default())
     }
 
+    async fn stranded_skills(
+        &self,
+        tenant_id: Uuid,
+        limit: usize,
+    ) -> Result<Vec<(Uuid, String)>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let tip_left = |m: &MemoryRecord| {
+            state.memories.values().any(|p| {
+                p.workspace_id == m.workspace_id
+                    && p.claim_key == m.claim_key
+                    && p.status == MemoryStatus::Promoted
+                    && p.is_tip
+            })
+        };
+        let named: BTreeSet<(Uuid, String)> = state
+            .memories
+            .values()
+            .filter(|m| {
+                m.status == MemoryStatus::Held
+                    && m.kind == MemoryKind::Skill
+                    && m.replaces.is_some_and(|r| {
+                        !state
+                            .memories
+                            .get(&r)
+                            .is_some_and(|t| t.status == MemoryStatus::Promoted && t.is_tip)
+                    })
+                    && !tip_left(m)
+            })
+            .filter_map(|m| match m.kind_fields.as_deref() {
+                Some(KindFields::Skill { name, .. }) => Some((m.workspace_id, name.clone())),
+                _ => None,
+            })
+            .collect();
+        Ok(named.into_iter().take(limit).collect())
+    }
+
     async fn latest_published(
         &self,
         tenant_id: Uuid,

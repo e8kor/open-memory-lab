@@ -10229,6 +10229,81 @@ pub async fn the_scan_backlog_counts_promoted_instructions_whose_approver_is_not
     assert_eq!(count().await, 1, "the replaced version is no served tip");
 }
 
+/// `stranded_skills` names each skill whose held successor replaces a
+/// version that is no longer its claim's promoted tip, in a claim with no
+/// promoted tip left, once by workspace and name: never a skill whose held
+/// successor waits on its promoted tip, nor a stranded row of another kind,
+/// and at most `limit` (ADR-0080 R21; #481).
+pub async fn stranded_skills_names_a_held_successor_of_a_demoted_skill_alone<S: JournalStore>(
+    store: &S,
+) {
+    let mut rig = ChainRig::new(481);
+    rig.seed_chain(store, 0).await;
+    let tenant = rig.tenant_id;
+    let wa = Uuid::from_u128(0xE2);
+    let key = Uuid::from_u128(0xE5);
+    let skill = |id: u128, name: &str| MemoryRecord {
+        kind: MemoryKind::Skill,
+        kind_fields: Some(Box::new(KindFields::Skill {
+            name: name.to_owned(),
+            description: format!("Runs {name}"),
+        })),
+        claim_key: format!("skill/{name}"),
+        ..held_memory(tenant, wa, Uuid::from_u128(id), "rita", key, name)
+    };
+    let deploy = skill(0x4811, "deploy");
+    let lint = skill(0x4812, "lint");
+    let note = MemoryRecord {
+        claim_key: "the crane lifts ten tonnes".to_owned(),
+        ..held_memory(
+            tenant,
+            wa,
+            Uuid::from_u128(0x4813),
+            "rita",
+            key,
+            "the crane",
+        )
+    };
+    for m in [&deploy, &lint, &note] {
+        hold_and_promote(&mut rig, store, m.clone()).await;
+    }
+    for (target, id) in [(&deploy, 0x4821), (&lint, 0x4822), (&note, 0x4823)] {
+        hold(
+            &mut rig,
+            store,
+            successor_of(target, Uuid::from_u128(id), "a revision", false),
+        )
+        .await
+        .expect("a held successor");
+    }
+    assert!(
+        store
+            .stranded_skills(tenant, 10)
+            .await
+            .expect("read")
+            .is_empty(),
+        "every successor waits on its promoted tip"
+    );
+    for target in [&deploy, &note] {
+        demote(&mut rig, store, target.memory_id, None, None)
+            .await
+            .expect("demote");
+    }
+    assert_eq!(
+        store.stranded_skills(tenant, 10).await.expect("read"),
+        vec![(wa, "deploy".to_owned())],
+        "the demoted skill alone, never lint or the note"
+    );
+    assert!(
+        store
+            .stranded_skills(tenant, 0)
+            .await
+            .expect("read")
+            .is_empty(),
+        "at most limit"
+    );
+}
+
 /// A promotion stores the approving verdict that ratified the version on
 /// its row, read back exactly, a first version's and a successor's alike;
 /// a held version holds none, a successor's ratification leaves the
@@ -11822,6 +11897,8 @@ where
         ),
     )
     .await;
+    Box::pin(stranded_skills_names_a_held_successor_of_a_demoted_skill_alone(&new_store().await))
+        .await;
     Box::pin(
         a_body_less_listing_serves_the_same_rows_and_sizes_without_their_bodies(&new_store().await),
     )

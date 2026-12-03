@@ -18654,6 +18654,65 @@ async fn a_demoted_or_erased_skill_is_not_offered_and_the_erasure_keeps_its_name
     );
 }
 
+/// The rescan window names each skill whose bare command an unreviewed
+/// held successor of a demoted version takes, by workspace and name, for
+/// doctor's `skill.held_successor_stranded`; a held successor of a
+/// promoted tip is not named (ADR-0080 R21; #481).
+#[tokio::test]
+async fn the_rescan_names_a_skill_a_held_successor_of_a_demoted_version_serves_bare() {
+    let store = MemStore::new();
+    let app = app_over(store.clone());
+    let (boot, crew) = fix_tenant(&app).await;
+    let admin = &boot.admin_key.value;
+    let writer = agent(&app, admin, "wanda", crew).await;
+    let reviewer = issue(&app, admin, Role::Reviewer, "dana", crew).await;
+    let successor_of = |idem: &'static str, target: Uuid, name: &'static str| {
+        let app = &app;
+        let writer = writer.value.clone();
+        async move {
+            app.supersede(
+                &writer,
+                &SupersedeRequest {
+                    kind_fields: Some(skill_fields(name)),
+                    ..supersede_req(idem, target, "Run the revised script.")
+                },
+            )
+            .await
+            .expect("a held successor")
+            .receipt
+            .memory_id
+        }
+    };
+    let deploy = promoted(
+        &app,
+        &writer.value,
+        &reviewer.value,
+        &skill_named("s1", "deploy", "Run the deploy script.", crew),
+    )
+    .await;
+    let lint = promoted(
+        &app,
+        &writer.value,
+        &reviewer.value,
+        &skill_named("s2", "lint", "Run the linter.", crew),
+    )
+    .await;
+    successor_of("s1-v2", deploy, "deploy").await;
+    successor_of("s2-v2", lint, "lint").await;
+    demote(&app, admin.as_str(), deploy)
+        .await
+        .expect("the admin demotes the skill");
+    let report = app.rescan(admin.as_str(), 0, 10).await.expect("the window");
+    assert_eq!(report.held_successors_stranded, 1);
+    let named: Vec<&str> = report
+        .stranded_skills
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(named, ["deploy"], "lint's successor waits on its tip");
+    assert_eq!(report.stranded_skills[0].workspace, "universe.crew");
+}
+
 /// A skill whose row changed between the set's read and the body's read is
 /// not served: the body read must find the version the set offered, in the
 /// same state and still the tip it was (ADR-0080 d6, d11).

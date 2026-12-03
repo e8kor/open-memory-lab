@@ -411,6 +411,7 @@ from .rescan_report_findings_item_action import RescanReportFindingsItemAction
 from .rescan_report_flagged_creates_item import RescanReportFlaggedCreatesItem
 from .rescan_report_public_workspaces_item import RescanReportPublicWorkspacesItem
 from .rescan_report_scanned_by_origin import RescanReportScannedByOrigin
+from .rescan_report_stranded_skills_item import RescanReportStrandedSkillsItem
 from .restore_release_body import RestoreReleaseBody
 from .restore_release_response_200 import RestoreReleaseResponse200
 from .restore_release_response_200_items_item import RestoreReleaseResponse200ItemsItem
@@ -998,6 +999,7 @@ __all__ = (
     "RescanReportFlaggedCreatesItem",
     "RescanReportPublicWorkspacesItem",
     "RescanReportScannedByOrigin",
+    "RescanReportStrandedSkillsItem",
     "RestoreReleaseBody",
     "RestoreReleaseResponse200",
     "RestoreReleaseResponse200ItemsItem",

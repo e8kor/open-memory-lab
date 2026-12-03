@@ -65,7 +65,9 @@ pub use pages::{
 };
 pub use public::{PublicNodeStats, PublicStats};
 pub use release_todo::{RELEASE_TODO_MAX, ReleaseTodo, UnreleasedRow};
-pub use rescan::{RESCAN_MAX_EVENTS, RescanHit, RescanReport};
+pub use rescan::{
+    RESCAN_MAX_EVENTS, RescanHit, RescanReport, STRANDED_SKILLS_NAMED, StrandedSkill,
+};
 pub use search::SearchSettings;
 pub use signup::{
     DRAWS_MAX, PendingEmail, Person, PersonAsk, SignupState, StartStatus, UserDisabled, UserRow,

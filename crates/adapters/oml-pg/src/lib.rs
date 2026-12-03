@@ -12921,6 +12921,40 @@ impl JournalStore for PgStore {
         self.pg_release_members(tenant_id, release_id).await
     }
 
+    async fn stranded_skills(
+        &self,
+        tenant_id: Uuid,
+        limit: usize,
+    ) -> Result<Vec<(Uuid, String)>, StoreError> {
+        // The stranded rule of `scan_backlog`, for kind `skill`, in a claim
+        // with no promoted tip left (ADR-0080 R21; #481).
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT m.workspace_id, m.skill_name FROM memories m \
+              WHERE m.tenant_id = $1 AND m.status = 'held' AND m.kind = 'skill' \
+                AND m.skill_name IS NOT NULL AND m.replaces_artifact_id IS NOT NULL \
+                AND NOT EXISTS (SELECT 1 FROM memories t \
+                                 WHERE t.tenant_id = m.tenant_id \
+                                   AND t.id = m.replaces_artifact_id \
+                                   AND t.status = 'promoted' AND t.is_tip) \
+                AND NOT EXISTS (SELECT 1 FROM memories p \
+                                 WHERE p.tenant_id = m.tenant_id \
+                                   AND p.workspace_id = m.workspace_id \
+                                   AND p.claim_key = m.claim_key \
+                                   AND p.status = 'promoted' AND p.is_tip) \
+              GROUP BY m.workspace_id, m.skill_name \
+              ORDER BY m.workspace_id, m.skill_name COLLATE \"C\" LIMIT $2",
+        )
+        .bind(tenant_id)
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(rows)
+    }
+
     async fn latest_published(
         &self,
         tenant_id: Uuid,
