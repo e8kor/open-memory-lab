@@ -117,6 +117,42 @@ impl Client {
         })
     }
 
+    /// [`Client::get`], waiting out a 429's `Retry-After` and asking again, for
+    /// a long walk of windows under a key held to a request budget (a
+    /// maintenance key's 60 a minute, ADR-0097 d18). At most
+    /// [`RETRY_WAIT_BUDGET`] is waited in all; past it the 429 is the
+    /// refusal, so a stuck server fails the walk by name.
+    ///
+    /// # Errors
+    ///
+    /// The server refused, could not be reached, or kept answering 429 past
+    /// the wait budget.
+    pub fn get_waiting(&self, path: &str) -> Result<(u16, Value), CliError> {
+        waiting_out_429(|| {
+            Ok(self
+                .agent
+                .get(&format!("{}{path}", self.server))
+                .set("Authorization", &self.bearer()?)
+                .call())
+        })
+    }
+
+    /// [`Client::post`] as [`Client::get_waiting`] reads a GET. A 429 is
+    /// answered before the request is admitted, so asking again repeats
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::get_waiting`].
+    pub fn post_waiting(
+        &self,
+        path: &str,
+        body: &Value,
+        opts: &CallOpts,
+    ) -> Result<(u16, Value), CliError> {
+        waiting_out_429(|| self.send_post(path, body, opts))
+    }
+
     /// GET; returns (status, parsed body).
     pub fn get(&self, path: &str) -> Result<(u16, Value), CliError> {
         let request = self
@@ -398,6 +434,48 @@ fn parse_lenient(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
 }
 
+/// The most a walk waits on 429s in all, so a server that never admits it
+/// fails the walk instead of holding it.
+pub const RETRY_WAIT_BUDGET: Duration = Duration::from_secs(600);
+
+/// One request sent again while the server answers 429 with `Retry-After`
+/// (one to sixty seconds each), until [`RETRY_WAIT_BUDGET`] is spent.
+fn waiting_out_429(
+    send: impl FnMut() -> Result<Result<ureq::Response, ureq::Error>, CliError>,
+) -> Result<(u16, Value), CliError> {
+    waiting_within(RETRY_WAIT_BUDGET, std::thread::sleep, send)
+}
+
+fn waiting_within(
+    budget: Duration,
+    mut sleep: impl FnMut(Duration),
+    mut send: impl FnMut() -> Result<Result<ureq::Response, ureq::Error>, CliError>,
+) -> Result<(u16, Value), CliError> {
+    let mut waited = Duration::ZERO;
+    loop {
+        let result = send()?;
+        if let Err(ureq::Error::Status(429, response)) = &result
+            && let Some(seconds) = response
+                .header("Retry-After")
+                .and_then(|s| s.trim().parse::<u64>().ok())
+        {
+            let wait = Duration::from_secs(seconds.clamp(1, 60));
+            if waited + wait <= budget {
+                eprintln!(
+                    "rate limited: waiting {}s before asking again ({}s of {}s spent)",
+                    wait.as_secs(),
+                    waited.as_secs(),
+                    budget.as_secs()
+                );
+                sleep(wait);
+                waited += wait;
+                continue;
+            }
+        }
+        return finish(result);
+    }
+}
+
 fn finish(result: Result<ureq::Response, ureq::Error>) -> Result<(u16, Value), CliError> {
     match result {
         Ok(response) => {
@@ -524,5 +602,79 @@ mod tests {
                 .expect("an answer");
         });
         assert_eq!(agent, format!("oml-cli/{version} hook/session-start"));
+    }
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::*;
+
+    fn limited(retry_after: Option<&str>) -> Result<ureq::Response, ureq::Error> {
+        let mut text = String::from("HTTP/1.1 429 Too Many Requests\r\n");
+        if let Some(seconds) = retry_after {
+            text.push_str(&format!("Retry-After: {seconds}\r\n"));
+        }
+        text.push_str(
+            "\r\n{\"error\":{\"code\":\"rate_limited\",\"message\":\"slow\",\"rule\":\"\"}}",
+        );
+        Err(ureq::Error::Status(429, text.parse().expect("a response")))
+    }
+
+    fn ok() -> Result<ureq::Response, ureq::Error> {
+        Ok("HTTP/1.1 200 OK\r\n\r\n{\"next_after_seq\":null}"
+            .parse()
+            .expect("a response"))
+    }
+
+    #[test]
+    fn a_429_is_waited_out_by_its_retry_after_and_the_request_sent_again() {
+        let mut answers = vec![ok(), limited(Some("7")), limited(Some("1"))];
+        let mut slept = Vec::new();
+        let got = waiting_within(
+            Duration::from_secs(600),
+            |d| slept.push(d.as_secs()),
+            || Ok(answers.pop().expect("an answer")),
+        )
+        .expect("the third answer is the success");
+        assert_eq!(got.0, 200);
+        assert_eq!(slept, vec![1, 7]);
+    }
+
+    #[test]
+    fn a_retry_after_is_held_to_one_through_sixty_seconds() {
+        let mut answers = vec![ok(), limited(Some("0")), limited(Some("3600"))];
+        let mut slept = Vec::new();
+        waiting_within(
+            Duration::from_secs(600),
+            |d| slept.push(d.as_secs()),
+            || Ok(answers.pop().expect("an answer")),
+        )
+        .expect("success");
+        assert_eq!(slept, vec![60, 1]);
+    }
+
+    #[test]
+    fn waiting_stops_at_the_budget_and_the_429_is_the_refusal() {
+        let mut slept = Vec::new();
+        let err = waiting_within(
+            Duration::from_secs(5),
+            |d| slept.push(d.as_secs()),
+            || Ok(limited(Some("2"))),
+        )
+        .expect_err("the budget is spent");
+        assert_eq!(slept, vec![2, 2], "two waits fit in 5 s, a third does not");
+        assert!(
+            matches!(err, CliError::Refused { status: 429, ref code, .. } if code == "rate_limited"),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_429_without_a_retry_after_is_refused_at_once() {
+        let mut slept = 0;
+        let err = waiting_within(Duration::from_secs(600), |_| slept += 1, || Ok(limited(None)))
+            .expect_err("refused");
+        assert_eq!(slept, 0);
+        assert!(matches!(err, CliError::Refused { status: 429, .. }), "{err:?}");
     }
 }
