@@ -751,6 +751,21 @@ where
             out.extend(nodes.iter().copied());
             return Ok(out);
         }
+        out.extend(self.person_reviewer_nodes(tenant_id, person, nodes).await?);
+        Ok(out)
+    }
+
+    /// The nodes of `nodes` on which a live key of `person`'s, neither
+    /// revoked, expired nor suspended, that counts as them holds reviewer
+    /// effective access, on the node or an ancestor (R1 of 2026-12-01;
+    /// ADR-0097 d5's reviewer person, amendment of 2026-12-03, answer 33).
+    pub(crate) async fn person_reviewer_nodes(
+        &self,
+        tenant_id: Uuid,
+        person: &oml_domain::name::Name,
+        nodes: &[Uuid],
+    ) -> Result<BTreeSet<Uuid>, AppError> {
+        let mut out = BTreeSet::new();
         let now = self.clock.now();
         let mut reviewers = Vec::new();
         for r in self.journal.web_person_reviewers(tenant_id).await? {

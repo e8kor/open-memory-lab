@@ -1000,10 +1000,6 @@ where
         if resolved.is_empty() {
             return Ok(Vec::new());
         }
-        // An admin's grant into an in-progress subtree waits on its
-        // reviewer person too, not built: refused by name (d5; core-9).
-        let nodes: Vec<Uuid> = resolved.iter().map(|g| g.node).collect();
-        self.refuse_in_progress_grants(tenant_id, &nodes).await?;
         // A pending key takes no added grant (ADR-0097 d23).
         if key.pending_act.is_some() {
             return Err(AppError::AdminAct(
@@ -1019,6 +1015,11 @@ where
             }
         }
         let prev = self.head_event(tenant_id).await?;
+        // An admin's grant into an in-progress subtree waits on a reviewer
+        // person of it too, and the act names its nodes, read after the
+        // head (ADR-0097 d5; amendment of 2026-12-03, answer 33).
+        let nodes: Vec<Uuid> = resolved.iter().map(|g| g.node).collect();
+        let in_progress = self.in_progress_nodes(tenant_id, &nodes).await?;
         let act = self
             .begin_admin_act(
                 admin,
@@ -1032,6 +1033,7 @@ where
                     // screen names and a grant at once under `sole_admin`
                     // notifies (ADR-0097 d6).
                     "root_persons": root_persons,
+                    "in_progress": in_progress.iter().map(Uuid::to_string).collect::<Vec<_>>(),
                 }),
                 reason,
                 serde_json::json!({

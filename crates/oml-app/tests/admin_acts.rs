@@ -4505,24 +4505,16 @@ async fn the_target_revokes_the_initiator_only_from_the_contest_only_sign_in() {
     );
 }
 
-/// An admin's grant into an in-progress subtree that would wait on a second
-/// admin person is refused by name: d5 has a person holding reviewer there
-/// confirm it as well, and that confirmation is not built, so no second
-/// admin alone applies it (ADR-0097 d5; review finding core-9).
-#[tokio::test]
-async fn an_admin_grant_into_an_in_progress_subtree_is_refused_by_name() {
+/// A tenant with an in-progress workspace `lab` whose reviewer key is
+/// rhea's, linked and accepted, and two admin persons, alice and bob, eight
+/// days old: an admin's grant into `lab` waits on a second admin person and
+/// on rhea (ADR-0097 d5; amendment of 2026-12-03, answer 33).
+async fn lab_with_a_reviewer_person() -> Rig {
     let r = rig().await;
     r.app
         .create_workspace(r.admin(), &name("lab"), Some(by_name("universe")), None)
         .await
         .expect("lab");
-    let on_lab = |role| GrantRequest {
-        node: by_name("lab"),
-        role,
-        deny: Vec::new(),
-        covers: Covers::Subtree,
-        create: false,
-    };
     let reviewer = r
         .app
         .issue_key(
@@ -4544,11 +4536,56 @@ async fn an_admin_grant_into_an_in_progress_subtree_is_refused_by_name() {
         )
         .await
         .expect("lab in progress");
-    // Two admin persons: the grant would wait on a second one.
     r.admin_person("alice").await;
+    for user in ["rhea", "pat"] {
+        let (entry, _) = r
+            .app
+            .allow_web_email(r.admin(), &entry_of(user, false))
+            .await
+            .expect("a person's entry");
+        r.app.web_ensure_keys(&entry).await.expect("session keys");
+    }
+    let alice = r.admin_session("alice").await;
+    r.app
+        .link_key_to_person(
+            Bearer::Session(&alice),
+            reviewer.key_id.into(),
+            &name("rhea"),
+            Some("rhea reviews the lab"),
+        )
+        .await
+        .expect("linked");
+    let rhea = r.person_session("rhea", Capacity::Web).await;
+    r.app
+        .accept_key_link(Bearer::Session(&rhea), reviewer.key_id.into())
+        .await
+        .expect("rhea accepts");
     r.admin_person("bob").await;
     r.clock.advance(8 * DAY);
-    let err = r
+    r
+}
+
+fn on_lab(role: Role) -> GrantRequest {
+    GrantRequest {
+        node: by_name("lab"),
+        role,
+        deny: Vec::new(),
+        covers: Covers::Subtree,
+        create: false,
+    }
+}
+
+/// An admin's grant into an in-progress subtree waits on two
+/// confirmations, a second admin person and a reviewer person of that
+/// subtree, in either order, and applies at the second; the act stays
+/// pending after the first, the reviewer person's To do lists it, and a
+/// person who reviews nothing there confirms nothing (ADR-0097 d5;
+/// amendment of 2026-12-03, answer 33; #535).
+#[tokio::test]
+async fn an_admin_grant_into_an_in_progress_subtree_waits_on_a_second_admin_and_its_reviewer_person()
+ {
+    let r = lab_with_a_reviewer_person().await;
+    let issued = r
         .app
         .issue_key_with_reason(
             r.admin(),
@@ -4559,18 +4596,82 @@ async fn an_admin_grant_into_an_in_progress_subtree_is_refused_by_name() {
             Some("an agent in the lab"),
         )
         .await
-        .unwrap_err();
+        .expect("a pending issuance, no longer refused");
+    let act = last_act(&r, "issue_key").await;
+    assert_eq!(act.state, AdminActState::PendingConfirmation);
     assert!(
-        matches!(err, AppError::AdminAct(AdminActRefusal::InProgressSubtree)),
-        "{err:?}"
+        act.target["in_progress"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "{}",
+        act.target
     );
-    // A workspace the issuance itself creates under the in-progress node,
-    // with its default grants, is refused the same way (re-review finding
-    // server-new-4): it does not exist yet, so its ancestry is the
-    // parent's.
-    let before = r.journal().await.len();
+    let rhea = r.person_session("rhea", Capacity::Web).await;
+    let listed = r
+        .app
+        .admin_acts_listed_by(
+            Bearer::Session(&rhea),
+            oml_app::types::AdminActsFilter::default(),
+            true,
+        )
+        .await
+        .expect("rhea's acts to confirm");
+    assert_eq!(
+        listed.iter().map(|(a, _)| a.act_id).collect::<Vec<_>>(),
+        vec![act.act_id],
+        "rhea's To do lists the act"
+    );
+    let pat = r.person_session("pat", Capacity::Web).await;
     let err = r
         .app
+        .confirm_admin_act(Bearer::Session(&pat), act.act_id, Some("me"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::NotAdminPerson)),
+        "{err:?}"
+    );
+    let bob = r.admin_session("bob").await;
+    let after_admin = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("confirmed"))
+        .await
+        .expect("bob confirms first");
+    assert_eq!(after_admin.state, AdminActState::PendingConfirmation);
+    assert!(
+        r.app.whoami(issued.value.as_str()).await.is_err(),
+        "the key waits on the reviewer person too"
+    );
+    let alice = r.admin_session("alice").await;
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&alice), act.act_id, Some("me too"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::ReviewerRequired)),
+        "{err:?}"
+    );
+    let done = r
+        .app
+        .confirm_admin_act(Bearer::Session(&rhea), act.act_id, Some("fine in the lab"))
+        .await
+        .expect("rhea confirms second");
+    assert_eq!(done.state, AdminActState::Confirmed);
+    r.app
+        .whoami(issued.value.as_str())
+        .await
+        .expect("the key authenticates once both confirmed");
+}
+
+/// The reviewer person may confirm first, and the second admin person's
+/// confirmation then applies the act, a workspace the issuance creates
+/// under the in-progress node among it (ADR-0097 d5, d30; amendment of
+/// 2026-12-03, answer 33; #535).
+#[tokio::test]
+async fn the_reviewer_person_confirms_first_and_the_second_admin_applies_the_act() {
+    let r = lab_with_a_reviewer_person().await;
+    r.app
         .issue_key_with_reason(
             r.admin(),
             &IssueKeyRequest {
@@ -4583,12 +4684,39 @@ async fn an_admin_grant_into_an_in_progress_subtree_is_refused_by_name() {
             Some("an agent in a new lab workspace"),
         )
         .await
+        .expect("a pending issuance");
+    let act = last_act(&r, "issue_key").await;
+    let rhea = r.person_session("rhea", Capacity::Web).await;
+    let first = r
+        .app
+        .confirm_admin_act(Bearer::Session(&rhea), act.act_id, Some("fine"))
+        .await
+        .expect("rhea confirms first");
+    assert_eq!(first.state, AdminActState::PendingConfirmation);
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&rhea), act.act_id, Some("again"))
+        .await
         .unwrap_err();
     assert!(
-        matches!(err, AppError::AdminAct(AdminActRefusal::InProgressSubtree)),
-        "{err:?}"
+        matches!(err, AppError::AdminAct(AdminActRefusal::NotAdminPerson)),
+        "the reviewer person confirms once: {err:?}"
     );
-    assert_eq!(r.journal().await.len(), before, "nothing is journalled");
+    let bob = r.admin_session("bob").await;
+    let done = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("confirmed"))
+        .await
+        .expect("bob confirms second");
+    assert_eq!(done.state, AdminActState::Confirmed);
+    assert!(
+        r.store
+            .resolve_name(r.boot.tenant_id, NamedKind::Workspace, &name("x"))
+            .await
+            .expect("a read")
+            .is_some(),
+        "the workspace is created at the second confirmation"
+    );
 }
 
 /// A key whose issuance waits on a second admin person authenticates on no

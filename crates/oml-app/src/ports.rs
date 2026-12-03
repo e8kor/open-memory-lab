@@ -311,6 +311,14 @@ pub enum MetadataFold {
     /// `pending_act` of the key the act issued, which authenticates from
     /// this commit on (d23).
     AdminAct(Box<crate::types::AdminActRecord>),
+    /// `admin.act` re-journalled with its state unchanged: a pending act's
+    /// first of two confirmations, kept in its `effect` while it waits on
+    /// the other (ADR-0097 d5; amendment of 2026-12-03, answer 33). The
+    /// store refuses an act that is not pending.
+    AdminActEffectKept {
+        act_id: Uuid,
+        effect: Value,
+    },
     /// `key.revoked`: the key resolves by its hash no more; its row, grants
     /// and denials stay as history. The store refuses a revocation of a key
     /// it does not hold (roles-and-keys.md key lifecycle; ADR-0025 d2). It

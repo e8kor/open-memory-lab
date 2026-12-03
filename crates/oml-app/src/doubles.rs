@@ -1991,6 +1991,20 @@ fn apply_fold(
                 )));
             }
         },
+        MetadataFold::AdminActEffectKept { act_id, effect } => {
+            match state.admin_acts.get_mut(&act_id) {
+                Some(held)
+                    if held.state == oml_domain::admin_act::AdminActState::PendingConfirmation =>
+                {
+                    held.effect = effect;
+                }
+                _ => {
+                    return Err(StoreError::Backend(format!(
+                        "admin act {act_id} is not pending"
+                    )));
+                }
+            }
+        }
         MetadataFold::AdminAct(act) => {
             use oml_domain::admin_act::AdminActState as St;
             match state.admin_acts.get_mut(&act.act_id) {

@@ -11497,6 +11497,32 @@ pub async fn an_admin_act_moves_once_and_its_confirmation_lets_the_pending_key_i
             .len(),
         1
     );
+    // A pending act's first of two confirmations changes its effect alone
+    // (ADR-0097 d5; amendment of 2026-12-03, answer 33).
+    let kept_effect = json!({
+        "key_id": key.key_id.to_string(),
+        "grants": [],
+        "confirmations": { "reviewer": "rhea" },
+    });
+    rig.commit(
+        store,
+        event_types::ADMIN_ACT,
+        json!({ "act_id": act_id.to_string() }),
+        MetadataFold::AdminActEffectKept {
+            act_id,
+            effect: kept_effect.clone(),
+        },
+        None,
+    )
+    .await
+    .expect("the first confirmation kept");
+    let stored = store
+        .admin_act(t, act_id)
+        .await
+        .expect("read")
+        .expect("act");
+    assert_eq!(stored.state, AdminActState::PendingConfirmation);
+    assert_eq!(stored.effect, kept_effect);
     let confirmed = AdminActRecord {
         state: AdminActState::Confirmed,
         confirmed_by_person: Some(Name::parse("bob").expect("a name")),
@@ -11542,6 +11568,21 @@ pub async fn an_admin_act_moves_once_and_its_confirmation_lets_the_pending_key_i
         .await
         .is_err(),
         "a confirmed act is declined by no later envelope"
+    );
+    assert!(
+        rig.commit(
+            store,
+            event_types::ADMIN_ACT,
+            json!({ "act_id": act_id.to_string() }),
+            MetadataFold::AdminActEffectKept {
+                act_id,
+                effect: json!({}),
+            },
+            None,
+        )
+        .await
+        .is_err(),
+        "a confirmed act keeps no later confirmation"
     );
     assert_eq!(store.chain_head(t).await.expect("head"), head);
 }

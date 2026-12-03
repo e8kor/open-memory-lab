@@ -2214,7 +2214,7 @@ Requires: admin key role.
 
 A second admin person confirms a pending widening act, which takes effect in this commit.
 
-Requires: admin key role, a key that counts as a live admin person of the tenant: a <user>-admin session key, or an admin key linked to its person.
+Requires: admin key role, a key that counts as a live admin person of the tenant: a <user>-admin session key, or an admin key linked to its person; or, for an act whose target names in_progress nodes, any key that counts as a person holding reviewer on each of them, on the node or an ancestor, who is neither the actor nor the admin person who confirmed it (amendment of 2026-12-03; since v0.9.1).
 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|
