@@ -436,11 +436,12 @@ pub(crate) fn kinds_nav(
             },
         );
     }
-    // The Releases view, on the Personal side (ADR-0085 d12; #417).
+    // The Releases view and Export, on the Personal side (ADR-0085 d12,
+    // #417; ADR-0084 d15, #465).
     if !admin {
         let _ = write!(
             out,
-            r#"<a href="{page}?workspace={encoded}&amp;kind=releases">Releases</a>"#
+            r#"<a href="{page}?workspace={encoded}&amp;kind=releases">Releases</a><a href="{page}?workspace={encoded}&amp;kind=export">Export</a>"#
         );
     }
     // The admin page's Fix tab (ADR-0096 d5).
@@ -856,6 +857,9 @@ pub async fn user_page(
     }
     if fields.get("kind") == Some("releases") {
         return crate::releases::page(&web, &session, &calls, &fields, next).await;
+    }
+    if fields.get("kind") == Some("export") {
+        return crate::export::page(&web, &session, &calls, &fields, next).await;
     }
     let kind = match kind_field(&fields, &calls) {
         Ok(kind) => kind,

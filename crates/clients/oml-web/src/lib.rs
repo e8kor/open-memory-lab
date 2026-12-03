@@ -19,6 +19,7 @@ pub mod config;
 mod diff;
 pub mod doctor;
 pub mod fix;
+mod export;
 pub mod imports;
 pub mod investigation;
 pub mod keys;

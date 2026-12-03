@@ -1143,6 +1143,14 @@ pub struct AdminVerdict {
     pub at: String,
 }
 
+/// A file the API answered in place of JSON: an export's age bundle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Download {
+    pub content_type: Option<String>,
+    pub content_disposition: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
 /// `GET /v2/admin/memories/{artifact_id}`: one memory with its full
 /// attribution (ADR-0045 d21).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -2360,6 +2368,40 @@ impl<T: Transport> Client<T> {
         idempotency_key: Option<&str>,
         body: Option<&Value>,
     ) -> Result<(R, bool), Error> {
+        let response = self
+            .respond(method, call, path, idempotency_key, body, "application/json")
+            .await?;
+        let status = response.status().as_u16();
+        // `204 No Content` decodes as JSON `null`, so an `Option` answer
+        // reads it as `None` and any other type refuses it.
+        let replayed = response
+            .headers()
+            .get(IDEMPOTENCY_REPLAY)
+            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"true"));
+        let body: &[u8] = if status == 204 {
+            b"null"
+        } else {
+            response.body()
+        };
+        serde_json::from_slice(body)
+            .map(|answer| (answer, replayed))
+            .map_err(|e| Error::Decode {
+                status,
+                why: e.to_string(),
+            })
+    }
+
+    /// One request, its answer whole when it succeeded: a refusal is the
+    /// API's [`Error`]. `accept` is the media type asked for.
+    async fn respond(
+        &self,
+        method: Method,
+        call: Option<&Call<'_>>,
+        path: String,
+        idempotency_key: Option<&str>,
+        body: Option<&Value>,
+        accept: &'static str,
+    ) -> Result<http::Response<Vec<u8>>, Error> {
         let bytes = body.map_or_else(Vec::new, |body| body.to_string().into_bytes());
         let mut request = Request::builder()
             .method(method)
@@ -2371,7 +2413,7 @@ impl<T: Transport> Client<T> {
             })?;
         let headers = request.headers_mut();
         headers.extend(self.fixed.clone());
-        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+        headers.insert(ACCEPT, HeaderValue::from_static(accept));
         if body.is_some() {
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         }
@@ -2411,23 +2453,60 @@ impl<T: Transport> Client<T> {
         if !response.status().is_success() {
             return Err(api_error(status, response.headers(), response.body()));
         }
-        // `204 No Content` decodes as JSON `null`, so an `Option` answer
-        // reads it as `None` and any other type refuses it.
-        let replayed = response
-            .headers()
-            .get(IDEMPOTENCY_REPLAY)
-            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"true"));
-        let body: &[u8] = if status == 204 {
-            b"null"
-        } else {
-            response.body()
+        Ok(response)
+    }
+
+    /// A `POST` whose answer is a file, not JSON: its bytes, media type
+    /// and name as the API sent them.
+    async fn post_download(
+        &self,
+        call: &Call<'_>,
+        path: String,
+        body: &Value,
+    ) -> Result<Download, Error> {
+        let response = self
+            .respond(
+                Method::POST,
+                Some(call),
+                path,
+                None,
+                Some(body),
+                "application/octet-stream",
+            )
+            .await?;
+        let header = |name: http::header::HeaderName| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
         };
-        serde_json::from_slice(body)
-            .map(|answer| (answer, replayed))
-            .map_err(|e| Error::Decode {
-                status,
-                why: e.to_string(),
-            })
+        Ok(Download {
+            content_type: header(CONTENT_TYPE),
+            content_disposition: header(http::header::CONTENT_DISPOSITION),
+            bytes: response.body().clone(),
+        })
+    }
+
+    /// `POST /v2/workspaces/{workspace}/exports`: the workspace's subtree
+    /// as a signed bundle encrypted to `recipients`, the age file itself
+    /// (ADR-0084 d15). Each export is a new bundle and journals its own
+    /// `workspace.exported`, so the route takes no idempotency key.
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn export_workspace(
+        &self,
+        call: &Call<'_>,
+        workspace: &str,
+        recipients: &[String],
+    ) -> Result<Download, Error> {
+        self.post_download(
+            call,
+            format!("/v2/workspaces/{}/exports", encode(workspace)),
+            &serde_json::json!({ "mode": "history", "recipients": recipients }),
+        )
+        .await
     }
 
     /// `GET /.well-known/oauth-authorization-server`. No credential.

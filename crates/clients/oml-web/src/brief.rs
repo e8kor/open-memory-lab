@@ -42,6 +42,7 @@ pub const WORKSPACE_ACTIONS: &[&str] = &[
     "withdraw_release",
     "acknowledge_release",
     "restore_release",
+    crate::export::EXPORT_ACTION,
 ];
 
 /// The refusal code of a second live proposal (ADR-0095 d5, d6).
@@ -322,6 +323,7 @@ fn defined(action: &str, name: &str) -> bool {
     match action {
         "propose_status" => matches!(name, "workspace" | "to"),
         "ratify_brief" => matches!(name, "workspace" | "edge_id" | "confirm"),
+        "export" => crate::export::defined(name),
         other => crate::releases::defined(other, name),
     }
 }
@@ -342,6 +344,9 @@ pub async fn act(
     };
     if crate::releases::RELEASE_ACTIONS.contains(&action) {
         return crate::releases::act(&web, &session, &calls, &fields, action).await;
+    }
+    if action == crate::export::EXPORT_ACTION {
+        return crate::export::act(&web, &session, &calls, &fields).await;
     }
     let Some(workspace) = fields.given("workspace") else {
         return acts::invalid("workspace is required", &calls);
