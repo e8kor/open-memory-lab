@@ -5870,6 +5870,7 @@ where
             Brief {
                 items: Vec::new(),
                 budget: brief_cut(&[], self.brief_max_tokens),
+                skipped: Vec::new(),
             }
         } else {
             self.brief(&caller, node).await?
@@ -7114,7 +7115,11 @@ where
         for memory in members.into_iter().take(budget.hits_served) {
             items.push(self.served(caller, memory).await?);
         }
-        Ok(Brief { items, budget })
+        Ok(Brief {
+            items,
+            budget,
+            skipped: Vec::new(),
+        })
     }
 
     /// The status read of the node, by id or name: its stored rung, the
