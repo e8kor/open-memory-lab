@@ -1198,6 +1198,10 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn record_heartbeat(&self, day: &str) -> impl Future<Output = Result<(), StoreError>> + Send {
+        timed("record_heartbeat", self.inner.record_heartbeat(day))
+    }
+
     fn purge_authentications(
         &self,
         tenant_id: Uuid,
@@ -1943,6 +1947,13 @@ impl<J: WebStore> WebStore for Timed<J> {
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send {
         timed("live_reading_keys", self.inner.live_reading_keys(tenant_id))
+    }
+
+    fn live_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send {
+        timed("live_keys", self.inner.live_keys(tenant_id))
     }
 
     fn live_tip_agent_keys(

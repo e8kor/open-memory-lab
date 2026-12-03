@@ -2452,8 +2452,12 @@ where
         claim
             .run(async move {
                 let rotated = retry_chain(|| {
-                    st.app
-                        .rotate_key(acting.bearer(), key.clone(), req.grace_seconds)
+                    st.app.rotate_key_with_reason(
+                        acting.bearer(),
+                        key.clone(),
+                        req.grace_seconds,
+                        req.reason.as_deref(),
+                    )
                 })
                 .await
                 .map_err(|e| console::ActFailure::first(map_app_error(e, ErrorContext::Write)))?;
@@ -2465,6 +2469,13 @@ where
                     "previous_valid_until": rotated.previous_valid_until.as_ref().map(|t| t.as_str()),
                     "journal_seq": rotated.journal_seq,
                 });
+                let mut answer = answer;
+                // A rotation of another admin's key or a person's key is an
+                // admin act; pending, its value authenticates nothing until
+                // a second admin person confirms it (ADR-0097 d14).
+                if let Some((act_id, state)) = &rotated.admin_act {
+                    answer["admin_act"] = json!({ "act_id": act_id, "state": state.as_str() });
+                }
                 let kept = console::without_secrets(&answer);
                 Ok(console::Acted {
                     status: StatusCode::OK,
@@ -4672,6 +4683,11 @@ struct VerdictBody {
 struct RotateBody {
     #[serde(default)]
     grace_seconds: Option<u32>,
+    /// The admin's reason, which a rotation of another admin's key or a
+    /// person's key requires outside `sole_admin` (ADR-0097 d26;
+    /// amendment of 2026-12-03, answer 32).
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Deserialize)]

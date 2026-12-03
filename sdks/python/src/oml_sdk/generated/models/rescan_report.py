@@ -126,6 +126,14 @@ class RescanReport:
         binding_reviewer_tip_read_keys (int | Unset): Person's keys this process served a workspace's tip because their
             person is an admin person or reviews it, marked binding_fallback, since it started; counted apart from
             binding_fallback_keys: doctor's binding.reviewer_tip_reads (ADR-0085 R1 of 2026-12-01). Since v0.9.0.
+        user_root_write_keys (list[str] | Unset): Each tenant key, by name or id, that writes (a contributor or a
+            submitter acting for no person) with a submitter grant on a node inside a person's root, where its new memories
+            are refused: doctor's user_root.tenant_writers; empty to a maintenance key (ADR-0044 d16, note of 2026-12-03;
+            #345). Since v0.9.1.
+        user_root_write_key_count (int | Unset): How many such keys. Since v0.9.1.
+        user_root_universe_write_key_count (int | Unset): Tenant writer keys whose submitter grant covers universe's
+            subtree, which reaches every person's root, and that user_root_write_keys does not list: doctor's
+            user_root.universe_writers. Since v0.9.1.
         tenant_persons (int | Unset): The tenant's persons, its user roots (B4 of 2026-11-30): a one_person key is one
             to narrow once it passes one. Since v0.9.0.
         binding_tip_agent_keys (int | Unset): Live agent and service keys at tip outside a user root whose scope lies
@@ -227,6 +235,9 @@ class RescanReport:
     binding_reviewer_tip_lapsed_key_count: int | Unset = UNSET
     binding_reviewer_tip_lapsed_keys: list[UUID] | Unset = UNSET
     binding_reviewer_tip_read_keys: int | Unset = UNSET
+    user_root_write_keys: list[str] | Unset = UNSET
+    user_root_write_key_count: int | Unset = UNSET
+    user_root_universe_write_key_count: int | Unset = UNSET
     tenant_persons: int | Unset = UNSET
     binding_tip_agent_keys: int | Unset = UNSET
     release_none_published_refusals: int | Unset = UNSET
@@ -407,6 +418,14 @@ class RescanReport:
 
         binding_reviewer_tip_read_keys = self.binding_reviewer_tip_read_keys
 
+        user_root_write_keys: list[str] | Unset = UNSET
+        if not isinstance(self.user_root_write_keys, Unset):
+            user_root_write_keys = self.user_root_write_keys
+
+        user_root_write_key_count = self.user_root_write_key_count
+
+        user_root_universe_write_key_count = self.user_root_universe_write_key_count
+
         tenant_persons = self.tenant_persons
 
         binding_tip_agent_keys = self.binding_tip_agent_keys
@@ -558,6 +577,14 @@ class RescanReport:
         if binding_reviewer_tip_read_keys is not UNSET:
             field_dict["binding_reviewer_tip_read_keys"] = (
                 binding_reviewer_tip_read_keys
+            )
+        if user_root_write_keys is not UNSET:
+            field_dict["user_root_write_keys"] = user_root_write_keys
+        if user_root_write_key_count is not UNSET:
+            field_dict["user_root_write_key_count"] = user_root_write_key_count
+        if user_root_universe_write_key_count is not UNSET:
+            field_dict["user_root_universe_write_key_count"] = (
+                user_root_universe_write_key_count
             )
         if tenant_persons is not UNSET:
             field_dict["tenant_persons"] = tenant_persons
@@ -853,6 +880,14 @@ class RescanReport:
 
         binding_reviewer_tip_read_keys = d.pop("binding_reviewer_tip_read_keys", UNSET)
 
+        user_root_write_keys = cast(list[str], d.pop("user_root_write_keys", UNSET))
+
+        user_root_write_key_count = d.pop("user_root_write_key_count", UNSET)
+
+        user_root_universe_write_key_count = d.pop(
+            "user_root_universe_write_key_count", UNSET
+        )
+
         tenant_persons = d.pop("tenant_persons", UNSET)
 
         binding_tip_agent_keys = d.pop("binding_tip_agent_keys", UNSET)
@@ -964,6 +999,9 @@ class RescanReport:
             binding_reviewer_tip_lapsed_key_count=binding_reviewer_tip_lapsed_key_count,
             binding_reviewer_tip_lapsed_keys=binding_reviewer_tip_lapsed_keys,
             binding_reviewer_tip_read_keys=binding_reviewer_tip_read_keys,
+            user_root_write_keys=user_root_write_keys,
+            user_root_write_key_count=user_root_write_key_count,
+            user_root_universe_write_key_count=user_root_universe_write_key_count,
             tenant_persons=tenant_persons,
             binding_tip_agent_keys=binding_tip_agent_keys,
             release_none_published_refusals=release_none_published_refusals,

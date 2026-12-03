@@ -397,14 +397,31 @@ async fn drop_dbs(created: &Mutex<Vec<String>>) {
 // The identical contract suite
 // ---------------------------------------------------------------------------
 
-#[tokio::test]
-async fn journal_store_contract_suite() {
-    if !splits().await {
-        return;
-    }
-    let created = Mutex::new(Vec::new());
-    run_journal_store_suite(|| fresh_store(&created)).await;
-    drop_dbs(&created).await;
+/// The suite runs on its own thread with a 64 MiB stack: polling its largest
+/// laws in a debug build outgrows the 2 MiB a test thread gets, which aborts
+/// the whole binary with a stack overflow rather than failing one test.
+#[test]
+fn journal_store_contract_suite() {
+    std::thread::Builder::new()
+        .name("journal_store_contract_suite".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime for the suite")
+                .block_on(async {
+                    if !splits().await {
+                        return;
+                    }
+                    let created = Mutex::new(Vec::new());
+                    run_journal_store_suite(|| fresh_store(&created)).await;
+                    drop_dbs(&created).await;
+                });
+        })
+        .expect("the suite's thread starts")
+        .join()
+        .expect("the suite passes");
 }
 
 /// The double's law over the real store: a legacy row with no stored

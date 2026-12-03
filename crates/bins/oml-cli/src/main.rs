@@ -446,7 +446,8 @@ enum KeysCommand {
         ttl: Option<String>,
         /// Why the code is minted; scanned and journalled with the mint.
         /// Outside a tenant that has only ever had one admin person an
-        /// admin's mint waits on a second admin person and requires it.
+        /// admin's mint waits on a second admin person and requires it; on
+        /// a terminal the CLI asks for one when it is not given.
         #[arg(long)]
         reason: Option<String>,
     },
@@ -506,6 +507,12 @@ enum KeysCommand {
         /// no value.
         #[arg(long, value_name = "FILE")]
         out: Option<std::path::PathBuf>,
+        /// Why the key is rotated; scanned and journalled. An admin's
+        /// rotation of another admin's key or a person's key waits on a
+        /// second admin person and requires it outside a tenant that has
+        /// only ever had one admin person.
+        #[arg(long)]
+        reason: Option<String>,
     },
     /// Revoke one key: it authenticates nothing afterwards on any path, and
     /// the keys it issued keep working. Journals key.revoked. An admin key
@@ -2684,6 +2691,9 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
         } => {
             let client = resolve(cli, &stored)?;
             let path = format!("/v2/keys/{}/connect-codes", segment(key_ref)?);
+            // An admin's mint is widening and, outside `sole_admin`, is
+            // refused without a reason (ADR-0097 d5, d6, d26; #569).
+            let reason = reason_or_prompt(reason.as_deref(), "the connect code")?;
             let mut body = match ttl {
                 Some(ttl) => json!({ "ttl_seconds": parse_ttl(ttl).map_err(CliError::Local)? }),
                 None => json!({}),
@@ -2708,6 +2718,7 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     key_ref,
                     grace,
                     out,
+                    reason,
                 },
         } => {
             if cli.json && out.is_some() {
@@ -2715,7 +2726,7 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     "--out writes the value to a file and prints none; drop --json",
                 ));
             }
-            let body = match grace {
+            let mut body = match grace {
                 Some(grace) => {
                     let secs = parse_ttl(grace)
                         .map_err(|e| CliError::Local(e.replacen("--ttl", "--grace", 1)))?;
@@ -2723,6 +2734,11 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 }
                 None => json!({}),
             };
+            // A rotation of another admin's key or a person's key is
+            // widening (ADR-0097 d14, d26).
+            if let Some(reason) = reason {
+                body["reason"] = json!(reason);
+            }
             let path = format!("/v2/keys/{}/rotate", segment(key_ref)?);
             let client = resolve(cli, &stored)?;
             // The owner-only file is created and claimed before anything is
@@ -2743,10 +2759,19 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 }
             };
             let value = response["value"].as_str().unwrap_or_default();
-            let until = response["previous_valid_until"].as_str().map_or_else(
-                || "now: it no longer authenticates".to_owned(),
-                |t| t.to_owned(),
-            );
+            let pending = response["admin_act"]["state"] == "pending_confirmation";
+            let until = if pending {
+                format!(
+                    "the confirmation: the rotation waits on another admin person, who confirms it \
+                     with oml admin confirm {}, and the new value authenticates nothing until then",
+                    field(&response["admin_act"], "act_id")
+                )
+            } else {
+                response["previous_valid_until"].as_str().map_or_else(
+                    || "now: it no longer authenticates".to_owned(),
+                    |t| t.to_owned(),
+                )
+            };
             match key_file {
                 Some(file) => {
                     let shown = file.shown().to_owned();
@@ -8058,6 +8083,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     lifecycle.extend(flagged_creates_doctor(rescan_read.as_ref()));
     lifecycle.extend(stranded_skills_doctor(rescan_read.as_ref()));
     lifecycle.extend(binding_doctor(rescan_read.as_ref()));
+    lifecycle.extend(user_root_writers_doctor(rescan_read.as_ref()));
     lifecycle.extend(operator_token_doctor(ready.as_ref()));
     let lifecycle_warn = lifecycle.iter().any(|line| line.starts_with("warn"));
     let lifecycle_fail = lifecycle.iter().any(|line| line.starts_with("fail"));
@@ -9169,6 +9195,52 @@ fn public_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// `binding.reviewer_tip_key` each `reviewer_tip` key still at `tip` (R1(b)
 /// of 2026-12-01), with the tenant's person count as an info line. A server
 /// before these fields reports none, and the lines are then absent.
+/// The admin's user-root lines (ADR-0044 d16; #345): the tenant keys that
+/// write, contributors and submitters acting for no person, with a
+/// submitter grant on a node inside a person's root, where only that
+/// person's keys start memories, so their new memories there are refused
+/// (`user_root.tenant_writers`, each key named to an admin key); and, an
+/// info line, the count of such keys whose submitter grant covers
+/// `universe`'s subtree, which reaches every root without naming one
+/// (`user_root.universe_writers`). Nothing from a server before the fields.
+fn user_root_writers_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
+    let Some(Ok(report)) = read else {
+        return Vec::new();
+    };
+    let Some(count) = report
+        .get("user_root_write_key_count")
+        .and_then(Value::as_u64)
+    else {
+        return Vec::new();
+    };
+    let mut lines = vec![if count == 0 {
+        "user_root.tenant_writers: 0".to_owned()
+    } else {
+        format!(
+            "warn user_root.tenant_writers: {count} tenant key(s) hold a submitter grant on a node inside a person's root, where only that person's keys start memories, so their new memories there are refused (submission.user_root_refused); issue each agent a key with --user <user>"
+        )
+    }];
+    for k in report
+        .get("user_root_write_keys")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        lines.push(format!(
+            "warn user_root.tenant_writers: key {}",
+            k.as_str().unwrap_or("?")
+        ));
+    }
+    let universe = report
+        .get("user_root_universe_write_key_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    lines.push(format!(
+        "info user_root.universe_writers: {universe} tenant key(s) hold a submitter grant over universe's subtree, which reaches every person's root; their new memories inside a root are refused"
+    ));
+    lines
+}
+
 fn binding_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
     let Some(Ok(report)) = read else {
         return Vec::new();
@@ -9270,7 +9342,7 @@ fn binding_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "binding.reviewer_tip_lapsed: 0".to_owned()
         } else {
             format!(
-                "warn binding.reviewer_tip_lapsed: {marked} agent key(s) issued at tip by an admin or a reviewer read as latest, because that person is no longer an admin person or a reviewer of the key's workspace, or is disabled; their reads of a protected or frozen workspace with approved content and no release are refused release.none_published. A person who qualifies issues a new key, or an admin narrows each with oml keys bind <key> latest"
+                "warn binding.reviewer_tip_lapsed: {marked} key(s) at tip read as latest: agent keys issued at tip by an admin or a reviewer who is no longer an admin person or a reviewer of the key's workspace, or is disabled, and tenant keys linked to a disabled person; their reads of a protected or frozen workspace with approved content and no release are refused release.none_published. A person who qualifies issues a new key, or an admin narrows each with oml keys bind <key> latest"
             )
         });
         for k in lapsed {
@@ -10432,9 +10504,8 @@ mod tests {
         });
         let lines = super::binding_doctor(Some(&Ok(report)));
         assert!(
-            lines
-                .iter()
-                .any(|l| l.starts_with("warn binding.reviewer_tip_lapsed: 1 agent key(s)")),
+            lines.iter().any(|l| l
+                .starts_with("warn binding.reviewer_tip_lapsed: 1 key(s) at tip read as latest")),
             "{lines:?}"
         );
         assert!(
@@ -11305,6 +11376,34 @@ mod tests {
             lifecycle_doctor(Some(&Ok(report))),
             vec!["warn admin.erase_shred_pending: 1 erase(s) demoted their claim and keep its bytes until a second admin person confirms the shred with oml admin confirm <act>, or declines it; the oldest is 7200 s old".to_owned()]
         );
+    }
+
+    #[test]
+    fn the_admin_doctor_names_the_tenant_keys_a_persons_root_refuses_and_counts_universe_writers() {
+        let report = json!({
+            "user_root_write_key_count": 2,
+            "user_root_write_keys": ["loader", "nightly"],
+            "user_root_universe_write_key_count": 3,
+        });
+        let lines = super::user_root_writers_doctor(Some(&Ok(report)));
+        assert!(
+            lines[0].starts_with("warn user_root.tenant_writers: 2 tenant key(s)"),
+            "{lines:?}"
+        );
+        assert_eq!(lines[1], "warn user_root.tenant_writers: key loader");
+        assert_eq!(lines[2], "warn user_root.tenant_writers: key nightly");
+        assert!(
+            lines[3].starts_with("info user_root.universe_writers: 3 tenant key(s)"),
+            "{lines:?}"
+        );
+        let quiet = json!({
+            "user_root_write_key_count": 0,
+            "user_root_write_keys": [],
+            "user_root_universe_write_key_count": 0,
+        });
+        let lines = super::user_root_writers_doctor(Some(&Ok(quiet)));
+        assert_eq!(lines[0], "user_root.tenant_writers: 0");
+        assert!(super::user_root_writers_doctor(Some(&Ok(json!({})))).is_empty());
     }
 
     #[test]

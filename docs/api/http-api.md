@@ -1392,6 +1392,7 @@ Requires: the key itself, so an agent rolls its own secret; an admin key role in
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `grace_seconds` | integer | no | How long the previous value keeps authenticating; omitted or 0, it stops at once. |
+| `reason` | string | no | The admin's reason, scanned and journalled in a rotation of another admin's key or a person's key, which requires it outside sole_admin; ignored otherwise. |
 
 **Responses.** `200` The key's new value, shown once, and when the previous one stops.; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `404` access.not_found — absent or outside read scope, indistinguishable by design.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 
@@ -2215,7 +2216,7 @@ Requires: admin key role.
 
 A second admin person confirms a pending widening act, which takes effect in this commit.
 
-Requires: admin key role, a key that counts as a live admin person of the tenant: a <user>-admin session key, or an admin key linked to its person.
+Requires: admin key role, a key that counts as a live admin person of the tenant: a <user>-admin session key, or an admin key linked to its person; or, for an act whose target names in_progress nodes, any key that counts as a person holding reviewer on each of them, on the node or an ancestor, who is neither the actor nor the admin person who confirmed it (amendment of 2026-12-03; since v0.9.1).
 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|

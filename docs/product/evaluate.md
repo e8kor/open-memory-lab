@@ -33,7 +33,7 @@ The rule that a second identity checks a write applies to administration too.
 - **One revoke.** `oml keys revoke` ends a key, its OAuth tokens and its connect codes at once. Nothing cascades to the keys it issued.
 - **Public workspaces.** An admin can mark a protected or frozen workspace outside every user root public, as a widening act. Every reader, contributor and reviewer key of the tenant then recalls its approved memories by default, marked public, without a grant there. A submitter key still recalls nothing, and no key of another tenant reads it.
 
-Not built yet: rotating another admin's key or a person's key under a second admin's confirmation; today it is refused, and the admin issues a new key and revokes the old one ([issue #534](https://github.com/e8kor/open-memory-lab/issues/534)). A grant into an in-progress workspace, which is to wait on a second admin person and that subtree's reviewer person, is refused today ([issue #535](https://github.com/e8kor/open-memory-lab/issues/535)). [Roles and keys](../architecture/roles-and-keys.md#admin-acts) has every act and refusal, and [administer a server](../guides/administering.md) the commands.
+Rotating another admin's key or a person's key waits on a second admin person's confirmation, and the new value works only from then. A grant into an in-progress workspace waits on a second admin person and a person who reviews that workspace, in either order. [Roles and keys](../architecture/roles-and-keys.md#admin-acts) has every act and refusal, and [administer a server](../guides/administering.md) the commands.
 
 ## What it costs
 

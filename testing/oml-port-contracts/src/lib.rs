@@ -11430,6 +11430,112 @@ pub async fn a_public_set_folds_the_flag_and_every_access_read_names_the_public_
     );
 }
 
+/// A contest's restoration of an admin entry, un-flagged or removed, keeps
+/// the `admin_since` the act took away rather than the restoration's time,
+/// on both the change and the re-insertion (ADR-0097 d8, d11; #536).
+pub async fn a_restored_admin_entry_keeps_the_admin_since_it_is_given<S: JournalStore>(store: &S) {
+    use oml_app::types::WebEntry;
+    let mut rig = ChainRig::new(536);
+    rig.seed_chain(store, 0).await;
+    let t = rig.tenant_id;
+    let email = oml_app::domain::web::Email::parse("carol@example.com").expect("an email");
+    let entry = |admin: bool| WebEntry {
+        tenant_id: t,
+        email: email.clone(),
+        user: Name::parse("carol").expect("a name"),
+        admin,
+        google_subject: None,
+        github_subject: None,
+        added_by: Uuid::from_u128(0x5360),
+        terms_version: None,
+        disabled_at: None,
+        pending: false,
+    };
+    async fn since<S: JournalStore>(store: &S, t: Uuid) -> Option<oml_app::domain::EventTime> {
+        store
+            .admin_standing(t)
+            .await
+            .expect("standing")
+            .persons
+            .into_iter()
+            .find(|p| p.user.as_str() == "carol")
+            .map(|p| p.admin_since)
+    }
+    rig.commit(
+        store,
+        event_types::WEB_EMAIL_ALLOWED,
+        json!({ "user": "carol", "admin": true }),
+        MetadataFold::WebEmailAllowed(entry(true)),
+        None,
+    )
+    .await
+    .expect("an admin entry");
+    let original = since(store, t).await.expect("carol is an admin person");
+    // An un-flag, then its contest's restoration.
+    rig.commit(
+        store,
+        event_types::WEB_EMAIL_CHANGED,
+        json!({ "user": "carol", "admin": false }),
+        MetadataFold::WebEmailChanged {
+            entry: entry(false),
+            keep_an_admin: false,
+        },
+        None,
+    )
+    .await
+    .expect("the un-flag");
+    assert_eq!(since(store, t).await, None);
+    rig.commit(
+        store,
+        event_types::WEB_EMAIL_CHANGED,
+        json!({ "user": "carol", "admin": true }),
+        MetadataFold::WebEntryRestored {
+            fold: Box::new(MetadataFold::WebEmailChanged {
+                entry: entry(true),
+                keep_an_admin: true,
+            }),
+            email_hash: email.digest(),
+            admin_since: original.clone(),
+        },
+        None,
+    )
+    .await
+    .expect("the restoration of the flag");
+    assert_eq!(
+        since(store, t).await,
+        Some(original.clone()),
+        "after an un-flag"
+    );
+    // A removal, then its contest's restoration.
+    rig.commit(
+        store,
+        event_types::WEB_EMAIL_REMOVED,
+        json!({ "user": "carol", "admin": true }),
+        MetadataFold::WebEmailRemoved {
+            email_hash: email.digest(),
+            keep_an_admin: false,
+        },
+        None,
+    )
+    .await
+    .expect("the removal");
+    assert_eq!(since(store, t).await, None);
+    rig.commit(
+        store,
+        event_types::WEB_EMAIL_ALLOWED,
+        json!({ "user": "carol", "admin": true }),
+        MetadataFold::WebEntryRestored {
+            fold: Box::new(MetadataFold::WebEmailAllowed(entry(true))),
+            email_hash: email.digest(),
+            admin_since: original.clone(),
+        },
+        None,
+    )
+    .await
+    .expect("the restoration of the entry");
+    assert_eq!(since(store, t).await, Some(original), "after a removal");
+}
+
 pub async fn an_admin_act_moves_once_and_its_confirmation_lets_the_pending_key_in<
     S: JournalStore,
 >(
@@ -11524,6 +11630,32 @@ pub async fn an_admin_act_moves_once_and_its_confirmation_lets_the_pending_key_i
             .len(),
         1
     );
+    // A pending act's first of two confirmations changes its effect alone
+    // (ADR-0097 d5; amendment of 2026-12-03, answer 33).
+    let kept_effect = json!({
+        "key_id": key.key_id.to_string(),
+        "grants": [],
+        "confirmations": { "reviewer": "rhea" },
+    });
+    rig.commit(
+        store,
+        event_types::ADMIN_ACT,
+        json!({ "act_id": act_id.to_string() }),
+        MetadataFold::AdminActEffectKept {
+            act_id,
+            effect: kept_effect.clone(),
+        },
+        None,
+    )
+    .await
+    .expect("the first confirmation kept");
+    let stored = store
+        .admin_act(t, act_id)
+        .await
+        .expect("read")
+        .expect("act");
+    assert_eq!(stored.state, AdminActState::PendingConfirmation);
+    assert_eq!(stored.effect, kept_effect);
     let confirmed = AdminActRecord {
         state: AdminActState::Confirmed,
         confirmed_by_person: Some(Name::parse("bob").expect("a name")),
@@ -11570,6 +11702,21 @@ pub async fn an_admin_act_moves_once_and_its_confirmation_lets_the_pending_key_i
         .is_err(),
         "a confirmed act is declined by no later envelope"
     );
+    assert!(
+        rig.commit(
+            store,
+            event_types::ADMIN_ACT,
+            json!({ "act_id": act_id.to_string() }),
+            MetadataFold::AdminActEffectKept {
+                act_id,
+                effect: json!({}),
+            },
+            None,
+        )
+        .await
+        .is_err(),
+        "a confirmed act keeps no later confirmation"
+    );
     assert_eq!(store.chain_head(t).await.expect("head"), head);
 }
 
@@ -11608,8 +11755,15 @@ pub async fn the_authentication_table_counts_a_key_a_day_and_a_recovery_settles_
         0,
         "an agent key is no admin authentication"
     );
+    for day in ["2026-01-03", "2026-01-01", "2026-01-02", "2026-01-01"] {
+        store.record_heartbeat(day).await.expect("a heartbeat");
+    }
     let coverage = store.authentication_coverage().await.expect("coverage");
-    assert_eq!(coverage.oldest_day.as_deref(), Some("2026-01-01"));
+    assert_eq!(
+        coverage.heartbeat_days,
+        ["2026-01-01", "2026-01-02", "2026-01-03"],
+        "each day once, oldest first"
+    );
     assert_eq!(
         store
             .purge_authentications(t, "2026-01-02")
@@ -11718,6 +11872,10 @@ where
     ))
     .await;
     Box::pin(an_investigation_counts_its_reads_and_closes_once(
+        &new_store().await,
+    ))
+    .await;
+    Box::pin(a_restored_admin_entry_keeps_the_admin_since_it_is_given(
         &new_store().await,
     ))
     .await;

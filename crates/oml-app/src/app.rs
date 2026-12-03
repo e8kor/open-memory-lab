@@ -11,6 +11,7 @@ mod auth;
 mod bindings;
 pub mod busy;
 pub use against_admin::{Freeze, OPERATOR_PRINCIPAL, OPERATOR_SETTLE_AFTER_US, UpgradeSweep};
+pub use root_reach::{RootReachSweep, UserRootWriters};
 mod emails;
 mod exports;
 mod federation;
@@ -35,6 +36,7 @@ mod gates;
 mod impact;
 mod rescan;
 mod revocation;
+mod root_reach;
 mod rotation;
 mod search;
 mod signup;
@@ -3915,10 +3917,11 @@ where
     ) -> Result<IssuedKey, AppError> {
         let tenant_id = issuer.tenant_id;
         let key_id = record.key_id;
-        // An admin's grant into an in-progress subtree waits on its reviewer
-        // person too, not built: refused by name (ADR-0097 d5; core-9). A
-        // grant on a workspace this issuance creates is read at the nearest
-        // node that exists, the created chain's parent (server-new-4).
+        // An admin's grant into an in-progress subtree waits on a reviewer
+        // person of it too, and the act names its nodes (ADR-0097 d5;
+        // amendment of 2026-12-03, answer 33). A grant on a workspace this
+        // issuance creates is read at the nearest node that exists, the
+        // created chain's parent (server-new-4).
         let created: std::collections::HashMap<Uuid, Option<Uuid>> = creations
             .iter()
             .map(|w| (w.workspace_id, w.parent_id))
@@ -3933,7 +3936,7 @@ where
                 node
             })
             .collect();
-        self.refuse_in_progress_grants(tenant_id, &nodes).await?;
+        let in_progress = self.in_progress_nodes(tenant_id, &nodes).await?;
         // The confirm screen flags a principal spelled as a person's name:
         // a user root holds it (ADR-0097 d23).
         let principal_names_person = match Name::parse_reference(&req.principal) {
@@ -3967,6 +3970,9 @@ where
             "until": timebox.and(record.expiry.as_ref()).map(EventTime::as_str),
             "timebox_nodes": timebox.map(|t| t.nodes.clone()),
             "renewal": timebox.is_some_and(|t| t.renewal),
+            // The in-progress nodes whose reviewer person confirms too
+            // (ADR-0097 d5; amendment of 2026-12-03, answer 33).
+            "in_progress": in_progress.iter().map(Uuid::to_string).collect::<Vec<_>>(),
             // The workspaces the issuance creates, which the confirm screen
             // names (ADR-0097 d30).
             "create_workspaces": creations

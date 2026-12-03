@@ -514,6 +514,9 @@ pub struct MemStore {
     /// When the authentication table was installed, deployment wide: the
     /// epoch until a test sets it (ADR-0097, answer 24).
     authentications_installed_at: Arc<Mutex<Option<EventTime>>>,
+    /// The days the server ran, deployment wide (0090; answer 35 of
+    /// 2026-12-03).
+    heartbeat_days: Arc<Mutex<BTreeSet<String>>>,
     /// Every authentication row write fails as a lost connection would,
     /// until disarmed (ADR-0097, answer 26 reading 2).
     fail_authentication_writes: Arc<AtomicBool>,
@@ -2001,6 +2004,20 @@ fn apply_fold(
                 )));
             }
         },
+        MetadataFold::AdminActEffectKept { act_id, effect } => {
+            match state.admin_acts.get_mut(&act_id) {
+                Some(held)
+                    if held.state == oml_domain::admin_act::AdminActState::PendingConfirmation =>
+                {
+                    held.effect = effect;
+                }
+                _ => {
+                    return Err(StoreError::Backend(format!(
+                        "admin act {act_id} is not pending"
+                    )));
+                }
+            }
+        }
         MetadataFold::AdminAct(act) => {
             use oml_domain::admin_act::AdminActState as St;
             match state.admin_acts.get_mut(&act.act_id) {
@@ -2346,6 +2363,18 @@ fn apply_fold(
             }
             state.web_entries.insert(hash, entry);
             fold_admin_standing(state, hash, at, false);
+        }
+        MetadataFold::WebEntryRestored {
+            fold,
+            email_hash,
+            admin_since,
+        } => {
+            apply_fold(state, tenant_id, *fold, seq, at)?;
+            // The restored flag keeps the acceptance the act took away
+            // (ADR-0097 d8, d11; #536).
+            if state.admin_since.contains_key(&email_hash.0) {
+                state.admin_since.insert(email_hash.0, admin_since);
+            }
         }
         MetadataFold::WebEmailChanged {
             entry,
@@ -6281,24 +6310,14 @@ impl JournalStore for MemStore {
     async fn authentication_coverage(
         &self,
     ) -> Result<crate::types::AuthenticationCoverage, StoreError> {
-        let tenants: Vec<Arc<Mutex<TenantState>>> = self
-            .tenants
-            .lock()
-            .expect("tenants lock")
-            .values()
+        let held = self.heartbeat_days.lock().expect("heartbeat lock");
+        let keep = usize::try_from(crate::types::HEARTBEAT_DAYS_READ).unwrap_or(usize::MAX);
+        let heartbeat_days: Vec<String> = held
+            .iter()
+            .skip(held.len().saturating_sub(keep))
             .cloned()
             .collect();
-        let oldest_day = tenants
-            .iter()
-            .filter_map(|t| {
-                t.lock()
-                    .expect("tenant lock")
-                    .authentications
-                    .keys()
-                    .map(|(_, day)| day.clone())
-                    .min()
-            })
-            .min();
+        drop(held);
         let installed_at = self
             .authentications_installed_at
             .lock()
@@ -6312,9 +6331,17 @@ impl JournalStore for MemStore {
                 EventTime::parse(FIXED_CLOCK_START).expect("the fixed clock's start")
             });
         Ok(crate::types::AuthenticationCoverage {
-            oldest_day,
+            heartbeat_days,
             installed_at,
         })
+    }
+
+    async fn record_heartbeat(&self, day: &str) -> Result<(), StoreError> {
+        self.heartbeat_days
+            .lock()
+            .expect("heartbeat lock")
+            .insert(day.to_owned());
+        Ok(())
     }
 
     async fn purge_authentications(
@@ -7973,6 +8000,12 @@ impl WebStore for MemStore {
             k.revoked_at.is_none()
                 && k.credential == crate::types::Credential::Bearer
                 && k.role != Role::Admin
+        }))
+    }
+
+    async fn live_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        Ok(self.tenant_keys(tenant_id, |k| {
+            k.revoked_at.is_none() && k.role != Role::Admin
         }))
     }
 

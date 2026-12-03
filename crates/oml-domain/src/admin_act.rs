@@ -216,6 +216,10 @@ pub enum AdminActKind {
     WorkspacePublicSet,
     /// Accepting federation for a workspace (d5; ADR-0072 d5).
     AcceptFederation,
+    /// An admin's rotation of another admin person's key or of a key in a
+    /// person's root, whose new value the rotating admin would hold
+    /// (d14's note; amendment of 2026-12-03, answer 32).
+    RotateHeldKey,
     /// A tenant federation policy that searches more: federation on, the
     /// `wide` default or more sources (d5).
     WidenFederationPolicy,
@@ -278,6 +282,7 @@ pub const ADMIN_ACT_KINDS: &[AdminActKind] = &[
     AdminActKind::RaiseLimits,
     AdminActKind::WorkspacePublicSet,
     AdminActKind::AcceptFederation,
+    AdminActKind::RotateHeldKey,
     AdminActKind::WidenFederationPolicy,
     AdminActKind::LinkKey,
     AdminActKind::RevokeAdminKey,
@@ -325,6 +330,7 @@ impl AdminActKind {
             | K::RaiseLimits
             | K::WorkspacePublicSet
             | K::AcceptFederation
+            | K::RotateHeldKey
             | K::WidenFederationPolicy => AdminActClass::Widening,
             K::LinkKey => AdminActClass::Consent,
             K::RevokeAdminKey
@@ -372,6 +378,7 @@ impl AdminActKind {
             K::RaiseLimits => "raise_limits",
             K::WorkspacePublicSet => "workspace_public_set",
             K::AcceptFederation => "accept_federation",
+            K::RotateHeldKey => "rotate_held_key",
             K::WidenFederationPolicy => "widen_federation_policy",
             K::LinkKey => "link_key",
             K::RevokeAdminKey => "revoke_admin_key",
