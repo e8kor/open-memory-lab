@@ -61,6 +61,7 @@ From the maintainers' own runs on one 8-vCPU host with PostgreSQL:
 - Recall at 99,721 readable memories, universe scope, default pipeline `bm25-postings`: p95 25.5 ms measured at the database. The run held 165,000 memories in all, of which 99,721 were readable in that scope. Source: `bench/scale/REPORT.md`.
 - Reranking: a recall that waits longer than `search.rerank.timeout_ms` for one of the `search.rerank.max_concurrent` slots serves the unreranked order and says why.
 - Details and method: [benchmarks](../benchmarks/index.md).
+- A submit's and supersede's read of its claim key's state (`claim_key_state`; migration 0096, #328): the greatest stored version of the key in a workspace and whether any version is live or demoted, one index-only probe of `memories_claim_chain` on the three key columns. It read every row of the workspace before: 17.6 ms at 63,002 versions on PostgreSQL 18, inside the window in which a concurrent write forces a retry (#100). The index holds one entry for every stored version, so each insert and each status change writes one more index entry, and a tenant partition's build at the migration blocks that tenant's writes for its length. The store's test pins the plan; the production timing at about 60,000 versions is not measured.
 
 ## Not measured yet
 

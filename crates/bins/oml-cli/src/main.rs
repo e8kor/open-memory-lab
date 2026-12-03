@@ -5859,10 +5859,12 @@ fn run_rescan(
         std::collections::BTreeMap::new();
     loop {
         let path = format!("/v2/admin/rescan?after_seq={after}");
+        // A maintenance key is held to a request budget, so a window answered
+        // 429 is asked again after its Retry-After, from the same cursor.
         let (_, page) = if record_held {
-            client.post(&path, &json!({}), &write_opts())?
+            client.post_waiting(&path, &json!({}), &write_opts())?
         } else {
-            client.get(&path)?
+            client.get_waiting(&path)?
         };
         version = page["scanner_version"].clone();
         scanned += page["scanned"].as_u64().unwrap_or(0);
