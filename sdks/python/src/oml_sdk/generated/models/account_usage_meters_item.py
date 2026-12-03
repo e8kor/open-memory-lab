@@ -15,7 +15,7 @@ T = TypeVar("T", bound="AccountUsageMetersItem")
 class AccountUsageMetersItem:
     """
     Attributes:
-        meter (AccountUsageMetersItemMeter):
+        meter (AccountUsageMetersItemMeter): test_runs is a flow with no limit, added last (ADR-0086 d5). Since v0.9.1.
         used (int):
         limit (int | None):
         percent (int | None):

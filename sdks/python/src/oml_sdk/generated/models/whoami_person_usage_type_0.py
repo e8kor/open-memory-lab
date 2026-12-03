@@ -23,6 +23,8 @@ class WhoamiPersonUsageType0:
         connections (int | Unset):
         workspaces (int | Unset): Live workspaces under the account's root, the root excluded (ADR-0095 d4). Since
             v0.8.5.
+        test_runs (int | Unset): Test runs this UTC month by the account's keys, a count with no limit (ADR-0086 d5).
+            Since v0.9.1.
     """
 
     memories: int | Unset = UNSET
@@ -32,6 +34,7 @@ class WhoamiPersonUsageType0:
     keys: int | Unset = UNSET
     connections: int | Unset = UNSET
     workspaces: int | Unset = UNSET
+    test_runs: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,6 +51,8 @@ class WhoamiPersonUsageType0:
         connections = self.connections
 
         workspaces = self.workspaces
+
+        test_runs = self.test_runs
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -66,6 +71,8 @@ class WhoamiPersonUsageType0:
             field_dict["connections"] = connections
         if workspaces is not UNSET:
             field_dict["workspaces"] = workspaces
+        if test_runs is not UNSET:
+            field_dict["test_runs"] = test_runs
 
         return field_dict
 
@@ -86,6 +93,8 @@ class WhoamiPersonUsageType0:
 
         workspaces = d.pop("workspaces", UNSET)
 
+        test_runs = d.pop("test_runs", UNSET)
+
         whoami_person_usage_type_0 = cls(
             memories=memories,
             text_bytes=text_bytes,
@@ -94,6 +103,7 @@ class WhoamiPersonUsageType0:
             keys=keys,
             connections=connections,
             workspaces=workspaces,
+            test_runs=test_runs,
         )
 
         whoami_person_usage_type_0.additional_properties = d

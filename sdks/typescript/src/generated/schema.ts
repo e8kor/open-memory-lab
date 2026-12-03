@@ -2958,6 +2958,8 @@ export interface components {
                 connections?: number;
                 /** @description Live workspaces under the account's root, the root excluded (ADR-0095 d4). Since v0.8.5. */
                 workspaces?: number;
+                /** @description Test runs this UTC month by the account's keys, a count with no limit (ADR-0086 d5). Since v0.9.1. */
+                test_runs?: number;
             };
             quotas: {
                 memories?: number;
@@ -5218,6 +5220,8 @@ export interface components {
                 connections?: number;
                 /** @description Live workspaces under the account's root, the root excluded (ADR-0095 d4). Since v0.8.5. */
                 workspaces?: number;
+                /** @description Test runs this UTC month by the account's keys, a count with no limit (ADR-0086 d5). Since v0.9.1. */
+                test_runs?: number;
             } | null;
             quotas: {
                 memories?: number;
@@ -5564,8 +5568,11 @@ export interface components {
             /** @description The UTC month the flows count, YYYY-MM. */
             period: string;
             meters: {
-                /** @enum {string} */
-                meter: "memories" | "text_bytes" | "writes" | "recalls" | "keys" | "connections" | "workspaces";
+                /**
+                 * @description test_runs is a flow with no limit, added last (ADR-0086 d5). Since v0.9.1.
+                 * @enum {string}
+                 */
+                meter: "memories" | "text_bytes" | "writes" | "recalls" | "keys" | "connections" | "workspaces" | "test_runs";
                 used: number;
                 limit: number | null;
                 percent: number | null;
@@ -5606,6 +5613,8 @@ export interface components {
                 connections: number;
                 /** @description Live workspaces under the account's root when the day closed (ADR-0095 d4). Since v0.8.5. */
                 workspaces?: number;
+                /** @description The account's test runs that UTC day; 0 on a day closed before v0.9.1 whose activity had been dropped (ADR-0086 d5). Since v0.9.1. */
+                test_runs?: number;
             }[];
         };
         UsageDrift: {

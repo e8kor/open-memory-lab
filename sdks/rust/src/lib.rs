@@ -1257,6 +1257,10 @@ pub struct Usage {
     /// Absent from an API before the `workspaces` meter (ADR-0095 d4).
     #[serde(default)]
     pub workspaces: Option<u64>,
+    /// This month's test runs, a count with no limit; absent from an API
+    /// before v0.9.1 (ADR-0086 d5).
+    #[serde(default)]
+    pub test_runs: Option<u64>,
 }
 
 /// A person's limits, each `None` where the quota is unlimited (the API

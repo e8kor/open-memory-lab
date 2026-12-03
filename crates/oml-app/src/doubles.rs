@@ -3977,6 +3977,14 @@ fn account_usage(
             *r == root && day.as_str() >= from.as_str() && day.as_str() < until.as_str()
         })
         .fold((0, 0), |(w, r), (_, (dw, dr))| (w + dw, r + dr));
+    let test_runs = state
+        .test_run_meter
+        .iter()
+        .filter(|((r, day), _)| {
+            *r == root && day.as_str() >= from.as_str() && day.as_str() < until.as_str()
+        })
+        .map(|(_, n)| n)
+        .sum();
     let keys: Vec<Uuid> = state
         .keys
         .values()
@@ -4005,6 +4013,7 @@ fn account_usage(
         keys: keys.len() as u64,
         connections,
         workspaces,
+        test_runs,
     }
 }
 

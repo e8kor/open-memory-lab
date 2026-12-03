@@ -119,10 +119,10 @@ fn halves(n: u64) -> String {
 }
 
 /// The meters `usage` and `limits` carry, in the order the API lists them:
-/// memories, text stored, writes this month, keys, connections, workspaces.
-/// A count an API before the meters does not serve is left out, never shown
-/// as zero.
-/// `recalls`, which has no limit, is not on these fields.
+/// memories, text stored, writes this month, recalls this month, keys,
+/// connections, workspaces, test runs this month. A count an API before the
+/// meters does not serve is left out, never shown as zero. `recalls` and
+/// `test_runs` have no limit.
 pub(crate) fn readings(usage: &Usage, limits: &Limits) -> Vec<Reading> {
     let mut out = vec![Reading {
         name: "Memories",
@@ -174,6 +174,16 @@ pub(crate) fn readings(usage: &Usage, limits: &Limits) -> Vec<Reading> {
             name: "Workspaces",
             used,
             limit: limits.workspaces,
+            bytes: false,
+        });
+    }
+    // This month's test runs, a count with no limit (ADR-0086 d5, note of
+    // 2026-12-03).
+    if let Some(used) = usage.test_runs {
+        out.push(Reading {
+            name: "Test runs this month",
+            used,
+            limit: None,
             bytes: false,
         });
     }
@@ -321,6 +331,43 @@ pub(crate) fn unavailable(request_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The card draws the month's test runs last, as a count with no limit
+    /// and no meter bar, and leaves the line out where the API serves no
+    /// count (ADR-0086 d5, note of 2026-12-03; #554).
+    #[test]
+    fn the_usage_card_shows_the_months_test_runs_as_a_count_with_no_limit() {
+        let person = |usage: serde_json::Value| -> Person {
+            serde_json::from_value(serde_json::json!({
+                "user": "ada",
+                "under_quotas": true,
+                "usage": usage,
+                "quotas": { "memories": 100, "keys": 5, "connections": 5 },
+                "deletion_requested_at": null,
+            }))
+            .expect("a person")
+        };
+        let counts = serde_json::json!({
+            "memories": 1, "text_bytes": 10, "writes": 2, "recalls": 3,
+            "keys": 1, "connections": 0, "workspaces": 0, "test_runs": 4,
+        });
+        let page = card(&person(counts)).expect("a card");
+        assert!(
+            page.contains(
+                r#"<tr><td>Test runs this month</td><td><span class="mono">4</span></td><td></td></tr>"#
+            ),
+            "{page}"
+        );
+        let runs = page.find("Test runs this month").expect("the line");
+        let requests = page.find("Requests, per key").expect("the rate");
+        assert!(runs < requests, "the last meter, before the rate");
+        let before = serde_json::json!({ "memories": 1, "keys": 1, "connections": 0 });
+        let page = card(&person(before)).expect("a card");
+        assert!(
+            !page.contains("Test runs"),
+            "no count served, no line: {page}"
+        );
+    }
 
     fn reading(used: u64, limit: Option<u64>) -> Reading {
         Reading {
