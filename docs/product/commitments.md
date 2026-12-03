@@ -33,6 +33,7 @@ Guarantee 6 depends on three deployment settings: `FORCE ROW LEVEL SECURITY` on 
 - **Exactly-once lake writes.** This rests on the Delta library's transaction-identifier behavior, which has not been tested under load.
 - **Access changes.** A denied or revoked key or a withdrawn grant stops acting at the key's next request. The server recomputes access from the record on every request.
 - **A second admin person for widening.** An admin act that widens access, such as issuing a key, adding a grant, minting a connect code, raising a limit, adding an admin or marking a workspace public, takes effect only when a second admin person, an admin for at least seven days, confirms it. The bound: a tenant that has never had two admin persons acts at once, and every such act is marked `sole_admin`; once it has had two, it never returns to that state, even after a drop to one; a time-boxed key of at most 24 hours in shared workspaces takes effect at once and is settled afterwards. See [roles and keys](../architecture/roles-and-keys.md#admin-acts).
+- **What a newer version reveals to a release-bound key.** A key bound to `latest` or a pin is never served the text or title of an approved version its release does not hold, outside the bounds stated for release-bound reads. The version's metadata is outside that guarantee: its claim key, id and version number can reach the key in the events tail, in the claim and brief edge listings, and in the similar memories a write answers with.
 
 ## Provided, not measured
 
