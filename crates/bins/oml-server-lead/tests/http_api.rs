@@ -12635,7 +12635,7 @@ async fn the_author_withdraws_its_held_version_over_http_and_the_route_refuses_b
 /// ADR-0077 d2; #487).
 #[tokio::test]
 async fn the_authors_own_read_serves_when_its_version_was_rejected_or_withdrawn_and_no_other_key_does()
-{
+ {
     let Some(fx) = fix_rig().await else {
         return;
     };
@@ -12649,7 +12649,13 @@ async fn the_authors_own_read_serves_when_its_version_was_rejected_or_withdrawn_
             .workspace(&crew)
             .body(json!({"verb": "remember", "claim_key": claim_key, "kind": "memory", "body": format!("{claim_key} note")}))
     };
-    let (status, _, rejected) = send(router, "POST", "/v1/memories", submit("d-1", "rejected-note")).await;
+    let (status, _, rejected) = send(
+        router,
+        "POST",
+        "/v1/memories",
+        submit("d-1", "rejected-note"),
+    )
+    .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{rejected}");
     let rejected = rejected["artifact_id"].as_str().expect("id").to_owned();
     let (status, _, serve) = send(
@@ -12665,13 +12671,19 @@ async fn the_authors_own_read_serves_when_its_version_was_rejected_or_withdrawn_
         router,
         "POST",
         "/v2/review/verdicts",
-        Call::auth(&reviewer)
-            .idem("d-v")
-            .body(json!({"serve_id": serve["serve_id"], "verdict": "reject", "reason": "not a fact"})),
+        Call::auth(&reviewer).idem("d-v").body(
+            json!({"serve_id": serve["serve_id"], "verdict": "reject", "reason": "not a fact"}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{verdict}");
-    let (status, _, withdrawn) = send(router, "POST", "/v1/memories", submit("d-2", "withdrawn-note")).await;
+    let (status, _, withdrawn) = send(
+        router,
+        "POST",
+        "/v1/memories",
+        submit("d-2", "withdrawn-note"),
+    )
+    .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{withdrawn}");
     let withdrawn = withdrawn["artifact_id"].as_str().expect("id").to_owned();
     let (status, _, receipt) = send(
@@ -12684,13 +12696,7 @@ async fn the_authors_own_read_serves_when_its_version_was_rejected_or_withdrawn_
     assert_eq!(status, StatusCode::OK, "{receipt}");
 
     // The author's own listing and one-memory read carry the instant.
-    let (status, _, page) = send(
-        router,
-        "GET",
-        "/v1/memories?own=true",
-        Call::auth(&writer),
-    )
-    .await;
+    let (status, _, page) = send(router, "GET", "/v1/memories?own=true", Call::auth(&writer)).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let items: Vec<&Value> = page["items"]
         .as_array()
@@ -12705,7 +12711,9 @@ async fn the_authors_own_read_serves_when_its_version_was_rejected_or_withdrawn_
         } else {
             ("withdrawn_at", "rejected_at")
         };
-        let at = item[has].as_str().unwrap_or_else(|| panic!("{has}: {item}"));
+        let at = item[has]
+            .as_str()
+            .unwrap_or_else(|| panic!("{has}: {item}"));
         assert!(EventTime::parse(at).is_ok(), "{item}");
         assert!(item.get(lacks).is_none(), "{item}");
     }
@@ -12729,10 +12737,17 @@ async fn the_authors_own_read_serves_when_its_version_was_rejected_or_withdrawn_
     // No other key's read carries either field, the reviewer's included.
     for other in [&reviewer, &fx.reader, &fx.agent, &fx.rig.admin] {
         for id in [&rejected, &withdrawn] {
-            let (status, _, body) =
-                send(router, "GET", &format!("/v1/memories/{id}"), Call::auth(other)).await;
+            let (status, _, body) = send(
+                router,
+                "GET",
+                &format!("/v1/memories/{id}"),
+                Call::auth(other),
+            )
+            .await;
+            // A read, a not-found or the admin key's verb ceiling: none
+            // carries the instant.
             assert!(
-                status == StatusCode::OK || status == StatusCode::NOT_FOUND,
+                [StatusCode::OK, StatusCode::NOT_FOUND, StatusCode::FORBIDDEN].contains(&status),
                 "{status}: {body}"
             );
             assert!(body.get("rejected_at").is_none(), "{body}");

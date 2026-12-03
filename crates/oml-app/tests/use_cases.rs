@@ -17497,8 +17497,7 @@ async fn demoting_the_only_promoted_version_serves_nothing_for_the_claim() {
 /// is told which versions were demoted and by which fix, and the author's
 /// own read, which no reviewer reads from, is not (ADR-0089 O8; #503).
 #[tokio::test]
-async fn a_held_version_continuing_a_fully_demoted_claim_tells_its_reviewer_which_fix_demoted_it()
-{
+async fn a_held_version_continuing_a_fully_demoted_claim_tells_its_reviewer_which_fix_demoted_it() {
     let store = MemStore::new();
     let app = app_over(store.clone());
     let (boot, crew) = fix_tenant(&app).await;
@@ -17536,7 +17535,10 @@ async fn a_held_version_continuing_a_fully_demoted_claim_tells_its_reviewer_whic
     assert_eq!(continues.versions, vec![1]);
     assert_eq!(continues.fix_ids, vec![demotion.fix_id]);
     let own = app.get_memory(&writer.value, back).await.expect("own read");
-    assert_eq!(own.continues_demoted, None, "only the review surfaces say so");
+    assert_eq!(
+        own.continues_demoted, None,
+        "only the review surfaces say so"
+    );
 }
 
 #[tokio::test]

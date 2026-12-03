@@ -553,7 +553,6 @@ pub struct ImportedAuthor {
     pub pseudonym: Option<String>,
 }
 
-
 /// What a reviewer is told of a held version continuing a claim whose
 /// versions were demoted (ADR-0089 O8; #503).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

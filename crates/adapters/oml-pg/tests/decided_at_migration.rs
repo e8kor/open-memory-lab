@@ -73,6 +73,15 @@ async fn partition_for(conn: &mut PgConnection, tenant: Uuid) {
     }
 }
 
+/// A seeded version: its id, state, its ending event and instant, and the
+/// instant 0094 keeps.
+type Seeded = (
+    u128,
+    &'static str,
+    Option<(&'static str, &'static str)>,
+    Option<&'static str>,
+);
+
 /// Four ended or live versions of one tenant, seeded before the migration
 /// with their journal events, each event at its own instant: a rejection, a
 /// withdrawal, a held version and a rejection whose event the journal does
@@ -110,8 +119,8 @@ async fn migration_0094_backfills_each_rejected_or_withdrawn_versions_decision_i
     .expect("universe");
     let author = Uuid::from_u128(0xC094);
     sqlx::query(
-        "INSERT INTO api_keys (id, tenant_id, name, role, principal, issued_seq) \
-         VALUES ($1, $2, 'agent', 'writer', 'acme/agent', 1)",
+        "INSERT INTO api_keys (id, tenant_id, name, role, principal, issued_seq, credential) \
+         VALUES ($1, $2, 'agent', 'contributor', 'acme/agent', 1, 'bearer')",
     )
     .bind(author)
     .bind(tenant)
@@ -119,28 +128,29 @@ async fn migration_0094_backfills_each_rejected_or_withdrawn_versions_decision_i
     .await
     .expect("author key");
     let mut seq = 10_i64;
-    let mut journal = async |conn: &mut PgConnection, event_type: &str, payload: String, at: &str| {
-        seq += 1;
-        let event = Uuid::from_u128(0xE094_0000 + u128::try_from(seq).expect("small"));
-        sqlx::query(
-            "INSERT INTO journal (tenant_id, seq, event_id, event_type, prev_hash, principal, \
+    let mut journal =
+        async |conn: &mut PgConnection, event_type: &str, payload: String, at: &str| {
+            seq += 1;
+            let event = Uuid::from_u128(0xE094_0000 + u128::try_from(seq).expect("small"));
+            sqlx::query(
+                "INSERT INTO journal (tenant_id, seq, event_id, event_type, prev_hash, principal, \
                                   payload, signed_bytes_hash, sig, signed_bytes, at) \
              VALUES ($1, $2, $3, $4, '\\x00', 'acme/agent', $5::jsonb, '\\x00', '\\x00', '\\x00', \
                      $6::timestamptz)",
-        )
-        .bind(tenant)
-        .bind(seq)
-        .bind(event)
-        .bind(event_type)
-        .bind(payload)
-        .bind(at)
-        .execute(&mut *conn)
-        .await
-        .unwrap_or_else(|e| panic!("{event_type}: {e}"));
-        event
-    };
+            )
+            .bind(tenant)
+            .bind(seq)
+            .bind(event)
+            .bind(event_type)
+            .bind(payload)
+            .bind(at)
+            .execute(&mut *conn)
+            .await
+            .unwrap_or_else(|e| panic!("{event_type}: {e}"));
+            event
+        };
     // (version, state, its ending event and instant, the instant 0094 keeps)
-    let rows: [(u128, &str, Option<(&str, &str)>, Option<&str>); 4] = [
+    let rows: [Seeded; 4] = [
         (
             0xD941,
             "rejected",
