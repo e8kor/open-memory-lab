@@ -2035,6 +2035,14 @@ pub struct ListedKey {
     /// a node no reader grant of it reaches (ADR-0093 d3).
     #[serde(default)]
     pub without_recall: bool,
+    /// What the key reads through; `None` from a server before v0.9.1
+    /// (ADR-0085 d7, note of 2026-12-03).
+    #[serde(default)]
+    pub binding: Option<KeyBinding>,
+    /// The id of the key that issued the key; `None` for one the server
+    /// issued itself, and from a server before v0.9.1.
+    #[serde(default)]
+    pub issued_by: Option<String>,
     pub grants: Vec<ListedGrant>,
 }
 

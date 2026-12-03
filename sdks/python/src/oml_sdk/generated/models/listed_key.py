@@ -13,6 +13,7 @@ from ..models.role import Role
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.key_binding import KeyBinding
     from ..models.listed_key_grants_item import ListedKeyGrantsItem
 
 
@@ -40,6 +41,15 @@ class ListedKey:
         expired (bool | Unset): Whether the expiry has come on the server's clock (ADR-0079 d3; since v0.7.3).
         requests_per_minute (int | None | Unset): The key's own requests per UTC minute; null for none of its own
             (ADR-0079 d4; since v0.7.3).
+        binding (KeyBinding | Unset): What a key reads through (ADR-0085 d6): tip, the promoted tip as before releases;
+            latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published
+            label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a
+            key an admin issued at tip while its tenant had one person (decision 4 of 2026-11-29), and reviewer_tip a key an
+            admin or a reviewer of its workspace issued at tip (R1 of 2026-12-01): the server's marks and never a caller's.
+            Since v0.9.0.
+        issued_by (None | Unset | UUID): The id of the key that issued the key; null for a key the server issued itself,
+            such as a session key. The Personal Keys page acts as the <user>-web session key on a key it issued, and as
+            <user>-review otherwise (ADR-0085 d7, note of 2026-12-03). Since v0.9.1.
     """
 
     id: UUID
@@ -55,6 +65,8 @@ class ListedKey:
     expiry: datetime.datetime | None | Unset = UNSET
     expired: bool | Unset = UNSET
     requests_per_minute: int | None | Unset = UNSET
+    binding: KeyBinding | Unset = UNSET
+    issued_by: None | Unset | UUID = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         id = str(self.id)
@@ -101,6 +113,18 @@ class ListedKey:
         else:
             requests_per_minute = self.requests_per_minute
 
+        binding: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.binding, Unset):
+            binding = self.binding.to_dict()
+
+        issued_by: None | str | Unset
+        if isinstance(self.issued_by, Unset):
+            issued_by = UNSET
+        elif isinstance(self.issued_by, UUID):
+            issued_by = str(self.issued_by)
+        else:
+            issued_by = self.issued_by
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -123,11 +147,16 @@ class ListedKey:
             field_dict["expired"] = expired
         if requests_per_minute is not UNSET:
             field_dict["requests_per_minute"] = requests_per_minute
+        if binding is not UNSET:
+            field_dict["binding"] = binding
+        if issued_by is not UNSET:
+            field_dict["issued_by"] = issued_by
 
         return field_dict
 
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        from ..models.key_binding import KeyBinding
         from ..models.listed_key_grants_item import ListedKeyGrantsItem
 
         d = dict(src_dict)
@@ -204,6 +233,30 @@ class ListedKey:
             d.pop("requests_per_minute", UNSET)
         )
 
+        _binding = d.pop("binding", UNSET)
+        binding: KeyBinding | Unset
+        if isinstance(_binding, Unset):
+            binding = UNSET
+        else:
+            binding = KeyBinding.from_dict(_binding)
+
+        def _parse_issued_by(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                issued_by_type_0 = UUID(data)
+
+                return issued_by_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        issued_by = _parse_issued_by(d.pop("issued_by", UNSET))
+
         listed_key = cls(
             id=id,
             name=name,
@@ -218,6 +271,8 @@ class ListedKey:
             expiry=expiry,
             expired=expired,
             requests_per_minute=requests_per_minute,
+            binding=binding,
+            issued_by=issued_by,
         )
 
         return listed_key

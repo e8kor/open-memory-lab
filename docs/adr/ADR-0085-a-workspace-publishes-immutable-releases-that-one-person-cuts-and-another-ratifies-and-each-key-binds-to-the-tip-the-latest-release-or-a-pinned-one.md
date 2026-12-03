@@ -1185,3 +1185,25 @@ operator, 2026-12-01**.
   - *Rejected:* issuing the key and letting R4 lapse it on its first read, which answers success for
     a key that never reads at `tip` and leaves the doctor to report it at once.
 - **r3-new-4 is deferred to v0.9.1 by the operator, 2026-12-01:** a disabled person's linked tenant keys, and a release-bound person's key's test run against the tip, stay as they are until then.
+
+## Note of 2026-12-03: the personal Keys page widens and narrows a key's binding (#549; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-03, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night", reading N2). d7 lets the key's issuer or its own
+person widen a binding; the console offered no way to. #549 adds one to the Personal Keys page.
+
+- **What the page shows.** Each key's row names what it reads: tip, latest, or its pins. The key
+  listing, `GET /v2/keys`, serves each key's `binding` and `issued_by` (the issuing key's id), read
+  off the key row the listing already reads, so the page spends no call on them.
+- **Who acts.** The act is `POST /v2/keys/{key}/binding`, run as the `<user>-web` session key when
+  that key issued the key, and as `<user>-review` otherwise, the person's key that d7 lets widen.
+  It is a person's act: no `admin.act`, and no reason is asked.
+- **The form.** A key's **Reads** link opens the form: tip, latest, or a pin. A pin is chosen from
+  a select of the published labels of each workspace the key is granted, read when the form
+  opens; no label is typed. A key on no granted workspace with a published release offers no pin.
+- **Confirmation.** A change that is not plainly a narrowing (tip to latest, tip to a pin, latest
+  to a pin) is shown first as a confirmation that names the old and the new binding. A move between
+  pins is confirmed, since the page does not order labels. The API classifies and refuses as d7
+  says; the page decides nothing the API does not.
+- **Rejected alternative.** A typed `workspace=label` pin, as the admin narrowing form takes: a
+  label no published release holds is refused only after the post.

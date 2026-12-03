@@ -145,6 +145,17 @@ then, and no admin act or act that creates a credential or changes structure or 
 admin rotates its own admin key and, from the admin one-key page, a tenant key that names no person
 ([ADR-0096](../adr/ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md) d13).
 
+## Change what a key reads
+
+Each row of the Keys tab names what the key reads: today's approved claims (tip), each
+workspace's latest published release (latest), or a pinned release. **Reads** opens a form that
+changes it to tip, latest or a pin chosen from the published labels of the workspaces the key is
+granted. The console acts as the session key that issued the key, else as the person's reviewer
+session key. A move toward older content (tip to latest, tip or latest to a pin) runs at once;
+any other move is confirmed first. A form whose key changed binding since it was shown changes
+nothing
+([ADR-0085](../adr/ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md) d7, note of 2026-12-03).
+
 ## Follow an import
 
 An import runs from the command line. `/web/workspaces/import` shows the `oml workspaces import`

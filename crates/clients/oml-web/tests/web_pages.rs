@@ -13260,3 +13260,127 @@ async fn the_workspace_page_exports_the_subtree_to_named_age_recipients_after_a_
         .count();
     assert_eq!(exported, 1, "one export, journalled");
 }
+
+/// The Personal Keys page names what each key reads and opens a form that
+/// changes it (ADR-0085 d7, note of 2026-12-03; #549): as `<user>-web`,
+/// which issued the key; a narrowing (tip to latest) runs at once; a
+/// widening (latest to tip) is confirmed first; and a change posted from a
+/// page that showed a binding the key no longer has is refused by name and
+/// changes nothing.
+#[tokio::test]
+async fn the_keys_page_shows_a_keys_binding_and_its_person_narrows_it_at_once_and_widens_it_after_confirming()
+ {
+    let rig = rig().await;
+    let (cookie, _) = person_with_agent(&rig, "sub-1", EMAIL).await;
+    let (_, _, keys) = send(&rig.router, get("/web/keys", Some(&cookie))).await;
+    assert!(
+        keys.contains("Reads today&#x27;s approved claims (tip)")
+            || keys.contains("Reads today's approved claims (tip)"),
+        "{keys}"
+    );
+    assert!(
+        keys.contains(r#"href="/web/keys?key=alice-laptop&amp;op=binding">Reads</a>"#),
+        "{keys}"
+    );
+    let (status, _, form) = send(
+        &rig.router,
+        get("/web/keys?key=alice-laptop&op=binding", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    assert!(form.contains(r#"value="set_binding""#), "{form}");
+    assert!(
+        form.contains("Acting as <code>alice-web, which issued the key</code>"),
+        "{form}"
+    );
+    assert!(
+        form.contains(
+            "No workspace this key is granted has a published release, so no pin is offered."
+        ),
+        "{form}"
+    );
+    assert!(form.contains(r#"name="from" value="tip""#), "{form}");
+
+    // tip to latest narrows: it runs at once.
+    let (status, headers, _) = act(
+        &rig,
+        &cookie,
+        "/web/keys",
+        &[
+            ("action", "set_binding"),
+            ("key", "alice-laptop"),
+            ("kind", "latest"),
+            ("from", "tip"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/web/keys?done=binding");
+    assert_eq!(
+        key_named(&rig, "alice-laptop").await.binding.to_json()["kind"],
+        "latest"
+    );
+
+    // latest to tip widens: confirmed first, nothing changed until then.
+    let (status, _, ask) = act(
+        &rig,
+        &cookie,
+        "/web/keys",
+        &[
+            ("action", "set_binding"),
+            ("key", "alice-laptop"),
+            ("kind", "tip"),
+            ("from", "latest"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ask}");
+    assert!(ask.contains("Change what alice-laptop reads?"), "{ask}");
+    assert!(ask.contains(r#"name="confirm" value="yes""#), "{ask}");
+    assert_eq!(
+        key_named(&rig, "alice-laptop").await.binding.to_json()["kind"],
+        "latest"
+    );
+    let (status, _, _) = act(
+        &rig,
+        &cookie,
+        "/web/keys",
+        &[
+            ("action", "set_binding"),
+            ("key", "alice-laptop"),
+            ("kind", "tip"),
+            ("from", "latest"),
+            ("confirm", "yes"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        key_named(&rig, "alice-laptop").await.binding.to_json()["kind"],
+        "tip"
+    );
+
+    // A page that showed latest, posted after the key moved back to tip.
+    let (status, _, stale) = act(
+        &rig,
+        &cookie,
+        "/web/keys",
+        &[
+            ("action", "set_binding"),
+            ("key", "alice-laptop"),
+            ("kind", "pin"),
+            ("pin", "x=v1"),
+            ("from", "latest"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{stale}");
+    assert!(
+        stale.contains("changed since the page showed it"),
+        "{stale}"
+    );
+    assert_eq!(
+        key_named(&rig, "alice-laptop").await.binding.to_json()["kind"],
+        "tip"
+    );
+}

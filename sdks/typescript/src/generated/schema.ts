@@ -5308,6 +5308,13 @@ export interface components {
             requests_per_minute?: number | null;
             /** @description Whether the key is a contributor without recall: a contributor key holding a submitter grant on a node that no reader grant of it reaches, before its deny masks, never a session key the server holds for a person; the console marks it no recall (ADR-0093 d3, as read on 2026-11-20; since v0.8.4). */
             without_recall: boolean;
+            /** @description What the key reads through; a client reads an answer without it, from a server before v0.9.1, as unknown (ADR-0085 d7, note of 2026-12-03). Since v0.9.1. */
+            binding?: components["schemas"]["KeyBinding"];
+            /**
+             * Format: uuid
+             * @description The id of the key that issued the key; null for a key the server issued itself, such as a session key. The Personal Keys page acts as the <user>-web session key on a key it issued, and as <user>-review otherwise (ADR-0085 d7, note of 2026-12-03). Since v0.9.1.
+             */
+            issued_by?: string | null;
             grants: {
                 role: components["schemas"]["Role"];
                 /** Format: uuid */

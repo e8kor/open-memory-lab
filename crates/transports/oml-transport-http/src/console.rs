@@ -747,6 +747,11 @@ where
                 // A contributor without recall, which the console marks
                 // "no recall" (ADR-0093 d3).
                 "without_recall": k.without_recall,
+                // What the key reads through and the key that issued it,
+                // off the key row already read, for the Personal Keys
+                // page's binding form (ADR-0085 d7, note of 2026-12-03).
+                "binding": k.key.binding.to_json(),
+                "issued_by": k.key.issued_by,
                 "grants": grants,
             }));
         }
