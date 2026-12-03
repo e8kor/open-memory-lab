@@ -9271,7 +9271,7 @@ fn binding_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "binding.reviewer_tip_lapsed: 0".to_owned()
         } else {
             format!(
-                "warn binding.reviewer_tip_lapsed: {marked} agent key(s) issued at tip by an admin or a reviewer read as latest, because that person is no longer an admin person or a reviewer of the key's workspace, or is disabled; their reads of a protected or frozen workspace with approved content and no release are refused release.none_published. A person who qualifies issues a new key, or an admin narrows each with oml keys bind <key> latest"
+                "warn binding.reviewer_tip_lapsed: {marked} key(s) at tip read as latest: agent keys issued at tip by an admin or a reviewer who is no longer an admin person or a reviewer of the key's workspace, or is disabled, and tenant keys linked to a disabled person; their reads of a protected or frozen workspace with approved content and no release are refused release.none_published. A person who qualifies issues a new key, or an admin narrows each with oml keys bind <key> latest"
             )
         });
         for k in lapsed {

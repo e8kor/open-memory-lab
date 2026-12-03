@@ -2670,3 +2670,80 @@ async fn the_doctor_names_a_key_pinned_to_a_withdrawn_release() {
     assert_eq!(stats.keys_pin, 1);
     assert!(stats.keys_latest >= 1 || stats.keys_tip >= 1);
 }
+
+/// A tenant key linked to a person reads as `latest` once that person is
+/// disabled, its items marked and the doctor naming it, and runs no test
+/// against the tip; its stored binding stays `tip` (ADR-0085 R7
+/// of 2026-12-03; #563).
+#[tokio::test]
+async fn a_disabled_persons_linked_tenant_keys_read_as_latest_and_run_no_test_against_the_tip() {
+    let r = rig().await;
+    let at_tip = bound_key(
+        &r,
+        "pat",
+        UsedBy::Person,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Tip),
+    )
+    .await
+    .expect("pat's key at tip");
+    counted::link_to(&r.app, r.admin(), at_tip.key_id, "pat").await;
+    let at_latest = bound_key(
+        &r,
+        "pat",
+        UsedBy::Person,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Latest),
+    )
+    .await
+    .expect("pat's key at latest");
+    counted::link_to(&r.app, r.admin(), at_latest.key_id, "pat").await;
+    let query = recall("glossary", Some("shared"));
+    assert!(
+        r.recalled(at_tip.value.as_str(), &query)
+            .await
+            .contains(&r.approved),
+        "the tip while pat is enabled"
+    );
+    r.app
+        .run_tests(at_latest.value.as_str(), by_name("shared"), "tip")
+        .await
+        .expect("a tip run while pat is enabled");
+    let alice = r.admin_session("alice").await;
+    r.app
+        .disable_web_user_with_reason(&alice, &name("pat"), Some("pat left"))
+        .await
+        .expect("pat is disabled");
+    refused_none_published(&r, &at_tip).await;
+    let err = r
+        .app
+        .run_tests(at_latest.value.as_str(), by_name("shared"), "tip")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, AppError::AdminField { field: "against", message } if message.starts_with("person_disabled")),
+        "{err:?}"
+    );
+    let names = r.app.binding_names(r.boot.tenant_id).await.expect("names");
+    assert!(
+        names.reviewer_tip_lapsed.contains(&at_tip.key_id),
+        "{names:?}"
+    );
+    // The stored binding stays `tip`; a published release is read and
+    // every item marked.
+    let record = r
+        .store
+        .key(r.boot.tenant_id, at_tip.key_id)
+        .await
+        .expect("a read")
+        .expect("the key");
+    assert_eq!(record.binding.binding, Binding::Tip);
+    publish_at(&r, "shared", "1.0.0").await;
+    let result = r
+        .app
+        .recall(at_tip.value.as_str(), &query)
+        .await
+        .expect("the release");
+    assert!(!result.hits.is_empty());
+    assert!(result.hits.iter().all(|h| h.served.reviewer_tip_lapsed));
+}
