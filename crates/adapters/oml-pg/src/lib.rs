@@ -1256,7 +1256,7 @@ fn bm25_df(whole: &str, passages: &str) -> String {
 /// units holding every kept word under `$8`, one per version, cut at `$7`.
 fn bm25_tail() -> String {
     format!(
-        "scored AS (SELECT id, ordinal, body_bytes, sum(c)::float4 AS score, \
+        "scored AS (SELECT id, ordinal, body_bytes, sum(c ORDER BY w COLLATE \"C\")::float4 AS score, \
                            array_agg(w ORDER BY w COLLATE \"C\") AS words \
                     FROM per GROUP BY id, ordinal, body_bytes), \
          matching AS (SELECT id, ordinal, body_bytes, score, words AS matched FROM scored \
@@ -1576,13 +1576,13 @@ fn bm25_postings_sql_within(anchor: &str) -> String {
          {EXPIRED_IDS}, \
          top AS (SELECT memory_id FROM gen \
                  WHERE memory_id NOT IN (SELECT id FROM expired) GROUP BY memory_id \
-                 ORDER BY sum(c)::float4 DESC, memory_id ASC LIMIT $11), \
+                 ORDER BY sum(c ORDER BY w COLLATE \"C\")::float4 DESC, memory_id ASC LIMIT $11), \
          scored AS (SELECT p.memory_id, q.w, max({POSTING_CONTRIBUTION}) AS c \
                     FROM top JOIN search_postings p ON p.memory_id = top.memory_id \
                     JOIN q ON q.token_id = p.token_id \
                     WHERE p.tenant_id = $1 AND p.kind = 1 AND p.token_id = ANY($6::int8[]) \
                     GROUP BY p.memory_id, q.w), \
-         ranked AS (SELECT memory_id, sum(c) AS score, array_agg(w ORDER BY w COLLATE \"C\") AS words \
+         ranked AS (SELECT memory_id, sum(c ORDER BY w COLLATE \"C\") AS score, array_agg(w ORDER BY w COLLATE \"C\") AS words \
                     FROM scored GROUP BY memory_id) \
          SELECT r.memory_id AS id, m.body_bytes, m.kind, r.score::float4 AS score, r.words AS matched \
          FROM ranked r JOIN memories m ON m.tenant_id = $1 AND m.id = r.memory_id \
@@ -1625,9 +1625,9 @@ fn bm25_postings_units_sql_within(anchor: &str) -> String {
          gen AS (SELECT p.memory_id, q.w, max({POSTING_CONTRIBUTION}) AS c \
                  FROM p JOIN q ON q.token_id = p.token_id GROUP BY p.memory_id, q.w), \
          {EXPIRED_IDS}, \
-         top_w AS (SELECT memory_id, sum(c)::float4 AS s FROM gen \
+         top_w AS (SELECT memory_id, sum(c ORDER BY w COLLATE \"C\")::float4 AS s FROM gen \
                    WHERE memory_id NOT IN (SELECT id FROM expired) GROUP BY memory_id \
-                   ORDER BY sum(c)::float4 DESC, memory_id ASC LIMIT $11), \
+                   ORDER BY sum(c ORDER BY w COLLATE \"C\")::float4 DESC, memory_id ASC LIMIT $11), \
          pd AS (SELECT p.memory_id, p.ordinal, p.token_id, p.weight, p.doc_len FROM search_postings p \
                 WHERE p.tenant_id = $1 AND p.kind = 1 AND p.token_id = ANY($10::int8[]) \
                   AND p.workspace_id = ANY($2::uuid[]) AND p.state = 1 \
@@ -1638,7 +1638,7 @@ fn bm25_postings_units_sql_within(anchor: &str) -> String {
                   AND p.token_id = ANY($10::int8[]) AND p.ordinal >= 0{anchor}), \
          gen_d AS (SELECT p.memory_id, p.ordinal, q.w, max({POSTING_CONTRIBUTION}) AS c \
                    FROM pd p JOIN q ON q.token_id = p.token_id GROUP BY p.memory_id, p.ordinal, q.w), \
-         units_d AS (SELECT memory_id, ordinal, sum(c)::float4 AS s FROM gen_d \
+         units_d AS (SELECT memory_id, ordinal, sum(c ORDER BY w COLLATE \"C\")::float4 AS s FROM gen_d \
                      WHERE memory_id NOT IN (SELECT id FROM expired) GROUP BY memory_id, ordinal), \
          top AS (SELECT memory_id, ordinal, more_passages FROM ( \
                    SELECT memory_id, (-1)::int4 AS ordinal, s, 0::int8 AS more_passages FROM top_w \
@@ -1654,7 +1654,7 @@ fn bm25_postings_units_sql_within(anchor: &str) -> String {
                     JOIN q ON q.token_id = p.token_id \
                     WHERE p.tenant_id = $1 AND p.kind = 1 AND p.token_id = ANY($6::int8[]) \
                     GROUP BY p.memory_id, p.ordinal, q.w), \
-         ranked AS (SELECT memory_id, ordinal, sum(c) AS score, array_agg(w ORDER BY w COLLATE \"C\") AS words \
+         ranked AS (SELECT memory_id, ordinal, sum(c ORDER BY w COLLATE \"C\") AS score, array_agg(w ORDER BY w COLLATE \"C\") AS words \
                     FROM scored GROUP BY memory_id, ordinal) \
          SELECT r.memory_id AS id, r.ordinal, COALESCE(d.body_bytes, m.body_bytes) AS body_bytes, \
                 m.kind, r.score::float4 AS score, r.words AS matched, top.more_passages \
@@ -1700,7 +1700,7 @@ fn sparse_sql_within(anchor: &str) -> String {
      hit AS (SELECT p.memory_id, p.ordinal, q.piece, q.w * p.weight::float8 AS c, p.doc_len = 1 AS in_text \
              FROM p JOIN q ON q.token_id = p.token_id), \
      {EXPIRED_IDS}, \
-     units AS (SELECT memory_id, ordinal, sum(c) AS score FROM hit \
+     units AS (SELECT memory_id, ordinal, sum(c ORDER BY piece COLLATE \"C\", c) AS score FROM hit \
                WHERE memory_id NOT IN (SELECT id FROM expired) GROUP BY memory_id, ordinal \
                HAVING NOT $8 OR count(*) = $9), \
      top AS (SELECT memory_id, ordinal, score, more_passages FROM ( \
@@ -15579,6 +15579,34 @@ impl ConnectionStore for PgStore {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         row.as_ref().map(connection_from_row).transpose()
+    }
+}
+
+#[cfg(test)]
+mod summation_order_tests {
+    use super::{bm25_postings_sql, bm25_postings_units_sql, bm25_sql, sparse_sql};
+
+    /// Every score a search statement sums over its words sums them in one
+    /// order, the word's bytes, so a parallel or hash-aggregate plan cannot
+    /// change a float's last digit, nor so the order of two hits (#310).
+    #[test]
+    fn every_search_score_sums_its_words_in_one_order_under_any_plan() {
+        for (name, sql) in [
+            ("bm25", bm25_sql()),
+            ("bm25-postings", bm25_postings_sql()),
+            ("bm25-postings units", bm25_postings_units_sql()),
+            ("sparse", sparse_sql()),
+        ] {
+            let sums: Vec<&str> = sql.split("sum(c").skip(1).collect();
+            assert!(!sums.is_empty(), "{name} sums its contributions");
+            for rest in sums {
+                assert!(
+                    rest.starts_with(" ORDER BY "),
+                    "{name}: an unordered sum: sum(c{}",
+                    &rest[..rest.len().min(40)]
+                );
+            }
+        }
     }
 }
 
