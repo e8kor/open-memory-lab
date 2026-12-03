@@ -317,6 +317,7 @@ oml keys connect-code [OPTIONS] <KEY>
 | Option | Meaning |
 |---|---|
 | `--ttl <DURATION>` | Code lifetime, such as 90s, 45m, 12h, or 7d, up to 30d; defaults to 10m. Longer than 10m requires a key granted on exactly one non-universe workspace |
+| `--reason <REASON>` | Why the code is minted; scanned and journalled with the mint. Outside a tenant that has only ever had one admin person an admin's mint waits on a second admin person and requires it; on a terminal the CLI asks for one when it is not given |
 
 ### `oml keys bind`
 

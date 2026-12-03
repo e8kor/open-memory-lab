@@ -6276,6 +6276,39 @@ async fn an_admin_connect_code_for_a_key_in_a_persons_root_voids_nothing_until_c
     );
 }
 
+/// On a tenant with two admin persons an admin's connect code without a
+/// reason is refused by name and journals nothing, since the mint waits on
+/// a second admin person (ADR-0097 d5, d6, d26; #569).
+#[tokio::test]
+async fn an_admin_connect_code_outside_sole_admin_without_a_reason_is_refused() {
+    let r = rig_with(Some(ISSUER)).await;
+    r.admin_person("alice").await;
+    let issued = r
+        .app
+        .issue_key(
+            r.admin(),
+            &IssueKeyRequest {
+                grants: vec![grant_on("crew", Role::Reader)],
+                role: Role::Reader,
+                connect_code: true,
+                ..agent_req()
+            },
+        )
+        .await
+        .expect("a connector key, at once under sole_admin");
+    r.admin_person("bob").await;
+    r.clock.advance(8 * DAY);
+    let alice = r.admin_session("alice").await;
+    let before = r.journal().await.len();
+    let err = r
+        .app
+        .mint_connect_code_with_reason(Bearer::Session(&alice), issued.key_id.into(), None, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::AdminActReasonRequired), "{err:?}");
+    assert_eq!(r.journal().await.len(), before, "nothing is journalled");
+}
+
 /// At the first start an open investigation whose opening key the admin
 /// read's person gate refuses is closed, `admin.investigation_closed
 /// {cause: upgrade}` sealed by the server, and one opened by a key that
