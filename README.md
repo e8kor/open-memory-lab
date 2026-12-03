@@ -28,7 +28,8 @@
   history where nothing is deleted silently.
 - **Releases for production agents.** One person cuts a release of a workspace, it passes its
   tests and an impact report, and a second person publishes it; agent keys bound to `latest` read
-  that release and no one's held work ([releases and bindings](docs/concepts/releases-and-bindings.md)).
+  that release and their own held writes, never another key's held work, with marked exceptions
+  the [guarantees](docs/product/commitments.md) bound ([releases and bindings](docs/concepts/releases-and-bindings.md)).
 - **Checked administration.** An admin act that widens access, such as a new key, waits for a
   second admin person, and every admin key belongs to a person.
 - **Recall that explains itself.** Each hit names the words it matched, and each answer names

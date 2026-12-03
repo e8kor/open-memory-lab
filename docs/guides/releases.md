@@ -203,9 +203,12 @@ label and is never set to a withdrawn one; a key already pinned to a release tha
 withdrawn keeps reading it, each item marked `withdrawn: true`, and `oml doctor` names it as
 `binding.pin_withdrawn`.
 
-A `latest` key whose read reaches a `protected` or `frozen` workspace with approved content and no
-published release is refused `release.none_published`. The tip is served there, marked
-`binding_fallback: "tip"`, only on the guardrail set, to a key used by a person who is an admin
-person or reviews the workspace, and to an agent key an admin or such a reviewer issued at `tip`,
-marked `reviewer_tip`. [Upgrades](../operations/upgrades.md#migration-0081-key-bindings) has each case
+A `latest` key whose read reaches a `protected` or `frozen` workspace of its own scope with
+approved content and no published release is refused `release.none_published`; a public or
+federated one with no release is left out and named `none_published` in `search.sources.skipped`.
+The tip is served there in three cases. The guardrail set and a key used by a person who is an
+admin person or reviews the workspace are served it with each item marked
+`binding_fallback: "tip"`. An agent key an admin or such a reviewer issued at `tip` reads it as any
+`tip` key does: its items are not marked, and the key itself is marked `reviewer_tip` and named by
+`oml doctor`. [Upgrades](../operations/upgrades.md#migration-0081-key-bindings) has each case
 and its doctor line.

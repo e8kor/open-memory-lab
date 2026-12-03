@@ -29,12 +29,12 @@ A release governs every kind: memories, steering, terms, guardrails, skills, doc
 ## What a release-bound key never reads
 
 - **Another key's held item.** A `latest` or pinned key is served a release's members and its own held writes, never someone else's held work, wherever its scope sits.
-- **An unpublished set in production.** A `protected` or `frozen` workspace that holds approved content and has no published release refuses a `latest` key's read whole, `release.none_published`. In an open workspace with no release, the key reads the promoted tip with each item marked `binding_fallback: "tip"`.
+- **An unpublished set in production.** A `protected` or `frozen` workspace in the key's own scope that holds approved content and has no published release refuses a `latest` key's read whole, `release.none_published`. A public workspace outside its scope, or a federated source, with no release is left out of the read and named `none_published` in `search.sources.skipped`. In an open workspace with no release, the key reads the promoted tip with each item marked `binding_fallback: "tip"`.
 
-Three paths serve a promoted tip in production without a release, each marked:
+Three paths serve a promoted tip in production without a release, each visible:
 
-- **The guardrail set.** A guardrail only narrows what an agent may do, so a `latest` key's guardrails come from the promoted tip, marked, rather than leaving the agent with none.
-- **Admins and reviewers.** A key used by a person who is an admin person, or who reviews the workspace, reads its promoted tip, marked. An admin, or a person who reviews the workspace, may issue an agent key at `tip` there, marked `reviewer_tip`; `oml doctor` names each one. The cost: such a reviewer hands agents content the same reviewer can approve, with no release between. The key reads through `latest` again from the first request after its issuer's person stops qualifying.
+- **The guardrail set.** A guardrail only narrows what an agent may do, so a `latest` key's guardrails come from the promoted tip, each marked `binding_fallback: "tip"`, rather than leaving the agent with none.
+- **Admins and reviewers.** A key used by a person who is an admin person, or who reviews the workspace, reads its promoted tip, each item marked `binding_fallback: "tip"`. An admin, or a person who reviews the workspace, may issue an agent key at `tip` there; the key, not its items, is marked `reviewer_tip`, and `oml doctor` names each one. The cost: such a reviewer hands agents content the same reviewer can approve, with no release between. The key reads through `latest` again from the first request after its issuer's person stops qualifying.
 - **A tenant with one person.** No second person can publish there, so the admin may issue an agent key at `tip`, marked `one_person`.
 
 ## Withdraw, roll back, restore
@@ -47,7 +47,7 @@ Nothing is deleted: a withdrawn release keeps its label and stays listed.
 
 ## Moving a release
 
-`oml workspaces export` on a shared workspace carries its latest published release, or one named with `--release`, and `--since <label>` carries only what changed since an earlier release. On one server, `oml workspaces import --from <workspace>@<label>` copies a release into an open workspace with no file between. Either way every version lands held and is reviewed again by a person other than the importer ([import and export](../scenarios/import-export.md)).
+`oml workspaces export` on a shared workspace carries its latest published release, or one named with `--release`, and `--since <label>` carries only what changed since an earlier release. On one server, `oml workspaces import --from <workspace>@<label>` copies a release into an open workspace with no file between. Either way every version lands held and is reviewed again by a key outside the importer's person, and only by another person in a protected workspace or one a release covers ([import and export](../scenarios/import-export.md)).
 
 ## What was rejected
 
