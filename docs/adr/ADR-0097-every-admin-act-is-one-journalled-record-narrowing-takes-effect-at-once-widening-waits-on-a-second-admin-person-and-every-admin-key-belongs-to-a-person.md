@@ -1400,3 +1400,8 @@ Each is built as this record and its amendments already decide it; no rule chang
   the act and the seven-day count does not restart. The restoration's `web.email_allowed` or
   `web.email_changed` carries `admin_since`. An act taken before v0.9.1 recorded none, and its
   restoration still starts the count at the restoration.
+- **The ADR-named test of d6's connect code is added (d6, d23; #538).**
+  `an_admin_connect_code_for_a_key_in_a_persons_root_voids_nothing_until_confirmed` runs an admin's
+  mint for a connector key in a person's root on a tenant with two admin persons, over the
+  authorization page: the pending code voids no earlier code and redeems nothing, and once a second
+  admin person confirms it twenty minutes after the mint, its ten minutes run from the confirmation.

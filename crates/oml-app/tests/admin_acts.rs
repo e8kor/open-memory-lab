@@ -10,15 +10,20 @@ use oml_app::app::PersonAsk;
 use oml_app::domain::access::Covers;
 use oml_app::domain::admin_act::AdminActState;
 use oml_app::domain::name::{Name, NamedKind, Reference};
+use oml_app::domain::oauth::{CLAUDE_CALLBACK, Issuer};
 use oml_app::domain::web::Email;
 use oml_app::domain::{Role, SignedEnvelope, UsedBy, event_types};
-use oml_app::doubles::{FixedClock, MarkerScanner, MemSigner, MemStore, SeqIdGen};
+use oml_app::doubles::{
+    FixedClock, MarkerScanner, MemDocuments, MemSigner, MemStore, PlainSealer, SeqIdGen,
+};
 use oml_app::ports::Clock as _;
+use oml_app::ports::ConnectionStore as _;
 use oml_app::ports::JournalStore as _;
 use oml_app::ports::WebStore as _;
 use oml_app::types::{
-    AdminActRefusal, AppError, Bearer, BootstrapRequest, BootstrapResult, GrantRequest,
-    IssueKeyRequest, IssuedKey, NewWorkspace, SuspensionCause, WebEmailRequest,
+    AdminActRefusal, AppError, AuthorizeOutcome, AuthorizeParams, Bearer, BootstrapRequest,
+    BootstrapResult, CodeEntryOutcome, GrantRequest, IssueKeyRequest, IssuedKey, NewWorkspace,
+    SuspensionCause, WebEmailRequest,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
@@ -56,6 +61,12 @@ fn fresh_key_name() -> Name {
 }
 
 async fn rig() -> Rig {
+    rig_with(None).await
+}
+
+/// The rig, its deployment setting `oauth.issuer` where `oauth` names one
+/// (ADR-0031 d1).
+async fn rig_with(oauth: Option<&str>) -> Rig {
     let store = MemStore::new();
     let clock = FixedClock::new();
     let app = App::new(
@@ -65,6 +76,10 @@ async fn rig() -> Rig {
         SeqIdGen::new(),
         MarkerScanner::default(),
     );
+    let app = match oauth {
+        Some(issuer) => app.with_oauth_issuer(Issuer::parse(issuer).expect("a public origin")),
+        None => app,
+    };
     let boot = app
         .bootstrap_tenant(&BootstrapRequest {
             tenant_name: name("acme"),
@@ -6098,5 +6113,165 @@ async fn a_decline_sent_while_the_act_is_confirmed_is_refused_not_pending() {
     assert!(
         matches!(err, AppError::AdminAct(AdminActRefusal::NotPending)),
         "{err:?}"
+    );
+}
+
+/// The origin the connect-code rig's deployment sets as `oauth.issuer`.
+const ISSUER: &str = "https://oml.example.com";
+
+/// The fixture client's metadata document URL.
+const DOC_URL: &str = "https://client.example.com/oauth/metadata.json";
+
+/// A valid authorize request's sealed handle: the page that asks for the
+/// code (ADR-0031 d9 step 1).
+async fn code_page(app: &TestApp) -> String {
+    let docs = MemDocuments::new();
+    let body = format!(
+        r#"{{"client_id":"{DOC_URL}","client_name":"Claude","redirect_uris":["{CLAUDE_CALLBACK}"]}}"#
+    );
+    docs.serve(DOC_URL, Ok((body.into_bytes(), 3_600)));
+    let params = AuthorizeParams {
+        client_id: Some(DOC_URL.to_owned()),
+        redirect_uri: Some(CLAUDE_CALLBACK.to_owned()),
+        response_type: Some("code".to_owned()),
+        code_challenge: Some("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_owned()),
+        code_challenge_method: Some("S256".to_owned()),
+        state: Some("opaque state".to_owned()),
+        resource: Some(format!("{ISSUER}/mcp")),
+        scope: Some("mcp".to_owned()),
+        repeated: false,
+    };
+    match app
+        .authorize_request(params, &docs, &PlainSealer)
+        .await
+        .expect("an authorize request is answered")
+    {
+        AuthorizeOutcome::Page(page) => page.handle,
+        other => panic!("a valid request is a page: {other:?}"),
+    }
+}
+
+/// Whether `code` opens the confirmation on a fresh authorization page.
+async fn redeems(r: &Rig, code: &str) -> bool {
+    let handle = code_page(&r.app).await;
+    match r
+        .app
+        .enter_code(&handle, code, &PlainSealer)
+        .await
+        .expect("code entry is answered")
+    {
+        CodeEntryOutcome::Confirmation(_) => true,
+        CodeEntryOutcome::WrongCode { .. } => false,
+        other => panic!("one wrong entry ends no request: {other:?}"),
+    }
+}
+
+/// An admin's connect code for a connector key in a person's root, outside
+/// `sole_admin`, is shown once at the mint and voids, redeems and lives
+/// nothing until a second admin person confirms it: the key's earlier code
+/// is voided by the confirmation, not the mint, and the code's ten minutes
+/// run from the confirmation, so a code confirmed twenty minutes after its
+/// mint still redeems nine minutes later (ADR-0097 d6, d23; ADR-0031 d8;
+/// the operator's decision of 2026-11-26; #538).
+#[tokio::test]
+async fn an_admin_connect_code_for_a_key_in_a_persons_root_voids_nothing_until_confirmed() {
+    let r = rig_with(Some(ISSUER)).await;
+    r.admin_person("alice").await;
+    let (carol, _) = r
+        .app
+        .allow_web_email(r.admin(), &entry_of("carol", false))
+        .await
+        .expect("carol's entry");
+    r.app.web_ensure_keys(&carol).await.expect("carol's keys");
+    // Carol's connector key and its first code, issued while the tenant
+    // is still `sole_admin`: at once, marked (ADR-0097 d10).
+    let issued = r
+        .app
+        .issue_key(
+            r.admin(),
+            &IssueKeyRequest {
+                user: Some(name("carol")),
+                grants: vec![grant_on("carol", Role::Reader)],
+                role: Role::Reader,
+                connect_code: true,
+                ..agent_req()
+            },
+        )
+        .await
+        .expect("carol's connector key, at once under sole_admin");
+    let first = issued
+        .connect_code
+        .as_ref()
+        .map(|c| c.code_id)
+        .expect("its first code");
+    r.admin_person("bob").await;
+    r.clock.advance(8 * DAY);
+    let codes = || async {
+        r.store
+            .connect_codes(r.boot.tenant_id, issued.key_id)
+            .await
+            .expect("codes")
+    };
+    let alice = r.admin_session("alice").await;
+    let minted = r
+        .app
+        .mint_connect_code_with_reason(
+            Bearer::Session(&alice),
+            issued.key_id.into(),
+            None,
+            Some("carol's phone"),
+        )
+        .await
+        .expect("a pending mint");
+    let code = minted.code.expect("the code is shown once, at the mint");
+    let act = last_act(&r, "mint_connect_code").await;
+    assert_eq!(act.state, AdminActState::PendingConfirmation);
+    assert_eq!(
+        act.target["root_person"], "carol",
+        "the confirm screen names the root's person"
+    );
+    let held = codes().await;
+    assert_eq!(held.len(), 1, "the pending code is no code yet: {held:?}");
+    assert_eq!(held[0].code_id, first);
+    assert_eq!(
+        held[0].voided_seq, None,
+        "the pending mint voids no earlier code"
+    );
+    assert!(!redeems(&r, &code).await, "a pending code redeems nothing");
+    // Twenty minutes pass before bob sees it: from the mint, the code
+    // would have lapsed.
+    r.clock.advance(20 * 60);
+    let bob = r.admin_session("bob").await;
+    // The fixed clock ticks a microsecond a read: the confirmation's
+    // instant lies between these two.
+    let before_confirm = r.clock.now().unix_micros();
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("confirmed"))
+        .await
+        .expect("bob confirms the mint");
+    let after_confirm = r.clock.now().unix_micros();
+    let held = codes().await;
+    let earlier = held.iter().find(|c| c.code_id == first).expect("the first");
+    assert!(
+        earlier.voided_seq.is_some(),
+        "the confirmation voids the earlier code"
+    );
+    let live = held
+        .iter()
+        .find(|c| c.code_id == minted.code_id)
+        .expect("the confirmed code");
+    let ten_minutes = 600 * 1_000_000;
+    assert!(
+        (before_confirm + ten_minutes..=after_confirm + ten_minutes)
+            .contains(&live.expires_at.unix_micros()),
+        "its ten minutes run from the confirmation: {} not in {}..={}",
+        live.expires_at.unix_micros(),
+        before_confirm + ten_minutes,
+        after_confirm + ten_minutes
+    );
+    r.clock.advance(9 * 60);
+    assert!(
+        redeems(&r, &code).await,
+        "nine minutes after the confirmation the code still redeems"
     );
 }
