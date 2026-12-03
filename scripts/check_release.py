@@ -258,6 +258,8 @@ def check_release_markers(errors: list[str], jobs: dict) -> None:
         deep = [s for s in steps(job) if str(s.get("uses", "")).startswith("actions/checkout@")]
         if not any(str(s.get("with", {}).get("fetch-depth")) == "0" for s in deep):
             errors.append(f"job {name}: checks out without fetch-depth: 0, so there are no tags to compare the scanner's rule set with")
+        for action in ("append", "check"):
+            check_marker_step_is_fatal(errors, f"job {name}", job, action)
 
 
 def check_early_markers(errors: list[str], jobs: dict) -> None:
@@ -272,6 +274,24 @@ def check_early_markers(errors: list[str], jobs: dict) -> None:
     deep = [s for s in steps(version) if str(s.get("uses", "")).startswith("actions/checkout@")]
     if not any(str(s.get("with", {}).get("fetch-depth")) == "0" for s in deep):
         errors.append("the version job checks out without fetch-depth: 0, so scripts/release_markers.py list has no tags to read")
+    check_marker_step_is_fatal(errors, "the version job", version, "list")
+
+
+def check_marker_step_is_fatal(errors: list[str], where: str, job: dict, action: str) -> None:
+    """A step that runs `scripts/release_markers.py <action>` must stop the release when it fails:
+    no `|| true` on its lines, no `continue-on-error` on the step or its job, and no `if` on the step
+    (`if: false` skips it, and any other condition lets a release go out unchecked)."""
+    found = marker_command(job, action)
+    if found is None:
+        return
+    step = [s for s in steps(job)][found[0]]
+    mentions = [ln for ln in str(step.get("run", "")).splitlines() if "release_markers.py" in ln]
+    if job.get("continue-on-error") or step.get("continue-on-error"):
+        errors.append(f"{where}: the release_markers.py {action} step has continue-on-error, so its failure is non-fatal")
+    if "if" in step:
+        errors.append(f"{where}: the release_markers.py {action} step has an `if`, so it can be skipped and its failure is non-fatal")
+    if any(OR_TRUE.search(ln) for ln in mentions):
+        errors.append(f"{where}: the release_markers.py {action} command ends in || true, so its failure is non-fatal")
 
 
 def marker_command(job: dict, action: str) -> tuple[int, int] | None:
