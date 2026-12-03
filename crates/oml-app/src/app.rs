@@ -9700,7 +9700,8 @@ where
 
     /// Sets `continues_demoted` on each served held version that replaces
     /// nothing yet is not its claim's first: the claim's demoted versions
-    /// below it and every admin fix on the claim, so the reviewer is told
+    /// below it and every admin fix on the claim, an import rollback by its
+    /// own id, so the reviewer is told
     /// the claim was taken out of service before (ADR-0089 O8; #503). Reads
     /// the claim's versions per such row, and the tenant's fixes once when
     /// any row continues a demoted claim.
@@ -9715,10 +9716,12 @@ where
             if m.status != MemoryStatus::Held || m.replaces.is_some() || m.version <= 1 {
                 continue;
             }
-            let demoted: Vec<MemoryRecord> = self
+            let versions = self
                 .journal
                 .claim_versions(tenant_id, m.workspace_id, &m.claim_key)
-                .await?
+                .await?;
+            let on_claim: BTreeSet<Uuid> = versions.iter().map(|v| v.memory_id).collect();
+            let demoted: Vec<MemoryRecord> = versions
                 .into_iter()
                 .filter(|v| v.status == MemoryStatus::Demoted && v.version < m.version)
                 .collect();
@@ -9732,9 +9735,14 @@ where
                 .as_deref()
                 .unwrap_or_default()
                 .iter()
-                // Every admin fix on the claim, whichever version it names
-                // (the operator, 2026-12-03).
-                .filter(|f| f.workspace_id == m.workspace_id && f.claim_key == m.claim_key)
+                // Every admin fix on the claim, whichever version it names;
+                // an import rollback, which names no claim and lists its
+                // members in itself, by its own id when one of its members
+                // is a version of the claim (the operator, 2026-12-03).
+                .filter(|f| {
+                    (f.workspace_id == m.workspace_id && f.claim_key == m.claim_key)
+                        || f.members.iter().any(|x| on_claim.contains(&x.memory_id))
+                })
                 .map(|f| f.fix_id)
                 .collect();
             s.continues_demoted = Some(Box::new(crate::types::ContinuesDemoted {

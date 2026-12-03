@@ -360,6 +360,10 @@ Decided, not built.
       admin fix on that claim in that workspace, whichever version each names. Rejected: only
       the fixes naming a demoted version, which hides an earlier edit or retirement of the claim
       from the reviewer.)*
+      *(Note of 2026-12-03, decided by the operator, #503: an import rollback names no claim of
+      its own and its members are settled with it, so `fix_ids` lists the rollback's own fix id
+      when one of its members is a version of that claim. Rejected: listing the member fix ids,
+      which no person settles and no listing serves.)*
     - **Held successors of a demoted tip.** A version held as the successor of a tip that is
       later demoted can never be approved, since its target is no longer the served tip. `oml
       doctor` counts held versions whose target is no longer their claim's promoted tip
