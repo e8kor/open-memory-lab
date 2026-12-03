@@ -385,6 +385,10 @@ pub struct App<J, S, C, I, Sc> {
     /// `(scope, rate, cap)`, the doctor's `gate.run_scope_insufficient` and
     /// `test_run.refused` lines (ADR-0086 d2; decision 15).
     run_refusals: std::sync::Mutex<BTreeMap<Uuid, (u64, u64, u64)>>,
+    /// Per tenant, the publishes this process refused
+    /// `release.notes_key_taken`: the doctor's line (ADR-0085 O6, N5 of
+    /// 2026-12-03).
+    notes_key_taken: std::sync::Mutex<BTreeMap<Uuid, u64>>,
 }
 
 /// The authenticated key and what its effective access is computed from,
@@ -2286,6 +2290,7 @@ where
             exports_busy: busy::BusyGate::new(busy::EXPORTS_AT_ONCE),
             binding_reads: std::sync::Mutex::new(BTreeMap::new()),
             run_refusals: std::sync::Mutex::new(BTreeMap::new()),
+            notes_key_taken: std::sync::Mutex::new(BTreeMap::new()),
         }
     }
 

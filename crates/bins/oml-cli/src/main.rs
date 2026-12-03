@@ -9435,7 +9435,7 @@ fn flagged_creates_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 42] = [
+    const LINES: [(&str, &str, &str); 43] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -9490,6 +9490,11 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "release_none_published_refusals",
             "release.none_published",
             "read(s) of latest or pinned keys were refused release.none_published by a protected or frozen workspace with approved content and no published release; two persons cut and publish a release there",
+        ),
+        (
+            "release_notes_key_taken_refusals",
+            "release.notes_key_taken",
+            "publish(es) refused release.notes_key_taken because a claim already holds doc/releases/<label> in the release's workspace; a reviewer rejects or an admin demotes that claim, then the candidate is published again",
         ),
         (
             "binding_tip_agent_keys",
@@ -11211,6 +11216,7 @@ mod tests {
                 "admin.fix_reverted: not read; an admin key reads it".to_owned(),
                 "binding.fallback: not read; an admin key reads it".to_owned(),
                 "release.none_published: not read; an admin key reads it".to_owned(),
+                "release.notes_key_taken: not read; an admin key reads it".to_owned(),
                 "binding.tip_agent_key: not read; an admin key reads it".to_owned(),
                 "key.link_pending: not read; an admin key reads it".to_owned(),
                 "web.email_pending: not read; an admin key reads it".to_owned(),

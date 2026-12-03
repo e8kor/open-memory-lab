@@ -106,7 +106,7 @@ OML_API_KEY=$(cat keys/bob-dev-review)   oml workspaces release publish dev 1.4.
 
 - The release is a fixed list of promoted versions. No held, rejected or simulation row is in it.
 - Gates run in order: scan, review, tests, impact, publish. Only the ratifier overrides the tests or impact gate, per case, with a reason. CI attaches test runs and does nothing else.
-- Release notes are generated; a removed skill or a weaker guardrail is flagged breaking and needs a new major label.
+- Release notes are generated, and each publish keeps them as the document `doc/releases/<label>`; a removed skill or a weaker guardrail is flagged breaking and needs a new major label.
 
 Built today: the ladder. One key proposes `protected` and another ratifies it; moving there needs zero held items, and a `frozen` workspace takes no new writes.
 

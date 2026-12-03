@@ -1041,6 +1041,7 @@ async fn restore_to_a_label_writes_held_supersessions_and_retirements_only() {
         .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
         .await
         .expect("restored");
+    let done = without_notes_skip(done);
     assert_eq!(done.len(), 2, "{done:?}");
     for d in &done {
         let id = d.artifact_id.expect("a write");
@@ -1189,6 +1190,7 @@ async fn restore_carries_a_guardrails_severity_and_a_skills_object_back_to_the_r
         .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
         .await
         .expect("a guardrail and a skill restore");
+    let done = without_notes_skip(done);
     assert_eq!(done.len(), 2, "{done:?}");
     for d in &done {
         assert_eq!(d.action, "superseded", "{d:?}");
@@ -1625,6 +1627,7 @@ async fn a_restores_staged_supersession_labels_the_tip_it_replaced() {
         .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
         .await
         .expect("a restore");
+    let done = without_notes_skip(done);
     assert_eq!(done.len(), 1, "{done:?}");
     let items = recorded.0.lock().expect("items");
     assert!(
@@ -1706,6 +1709,7 @@ async fn a_restore_counts_no_curator_act_and_a_curator_key_is_refused_it() {
         .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
         .await
         .expect("a person's restore");
+    let done = without_notes_skip(done);
     assert_eq!(done.len(), 1, "{done:?}");
     assert!(
         told.0.lock().expect("unpoisoned").is_empty(),
@@ -3770,4 +3774,236 @@ async fn a_rejection_sent_while_the_ladder_move_is_ratified_is_refused_stale() {
         .unwrap_err();
     assert!(matches!(err, AppError::TransitionRefused { .. }), "{err:?}");
     assert_eq!(r.journalled("workspace.transition_rejected").await, 0);
+}
+
+// ---- #551: the notes document written at publish (ADR-0085 O6, A8; N4 to
+// N6 of 2026-12-03, taken autonomously overnight, for operator confirmation).
+
+/// A restore's outcome less the one skip of 1.0.0's notes document, which a
+/// restore never retires (ADR-0085 N7 of 2026-12-03).
+fn without_notes_skip(mut done: Vec<oml_app::app::Restored>) -> Vec<oml_app::app::Restored> {
+    let before = done.len();
+    done.retain(|d| d.reason != Some("release_notes"));
+    assert_eq!(
+        before - done.len(),
+        1,
+        "the notes of 1.0.0 are skipped once"
+    );
+    done
+}
+
+fn notes_doc_submit(idem: &str, key: &str) -> SubmitRequest {
+    SubmitRequest {
+        claim_key: Some(key.to_owned()),
+        ..submit(
+            idem,
+            "# Notes a person wrote\n\nthe team's own text",
+            "team",
+            MemoryKind::Document,
+        )
+    }
+}
+
+async fn notes_tip(
+    r: &Rig,
+    workspace_id: Uuid,
+    label: &str,
+) -> Option<oml_app::types::MemoryRecord> {
+    use oml_app::ports::JournalStore as _;
+    r.store
+        .claim_tip(
+            r.boot.tenant_id,
+            workspace_id,
+            &format!("doc/releases/{label}"),
+        )
+        .await
+        .expect("read")
+}
+
+#[tokio::test]
+async fn a_publish_writes_its_notes_as_a_document_the_server_authors_and_the_publisher_approves() {
+    use oml_app::domain::MemoryStatus;
+    let r = rig().await;
+    let a = r.approved("a", "team", MemoryKind::Memory).await;
+    let g = r.approved("g", "team", MemoryKind::Guardrail).await;
+    let first = r.cut(&r.alice).await;
+    let view = r
+        .app
+        .publish_release(r.bob.value.as_str(), by_name("team"), first, "1.0.0")
+        .await
+        .expect("1.0.0");
+    let team = view.record.workspace_id;
+    let doc = notes_tip(&r, team, "1.0.0")
+        .await
+        .expect("the notes document");
+    assert_eq!(doc.status, MemoryStatus::Promoted);
+    assert_eq!(doc.kind, MemoryKind::Document);
+    assert_eq!(doc.version, 1);
+    assert_eq!(doc.format.media_type, "text/markdown");
+    assert_eq!(doc.author_principal, "oml:server", "the server authors it");
+    assert!(
+        !view.members.iter().any(|m| m.memory_id == doc.memory_id),
+        "the notes are never a member of the release they describe"
+    );
+    let approval = doc.approval.as_deref().expect("approved by a verdict");
+    assert_eq!(approval.used_by, UsedBy::Person, "the publisher's verdict");
+    assert_eq!(approval.same_user, Some(false));
+    assert!(approval.fix.is_none());
+    assert_eq!(
+        doc.body,
+        "# Release 1.0.0\n\n- added `claim-g` version 1\n- added `claim-a` version 1\n"
+    );
+    // The next release lists a changed key, a removed one and the notes
+    // document of 1.0.0 as added, like any promoted document.
+    changed(&r, "a2", a, "a changed text").await;
+    r.retire("g-gone", g).await;
+    let second = r.cut(&r.alice).await;
+    let breaking = r
+        .app
+        .impact_report(r.bob.value.as_str(), by_name("team"), second)
+        .await
+        .expect("bob's report");
+    let finding = breaking.report["blocking"][0]
+        .as_str()
+        .expect("the retired guardrail")
+        .to_owned();
+    r.app
+        .override_gate(
+            r.bob.value.as_str(),
+            by_name("team"),
+            second,
+            "impact",
+            "the guardrail is retired on purpose",
+            (None, Some(finding.as_str())),
+        )
+        .await
+        .expect("bob acknowledges it");
+    r.publish(&r.bob, second, "2.0.0").await.expect("2.0.0");
+    let doc = notes_tip(&r, team, "2.0.0")
+        .await
+        .expect("the notes of 2.0.0");
+    assert_eq!(
+        doc.body,
+        "# Release 2.0.0\n\n- added `doc/releases/1.0.0` version 1\n- removed `claim-g` version 1\n- changed `claim-a` version 2\n",
+        "one line per item in the notes' order"
+    );
+}
+
+#[tokio::test]
+async fn a_publish_in_a_frozen_workspace_writes_no_notes_document() {
+    use oml_app::domain::ladder::WorkspaceStatus;
+    let r = rig().await;
+    r.approved("a", "team", MemoryKind::Memory).await;
+    for to in [WorkspaceStatus::Protected, WorkspaceStatus::Frozen] {
+        let proposal = r
+            .app
+            .propose_transition(r.admin(), by_name("team"), to)
+            .await
+            .expect("propose");
+        r.app
+            .ratify_transition(
+                r.alice.value.as_str(),
+                by_name("team"),
+                proposal.transition_id,
+            )
+            .await
+            .expect("ratify");
+    }
+    let first = r.cut(&r.alice).await;
+    let view = r
+        .app
+        .publish_release(r.bob.value.as_str(), by_name("team"), first, "1.0.0")
+        .await
+        .expect("a frozen workspace still publishes");
+    assert_eq!(view.record.state, ReleaseState::Published);
+    assert!(
+        notes_tip(&r, view.record.workspace_id, "1.0.0")
+            .await
+            .is_none(),
+        "the freeze is never bypassed"
+    );
+    let read = r
+        .app
+        .read_release(r.bob.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("read");
+    assert!(read.notes.is_some(), "the notes stay generated on read");
+}
+
+#[tokio::test]
+async fn a_publish_whose_notes_key_is_already_a_claim_is_refused_notes_key_taken() {
+    let r = rig().await;
+    r.approved("a", "team", MemoryKind::Memory).await;
+    let first = r.cut(&r.alice).await;
+    let held = r
+        .app
+        .submit_memory(
+            r.writer.value.as_str(),
+            &notes_doc_submit("doc-taken", "doc/releases/1.0.0"),
+        )
+        .await
+        .expect("a held document at the notes' key")
+        .receipt
+        .memory_id;
+    let err = r.publish(&r.bob, first, "1.0.0").await.unwrap_err();
+    assert!(
+        matches!(&err, AppError::ReleaseNotesKeyTaken { claim_key, .. } if claim_key == "doc/releases/1.0.0"),
+        "{err:?}"
+    );
+    assert_eq!(r.app.notes_key_taken_refusals(r.boot.tenant_id), 1);
+    let still = r
+        .app
+        .read_release(r.bob.value.as_str(), by_name("team"), &first.to_string())
+        .await
+        .expect("read");
+    assert_eq!(
+        still.record.state,
+        ReleaseState::Proposed,
+        "nothing written"
+    );
+    assert_eq!(still.record.label, None, "the label stays unused");
+    // A rejected version releases the key, and the notes continue its
+    // numbering (ADR-0089 d16).
+    r.app
+        .post_verdict(r.carol.value.as_str(), held, Verdict::Reject, None)
+        .await
+        .expect("carol rejects it");
+    r.publish(&r.bob, first, "1.0.0").await.expect("1.0.0");
+    let doc = notes_tip(&r, still.record.workspace_id, "1.0.0")
+        .await
+        .expect("the notes");
+    assert_eq!(doc.version, 2);
+    assert_eq!(doc.author_principal, "oml:server");
+}
+
+/// A claim at the notes' key written between the publish's head read and
+/// its reads is seen, so nothing a person wrote is superseded (ADR-0097 d2;
+/// N5 of 2026-12-03).
+#[tokio::test]
+async fn a_notes_key_taken_while_the_publish_reads_is_refused_notes_key_taken() {
+    let r = rig().await;
+    r.approved("a", "team", MemoryKind::Memory).await;
+    let first = r.cut(&r.alice).await;
+    let racing = App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    );
+    let writer = r.writer.value.clone();
+    r.store.before_next_head_read(async move {
+        racing
+            .submit_memory(
+                writer.as_str(),
+                &notes_doc_submit("doc-race", "doc/releases/1.0.0"),
+            )
+            .await
+            .expect("a document between the publish's reads");
+    });
+    let err = r.publish(&r.bob, first, "1.0.0").await.unwrap_err();
+    assert!(
+        matches!(err, AppError::ReleaseNotesKeyTaken { .. }),
+        "{err:?}"
+    );
 }
