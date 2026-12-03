@@ -346,6 +346,9 @@ fn review_row(ctx: &Ctx<'_>, item: &HeldItem, roots: &Roots) -> String {
     };
     let imported = if m.import_provenance.is_some() {
         r#"<span class="tag oml-chip is-quiet">imported</span>"#
+    } else if m.continues_demoted.is_some() {
+        // ADR-0089 O8; #503: Judge says which versions and which fix.
+        r#"<span class="tag oml-chip is-quiet">continues demoted</span>"#
     } else {
         ""
     };
@@ -1613,6 +1616,11 @@ async fn judge_body(ctx: &Ctx<'_>, memory: Option<&str>) -> Result<(String, bool
     if same_user == Some(true) {
         body.push_str(r#"<p class="desc">Written by one of this account's keys inside its own root: approving it is marked <code>same_user</code>.</p>"#);
     }
+    // A version continuing a claim whose versions an admin fix demoted:
+    // the reviewer is told so, with the fix (ADR-0089 O8; #503).
+    if let Some(c) = &item.continues_demoted {
+        body.push_str(&continues_demoted_line(c));
+    }
     // An imported version: its source's verdict and author pseudonym as
     // evidence, and the attestation an approval carries (ADR-0083 d11;
     // ADR-0084 d4).
@@ -1680,6 +1688,38 @@ async fn judge_body(ctx: &Ctx<'_>, memory: Option<&str>) -> Result<(String, bool
             .map_or_else(String::new, |id| format!("?as={}", attr(&encode(id))))
     );
     Ok((body, drawing.is_some()))
+}
+
+/// The line a held version continuing a demoted claim carries on Judge:
+/// which versions were demoted and the fix that demoted them, each fix
+/// linked to its page (ADR-0089 O8; #503).
+fn continues_demoted_line(c: &oml_sdk::ContinuesDemoted) -> String {
+    let versions = c
+        .versions
+        .iter()
+        .map(|v| format!("v{v}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let fixes = c
+        .fix_ids
+        .iter()
+        .map(|id| {
+            format!(
+                r#"<a href="{TODO_FIX_PATH}?id={}"><code>{}</code></a>"#,
+                attr(&encode(id)),
+                text(&short(id))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let by = if fixes.is_empty() {
+        String::new()
+    } else {
+        format!(" (fix {fixes})")
+    };
+    format!(
+        r#"<p class="desc">Continues a claim whose versions were demoted: {versions}{by}. Approving it serves the claim again.</p>"#
+    )
 }
 
 /// The evidence line of an imported version: where it came from, its
@@ -2142,6 +2182,29 @@ mod tests {
         }))
         .unwrap();
         Card::of_held(&m, false)
+    }
+
+    /// Judge tells the reviewer of a version continuing a demoted claim
+    /// which versions were demoted and links each fix (ADR-0089 O8; #503).
+    #[test]
+    fn judge_says_a_version_continues_a_demoted_claim_and_links_its_fix() {
+        let c: oml_sdk::ContinuesDemoted = serde_json::from_value(serde_json::json!({
+            "versions": [1, 2],
+            "fix_ids": ["0198a0b2-0000-7000-8000-000000000001"],
+        }))
+        .unwrap();
+        let line = continues_demoted_line(&c);
+        assert!(
+            line.contains("Continues a claim whose versions were demoted: v1, v2 (fix <a href=\"/web/todo/fix?id=0198a0b2-0000-7000-8000-000000000001\">"),
+            "{line}"
+        );
+        let none: oml_sdk::ContinuesDemoted =
+            serde_json::from_value(serde_json::json!({"versions": [1], "fix_ids": []})).unwrap();
+        assert!(
+            continues_demoted_line(&none)
+                .contains("demoted: v1. Approving it serves the claim again."),
+            "a demotion no fix names links nothing"
+        );
     }
 
     #[test]

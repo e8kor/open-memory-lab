@@ -518,6 +518,7 @@ pub fn held_memory(
     body: &str,
 ) -> MemoryRecord {
     MemoryRecord {
+        decided_at: None,
         memory_id,
         tenant_id,
         workspace_id,
@@ -557,6 +558,7 @@ pub fn held_memory(
 #[must_use]
 pub fn fixture_approval() -> Box<Approval> {
     Box::new(Approval {
+        person: Some(true),
         used_by: UsedBy::Person,
         same_user: Some(false),
         at: EventTime::parse("2026-10-29T14:00:00.000000Z").expect("fixture time"),
@@ -10210,6 +10212,7 @@ pub async fn a_promotion_stores_the_approving_verdict_on_its_row_and_a_held_vers
         "a held version holds no approval"
     );
     let first = Box::new(Approval {
+        person: Some(false),
         used_by: UsedBy::Agent,
         same_user: Some(true),
         at: EventTime::parse("2026-10-29T15:00:00.123456Z").expect("fixture time"),

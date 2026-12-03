@@ -3502,6 +3502,13 @@ export interface components {
             scan_findings?: components["schemas"]["ScanFinding"][];
             /** @description On a held version an import wrote, on the held listing and the named read alone: its source's verdict and its source author's pseudonym, the evidence a reviewer judges with (ADR-0083 d11; ADR-0084 d4; ADR-0055 d2). Since v0.9.0. */
             import_provenance?: components["schemas"]["ImportProvenance"];
+            /** @description On a held version that replaces nothing yet continues a claim whose earlier versions an admin fix demoted, on the review serve, the held listing and the named read alone: those versions and the fixes that demoted them, so the reviewer judges it as the claim's return to service (ADR-0089 O8; #503). Absent elsewhere. Since v0.9.1. */
+            continues_demoted?: {
+                /** @description The claim's demoted versions below this one, ascending. */
+                versions: number[];
+                /** @description The admin fixes that demoted any of them, oldest first; empty where the journal names none. */
+                fix_ids: string[];
+            };
             /** @description The authoring principal; null on a version in universe served to a key outside its authoring key set, which is served with derives_from empty and workspace_path universe, so no field names its source (ADR-0044 d9). */
             principal?: string | null;
             /** @description The authoring key's id; null wherever principal is (ADR-0044 d9). The web console names the kind of its person's own keys by it and narrows a search to one of them (ADR-0070 d5). Since v0.7.0. */
@@ -3546,6 +3553,16 @@ export interface components {
              * @description When the approving verdict that ratified the version was given: the verdict's own time, at or just before promoted_at. Null on a version that is not promoted, wherever principal is null (ADR-0044 d9), and on a version ratified before the journal named its verdict (ADR-0077 d1, d3, d4). Since v0.7.2.
              */
             approved_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When the review.reject that rejected this version was given. Present only on a rejected version served to its author's own key set, absent on every other read; it never names the reviewer (ADR-0083 d15; ADR-0077 d2; #487). Absent on a version rejected before migration 0094 whose event the journal does not hold. Since v0.9.1.
+             */
+            rejected_at?: string;
+            /**
+             * Format: date-time
+             * @description When its author withdrew this held version (memory.withdrawn). Present only on a withdrawn version served to its author's own key set, absent on every other read (ADR-0083 d13, d15; #487). Since v0.9.1.
+             */
+            withdrawn_at?: string;
             /** @description What kind of reviewer gave the approving verdict that ratified the version, never who; null wherever approved_at is (ADR-0077 d2, d4). Since v0.7.2. */
             approver?: components["schemas"]["Approver"] | null;
             /** @description The version's anchor, as its author declared it, or null (ADR-0057 d1, d2). */
@@ -5664,7 +5681,7 @@ export interface components {
             findings_unlisted?: number;
             /** @description After this call, served versions (promoted tips) with no approval: their approved_at is null because migration 0044's fill could not match the verdict their promotion names. A version a ratified successor replaced is not counted. Doctor's approval_unmatched (ADR-0077 d6). A count, never a list. */
             promoted_unapproved?: number;
-            /** @description After this call, served instruction-class versions (promoted steering, guardrail and skill tips, retirements aside) whose approving key was not a person's reviewer key, or that carry no approval: approved before an instruction became a person's to approve. A person reviews one again by superseding it; the replaced version is then no tip and not counted. Read off the row's approver_used_by, so a person's key that had a crew is not counted. Doctor's instruction_approvals (ADR-0080 d16, #436). Since v0.8.3. */
+            /** @description After this call, served instruction-class versions (promoted steering, guardrail and skill tips, retirements aside) whose approving key was not a person's reviewer key, or that carry no approval: approved before an instruction became a person's to approve. A person reviews one again by superseding it; the replaced version is then no tip and not counted. Read off the row's approver_person, recorded at the verdict, so a used_by person key that had a crew or a profile is counted (#460, since v0.9.1). Doctor's instruction_approvals (ADR-0080 d16, #436). Since v0.8.3. */
             instructions_without_person_approval?: number;
             /** @description After this call, withdrawn versions still in a review queue, which a withdrawal's own transaction rules out: doctor's memory.withdrawn_in_queue (ADR-0083 d13). */
             withdrawn_in_queue?: number;

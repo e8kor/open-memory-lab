@@ -6692,6 +6692,14 @@ pub fn memory_json(served: &ServedMemory, include_text: bool) -> Value {
     // read: the source's verdict (its state and promotion time) and its
     // author's pseudonym and attestation, never the source's text (ADR-0083
     // d11; ADR-0084 d4; ADR-0055 d2).
+    // A held version continuing a claim whose versions were all demoted:
+    // which, and the fixes that demoted them (ADR-0089 O8; #503).
+    if let (Some(c), Some(obj)) = (&served.continues_demoted, value.as_object_mut()) {
+        obj.insert(
+            "continues_demoted".to_owned(),
+            json!({ "versions": c.versions, "fix_ids": c.fix_ids }),
+        );
+    }
     if let (Some(provenance), Some(obj)) = (&served.import_provenance, value.as_object_mut()) {
         obj.insert(
             "import_provenance".to_owned(),

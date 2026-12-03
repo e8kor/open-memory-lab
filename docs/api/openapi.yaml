@@ -6628,6 +6628,13 @@ components:
           description: "Every finding stored on the version, in the order recorded, on the review serve, the held listing and the named read alone; absent elsewhere, so an empty list means the scan found nothing (ADR-0074 d17, d23)."
           items: { $ref: '#/components/schemas/ScanFinding' }
         import_provenance: { $ref: '#/components/schemas/ImportProvenance', description: "On a held version an import wrote, on the held listing and the named read alone: its source's verdict and its source author's pseudonym, the evidence a reviewer judges with (ADR-0083 d11; ADR-0084 d4; ADR-0055 d2). Since v0.9.0." }
+        continues_demoted:
+          type: object
+          description: "On a held version that replaces nothing yet continues a claim whose earlier versions an admin fix demoted, on the review serve, the held listing and the named read alone: those versions and the fixes that demoted them, so the reviewer judges it as the claim's return to service (ADR-0089 O8; #503). Absent elsewhere. Since v0.9.1."
+          required: [versions, fix_ids]
+          properties:
+            versions: { type: array, items: { type: integer, minimum: 1 }, description: 'The claim''s demoted versions below this one, ascending.' }
+            fix_ids: { type: array, items: { type: string, format: uuid }, description: 'The admin fixes that demoted any of them, oldest first; empty where the journal names none.' }
         principal: { type: [string, 'null'], description: "The authoring principal; null on a version in universe served to a key outside its authoring key set, which is served with derives_from empty and workspace_path universe, so no field names its source (ADR-0044 d9)." }
         author_key_id: { type: [string, 'null'], description: "The authoring key's id; null wherever principal is (ADR-0044 d9). The web console names the kind of its person's own keys by it and narrows a search to one of them (ADR-0070 d5). Since v0.7.0." }
         scan_finding: { type: [string, 'null'], description: "Admission's scan finding on the version, class: rule at place, never the matched text; null when the scan found nothing, and null wherever principal is (ADR-0065 d8; ADR-0044 d9; ADR-0070 d5). Since v0.7.0." }

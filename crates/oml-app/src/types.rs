@@ -2340,6 +2340,25 @@ pub struct ServedMemory {
     /// held listing and the named read only (ADR-0084 d4; ADR-0083 d11;
     /// ADR-0055 d2); `None` elsewhere and on a version no import wrote.
     pub import_provenance: Option<Box<serde_json::Value>>,
+    /// A held version that continues a claim whose earlier versions were
+    /// all demoted (ADR-0089 O8): those versions and the fixes that demoted
+    /// them, on the surfaces a reviewer judges from (the review serve, the
+    /// held listing and the named read); `None` elsewhere and on every
+    /// other version (#503).
+    pub continues_demoted: Option<Box<ContinuesDemoted>>,
+}
+
+/// What a reviewer is told of a held version that continues a claim whose
+/// approved versions were all demoted: it replaces nothing, yet its claim
+/// had versions before it (ADR-0089 O8; #503).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContinuesDemoted {
+    /// The claim's demoted versions below this one, ascending.
+    pub versions: Vec<u32>,
+    /// The admin fixes that demoted any of them, oldest first; empty where
+    /// no fix names one (a demotion by a release or import rollback is a
+    /// fix too, so empty means the journal names none).
+    pub fix_ids: Vec<Uuid>,
 }
 
 impl ServedMemory {

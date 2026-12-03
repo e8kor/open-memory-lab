@@ -64,9 +64,9 @@ class RescanReport:
         instructions_without_person_approval (int | Unset): After this call, served instruction-class versions (promoted
             steering, guardrail and skill tips, retirements aside) whose approving key was not a person's reviewer key, or
             that carry no approval: approved before an instruction became a person's to approve. A person reviews one again
-            by superseding it; the replaced version is then no tip and not counted. Read off the row's approver_used_by, so
-            a person's key that had a crew is not counted. Doctor's instruction_approvals (ADR-0080 d16, #436). Since
-            v0.8.3.
+            by superseding it; the replaced version is then no tip and not counted. Read off the row's approver_person,
+            recorded at the verdict, so a used_by person key that had a crew or a profile is counted (#460, since v0.9.1).
+            Doctor's instruction_approvals (ADR-0080 d16, #436). Since v0.8.3.
         withdrawn_in_queue (int | Unset): After this call, withdrawn versions still in a review queue, which a
             withdrawal's own transaction rules out: doctor's memory.withdrawn_in_queue (ADR-0083 d13).
         held_successors_stranded (int | Unset): Held successors of a version that is no longer its claim's promoted tip,

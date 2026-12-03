@@ -3160,6 +3160,7 @@ where
             release_withdrawn: false,
             reviewer_tip_lapsed: false,
             import_provenance: None,
+            continues_demoted: None,
         })
     }
 
@@ -8891,6 +8892,8 @@ where
                 let mut served = self.served(&caller, memory).await?;
                 self.with_findings(key.tenant_id, &mut [&mut served])
                     .await?;
+                self.with_continues_demoted(key.tenant_id, &mut [&mut served])
+                    .await?;
                 Ok(Some(served))
             }
         }
@@ -9131,6 +9134,7 @@ where
         let mut served: Vec<&mut ServedMemory> = items.iter_mut().map(|i| &mut i.served).collect();
         self.with_findings(tenant_id, &mut served).await?;
         self.with_import_provenance(tenant_id, &mut served).await?;
+        self.with_continues_demoted(tenant_id, &mut served).await?;
         // The lane's count per author key, beside its page (ADR-0074 d19).
         let lane_authors = if lane == ReviewLane::Person {
             Some(
@@ -9688,7 +9692,60 @@ where
         self.with_findings(key.tenant_id, &mut served).await?;
         self.with_import_provenance(key.tenant_id, &mut served)
             .await?;
+        self.with_continues_demoted(key.tenant_id, &mut served)
+            .await?;
         Ok(named)
+    }
+
+    /// Sets `continues_demoted` on each served held version that replaces
+    /// nothing yet is not its claim's first: the claim's demoted versions
+    /// below it and the fixes that demoted them, so the reviewer is told
+    /// the claim was taken out of service before (ADR-0089 O8; #503). Reads
+    /// the claim's versions per such row, and the tenant's fixes once when
+    /// any row continues a demoted claim.
+    async fn with_continues_demoted(
+        &self,
+        tenant_id: Uuid,
+        served: &mut [&mut ServedMemory],
+    ) -> Result<(), AppError> {
+        let mut fixes: Option<Vec<crate::types::FixRecord>> = None;
+        for s in served.iter_mut() {
+            let m = &s.memory;
+            if m.status != MemoryStatus::Held || m.replaces.is_some() || m.version <= 1 {
+                continue;
+            }
+            let demoted: Vec<MemoryRecord> = self
+                .journal
+                .claim_versions(tenant_id, m.workspace_id, &m.claim_key)
+                .await?
+                .into_iter()
+                .filter(|v| v.status == MemoryStatus::Demoted && v.version < m.version)
+                .collect();
+            if demoted.is_empty() {
+                continue;
+            }
+            if fixes.is_none() {
+                fixes = Some(self.journal.fixes(tenant_id, false).await?);
+            }
+            let ids: BTreeSet<Uuid> = demoted.iter().map(|v| v.memory_id).collect();
+            let fix_ids = fixes
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .filter(|f| {
+                    f.workspace_id == m.workspace_id
+                        && f.claim_key == m.claim_key
+                        && (ids.contains(&f.target_id)
+                            || f.replaced_id.is_some_and(|r| ids.contains(&r)))
+                })
+                .map(|f| f.fix_id)
+                .collect();
+            s.continues_demoted = Some(Box::new(crate::types::ContinuesDemoted {
+                versions: demoted.iter().map(|v| v.version).collect(),
+                fix_ids,
+            }));
+        }
+        Ok(())
     }
 
     /// Sets each served held version's `import_provenance`, read in one
