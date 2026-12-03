@@ -10547,7 +10547,8 @@ where
             inside,
         } = self.served_nodes(caller, scope).await?;
         let include_unreviewed = req.include_unreviewed.unwrap_or(!inside.is_empty());
-        if steering_requested {
+        // Never at an instant (ADR-0059 d18).
+        if steering_requested && req.as_of.is_none() {
             steering.extend(
                 self.held_steering(
                     caller,
@@ -10556,7 +10557,6 @@ where
                     &steering_below,
                     include_unreviewed,
                     own_everywhere,
-                    req,
                 )
                 .await?,
             );
@@ -11990,9 +11990,10 @@ where
     /// The held steering a recall's steering list carries after the
     /// promoted rows, marked held (ADR-0080 d10, d14, d16): the key's own on
     /// the applicable nodes under `include_unreviewed`, and every author's
-    /// on an applicable node inside an in-progress subtree; never a
-    /// retirement, never one the scan held or has not scanned, and never at
-    /// an instant. Nearest the root first, then oldest first, as the
+    /// on an applicable node inside an in-progress subtree, and on `below`,
+    /// the nodes below the scope inside one; never a retirement, never one
+    /// the scan held or has not scanned; never called at an instant. Nearest
+    /// the root first, then oldest first, as the
     /// promoted rows. At most two listing reads, each only when it can
     /// serve a row.
     async fn held_steering(
@@ -12003,11 +12004,7 @@ where
         below: &[Uuid],
         include_unreviewed: bool,
         own_everywhere: bool,
-        req: &RecallRequest,
     ) -> Result<Vec<MemoryRecord>, AppError> {
-        if req.as_of.is_some() {
-            return Ok(Vec::new());
-        }
         let tenant_id = caller.key.tenant_id;
         let inside: Vec<Uuid> = (0..scope_ancestry.len())
             .filter(|&i| applicable.contains(&scope_ancestry[i].workspace_id))
