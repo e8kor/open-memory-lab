@@ -18,7 +18,7 @@ are in [REPORT.md](REPORT.md); the numbers in `results/postings-*.json`.
 |---|---|
 | `gen.py`, `seed_*.json` | the scale lane's generator and seeds |
 | `run.py`, `extra.py`, `run_all.sh`, `report.py` | the baseline lane: every candidate approach at 10k, 100k and 1M ([BASELINE.md](BASELINE.md)) |
-| `postings.py` | one run at one scale: database, migrations through 0020, load, 0021's fill timed, space, the query sweep, the access-index variant, own held rows and write cost |
+| `postings.py` | one run at one scale: database, every migration, the tenant's partitions, the load through the triggers timed, space, the query sweep, the access-index variant, own held rows and write cost |
 | `sparse.py` | the learned sparse lane (ADR-0052 d16): migrations through 0022, every version encoded by the real model through `sparse_encode` (oml-rerank's example) and its kind 2 rows written with its state, then `bm25_postings` and `sparse` at k 10, and the two lists `bm25-sparse` reads at depth 100, with the load average beside each run |
 | `similar.py` | the similar check's lane (ADR-0050 d17): migrations through 0024, the load, 0027's fill of the similar keys timed, their space, 330 writes' key lookup through `oml_pg::SIMILAR_CANDIDATES` and the read of their candidates at leaf, project and universe scopes, the plan, and the trigger's share of a write; results in `results/similar-*.json` |
 | `fanout.py` | research (2026-11-12, [`MAPREDUCE.md`](../../eval/recall/MAPREDUCE.md)): the sparse leg's statement over every workspace against one statement per workspace or per group, on a pool of connections and merged by score, at 1k, 10k and 100k memories and 5, 50 and 500 workspaces, and under 1, 2, 4 and 8 concurrent clients over five interleaved rounds; results in `results/fanout*.json` and `results/fanout-reconcile/`; no served path |
@@ -51,12 +51,16 @@ SEARCH_SCALE=target/release/examples/search_scale \
 ```
 
 Each run creates its own database and role pair and drops them when it ends (`--keep` keeps
-them). The load writes rows with a `COPY` into the tenant's partition before it is attached,
-computing each row's stored lexemes with 0020's `oml_search_vector`, then applies 0021, so the
-fill time is 0021's own over that many rows; it then vacuums the postings partition, as
+them). It migrates through every migration with the driver's `migrate` command, which is
+`PgStore::migrate` as the lead's boot runs it, and creates the tenant's partitions with the
+driver's `provision` command, as the lead does for a new tenant. The load then writes the rows
+through the `memories` parent, so the triggers compute each row's stored lexemes, postings and
+counts as a write does; `load_s` is that whole fill. It then vacuums the postings partition, as
 autovacuum would, so the visibility map lets the served index answer without the heap. The
 `created_event_id` key is dropped before the load so loaded rows need no journal rows; nothing
-else in the schema differs.
+else in the schema differs. `sparse.py` and `similar.py` still follow the older flow, which
+migrated through 0020 to 0024 and filled the postings by applying 0021, and do not run on
+today's schema.
 
 ## What it measures
 
@@ -74,4 +78,4 @@ else in the schema differs.
   tenant's memories heap.
 - **Write cost**: a held insert, its promotion and a supersession, each in its own transaction as
   the serving role, with the postings trigger and with it disabled.
-- **The fill**: 0021 applied over the loaded rows, in seconds.
+- **The fill**: the load through the `memories` parent, whose triggers write the lexemes, postings and counts, in seconds.

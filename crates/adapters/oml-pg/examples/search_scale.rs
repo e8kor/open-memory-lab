@@ -10,6 +10,15 @@
 //!     <serving url> <workload.json> <retriever> [frequent_share posting_budget]
 //! ```
 //!
+//! Two setup commands give the bench's `postings.py` the schema and a tenant's
+//! partitions through the adapter itself, as the lead's boot and a new tenant
+//! do, so the bench follows the migrations instead of restating them:
+//!
+//! ```sh
+//! search_scale migrate <serving url> <owner url>
+//! search_scale provision <serving url> <owner url> <tenant id>
+//! ```
+//!
 //! The workload is a JSON array of `{"tenant", "nodes", "query", "k",
 //! "own_keys", "own_nodes", "match"}`; `retriever` is `bm25` or
 //! `bm25_postings`. Each query runs twice, and the second run is timed, so
@@ -18,7 +27,7 @@
 use std::time::Instant;
 
 use oml_app::domain::MemoryKind;
-use oml_app::ports::Retriever as _;
+use oml_app::ports::{JournalStore as _, Retriever as _};
 use oml_app::search::{
     CandidateScope, MatchMode, OwnHeldScope, RetrievalQuery, RetrieverKind, SparseTerm,
 };
@@ -39,6 +48,24 @@ fn uuids(v: &Value) -> Vec<Uuid> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
+    if let [_, command, serving, owner, rest @ ..] = args.as_slice()
+        && matches!(command.as_str(), "migrate" | "provision")
+    {
+        let store = PgStore::connect(serving).await?.with_owner_url(owner);
+        if command == "migrate" {
+            let applied = store.migrate(owner).await?;
+            println!("{}", json!({ "migrated": applied }));
+        } else {
+            let [tenant] = rest else {
+                return Err("usage: search_scale provision <serving url> <owner url> <tenant id>".into());
+            };
+            store
+                .create_tenant_partitions(Uuid::parse_str(tenant)?)
+                .await?;
+            println!("{}", json!({ "provisioned": tenant }));
+        }
+        return Ok(());
+    }
     let [_, url, workload, retriever, rest @ ..] = args.as_slice() else {
         return Err("usage: search_scale <url> <workload.json> <retriever> [share budget]".into());
     };
