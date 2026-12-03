@@ -4615,6 +4615,35 @@ impl FixState {
     }
 }
 
+/// An admin's allowance of one workspace's export under `own_root`, as
+/// stored (ADR-0084 d10; migration 0054): in force while `until` is `None`
+/// or later than the export's instant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportAllowance {
+    pub workspace_id: Uuid,
+    pub until: Option<EventTime>,
+    pub set_by_key_id: Uuid,
+}
+
+/// The tenant's export settings, as `GET /v2/tenant/export-policy` answers
+/// them (ADR-0084 I9's note of 2026-12-03).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportSettings {
+    pub policy: oml_domain::export::ExportPolicy,
+    pub allowances: Vec<ExportAllowance>,
+    /// The server's instant of the read: an allowance is in force when its
+    /// `until` is absent or later.
+    pub at: EventTime,
+}
+
+/// An export-policy or allowance act's outcome: the settings as they now
+/// stand, and the act when it waits on a second admin person (ADR-0097 d5).
+#[derive(Debug, Clone)]
+pub struct ExportActTaken {
+    pub now: ExportSettings,
+    pub pending: Option<AdminActRecord>,
+}
+
 /// An admin's fix as stored (ADR-0089 d3, d15, d16; migration 0064).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixRecord {

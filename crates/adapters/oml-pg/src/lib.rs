@@ -5240,6 +5240,31 @@ async fn apply_fold(
             .await
             .map_err(backend)?;
         }
+        MetadataFold::ExportPolicySet(policy) => {
+            sqlx::query("UPDATE tenants SET export_policy = $2 WHERE id = $1")
+                .bind(tenant_id)
+                .bind(policy.as_str())
+                .execute(&mut **tx)
+                .await
+                .map_err(backend)?;
+        }
+        MetadataFold::ExportAllowanceSet(allowance) => {
+            sqlx::query(
+                "INSERT INTO export_allowances (tenant_id, workspace_id, until, set_by_key_id, event_id) \
+                 VALUES ($1, $2, ($3)::timestamptz, $4, $5) \
+                 ON CONFLICT (tenant_id, workspace_id) DO UPDATE \
+                 SET until = EXCLUDED.until, set_by_key_id = EXCLUDED.set_by_key_id, \
+                     event_id = EXCLUDED.event_id",
+            )
+            .bind(tenant_id)
+            .bind(allowance.workspace_id)
+            .bind(allowance.until.as_ref().map(EventTime::as_str))
+            .bind(allowance.set_by_key_id)
+            .bind(event_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+        }
         MetadataFold::WorkspaceFederationSet {
             workspace_id,
             accept_federated,
@@ -7391,6 +7416,8 @@ async fn meter_plan(
         | MetadataFold::SearchDefaultSet { .. }
         | MetadataFold::TelemetrySettingsSet { .. }
         | MetadataFold::FederationPolicySet(_)
+        | MetadataFold::ExportPolicySet(_)
+        | MetadataFold::ExportAllowanceSet(_)
         | MetadataFold::WorkspaceFederationSet { .. }
         | MetadataFold::WorkspacePublicSet { .. } => {}
         // The `exports` meter is a flow the fold counts itself, held under
@@ -10353,6 +10380,36 @@ impl JournalStore for PgStore {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         Ok(allowed)
+    }
+
+    async fn export_allowances(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<oml_app::types::ExportAllowance>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows: Vec<(Uuid, Option<String>, Uuid)> = sqlx::query_as(
+            "SELECT workspace_id, \
+                    to_char(until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
+                    set_by_key_id \
+               FROM export_allowances WHERE tenant_id = $1 ORDER BY workspace_id",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.into_iter()
+            .map(|(workspace_id, until, set_by_key_id)| {
+                Ok(oml_app::types::ExportAllowance {
+                    workspace_id,
+                    until: until
+                        .map(|u| EventTime::parse(&u).map_err(backend))
+                        .transpose()?,
+                    set_by_key_id,
+                })
+            })
+            .collect()
     }
 
     async fn export_versions(

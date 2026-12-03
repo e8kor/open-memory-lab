@@ -31,6 +31,7 @@ type TestApp<S> = App<S, MemSigner, FixedClock, SeqIdGen, MarkerScanner>;
 struct Rig<S> {
     app: TestApp<S>,
     store: S,
+    admin: String,
     tenant_id: Uuid,
     root: Uuid,
     person: IssuedKey,
@@ -126,6 +127,7 @@ async fn rig<S: WebStore + ConnectionStore + Clone>(store: S) -> Rig<S> {
     Rig {
         app,
         store,
+        admin: boot.admin_key.value.clone(),
         tenant_id: boot.tenant_id,
         root,
         person,
@@ -190,6 +192,95 @@ pub async fn a_tenant_exports_under_own_root_until_a_policy_is_set<
             .export_allowed(rig.tenant_id, rig.root, &FixedClock::new().now())
             .await
             .expect("allowance")
+    );
+}
+
+/// The tenant's only admin sets the policy and an allowance through their
+/// admin acts, at once under `sole_admin`; the store folds
+/// `tenant.export_policy_set` into the policy and `export.allowance_set`
+/// into the allowance, a second allowance replacing the first, and an
+/// allowance whose `until` is past allows nothing (ADR-0084 d10, I9's note
+/// of 2026-12-03).
+pub async fn the_export_policy_and_allowance_acts_fold_into_the_store<
+    S: WebStore + ConnectionStore + Clone,
+>(
+    store: S,
+) {
+    let rig = rig(store).await;
+    let taken = rig
+        .app
+        .set_export_policy(rig.admin.as_str(), ExportPolicy::Allowed, None)
+        .await
+        .expect("a loosening at once, the tenant's only admin");
+    assert!(taken.pending.is_none());
+    assert_eq!(
+        rig.store
+            .export_policy(rig.tenant_id)
+            .await
+            .expect("policy"),
+        ExportPolicy::Allowed
+    );
+    let past = oml_app::domain::EventTime::parse("2001-01-01T00:00:00.000000Z").expect("t");
+    let later = oml_app::domain::EventTime::parse("2099-01-01T00:00:00.000000Z").expect("t");
+    let workspace = Reference::parse("ada").expect("a reference");
+    rig.app
+        .set_export_allowance(
+            rig.admin.as_str(),
+            workspace.clone(),
+            Some(later.clone()),
+            None,
+        )
+        .await
+        .expect("an allowance");
+    let now = FixedClock::new().now();
+    assert!(
+        rig.store
+            .export_allowed(rig.tenant_id, rig.root, &now)
+            .await
+            .expect("allowance")
+    );
+    rig.app
+        .set_export_allowance(rig.admin.as_str(), workspace, Some(past.clone()), None)
+        .await
+        .expect("a replacing allowance");
+    assert!(
+        !rig.store
+            .export_allowed(rig.tenant_id, rig.root, &now)
+            .await
+            .expect("allowance"),
+        "an allowance whose until is past allows nothing"
+    );
+    let held = rig
+        .store
+        .export_allowances(rig.tenant_id)
+        .await
+        .expect("allowances");
+    assert_eq!(held.len(), 1, "the second replaced the first");
+    assert_eq!(held[0].workspace_id, rig.root);
+    assert_eq!(held[0].until, Some(past));
+    let events = rig
+        .store
+        .events_range(rig.tenant_id, 1, 10_000)
+        .await
+        .expect("journal");
+    let types: Vec<&str> = events
+        .iter()
+        .map(|e| e.envelope.event_type.as_str())
+        .filter(|t| {
+            [
+                event_types::TENANT_EXPORT_POLICY_SET,
+                event_types::EXPORT_ALLOWANCE_SET,
+            ]
+            .contains(t)
+        })
+        .collect();
+    assert_eq!(
+        types,
+        [
+            event_types::TENANT_EXPORT_POLICY_SET,
+            event_types::EXPORT_ALLOWANCE_SET,
+            event_types::EXPORT_ALLOWANCE_SET
+        ]
     );
 }
 
@@ -374,6 +465,7 @@ where
     Fut: core::future::Future<Output = S>,
 {
     a_tenant_exports_under_own_root_until_a_policy_is_set(make().await).await;
+    the_export_policy_and_allowance_acts_fold_into_the_store(make().await).await;
     a_history_export_reads_promoted_and_own_versions_and_never_another_keys_held_ones(make().await)
         .await;
     an_export_is_journalled_once_and_counted_on_the_exporters_account(make().await).await;

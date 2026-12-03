@@ -452,6 +452,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/workspaces/{workspace}/export-allowance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An admin allows one workspace's export under the own_root policy (ADR-0084 d10).
+         * @description Requires: admin key role. Allows a person who reads the workspace's whole subtree to export it under own_root until until, or without an end, replacing any allowance it had; an until already past allows nothing. It reads no content. An allowance is a widening admin act whatever its until (ADR-0097 d5; ADR-0084 I9's note of 2026-12-03): at once marked sole_admin in a tenant that has only ever had one admin person, and otherwise it answers 202 with the pending act and requires a reason. Journalled as export.allowance_set with the workspace, until, the allowance it replaced as from, the admin key and the act_id; the allowance the workspace holds already journals nothing. An until that is no RFC 3339 instant is request.validation at /until. Since v0.9.1.
+         */
+        post: operations["setExportAllowance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/workspaces/{workspace}/releases": {
         parameters: {
             query?: never;
@@ -1908,6 +1928,30 @@ export interface paths {
          * @description Requires: admin key role (ADR-0072 d5). max_sources above 64 is request.validation at /max_sources, and a default_sources other than scope or wide at /default_sources. Journalled as federation.policy_set with the policy, the previous one and the admin key; a change that changes nothing journals nothing. The change is an admin act (ADR-0097 d3, d5): one that searches less (enabled false, default_sources scope, fewer max_sources) is narrowing and takes effect at once; one that searches more is widening, at once marked sole_admin in a tenant that has only ever had one admin person, and otherwise answers 202 with the pending act, requires a reason, and applies over the policy as it stands at its confirmation; one that does both is request.validation at /, two acts of two classes. Since v0.7.0.
          */
         post: operations["setFederationPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/tenant/export-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's export policy and its export allowances.
+         * @description Requires: admin or maintenance key role (ADR-0084 d10; ADR-0097 d18). policy is off, own_root (the default: a person exports only inside their own root, or a workspace an admin allowed) or allowed (shared subtrees too). allowances lists every allowance with its until, past ones included. It reads no content. Since v0.9.1.
+         */
+        get: operations["exportSettings"];
+        /**
+         * Set the tenant's export policy.
+         * @description Requires: admin key role (ADR-0084 d10). A policy other than off, own_root or allowed is request.validation at /policy. The change is an admin act (ADR-0097 d3, d5; ADR-0084 I9's note of 2026-12-03): tightening (allowed to own_root or off, own_root to off) is narrowing, narrow_export_policy, and takes effect at once; loosening (off to own_root or allowed, own_root to allowed) is widening, widen_export_policy, at once marked sole_admin in a tenant that has only ever had one admin person, and otherwise answers 202 with the pending act and requires a reason. Journalled as tenant.export_policy_set with the policy, the previous one as from, the admin key and the act_id; the policy the tenant holds already journals nothing. No Idempotency-Key: a PUT replaces the policy. Since v0.9.1.
+         */
+        put: operations["setExportPolicy"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3881,6 +3925,42 @@ export interface components {
                 count: number;
                 matches_at_least: number;
             };
+        };
+        /** @description The tenant's export policy and its allowances (ADR-0084 d10). Since v0.9.1. */
+        ExportSettings: {
+            /** @enum {string} */
+            policy: "off" | "own_root" | "allowed";
+            allowances: {
+                /** Format: uuid */
+                workspace_id: string;
+                /** @description Whether the allowance allows an export at the server's instant of the read. */
+                in_force: boolean;
+                /**
+                 * Format: date-time
+                 * @description The allowance ends here; null for none. One already past allows nothing.
+                 */
+                until: string | null;
+                /**
+                 * Format: uuid
+                 * @description The admin key whose act set it.
+                 */
+                set_by_key_id: string;
+            }[];
+        };
+        ExportPolicyRequest: {
+            /** @enum {string} */
+            policy: "off" | "own_root" | "allowed";
+            /** @description The admin act's reason, scanned as a verdict's; a loosening that waits requires one (ADR-0097 d26). */
+            reason?: string;
+        };
+        ExportAllowanceRequest: {
+            /**
+             * Format: date-time
+             * @description An RFC 3339 instant with its offset; absent, the allowance has no end.
+             */
+            until?: string;
+            /** @description The admin act's reason, scanned as a verdict's; an allowance that waits requires one (ADR-0097 d26). */
+            reason?: string;
         };
         /** @description The tenant's federation policy (ADR-0072 d5), and for doctor the keys whose recall met more than 1,000 candidate sources since the lead started (d12) and how the widen hint's signal fared (d8). */
         FederationSettings: {
@@ -7468,6 +7548,63 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             415: components["responses"]["UnsupportedMedia"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setExportAllowance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+                /** @description Claims an idempotency record (key_id, workspace, idem_key) before side effects. On the provider ring the workspace component is the RESOLVED target — the body's workspace, else the key's default_workspace (ADR-0039 d7); for supersede the workspace component is the fixed nil value (ADR-0025 d10), and the record is looked up after step 1 of the supersede rule and before step 2, so a committed supersession always replays, and claimed only after step 2 passes. The request digest is SHA-256 over the RFC 8785 JSON of {method, route, path_params, body} (docs/api/http-api.md, Idempotency). Replay of the same request returns the stored response with header Idempotency-Replay: true; the same key with a different request digest is refused (idempotency.digest_mismatch). A committed record is retained for at least 24 hours — the replay-window setting may only raise that floor — and after it expires the same key is processed as a fresh request (expiry-then-reprocess is documented behavior, not a defect). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "until": "2026-12-31T17:00:00Z",
+                 *       "reason": "the platform team moves this workspace to the new server"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ExportAllowanceRequest"];
+            };
+        };
+        responses: {
+            /** @description The tenant's export settings as they now are. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportSettings"];
+                };
+            };
+            /** @description A loosening or an allowance in a tenant that has had two admin persons: it takes effect only once a second admin person confirms the act, which applies exactly what it showed and is admin_act.changed_since when the policy or the allowance moved since (ADR-0097 d5). Since v0.9.1. */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAct"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             default: components["responses"]["Error"];
         };
     };
@@ -11403,6 +11540,95 @@ export interface operations {
                 };
             };
             /** @description A widening in a tenant that has had two admin persons: it takes effect only once a second admin person confirms the act (ADR-0097 d5). Since v0.8.6. */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAct"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Error"];
+        };
+    };
+    exportSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export settings. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "policy": "own_root",
+                     *       "allowances": []
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ExportSettings"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setExportPolicy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "policy": "allowed",
+                 *       "reason": "teams move shared workspaces between servers this quarter"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ExportPolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description The tenant's export settings as they now are. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportSettings"];
+                };
+            };
+            /** @description A loosening or an allowance in a tenant that has had two admin persons: it takes effect only once a second admin person confirms the act, which applies exactly what it showed and is admin_act.changed_since when the policy or the allowance moved since (ADR-0097 d5). Since v0.9.1. */
             202: {
                 headers: {
                     "X-Request-Id": components["headers"]["XRequestId"];

@@ -1166,6 +1166,46 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
         default: { $ref: '#/components/responses/Error' }
 
+  /v2/workspaces/{workspace}/export-allowance:
+    post:
+      tags: [workspaces]
+      operationId: setExportAllowance
+      summary: An admin allows one workspace's export under the own_root policy (ADR-0084 d10).
+      description: 'Requires: admin key role. Allows a person who reads the workspace''s whole subtree to export it under own_root until until, or without an end, replacing any allowance it had; an until already past allows nothing. It reads no content. An allowance is a widening admin act whatever its until (ADR-0097 d5; ADR-0084 I9''s note of 2026-12-03): at once marked sole_admin in a tenant that has only ever had one admin person, and otherwise it answers 202 with the pending act and requires a reason. Journalled as export.allowance_set with the workspace, until, the allowance it replaced as from, the admin key and the act_id; the allowance the workspace holds already journals nothing. An until that is no RFC 3339 instant is request.validation at /until. Since v0.9.1.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              until: '2026-12-31T17:00:00Z'
+              reason: the platform team moves this workspace to the new server
+            schema: { $ref: '#/components/schemas/ExportAllowanceRequest' }
+      responses:
+        '200':
+          description: The tenant's export settings as they now are.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportSettings' }
+        '202':
+          description: "A loosening or an allowance in a tenant that has had two admin persons: it takes effect only once a second admin person confirms the act, which applies exactly what it showed and is admin_act.changed_since when the policy or the allowance moved since (ADR-0097 d5). Since v0.9.1."
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAct' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
   /v2/workspaces/{workspace}/releases:
     post:
       tags: [workspaces]
@@ -3992,6 +4032,67 @@ paths:
               schema: { $ref: '#/components/schemas/FederationSettings' }
         '202':
           description: "A widening in a tenant that has had two admin persons: it takes effect only once a second admin person confirms the act (ADR-0097 d5). Since v0.8.6."
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAct' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/tenant/export-policy:
+    get:
+      tags: [workspaces]
+      operationId: exportSettings
+      summary: The tenant's export policy and its export allowances.
+      description: 'Requires: admin or maintenance key role (ADR-0084 d10; ADR-0097 d18). policy is off, own_root (the default: a person exports only inside their own root, or a workspace an admin allowed) or allowed (shared subtrees too). allowances lists every allowance with its until, past ones included. It reads no content. Since v0.9.1.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+      responses:
+        '200':
+          description: The export settings.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              example:
+                policy: own_root
+                allowances: []
+              schema: { $ref: '#/components/schemas/ExportSettings' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [workspaces]
+      operationId: setExportPolicy
+      summary: Set the tenant's export policy.
+      description: 'Requires: admin key role (ADR-0084 d10). A policy other than off, own_root or allowed is request.validation at /policy. The change is an admin act (ADR-0097 d3, d5; ADR-0084 I9''s note of 2026-12-03): tightening (allowed to own_root or off, own_root to off) is narrowing, narrow_export_policy, and takes effect at once; loosening (off to own_root or allowed, own_root to allowed) is widening, widen_export_policy, at once marked sole_admin in a tenant that has only ever had one admin person, and otherwise answers 202 with the pending act and requires a reason. Journalled as tenant.export_policy_set with the policy, the previous one as from, the admin key and the act_id; the policy the tenant holds already journals nothing. No Idempotency-Key: a PUT replaces the policy. Since v0.9.1.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              policy: allowed
+              reason: teams move shared workspaces between servers this quarter
+            schema: { $ref: '#/components/schemas/ExportPolicyRequest' }
+      responses:
+        '200':
+          description: The tenant's export settings as they now are.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportSettings' }
+        '202':
+          description: "A loosening or an allowance in a tenant that has had two admin persons: it takes effect only once a second admin person confirms the act, which applies exactly what it showed and is admin_act.changed_since when the policy or the allowance moved since (ADR-0097 d5). Since v0.9.1."
           headers:
             X-Request-Id: { $ref: '#/components/headers/XRequestId' }
             X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
@@ -7039,6 +7140,37 @@ components:
             count: { type: integer, minimum: 0 }
             matches_at_least: { type: integer, minimum: 0 }
 
+    ExportSettings:
+      type: object
+      additionalProperties: false
+      required: [policy, allowances]
+      description: The tenant's export policy and its allowances (ADR-0084 d10). Since v0.9.1.
+      properties:
+        policy: { type: string, enum: ['off', own_root, allowed] }
+        allowances:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [workspace_id, until, set_by_key_id, in_force]
+            properties:
+              workspace_id: { type: string, format: uuid }
+              in_force: { type: boolean, description: "Whether the allowance allows an export at the server's instant of the read." }
+              until: { type: [string, 'null'], format: date-time, description: 'The allowance ends here; null for none. One already past allows nothing.' }
+              set_by_key_id: { type: string, format: uuid, description: 'The admin key whose act set it.' }
+    ExportPolicyRequest:
+      type: object
+      additionalProperties: false
+      required: [policy]
+      properties:
+        policy: { type: string, enum: ['off', own_root, allowed] }
+        reason: { type: string, description: "The admin act's reason, scanned as a verdict's; a loosening that waits requires one (ADR-0097 d26)." }
+    ExportAllowanceRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        until: { type: string, format: date-time, description: 'An RFC 3339 instant with its offset; absent, the allowance has no end.' }
+        reason: { type: string, description: "The admin act's reason, scanned as a verdict's; an allowance that waits requires one (ADR-0097 d26)." }
     FederationSettings:
       type: object
       additionalProperties: false

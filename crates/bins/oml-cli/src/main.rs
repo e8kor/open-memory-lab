@@ -868,6 +868,33 @@ enum WorkspacesCommand {
         #[command(subcommand)]
         command: WorkspaceCrewCommand,
     },
+    /// Show the tenant's export policy and its allowances; --set changes the
+    /// policy and journals tenant.export_policy_set. Admin key; a loosening
+    /// waits on another admin person unless the tenant has only ever had
+    /// one.
+    ExportPolicy {
+        /// `off`, `own_root` (a person exports only inside their own root, or
+        /// a workspace an admin allowed) or `allowed` (shared subtrees too).
+        #[arg(long, value_parser = ["off", "own_root", "allowed"])]
+        set: Option<String>,
+        /// Why: a loosening waits on another admin person and requires one,
+        /// unless the tenant has only ever had one admin person.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Allow one workspace's export under the own_root policy, until a time
+    /// or without an end; journals export.allowance_set. Admin key; waits on
+    /// another admin person unless the tenant has only ever had one.
+    ExportAllow {
+        /// Workspace id or name.
+        workspace: String,
+        /// An RFC 3339 instant the allowance ends at; omitted, it has no end.
+        #[arg(long)]
+        until: Option<String>,
+        /// Why: required when the allowance waits on another admin person.
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Export a workspace's subtree as a signed bundle encrypted to named age
     /// recipients, written to a new owner-only file. A person's key only;
     /// journals workspace.exported.
@@ -3079,6 +3106,58 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
         }
 
         Command::Workspaces {
+            command: WorkspacesCommand::ExportPolicy { set, reason },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let (status, settings) = match set {
+                None => client.get("/v2/tenant/export-policy")?,
+                Some(policy) => client.put(
+                    "/v2/tenant/export-policy",
+                    &json!({ "policy": policy, "reason": reason }),
+                )?,
+            };
+            if cli.json {
+                print_json(&settings);
+            } else if status == 202 {
+                println!("{}", federation_pending("the export policy", &settings));
+            } else {
+                for line in export_settings_lines(&settings) {
+                    println!("{line}");
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Workspaces {
+            command:
+                WorkspacesCommand::ExportAllow {
+                    workspace,
+                    until,
+                    reason,
+                },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let (status, settings) = client.post(
+                &format!("/v2/workspaces/{}/export-allowance", segment(workspace)?),
+                &json!({ "until": until, "reason": reason }),
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&settings);
+            } else if status == 202 {
+                println!(
+                    "{}",
+                    federation_pending(&format!("the export allowance of {workspace}"), &settings)
+                );
+            } else {
+                for line in export_settings_lines(&settings) {
+                    println!("{line}");
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Workspaces {
             command: WorkspacesCommand::Public { command },
         } => {
             let (workspace, public, reason) = match command {
@@ -4018,6 +4097,20 @@ fn federation_pending(what: &str, act: &Value) -> String {
     format!(
         "{what}: the change waits on another admin person (act {id}); they confirm it with oml admin confirm {id}"
     )
+}
+
+/// `oml workspaces export-policy`'s lines: the policy, then each allowance
+/// with its end (ADR-0084 d10).
+fn export_settings_lines(settings: &Value) -> Vec<String> {
+    let mut lines = vec![format!("export policy: {}", field(settings, "policy"))];
+    for a in settings["allowances"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "allowed: {} until {}",
+            field(a, "workspace_id"),
+            a["until"].as_str().unwrap_or("no end")
+        ));
+    }
+    lines
 }
 
 fn public_printed(workspace: &str, status: u16, response: &Value) -> String {
@@ -7845,6 +7938,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     let mut waiting_edges: Option<usize> = None;
     let mut search_settings: Option<Value> = None;
     let mut federation_settings: Option<Value> = None;
+    let mut export_settings: Option<Value> = None;
     let mut usage_drift: Option<Result<Value, String>> = None;
     // The chat workspace's path and whether the server takes origin_kinds
     // (ADR-0063 d13).
@@ -7975,6 +8069,9 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
                 // The tenant's federation policy and its wide keys
                 // (ADR-0072 d12, Consequences).
                 federation_settings = client.get("/v2/federation").ok().map(|(_, v)| v);
+                // The tenant's export policy as the server serves it
+                // (ADR-0084 I9's note of 2026-12-03).
+                export_settings = client.get("/v2/tenant/export-policy").ok().map(|(_, v)| v);
                 // One event's window, read for the counts it carries
                 // (ADR-0074 d28).
                 rescan_read = Some(
@@ -8058,7 +8155,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     let uploads_warn = uploads.iter().any(|line| line.starts_with("warn"));
     let imports = imports_doctor(scrape.as_ref());
     let imports_warn = imports.iter().any(|line| line.starts_with("warn"));
-    let exports = exports_doctor(scrape.as_ref());
+    let exports = exports_doctor(export_settings.as_ref(), scrape.as_ref());
     // The sync failures of ADR-0057 d17 that the clone alone answers; the
     // stale count and the waiting edges are the sources lines'.
     let sync = oml_cli::sync::doctor::lines(
@@ -8640,13 +8737,33 @@ fn handlers_doctor(scrape: Option<&Scrape>) -> Vec<String> {
     lines
 }
 
-/// The `exports` section (ADR-0084 d10, d15; reading I9): the tenant's
-/// export policy, which is `own_root` while no route sets another, and the
+/// The `exports` section (ADR-0084 d10, d15; I9's note of 2026-12-03): the
+/// export policy the server serves at `GET /v2/tenant/export-policy`, read
+/// by an admin or maintenance key, with the allowances in force, and the
 /// bundles served since start, from the metrics listener.
-fn exports_doctor(scrape: Option<&Scrape>) -> Vec<String> {
-    let policy = "export_policy: own_root, the default: a person exports only inside their own \
-                  root, in history mode; no route sets another policy in this build"
-        .to_owned();
+fn exports_doctor(settings: Option<&Value>, scrape: Option<&Scrape>) -> Vec<String> {
+    let policy = match settings.and_then(|s| s["policy"].as_str()) {
+        Some(policy) => {
+            let in_force = settings
+                .and_then(|s| s["allowances"].as_array())
+                .into_iter()
+                .flatten()
+                .filter(|a| a["in_force"] == true)
+                .count();
+            format!(
+                "export_policy: {policy} ({}); {in_force} export allowance(s) in force",
+                match policy {
+                    "off" => "no workspace leaves the server",
+                    "allowed" => "a person exports shared subtrees too",
+                    _ =>
+                        "a person exports only inside their own root, or a workspace an admin allowed",
+                }
+            )
+        }
+        None => "export_policy: not read: an admin or maintenance key reads it at GET \
+                 /v2/tenant/export-policy"
+            .to_owned(),
+    };
     match scrape {
         Some(scrape) if scrape.0.contains("oml_exports") => {
             let mut lines = vec![
@@ -10939,31 +11056,52 @@ mod tests {
 
     #[test]
     fn the_exports_doctor_names_export_refusals_by_code() {
-        let lines = exports_doctor(Some(&Scrape(
-            "oml_exports_total 3\n\
+        let lines = exports_doctor(
+            None,
+            Some(&Scrape(
+                "oml_exports_total 3\n\
              oml_export_refusals_total{code=\"export.too_large\"} 1\n\
              oml_export_refusals_total{code=\"export.busy\"} 2\n"
-                .to_owned(),
-        )));
+                    .to_owned(),
+            )),
+        );
         assert_eq!(
             lines.get(2).map(String::as_str),
             Some("export_refusals since start: export.busy 2, export.too_large 1"),
             "{lines:?}"
         );
-        let quiet = exports_doctor(Some(&Scrape("oml_exports_total 3\n".to_owned())));
+        let quiet = exports_doctor(None, Some(&Scrape("oml_exports_total 3\n".to_owned())));
         assert_eq!(quiet.len(), 2, "no line without a refusal");
     }
 
     #[test]
     fn the_exports_doctor_names_the_tenant_export_policy_and_counts_bundles_served() {
-        let lines = exports_doctor(Some(&Scrape("oml_exports_total 3\n".to_owned())));
-        assert!(lines[0].starts_with("export_policy: own_root"), "{lines:?}");
+        let settings = json!({
+            "policy": "allowed",
+            "allowances": [
+                { "workspace_id": "w1", "until": null, "in_force": true },
+                { "workspace_id": "w2", "until": "2001-01-01T00:00:00.000000Z", "in_force": false },
+            ],
+        });
+        let lines = exports_doctor(
+            Some(&settings),
+            Some(&Scrape("oml_exports_total 3\n".to_owned())),
+        );
+        assert_eq!(
+            lines[0],
+            "export_policy: allowed (a person exports shared subtrees too); 1 export allowance(s) in force",
+            "the policy the server serves, and only the allowances in force"
+        );
+        assert!(
+            exports_doctor(None, None)[0].starts_with("export_policy: not read"),
+            "named when the policy is not read"
+        );
         assert_eq!(
             lines[1],
             "3 bundle(s) served since start, each journalled as workspace.exported"
         );
         assert!(
-            exports_doctor(None)[1].starts_with("bundles served: not read"),
+            exports_doctor(None, None)[1].starts_with("bundles served: not read"),
             "named when the listener is not read"
         );
     }

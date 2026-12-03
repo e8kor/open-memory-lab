@@ -562,6 +562,21 @@ The coordinator confirmed these while history-mode export was built.
   default, `own_root`, until `PUT /v2/tenant/export-policy` and the allowance route are built; the
   migration adds the column, the allowance table and the `exports` meter, and the doctor names the
   policy.
+  *(Note of 2026-12-03, decided by the operator, #463: the routes are admin acts under ADR-0097.
+  `PUT /v2/tenant/export-policy {policy, reason?}` loosening the policy (`off` → `own_root` →
+  `allowed`) is widening, `widen_export_policy`: at once marked under `sole_admin`, otherwise
+  pending until a second admin person confirms it. Tightening is narrowing,
+  `narrow_export_policy`, and takes effect at once. `POST
+  /v2/workspaces/{workspace}/export-allowance {until?, reason?}` is widening,
+  `allow_export`, whatever its `until`. The effects are journalled as `tenant.export_policy_set
+  {policy, from, by_key_id, act_id}` and `export.allowance_set {workspace_id, until, from,
+  by_key_id, act_id}`, as `federation.policy_set` is. A confirmation applies exactly the policy or
+  allowance the act showed, and refuses `admin_act.changed_since` when the policy or the
+  workspace's allowance no longer equals what the act recorded as `from`. `GET
+  /v2/tenant/export-policy` answers the policy and the allowances to an admin or maintenance key,
+  and the doctor's `exports` line names the policy it serves. Rejected: tightening as a pending
+  act, which keeps an export path open while it waits; an allowance whose past `until` counts as
+  narrowing, which makes the class depend on the caller's clock.)*
 
 ### Fix readings of 2026-11-18 (the review of bulk B; for the operator's batch)
 

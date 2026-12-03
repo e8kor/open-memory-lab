@@ -137,8 +137,14 @@ from .error_envelope import ErrorEnvelope
 from .error_envelope_error import ErrorEnvelopeError
 from .error_envelope_error_details import ErrorEnvelopeErrorDetails
 from .events_page import EventsPage
+from .export_allowance_request import ExportAllowanceRequest
+from .export_policy_request import ExportPolicyRequest
+from .export_policy_request_policy import ExportPolicyRequestPolicy
 from .export_request import ExportRequest
 from .export_request_mode import ExportRequestMode
+from .export_settings import ExportSettings
+from .export_settings_allowances_item import ExportSettingsAllowancesItem
+from .export_settings_policy import ExportSettingsPolicy
 from .export_web_person_response_200 import ExportWebPersonResponse200
 from .export_web_person_response_200_keys_item import ExportWebPersonResponse200KeysItem
 from .export_web_person_response_200_memories_item import (
@@ -739,8 +745,14 @@ __all__ = (
     "ErrorEnvelopeError",
     "ErrorEnvelopeErrorDetails",
     "EventsPage",
+    "ExportAllowanceRequest",
+    "ExportPolicyRequest",
+    "ExportPolicyRequestPolicy",
     "ExportRequest",
     "ExportRequestMode",
+    "ExportSettings",
+    "ExportSettingsAllowancesItem",
+    "ExportSettingsPolicy",
     "ExportWebPersonResponse200",
     "ExportWebPersonResponse200KeysItem",
     "ExportWebPersonResponse200MemoriesItem",

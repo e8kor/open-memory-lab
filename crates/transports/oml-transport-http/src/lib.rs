@@ -21,6 +21,7 @@
 mod admin_acts;
 mod console;
 pub mod error;
+mod export_policy;
 mod exports;
 mod federation;
 mod fixes;
@@ -157,6 +158,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/workspaces/{workspace}/federation"),
     ("POST", "/v2/workspaces/{workspace}/public"),
     ("POST", "/v2/workspaces/{workspace}/exports"),
+    ("POST", "/v2/workspaces/{workspace}/export-allowance"),
     ("POST", "/v2/workspaces/{workspace}/releases"),
     ("GET", "/v2/workspaces/{workspace}/releases"),
     ("GET", "/v2/workspaces/{workspace}/releases/{release}"),
@@ -265,6 +267,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/search/default"),
     ("GET", "/v2/federation"),
     ("POST", "/v2/federation"),
+    ("GET", "/v2/tenant/export-policy"),
+    ("PUT", "/v2/tenant/export-policy"),
     ("GET", "/v2/usage/settings"),
     ("POST", "/v2/usage/settings"),
     ("GET", "/v2/usage/events"),
@@ -505,6 +509,9 @@ where
             }
             ("POST", "/v2/workspaces/{workspace}/public") => post(Self::set_workspace_public),
             ("POST", "/v2/workspaces/{workspace}/exports") => post(Self::export_workspace_route),
+            ("POST", "/v2/workspaces/{workspace}/export-allowance") => {
+                post(Self::set_export_allowance_route)
+            }
             ("POST", "/v2/workspaces/{workspace}/releases") => post(Self::propose_release_route),
             ("GET", "/v2/workspaces/{workspace}/releases") => get(Self::list_releases_route),
             ("GET", "/v2/workspaces/{workspace}/releases/{release}") => {
@@ -623,6 +630,8 @@ where
             ("POST", "/v2/search/default") => post(Self::set_search_default),
             ("GET", "/v2/federation") => get(Self::federation_settings),
             ("POST", "/v2/federation") => post(Self::set_federation_policy),
+            ("GET", "/v2/tenant/export-policy") => get(Self::export_settings_route),
+            ("PUT", "/v2/tenant/export-policy") => put(Self::set_export_policy_route),
             ("GET", "/v2/usage/settings") => get(Self::usage_settings),
             ("POST", "/v2/usage/settings") => post(Self::set_usage_settings),
             ("GET", "/v2/usage/events") => get(Self::usage_events),

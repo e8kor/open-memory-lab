@@ -163,7 +163,10 @@ Decided, and built in v0.8.6 except as the Release line says.
   - minting a connect code for any connector key, one in a person's root included (d6);
   - raising a limit or quota, clearing one, a later expiry, or a looser quota profile (d15);
   - accepting federation for a workspace, or widening the tenant's federation policy;
-  - an export allowance, once built (ADR-0084 d10).
+  - an export allowance, once built (ADR-0084 d10), and loosening the tenant's export policy.
+    *(Note of 2026-12-03, decided by the operator, #463: `allow_export` and
+    `widen_export_policy` are widening; tightening the export policy, `narrow_export_policy`, is
+    narrowing under d3. ADR-0084 I9's note has the routes and events.)*
 
   A pending act's key value or connect code is printed once at issuance and authenticates or
   redeems nothing until confirmed (d23). Under `sole_admin` it takes effect at once, marked (d10);

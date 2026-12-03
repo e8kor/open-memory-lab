@@ -17563,7 +17563,11 @@ async fn a_continued_claim_lists_every_admin_fix_on_it_not_only_the_fixes_that_d
     let edit = app
         .admin_fix(
             admin,
-            &fix_req(FixAct::Edit, v1, Some("the pager rota starts on monday at nine")),
+            &fix_req(
+                FixAct::Edit,
+                v1,
+                Some("the pager rota starts on monday at nine"),
+            ),
         )
         .await
         .expect("an admin edit")
@@ -17602,7 +17606,10 @@ async fn a_continued_claim_lists_every_admin_fix_on_it_not_only_the_fixes_that_d
     listed.sort();
     let mut every = vec![edit.fix_id, tip_demotion.fix_id, last_demotion.fix_id];
     every.sort();
-    assert_eq!(listed, every, "the edit, which demoted nothing, is listed too");
+    assert_eq!(
+        listed, every,
+        "the edit, which demoted nothing, is listed too"
+    );
 }
 
 #[tokio::test]

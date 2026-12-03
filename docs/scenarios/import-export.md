@@ -52,7 +52,7 @@ Export from a shared workspace starts from a **published release**, the last ste
 
 Until step 6, only `tip` keys inside the target's in-progress subtree, and, designed, `tip` keys on its ancestor chain, read the imported content, marked unreviewed (ADR-0080 d16).
 
-**Who acts.** A person's key exports, under the tenant's export policy: `off`, `own_root` (the default: a person's own root only) or `allowed`. An admin may allow one shared workspace's export, which reads no content. No agent, admin or service key exports, and only a person's contributor key imports (ADR-0084 d10, d11). No MCP tool exists for either (R1).
+**Who acts.** A person's key exports, under the tenant's export policy: `off`, `own_root` (the default: a person's own root only) or `allowed`. An admin may allow one shared workspace's export, which reads no content (`oml workspaces export-allow`); loosening the policy or allowing an export waits on a second admin person, and tightening the policy takes effect at once (ADR-0097 d3, d5). No agent, admin or service key exports, and only a person's contributor key imports (ADR-0084 d10, d11). No MCP tool exists for either (R1).
 
 **A repeated import** adds only what is new. Each claim key is planned as `oml sync` plans it: new, changed, removed, unchanged or in conflict. A conflict never writes over the target's tip; it lands as a held supersession marked `conflict`. An older bundle is refused `import.bundle_older` unless `--allow-older` is given, and `--dry-run` prints the plan and writes nothing (ADR-0084 d8).
 

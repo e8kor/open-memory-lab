@@ -12,6 +12,7 @@ mod bindings;
 pub mod busy;
 pub use against_admin::{Freeze, OPERATOR_PRINCIPAL, OPERATOR_SETTLE_AFTER_US, UpgradeSweep};
 mod emails;
+mod export_policy;
 mod exports;
 mod federation;
 mod fixes;

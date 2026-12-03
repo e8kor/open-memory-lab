@@ -984,6 +984,17 @@ where
                     links.push(self.policy_event(&prev, admin, policy, now, undo.decline_id)?);
                 }
             }
+            AdminActKind::WidenExportPolicy | AdminActKind::AllowExport => {
+                // Set back to the act's `from` while the act's own value
+                // still holds (ADR-0084 I9's note of 2026-12-03).
+                let prev = links.last().map(|(e, _)| e.clone()).expect("a link");
+                if let Some(link) = self
+                    .undone_export_effect(admin, act, &prev, undo.decline_id, &self.clock.now())
+                    .await?
+                {
+                    links.push(link);
+                }
+            }
             AdminActKind::AllowAdmin => {
                 let bad = || AppError::StoredResponse(format!("admin act {} entry", act.act_id));
                 let text = |field: &str| {
@@ -1397,6 +1408,15 @@ where
                 if policy != from {
                     let prev = last(links);
                     links.push(self.policy_event(&prev, admin, policy, from, act.act_id)?);
+                }
+            }
+            AdminActKind::WidenExportPolicy | AdminActKind::AllowExport => {
+                // Exactly what the act showed, refused changed_since when
+                // the policy or allowance moved (ADR-0084 I9's note of
+                // 2026-12-03).
+                let prev = last(links);
+                if let Some(link) = self.confirmed_export_effect(admin, act, &prev).await? {
+                    links.push(link);
                 }
             }
             AdminActKind::Erase => {
