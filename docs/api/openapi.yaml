@@ -5853,6 +5853,9 @@ components:
           oneOf:
             - { $ref: '#/components/schemas/Anchor' }
             - { type: 'null' }
+        retirement: { type: boolean, description: "Whether the version is a retirement: approved as tip, it retires the claim (ADR-0025 d10; ADR-0083 d5). Since v0.9.1 (#496)." }
+        severity: { type: string, enum: [never, must, should], description: "A guardrail version's severity; absent for every other kind and for a retirement (ADR-0037 d2; ADR-0083 d5). Since v0.9.1 (#496)." }
+        rule: { type: [object, 'null'], description: "A guardrail version's rule (oml-gr/1), null where it has none; absent for every other kind and for a retirement (ADR-0037 d8; ADR-0083 d5). Since v0.9.1 (#496)." }
 
     WebUser:
       type: object

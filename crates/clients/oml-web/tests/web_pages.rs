@@ -13071,3 +13071,88 @@ async fn the_releases_view_of_a_shared_workspace_opens_and_cuts_as_the_linked_ke
         .expect("the cut is journalled");
     assert_eq!(cut.envelope.api_key_id, Some(linked.key_id));
 }
+
+/// The admin workspace table shows a guardrail's severity and rule, as the
+/// Personal one does, and marks a retirement version, from the admin
+/// search alone (ADR-0083 d5; #496).
+#[tokio::test]
+async fn the_admin_guardrail_table_shows_severity_and_rule_and_marks_a_retirement() {
+    let rig = rig().await;
+    let cookie = signed_in(&rig, "sub-1", EMAIL).await;
+    let value = laptop_key(&rig, &cookie).await;
+    let id = rig
+        .app
+        .submit_memory(
+            value.as_str(),
+            &oml_app::types::SubmitRequest {
+                on_similar: Default::default(),
+                anchor: None,
+                origin: None,
+                idempotency_key: "g-force-push".to_owned(),
+                claim_key: None,
+                verb: None,
+                kind: oml_app::domain::MemoryKind::Guardrail,
+                body: "Never force-push to main.".to_owned(),
+                workspace: None,
+                derives_from: Vec::new(),
+                severity: Some(oml_app::domain::guardrail::Severity::Never),
+                rule: Some(json!({
+                    "rule": "oml-gr/1", "tool": "shell",
+                    "command": ["git", "push", "*"], "effect": "deny",
+                })),
+                kind_fields: None,
+                valid_from: None,
+                valid_until: None,
+                format: None,
+                title: None,
+            },
+        )
+        .await
+        .expect("the agent proposes a guardrail")
+        .receipt
+        .memory_id;
+    person_approves(&rig, &cookie, id).await;
+    let (status, _, form) = send(
+        &rig.router,
+        get(&format!("/web/workspace/retire?memory={id}"), Some(&cookie)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    let (status, _, previewed) = post_form(
+        &rig,
+        &cookie,
+        "/web/workspace/retire",
+        &form_values(&form),
+        &[("step", "preview"), ("reason", "Main is protected now.")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{previewed}");
+    let (status, _, _) = post_form(
+        &rig,
+        &cookie,
+        "/web/workspace/retire",
+        &form_values(&previewed),
+        &[("step", "propose")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    rig.allow("boss@example.com", "boss", true).await;
+    let boss = signed_in(&rig, "sub-boss", "boss@example.com").await;
+    let (status, _, page) = send(
+        &rig.router,
+        get(
+            "/web/admin/workspace?workspace=alice&kind=guardrail",
+            Some(&boss),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("<th>Severity</th><th>Rule</th>"), "{page}");
+    assert!(
+        page.contains("<td>never</td><td>shell · command <code>git push *</code> · deny</td>"),
+        "{page}"
+    );
+    assert!(page.contains("Retirement"), "{page}");
+    assert!(page.contains("retirement, follows v1"), "{page}");
+}
+

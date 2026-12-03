@@ -2926,6 +2926,15 @@ export interface components {
             scan_finding?: string | null;
             /** @description The version's anchor, which the reviewer judges beside the text, or null (ADR-0057 d2). */
             anchor?: components["schemas"]["Anchor"] | null;
+            /** @description Whether the version is a retirement: approved as tip, it retires the claim (ADR-0025 d10; ADR-0083 d5). Since v0.9.1 (#496). */
+            retirement?: boolean;
+            /**
+             * @description A guardrail version's severity; absent for every other kind and for a retirement (ADR-0037 d2; ADR-0083 d5). Since v0.9.1 (#496).
+             * @enum {string}
+             */
+            severity?: "never" | "must" | "should";
+            /** @description A guardrail version's rule (oml-gr/1), null where it has none; absent for every other kind and for a retirement (ADR-0037 d8; ADR-0083 d5). Since v0.9.1 (#496). */
+            rule?: Record<string, never> | null;
         };
         /** @description One person of the tenant as GET /v2/web/users lists them and the quota update answers (ADR-0068 d5). */
         WebUser: {

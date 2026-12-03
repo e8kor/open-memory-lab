@@ -24,6 +24,8 @@ from .admin_list_releases_response_200 import AdminListReleasesResponse200
 from .admin_list_releases_state import AdminListReleasesState
 from .admin_memory import AdminMemory
 from .admin_memory_kind import AdminMemoryKind
+from .admin_memory_rule_type_0 import AdminMemoryRuleType0
+from .admin_memory_severity import AdminMemorySeverity
 from .admin_memory_state import AdminMemoryState
 from .admin_open_investigation_body import AdminOpenInvestigationBody
 from .admin_read_memory_response_200 import AdminReadMemoryResponse200
@@ -647,6 +649,8 @@ __all__ = (
     "AdminListReleasesState",
     "AdminMemory",
     "AdminMemoryKind",
+    "AdminMemoryRuleType0",
+    "AdminMemorySeverity",
     "AdminMemoryState",
     "AdminOpenInvestigationBody",
     "AdminReadMemoryResponse200",

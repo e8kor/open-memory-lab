@@ -1108,6 +1108,16 @@ pub struct AdminMemory {
     pub valid_until: Option<String>,
     #[serde(default)]
     pub scan_finding: Option<String>,
+    /// Whether the version is a retirement; false from an API before
+    /// v0.9.1 (ADR-0083 d5; #496).
+    #[serde(default)]
+    pub retirement: bool,
+    /// A guardrail version's severity and rule; absent for every other
+    /// kind, a retirement, and an API before v0.9.1 (#496).
+    #[serde(default)]
+    pub severity: Option<String>,
+    #[serde(default)]
+    pub rule: Option<serde_json::Value>,
 }
 
 /// An admin key's investigation (ADR-0089 d10, d15).

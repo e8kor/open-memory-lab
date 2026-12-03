@@ -5,3 +5,5 @@
 **At phone width the To do badge leaves the header's first row.** Below 600px the badge ends the nav's rows beside Sign out, so the account name keeps the first row's room on the admin side (#499).
 
 **The admin read of one memory serves its workspace's review policy.** `GET /v2/admin/memories/{artifact_id}` answers `policy`, the object the workspace read serves, so the admin one-memory page reads it in the same round as the memory and no longer spends a third round on `GET /v2/workspaces/{w}` (ADR-0070 d8, #362).
+
+**The admin tables show a guardrail's severity and rule and mark a retirement.** `POST /v2/admin/memories/search` and the admin read answer `retirement` for every version and `severity` and `rule` for a guardrail version ([ADR-0083](adr/ADR-0083-the-memories-page-is-one-cockpit-with-approved-to-review-and-submitted-views-and-held-rows-never-appear-as-approved.md) d5, #496). The admin workspace page's guardrail table draws the Severity and Rule columns the Personal one draws, and its rows mark a retirement version.
