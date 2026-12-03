@@ -616,6 +616,16 @@ pub struct Memory {
     /// `approved_at` is (ADR-0077 d2).
     #[serde(default)]
     pub approver: Option<Approver>,
+    /// When the version was rejected, served to its author's own key set
+    /// alone and naming no reviewer; `None` on every other read and from
+    /// an API before v0.9.1 (ADR-0083 d15; #487).
+    #[serde(default)]
+    pub rejected_at: Option<String>,
+    /// When its author withdrew the version, served to its author's own
+    /// key set alone; `None` on every other read and from an API before
+    /// v0.9.1 (ADR-0083 d15; #487).
+    #[serde(default)]
+    pub withdrawn_at: Option<String>,
     /// `memory`, `derived_fact`, `steering`, `guardrail` or a vocabulary
     /// kind; `None` from an API that does not name it.
     #[serde(default)]

@@ -3067,12 +3067,14 @@ fn apply_fold(
         MetadataFold::MemoryRejected { memory_id } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
                 memory.status = MemoryStatus::Rejected;
+                memory.decided_at = Some(at.clone());
             }
             state.queue.retain(|e| e.memory_id != memory_id);
         }
         MetadataFold::MemoryWithdrawn { memory_id } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
                 memory.status = MemoryStatus::Withdrawn;
+                memory.decided_at = Some(at.clone());
             }
             state.queue.retain(|e| e.memory_id != memory_id);
         }

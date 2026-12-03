@@ -1199,6 +1199,7 @@ where
         key_ids.extend(v.lineage.1);
         let body_digest = sha256_digest_string(v.body.as_bytes());
         Ok(MemoryRecord {
+            decided_at: None,
             memory_id: self.ids.new_id(),
             tenant_id: author.tenant_id,
             workspace_id: replaced.workspace_id,

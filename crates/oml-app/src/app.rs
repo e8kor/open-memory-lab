@@ -3136,6 +3136,12 @@ where
             // (ADR-0077 d4).
             memory.approval = None;
         }
+        // The instant a version was rejected or withdrawn is its author's
+        // alone: the own key set reads it, no other key ever does, and it
+        // never names who decided (ADR-0083 d15; ADR-0077 d2; #487).
+        if !caller.owns(memory.author_key_id) {
+            memory.decided_at = None;
+        }
         let load_warning = match (memory.kind, memory.status) {
             (MemoryKind::Guardrail, MemoryStatus::Held) => Some(LOAD_WARNING),
             (MemoryKind::Skill, MemoryStatus::Held) => Some(oml_domain::skills::SKILL_LOAD_WARNING),
@@ -8708,6 +8714,7 @@ where
         let body_digest = sha256_digest_string(body.as_bytes());
         let body_bytes = body.len() as u64;
         let memory = MemoryRecord {
+            decided_at: None,
             memory_id,
             tenant_id: key.tenant_id,
             workspace_id,
@@ -13399,6 +13406,7 @@ where
             version: target.version,
         };
         let successor = MemoryRecord {
+            decided_at: None,
             memory_id: successor_id,
             tenant_id: key.tenant_id,
             workspace_id: target.workspace_id,
@@ -16057,6 +16065,7 @@ mod offered_instruction_tests {
 
     fn skill(status: MemoryStatus, is_tip: bool) -> MemoryRecord {
         MemoryRecord {
+            decided_at: None,
             memory_id: Uuid::from_u128(1),
             tenant_id: Uuid::from_u128(2),
             workspace_id: Uuid::from_u128(3),

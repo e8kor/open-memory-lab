@@ -6619,6 +6619,20 @@ pub fn memory_json(served: &ServedMemory, include_text: bool) -> Value {
         "stale": source_check(m).and_then(SourceCheck::stale),
         "source_checked": source_check(m).map(source_checked_json),
     });
+    // When the author's own rejected or withdrawn version was decided,
+    // served to its own key set alone and naming no reviewer; absent on
+    // every other read (ADR-0083 d15; ADR-0077 d2; #487).
+    if let (Some(at), Some(obj)) = (m.decided_at.as_ref(), value.as_object_mut()) {
+        match m.status {
+            MemoryStatus::Rejected => {
+                obj.insert("rejected_at".to_owned(), json!(at.as_str()));
+            }
+            MemoryStatus::Withdrawn => {
+                obj.insert("withdrawn_at".to_owned(), json!(at.as_str()));
+            }
+            _ => {}
+        }
+    }
     // The claim's text, `body` in v0.3.0 and still ADR-0004's storage
     // word (ADR-0039 d7).
     if include_text && let Some(obj) = value.as_object_mut() {

@@ -6653,6 +6653,8 @@ components:
         created_at: { type: string, format: date-time }
         promoted_at: { type: [string, 'null'], format: date-time }
         approved_at: { type: [string, 'null'], format: date-time, description: "When the approving verdict that ratified the version was given: the verdict's own time, at or just before promoted_at. Null on a version that is not promoted, wherever principal is null (ADR-0044 d9), and on a version ratified before the journal named its verdict (ADR-0077 d1, d3, d4). Since v0.7.2." }
+        rejected_at: { type: string, format: date-time, description: "When the review.reject that rejected this version was given. Present only on a rejected version served to its author's own key set, absent on every other read; it never names the reviewer (ADR-0083 d15; ADR-0077 d2; #487). Absent on a version rejected before migration 0094 whose event the journal does not hold. Since v0.9.1." }
+        withdrawn_at: { type: string, format: date-time, description: "When its author withdrew this held version (memory.withdrawn). Present only on a withdrawn version served to its author's own key set, absent on every other read (ADR-0083 d13, d15; #487). Since v0.9.1." }
         approver:
           description: "What kind of reviewer gave the approving verdict that ratified the version, never who; null wherever approved_at is (ADR-0077 d2, d4). Since v0.7.2."
           oneOf:

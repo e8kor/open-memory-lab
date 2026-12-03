@@ -1914,6 +1914,12 @@ pub struct MemoryRecord {
     pub is_tip: bool,
     /// The `at` of the event that promoted this version; `None` until then.
     pub promoted_at: Option<EventTime>,
+    /// The `at` of the `review.reject` or `memory.withdrawn` that ended this
+    /// held version; `None` on every other state, and on a version ended
+    /// before migration 0094 whose event the journal does not hold. Served
+    /// to the author's own key set alone, never naming who decided
+    /// (ADR-0083 d15; ADR-0077 d2; #487).
+    pub decided_at: Option<EventTime>,
     /// A retirement version: ratified as tip, it retires the claim (ADR-0025
     /// d11).
     pub retirement: bool,

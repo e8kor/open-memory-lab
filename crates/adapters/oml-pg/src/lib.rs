@@ -2666,6 +2666,8 @@ const MEMORY_COLUMNS: &str = "m.id, m.tenant_id, m.workspace_id, m.claim_key, m.
      AS created_at_signed, \
      to_char(m.promoted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS promoted_at_signed, \
+     to_char(m.decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+     AS decided_at_signed, \
      m.approver_used_by, m.approver_same_user, m.admin_fix_id, m.admin_fix_confirmed, m.admin_fix_same_user, \
      m.admin_fix_reverted, \
      CASE WHEN m.admin_fix_id IS NOT NULL THEN (SELECT f.act FROM admin_fixes f \
@@ -2789,6 +2791,7 @@ fn memory_from_row(row: &PgRow) -> Result<MemoryRecord, StoreError> {
     let claim_digest: Vec<u8> = row.try_get("claim_digest").map_err(backend)?;
     let created: String = row.try_get("created_at_signed").map_err(backend)?;
     let promoted: Option<String> = row.try_get("promoted_at_signed").map_err(backend)?;
+    let decided: Option<String> = row.try_get("decided_at_signed").map_err(backend)?;
     let severity: Option<String> = row.try_get("severity").map_err(backend)?;
     let guardrail = severity
         .map(|word| {
@@ -2814,6 +2817,11 @@ fn memory_from_row(row: &PgRow) -> Result<MemoryRecord, StoreError> {
         status: status_from_str(&status)?,
         is_tip: row.try_get("is_tip").map_err(backend)?,
         promoted_at: promoted
+            .as_deref()
+            .map(EventTime::parse)
+            .transpose()
+            .map_err(backend)?,
+        decided_at: decided
             .as_deref()
             .map(EventTime::parse)
             .transpose()
@@ -4092,16 +4100,24 @@ async fn enqueue_review(
     Ok(())
 }
 
-async fn set_memory_status(
+/// A held version rejected or withdrawn: its state, and the instant of the
+/// event that ended it, which the author's own read serves (ADR-0083 d15;
+/// #487); it leaves the review queue.
+async fn end_held_memory(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
     memory_id: Uuid,
     status: MemoryStatus,
+    at: &EventTime,
 ) -> Result<(), StoreError> {
-    sqlx::query("UPDATE memories SET status = $3 WHERE tenant_id = $1 AND id = $2")
-        .bind(tenant_id)
-        .bind(memory_id)
-        .bind(status.as_str())
+    sqlx::query(
+        "UPDATE memories SET status = $3, decided_at = ($4)::timestamptz \
+         WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(memory_id)
+    .bind(status.as_str())
+    .bind(at.as_str())
         .execute(&mut **tx)
         .await
         .map_err(backend)?;
@@ -6224,10 +6240,10 @@ async fn apply_fold(
             promote_memory(tx, tenant_id, memory_id, at, approval.as_deref()).await?;
         }
         MetadataFold::MemoryRejected { memory_id } => {
-            set_memory_status(tx, tenant_id, memory_id, MemoryStatus::Rejected).await?;
+            end_held_memory(tx, tenant_id, memory_id, MemoryStatus::Rejected, at).await?;
         }
         MetadataFold::MemoryWithdrawn { memory_id } => {
-            set_memory_status(tx, tenant_id, memory_id, MemoryStatus::Withdrawn).await?;
+            end_held_memory(tx, tenant_id, memory_id, MemoryStatus::Withdrawn, at).await?;
         }
         MetadataFold::MemoryDemoted {
             memory_id,
