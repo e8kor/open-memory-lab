@@ -5727,6 +5727,12 @@ export interface components {
             binding_reviewer_tip_lapsed_keys?: string[];
             /** @description Person's keys this process served a workspace's tip because their person is an admin person or reviews it, marked binding_fallback, since it started; counted apart from binding_fallback_keys: doctor's binding.reviewer_tip_reads (ADR-0085 R1 of 2026-12-01). Since v0.9.0. */
             binding_reviewer_tip_read_keys?: number;
+            /** @description Each tenant key, by name or id, that writes (a contributor or a submitter acting for no person) with a submitter grant on a node inside a person's root, where its new memories are refused: doctor's user_root.tenant_writers; empty to a maintenance key (ADR-0044 d16, note of 2026-12-03; #345). Since v0.9.1. */
+            user_root_write_keys?: string[];
+            /** @description How many such keys. Since v0.9.1. */
+            user_root_write_key_count?: number;
+            /** @description Tenant writer keys whose submitter grant covers universe's subtree, which reaches every person's root, and that user_root_write_keys does not list: doctor's user_root.universe_writers. Since v0.9.1. */
+            user_root_universe_write_key_count?: number;
             /** @description The tenant's persons, its user roots (B4 of 2026-11-30): a one_person key is one to narrow once it passes one. Since v0.9.0. */
             tenant_persons?: number;
             /** @description Live agent and service keys at tip outside a user root whose scope lies outside every in-progress workspace: doctor's binding.tip_agent_key (ADR-0085 d7, d12; decision 4 of 2026-11-29). Since v0.9.0. */

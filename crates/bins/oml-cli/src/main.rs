@@ -8080,6 +8080,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     lifecycle.extend(public_doctor(rescan_read.as_ref()));
     lifecycle.extend(flagged_creates_doctor(rescan_read.as_ref()));
     lifecycle.extend(binding_doctor(rescan_read.as_ref()));
+    lifecycle.extend(user_root_writers_doctor(rescan_read.as_ref()));
     lifecycle.extend(operator_token_doctor(ready.as_ref()));
     let lifecycle_warn = lifecycle.iter().any(|line| line.starts_with("warn"));
     let lifecycle_fail = lifecycle.iter().any(|line| line.starts_with("fail"));
@@ -9191,6 +9192,52 @@ fn public_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// `binding.reviewer_tip_key` each `reviewer_tip` key still at `tip` (R1(b)
 /// of 2026-12-01), with the tenant's person count as an info line. A server
 /// before these fields reports none, and the lines are then absent.
+/// The admin's user-root lines (ADR-0044 d16; #345): the tenant keys that
+/// write, contributors and submitters acting for no person, with a
+/// submitter grant on a node inside a person's root, where only that
+/// person's keys start memories, so their new memories there are refused
+/// (`user_root.tenant_writers`, each key named to an admin key); and, an
+/// info line, the count of such keys whose submitter grant covers
+/// `universe`'s subtree, which reaches every root without naming one
+/// (`user_root.universe_writers`). Nothing from a server before the fields.
+fn user_root_writers_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
+    let Some(Ok(report)) = read else {
+        return Vec::new();
+    };
+    let Some(count) = report
+        .get("user_root_write_key_count")
+        .and_then(Value::as_u64)
+    else {
+        return Vec::new();
+    };
+    let mut lines = vec![if count == 0 {
+        "user_root.tenant_writers: 0".to_owned()
+    } else {
+        format!(
+            "warn user_root.tenant_writers: {count} tenant key(s) hold a submitter grant on a node inside a person's root, where only that person's keys start memories, so their new memories there are refused (submission.user_root_refused); issue each agent a key with --user <user>"
+        )
+    }];
+    for k in report
+        .get("user_root_write_keys")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        lines.push(format!(
+            "warn user_root.tenant_writers: key {}",
+            k.as_str().unwrap_or("?")
+        ));
+    }
+    let universe = report
+        .get("user_root_universe_write_key_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    lines.push(format!(
+        "info user_root.universe_writers: {universe} tenant key(s) hold a submitter grant over universe's subtree, which reaches every person's root; their new memories inside a root are refused"
+    ));
+    lines
+}
+
 fn binding_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
     let Some(Ok(report)) = read else {
         return Vec::new();
@@ -11279,6 +11326,34 @@ mod tests {
             lifecycle_doctor(Some(&Ok(report))),
             vec!["warn admin.erase_shred_pending: 1 erase(s) demoted their claim and keep its bytes until a second admin person confirms the shred with oml admin confirm <act>, or declines it; the oldest is 7200 s old".to_owned()]
         );
+    }
+
+    #[test]
+    fn the_admin_doctor_names_the_tenant_keys_a_persons_root_refuses_and_counts_universe_writers() {
+        let report = json!({
+            "user_root_write_key_count": 2,
+            "user_root_write_keys": ["loader", "nightly"],
+            "user_root_universe_write_key_count": 3,
+        });
+        let lines = super::user_root_writers_doctor(Some(&Ok(report)));
+        assert!(
+            lines[0].starts_with("warn user_root.tenant_writers: 2 tenant key(s)"),
+            "{lines:?}"
+        );
+        assert_eq!(lines[1], "warn user_root.tenant_writers: key loader");
+        assert_eq!(lines[2], "warn user_root.tenant_writers: key nightly");
+        assert!(
+            lines[3].starts_with("info user_root.universe_writers: 3 tenant key(s)"),
+            "{lines:?}"
+        );
+        let quiet = json!({
+            "user_root_write_key_count": 0,
+            "user_root_write_keys": [],
+            "user_root_universe_write_key_count": 0,
+        });
+        let lines = super::user_root_writers_doctor(Some(&Ok(quiet)));
+        assert_eq!(lines[0], "user_root.tenant_writers: 0");
+        assert!(super::user_root_writers_doctor(Some(&Ok(json!({})))).is_empty());
     }
 
     #[test]

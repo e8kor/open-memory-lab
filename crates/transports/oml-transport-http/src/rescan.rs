@@ -271,7 +271,26 @@ where
                 .admin_binding_names(&token)
                 .await
                 .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            let (writers, writer_count) = st
+                .app
+                .admin_user_root_writers(&token)
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
             let mut body = report_json(&report, &fixes, &public);
+            // Doctor's user-root lines for an admin (ADR-0044 d16; #345):
+            // the tenant keys a person's root refuses new memories, named to
+            // an admin key and counted to a maintenance key.
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("user_root_write_keys".to_owned(), json!(writers.keys));
+                obj.insert(
+                    "user_root_write_key_count".to_owned(),
+                    json!(writer_count),
+                );
+                obj.insert(
+                    "user_root_universe_write_key_count".to_owned(),
+                    json!(writers.universe_subtree),
+                );
+            }
             // Doctor's binding lines that name keys (ADR-0085 d12;
             // decisions 3 and 4 of 2026-11-29): ids alone, none to a
             // maintenance key.

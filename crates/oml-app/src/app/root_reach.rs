@@ -23,6 +23,19 @@ use crate::types::{AdminActRecord, AppError, KeyRecord};
 /// The principal the server's upgrade acts seal under.
 const SERVER: &str = "oml-server";
 
+/// The tenant keys whose new memories a person's root refuses (ADR-0044
+/// d16; #345, the operator's decision of 2026-12-03): keys that write, a
+/// contributor or a submitter, that act for no person, with a submitter
+/// grant on a node inside a person's root, by name or id; and the count of
+/// such keys whose submitter grant covers `universe`'s subtree, which
+/// reaches every root without naming one. A key in both is in the list
+/// alone.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UserRootWriters {
+    pub keys: Vec<String>,
+    pub universe_subtree: u64,
+}
+
 /// What the root-reach row did at a start: keys whose grants in another
 /// person's root now wait on a pending act, and connections revoked.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -188,6 +201,75 @@ where
             }
         }
         Ok(sweep)
+    }
+
+    /// [`UserRootWriters`] of `tenant_id`, read now (ADR-0044 d16; #345).
+    ///
+    /// # Errors
+    /// The store's.
+    pub async fn user_root_writers(&self, tenant_id: Uuid) -> Result<UserRootWriters, AppError> {
+        let mut out = UserRootWriters::default();
+        let universe = self.universe(tenant_id).await?;
+        for key in self.journal.live_keys(tenant_id).await? {
+            if key.user.is_some()
+                || key.session_user.is_some()
+                || !matches!(key.role, Role::Contributor | Role::Submitter)
+            {
+                continue;
+            }
+            let grants = self
+                .journal
+                .key_access(tenant_id, key.key_id)
+                .await?
+                .map(|a| a.grants)
+                .unwrap_or_default();
+            let mut in_root = false;
+            let mut over_universe = false;
+            for g in grants.iter().filter(|g| g.grant.role == Role::Submitter) {
+                if self.root_of(tenant_id, g.grant.node).await?.is_some() {
+                    in_root = true;
+                } else if g.grant.node == universe
+                    && g.grant.covers == oml_domain::access::Covers::Subtree
+                {
+                    over_universe = true;
+                }
+            }
+            if in_root {
+                out.keys.push(
+                    key.name
+                        .as_ref()
+                        .map_or_else(|| key.key_id.to_string(), |n| n.as_str().to_owned()),
+                );
+            } else if over_universe {
+                out.universe_subtree += 1;
+            }
+        }
+        Ok(out)
+    }
+
+    /// [`Self::user_root_writers`] for the doctor's rescan read, to an admin
+    /// key; a `maintenance` key reads the counts alone and no key is named
+    /// (ADR-0097 d18).
+    ///
+    /// # Errors
+    /// The caller's key, and the store's.
+    pub async fn admin_user_root_writers(
+        &self,
+        bearer: impl Into<crate::types::Bearer<'_>>,
+    ) -> Result<(UserRootWriters, u64), AppError> {
+        let admin = self.counts_caller(bearer, "rescan").await?.key;
+        let writers = self.user_root_writers(admin.tenant_id).await?;
+        let count = writers.keys.len() as u64;
+        if admin.role == Role::Maintenance {
+            return Ok((
+                UserRootWriters {
+                    keys: Vec::new(),
+                    ..writers
+                },
+                count,
+            ));
+        }
+        Ok((writers, count))
     }
 
     /// The server's own admin act of `kind`, `cause: upgrade`, with no key

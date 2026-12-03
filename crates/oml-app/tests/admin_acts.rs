@@ -6858,3 +6858,56 @@ async fn the_first_start_pends_a_legacy_grant_in_another_persons_root_until_a_se
         .expect("a start after the confirmation");
     assert_eq!(after.grants_pended, 0, "a re-issued grant names its act");
 }
+
+/// The admin doctor's user-root read names the tenant keys that write with
+/// a submitter grant on a node inside a person's root, and counts apart
+/// those whose submitter grant covers `universe`'s subtree; a person's own
+/// key and a key that writes only in the shared tree are in neither
+/// (ADR-0044 d16; the operator's decision of 2026-12-03; #345).
+#[tokio::test]
+async fn the_user_root_writers_name_tenant_writers_in_a_persons_root_and_count_universe_writers() {
+    let r = rig().await;
+    r.admin_person("alice").await;
+    let (carol, _) = r
+        .app
+        .allow_web_email(r.admin(), &entry_of("carol", false))
+        .await
+        .expect("carol's entry");
+    r.app.web_ensure_keys(&carol).await.expect("carol's keys");
+    let writer = |node: &'static str, user: Option<&'static str>| IssueKeyRequest {
+        grants: vec![
+            grant_on(node, Role::Reader),
+            grant_on(node, Role::Submitter),
+        ],
+        user: user.map(name),
+        ..agent_req()
+    };
+    let loader = r
+        .app
+        .issue_key(r.admin(), &writer("carol", None))
+        .await
+        .expect("a tenant writer in carol's root");
+    r.app
+        .issue_key(r.admin(), &writer("universe", None))
+        .await
+        .expect("a tenant writer over universe");
+    r.app
+        .issue_key(r.admin(), &writer("crew", None))
+        .await
+        .expect("a tenant writer in the shared tree");
+    r.app
+        .issue_key(r.admin(), &writer("carol", Some("carol")))
+        .await
+        .expect("carol's own key");
+    let writers = r
+        .app
+        .user_root_writers(r.boot.tenant_id)
+        .await
+        .expect("the read");
+    assert_eq!(
+        writers.keys,
+        vec![loader.name.as_str().to_owned()],
+        "{writers:?}"
+    );
+    assert_eq!(writers.universe_subtree, 1, "{writers:?}");
+}
