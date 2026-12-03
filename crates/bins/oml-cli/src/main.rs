@@ -10428,9 +10428,8 @@ mod tests {
         });
         let lines = super::binding_doctor(Some(&Ok(report)));
         assert!(
-            lines
-                .iter()
-                .any(|l| l.starts_with("warn binding.reviewer_tip_lapsed: 1 agent key(s)")),
+            lines.iter().any(|l| l
+                .starts_with("warn binding.reviewer_tip_lapsed: 1 key(s) at tip read as latest")),
             "{lines:?}"
         );
         assert!(
