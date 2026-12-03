@@ -891,16 +891,22 @@ where
             if let Some(c) = from {
                 query.push(("cursor".to_owned(), c.to_owned()));
             }
-            let page =
-                Self::documents_inner(st, &query, &ring_headers(presented), presented.connection)
-                    .await;
+            // A listing serves sizes, never text: no body is read (#486).
+            let page = Self::documents_inner(
+                st,
+                &query,
+                &ring_headers(presented),
+                presented.connection,
+                false,
+            )
+            .await;
             match page {
                 Ok(mut page) => {
                     // The key's own held documents, which the scoped
                     // listing does not serve, join the first page (R10).
                     if from.is_none() {
                         page.items
-                            .extend(Self::own_held_documents(st, presented, &[]).await);
+                            .extend(Self::own_held_documents(st, presented, &[], false).await);
                     }
                     resources.extend(document_listings(&page.items));
                     if let Some(next) = page.next_cursor {
@@ -1130,11 +1136,13 @@ where
 
     /// The key's own held documents, at most one page, narrowed by `extra`
     /// (R10): the own-work listing, which serves a key its held rows. A
-    /// refused or failed read lists none.
+    /// refused or failed read lists none. `bodies` false reads none of
+    /// their text (#486).
     async fn own_held_documents(
         st: &Self,
         presented: Presented<'_>,
         extra: &[(String, String)],
+        bodies: bool,
     ) -> Vec<oml_app::types::ServedMemory> {
         let mut query = vec![
             ("own".to_owned(), "true".to_owned()),
@@ -1142,10 +1150,16 @@ where
             ("limit".to_owned(), DOCUMENT_PAGE.to_string()),
         ];
         query.extend_from_slice(extra);
-        Self::documents_inner(st, &query, &ring_headers(presented), presented.connection)
-            .await
-            .map(|page| page.items)
-            .unwrap_or_default()
+        Self::documents_inner(
+            st,
+            &query,
+            &ring_headers(presented),
+            presented.connection,
+            bodies,
+        )
+        .await
+        .map(|page| page.items)
+        .unwrap_or_default()
     }
 
     /// A document URI's one content (ADR-0081 d6; the review's readings
@@ -1173,12 +1187,23 @@ where
             ("claim_key".to_owned(), key.clone()),
             ("limit".to_owned(), DOCUMENT_PAGE.to_string()),
         ];
-        let mut page =
-            Self::documents_inner(st, &query, &ring_headers(presented), presented.connection)
-                .await
-                .ok()?;
+        let mut page = Self::documents_inner(
+            st,
+            &query,
+            &ring_headers(presented),
+            presented.connection,
+            true,
+        )
+        .await
+        .ok()?;
         page.items.extend(
-            Self::own_held_documents(st, presented, &[("claim_key".to_owned(), key.clone())]).await,
+            Self::own_held_documents(
+                st,
+                presented,
+                &[("claim_key".to_owned(), key.clone())],
+                true,
+            )
+            .await,
         );
         let on_node = |m: &&oml_app::types::ServedMemory| {
             m.memory.claim_key == key

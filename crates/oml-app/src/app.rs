@@ -7978,6 +7978,7 @@ where
             anchor: req.anchor.clone(),
             author: req.author,
             as_of: req.as_of.clone(),
+            bodies: req.bodies,
         };
         // One row past the page says whether another page exists.
         let mut rows = self
@@ -11892,6 +11893,7 @@ where
             anchor: crate::types::AnchorFilter::default(),
             author: None,
             as_of: None,
+            bodies: true,
         };
         let current = self.scanner.version().map(str::to_owned);
         let mut rows = Vec::new();

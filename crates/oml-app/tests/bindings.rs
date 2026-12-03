@@ -153,6 +153,7 @@ fn list(workspace: Option<&str>) -> ListRequest {
         cursor: None,
         author: None,
         as_of: None,
+        bodies: true,
     }
 }
 

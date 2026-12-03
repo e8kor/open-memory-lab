@@ -2677,6 +2677,19 @@ const MEMORY_COLUMNS: &str = "m.id, m.tenant_id, m.workspace_id, m.claim_key, m.
      to_char(m.approved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS approved_at_signed";
 
+/// [`MEMORY_COLUMNS`], or with `bodies` false the same columns with no
+/// body and no search text, which carries a titled version's body: a
+/// listing that serves no text reads none (ADR-0080 d11; #486).
+fn memory_columns(bodies: bool) -> String {
+    if bodies {
+        MEMORY_COLUMNS.to_owned()
+    } else {
+        MEMORY_COLUMNS
+            .replacen("m.claim, ", "''::text AS claim, ", 1)
+            .replacen("m.search_text, ", "NULL::text AS search_text, ", 1)
+    }
+}
+
 /// R2 by person in SQL, over `m` and the reviewer key `{key}`: true for a
 /// row whose author's person, recorded at its write (`m.author_person`,
 /// ADR-0085 d16 as amended 2026-11-18), is the person the reviewer key acts
@@ -11352,13 +11365,7 @@ impl JournalStore for PgStore {
         set_tenant(&mut tx, tenant_id).await?;
         // A listing that serves no body selects none (ADR-0080 d11), nor
         // the search text, which carries a titled version's body.
-        let columns = if bodies {
-            MEMORY_COLUMNS.to_owned()
-        } else {
-            MEMORY_COLUMNS
-                .replacen("m.claim, ", "''::text AS claim, ", 1)
-                .replacen("m.search_text, ", "NULL::text AS search_text, ", 1)
-        };
+        let columns = memory_columns(bodies);
         // The promoted served tips of the kind on the named nodes,
         // never a retirement version, the held versions the calling key
         // authored there, and every held version on the nodes inside an
@@ -11393,8 +11400,11 @@ impl JournalStore for PgStore {
         limit: usize,
     ) -> Result<Vec<MemoryRecord>, StoreError> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        // A body-less listing selects no body (#486), as `instruction_rows`
+        // does (ADR-0080 d11).
         let mut sql = QueryBuilder::<Postgres>::new(format!(
-            "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.tenant_id = "
+            "SELECT {} FROM memories m WHERE m.tenant_id = ",
+            memory_columns(filter.bodies)
         ));
         sql.push_bind(tenant_id);
         push_listing_predicate(&mut sql, filter, false);

@@ -6959,6 +6959,7 @@ fn listing(scope: ListingScope) -> ListingFilter {
         until: None,
         author: None,
         as_of: None,
+        bodies: true,
     }
 }
 
@@ -6981,6 +6982,63 @@ fn listed_row(
             author_key_id,
             "a claim",
         )
+    }
+}
+
+/// A body-less listing serves the rows a full one serves, in its order,
+/// each with its size, digest and title and no body (#486).
+pub async fn a_body_less_listing_serves_the_same_rows_and_sizes_without_their_bodies<
+    S: JournalStore,
+>(
+    store: &S,
+) {
+    let mut rig = ChainRig::new(486);
+    rig.seed_chain(store, 0).await;
+    let wa = Uuid::from_u128(0xB486);
+    let author = Uuid::from_u128(0xD486);
+    let rows: Vec<MemoryRecord> = (1..=3u8)
+        .map(|n| MemoryRecord {
+            body: format!("the passage number {n} names the dock"),
+            body_digest: sha256_digest_string(
+                format!("the passage number {n} names the dock").as_bytes(),
+            ),
+            body_bytes: format!("the passage number {n} names the dock").len() as u64,
+            ..listed_row(486, 0xC480 + u128::from(n), wa, author, n)
+        })
+        .collect();
+    for m in &rows {
+        hold(&mut rig, store, m.clone()).await.expect("hold");
+    }
+    let scope = ListingScope::Own {
+        key_ids: vec![author],
+        masked: Vec::new(),
+    };
+    let full = store
+        .list_memories(rig_tenant(486), &listing(scope.clone()), None, 50)
+        .await
+        .expect("list");
+    let bare = store
+        .list_memories(
+            rig_tenant(486),
+            &ListingFilter {
+                bodies: false,
+                ..listing(scope)
+            },
+            None,
+            50,
+        )
+        .await
+        .expect("list");
+    assert_eq!(page_ids(&bare), page_ids(&full), "the same rows, in order");
+    assert_eq!(full.len(), 3);
+    for (b, f) in bare.iter().zip(&full) {
+        assert!(!f.body.is_empty());
+        assert_eq!(b.body, "", "no body");
+        assert_eq!(
+            (b.body_bytes, &b.body_digest, b.version, &b.claim_key),
+            (f.body_bytes, &f.body_digest, f.version, &f.claim_key),
+            "its size and digest as stored"
+        );
     }
 }
 
@@ -11762,6 +11820,10 @@ where
         the_scan_backlog_counts_promoted_instructions_whose_approver_is_not_a_person(
             &new_store().await,
         ),
+    )
+    .await;
+    Box::pin(
+        a_body_less_listing_serves_the_same_rows_and_sizes_without_their_bodies(&new_store().await),
     )
     .await;
     Box::pin(a_grant_or_denial_the_schema_refuses_commits_nothing(

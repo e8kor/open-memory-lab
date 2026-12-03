@@ -295,6 +295,7 @@ impl World {
                     anchor: oml_app::types::AnchorFilter::default(),
                     author: None,
                     as_of: None,
+                    bodies: true,
                 },
             )
             .await
@@ -461,6 +462,7 @@ async fn a_held_version_with_a_hold_finding_is_never_served_unreviewed_in_progre
                 anchor: oml_app::types::AnchorFilter::default(),
                 author: None,
                 as_of: None,
+                bodies: true,
             },
         )
         .await

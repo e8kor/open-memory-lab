@@ -5906,6 +5906,14 @@ impl JournalStore for MemStore {
         // The fixed-width timestamp orders as its string does; newest first.
         rows.sort_by_key(|m| std::cmp::Reverse(position(m)));
         rows.truncate(limit);
+        // A body-less listing carries no body, as PostgreSQL's selects
+        // none (#486).
+        if !filter.bodies {
+            for m in &mut rows {
+                m.body = String::new();
+                m.format.search_text = None;
+            }
+        }
         Ok(rows)
     }
 

@@ -6185,6 +6185,7 @@ async fn an_admin_key_reading_a_workspace_sees_no_claim_content() {
                 cursor: None,
                 author: None,
                 as_of: None,
+                bodies: true,
             },
         )
         .await
@@ -17342,6 +17343,7 @@ async fn listed(app: &TestApp, key: &str, crew: &str) -> Vec<Uuid> {
             cursor: None,
             author: None,
             as_of: None,
+            bodies: true,
         },
     )
     .await
@@ -17879,6 +17881,7 @@ async fn an_agent_withdraws_its_own_held_version_and_it_leaves_the_review_queue(
                 anchor: oml_app::types::AnchorFilter::default(),
                 author: None,
                 as_of: None,
+                bodies: true,
             },
         )
         .await
