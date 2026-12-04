@@ -273,6 +273,11 @@ date while a reader of the body could see the earlier one.
   `reason`, since the message is refused before its `id` or tool is read. `POST /oauth/register`
   answers RFC 7591's `invalid_client_metadata`, its description naming the member. A form body
   is not JSON and keeps the form rules it has.
+- **No doctor line (#354).** The refusal is a request refused before any state is read, which no
+  stored state shows and no `oml doctor` check could count, so it gets no doctor line; it is counted
+  by its error code (`request.validation`, `details.reason: duplicate_member`) in the request log.
+  This reads the house rule that a failure mode gets a doctor line as covering a failure of the
+  server's state, not a refused request.
 - **Rejected alternative.** Keep last-wins and state it in the API reference. Two readers of one
   body would read two different requests, the fault ADR-0056 d6 already refuses in a claim's JSON
   as `json.duplicate_key`.
