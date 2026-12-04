@@ -147,12 +147,13 @@ def sync_detailed(
 
      Requires: a reviewer key used_by person; any other key, a reviewer key used by an agent or a service
     included, is refused with access.verb_ceiling, details.reason bulk_review_is_person_only, before any
-    lookup (ADR-0055 d1). Serves exactly what review next would serve the key: rows in its reviewer
-    effective access, not claimed by another key, whose lineage closure holds neither the key nor its
-    principal, and no held successor whose rival the key authored, ordered held_since then artifact_id.
-    workspace narrows to that node's subtree, author_key to one authoring key by id or name,
-    claim_key_prefix to claim keys that start with the text, taken literally. Claims nothing and
-    journals nothing (ADR-0055 d2).
+    lookup (ADR-0055 d1). A key linked to a disabled person, a reviewer key used by a person included,
+    is access.verb_ceiling, details.reason person_disabled, before any lookup (ADR-0085 R7, N19; since
+    v0.9.1). Serves exactly what review next would serve the key: rows in its reviewer effective access,
+    not claimed by another key, whose lineage closure holds neither the key nor its principal, and no
+    held successor whose rival the key authored, ordered held_since then artifact_id. workspace narrows
+    to that node's subtree, author_key to one authoring key by id or name, claim_key_prefix to claim
+    keys that start with the text, taken literally. Claims nothing and journals nothing (ADR-0055 d2).
 
     Args:
         workspace (str | Unset): A workspace, by its node id, its name or its qualified name.
@@ -217,12 +218,13 @@ def sync(
 
      Requires: a reviewer key used_by person; any other key, a reviewer key used by an agent or a service
     included, is refused with access.verb_ceiling, details.reason bulk_review_is_person_only, before any
-    lookup (ADR-0055 d1). Serves exactly what review next would serve the key: rows in its reviewer
-    effective access, not claimed by another key, whose lineage closure holds neither the key nor its
-    principal, and no held successor whose rival the key authored, ordered held_since then artifact_id.
-    workspace narrows to that node's subtree, author_key to one authoring key by id or name,
-    claim_key_prefix to claim keys that start with the text, taken literally. Claims nothing and
-    journals nothing (ADR-0055 d2).
+    lookup (ADR-0055 d1). A key linked to a disabled person, a reviewer key used by a person included,
+    is access.verb_ceiling, details.reason person_disabled, before any lookup (ADR-0085 R7, N19; since
+    v0.9.1). Serves exactly what review next would serve the key: rows in its reviewer effective access,
+    not claimed by another key, whose lineage closure holds neither the key nor its principal, and no
+    held successor whose rival the key authored, ordered held_since then artifact_id. workspace narrows
+    to that node's subtree, author_key to one authoring key by id or name, claim_key_prefix to claim
+    keys that start with the text, taken literally. Claims nothing and journals nothing (ADR-0055 d2).
 
     Args:
         workspace (str | Unset): A workspace, by its node id, its name or its qualified name.
@@ -282,12 +284,13 @@ async def asyncio_detailed(
 
      Requires: a reviewer key used_by person; any other key, a reviewer key used by an agent or a service
     included, is refused with access.verb_ceiling, details.reason bulk_review_is_person_only, before any
-    lookup (ADR-0055 d1). Serves exactly what review next would serve the key: rows in its reviewer
-    effective access, not claimed by another key, whose lineage closure holds neither the key nor its
-    principal, and no held successor whose rival the key authored, ordered held_since then artifact_id.
-    workspace narrows to that node's subtree, author_key to one authoring key by id or name,
-    claim_key_prefix to claim keys that start with the text, taken literally. Claims nothing and
-    journals nothing (ADR-0055 d2).
+    lookup (ADR-0055 d1). A key linked to a disabled person, a reviewer key used by a person included,
+    is access.verb_ceiling, details.reason person_disabled, before any lookup (ADR-0085 R7, N19; since
+    v0.9.1). Serves exactly what review next would serve the key: rows in its reviewer effective access,
+    not claimed by another key, whose lineage closure holds neither the key nor its principal, and no
+    held successor whose rival the key authored, ordered held_since then artifact_id. workspace narrows
+    to that node's subtree, author_key to one authoring key by id or name, claim_key_prefix to claim
+    keys that start with the text, taken literally. Claims nothing and journals nothing (ADR-0055 d2).
 
     Args:
         workspace (str | Unset): A workspace, by its node id, its name or its qualified name.
@@ -350,12 +353,13 @@ async def asyncio(
 
      Requires: a reviewer key used_by person; any other key, a reviewer key used by an agent or a service
     included, is refused with access.verb_ceiling, details.reason bulk_review_is_person_only, before any
-    lookup (ADR-0055 d1). Serves exactly what review next would serve the key: rows in its reviewer
-    effective access, not claimed by another key, whose lineage closure holds neither the key nor its
-    principal, and no held successor whose rival the key authored, ordered held_since then artifact_id.
-    workspace narrows to that node's subtree, author_key to one authoring key by id or name,
-    claim_key_prefix to claim keys that start with the text, taken literally. Claims nothing and
-    journals nothing (ADR-0055 d2).
+    lookup (ADR-0055 d1). A key linked to a disabled person, a reviewer key used by a person included,
+    is access.verb_ceiling, details.reason person_disabled, before any lookup (ADR-0085 R7, N19; since
+    v0.9.1). Serves exactly what review next would serve the key: rows in its reviewer effective access,
+    not claimed by another key, whose lineage closure holds neither the key nor its principal, and no
+    held successor whose rival the key authored, ordered held_since then artifact_id. workspace narrows
+    to that node's subtree, author_key to one authoring key by id or name, claim_key_prefix to claim
+    keys that start with the text, taken literally. Claims nothing and journals nothing (ADR-0055 d2).
 
     Args:
         workspace (str | Unset): A workspace, by its node id, its name or its qualified name.

@@ -894,6 +894,13 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             ApiError::validation(reason.to_string()).with_details(json!({ "field": field.as_str() }))
         }
         // Bulk review is a person's act (ADR-0055 d1).
+        AppError::PersonDisabled { verb } => ApiError::new(
+            StatusCode::FORBIDDEN,
+            "access.verb_ceiling",
+            "R7: a key linked to a disabled person keeps reading as latest and reviews nothing (ADR-0085 N19).",
+            format!("a key linked to a disabled person cannot {verb}"),
+        )
+        .with_details(json!({ "reason": "person_disabled" })),
         AppError::BulkReviewHumanOnly { role, used_by } => ApiError::new(
             StatusCode::FORBIDDEN,
             "access.verb_ceiling",

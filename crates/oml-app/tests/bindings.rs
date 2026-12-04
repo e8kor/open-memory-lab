@@ -2996,6 +2996,79 @@ async fn a_disabled_persons_linked_tenant_key_exports_no_history_and_reads_no_ca
     assert_eq!(listed(&pat.value).await, vec![candidate]);
 }
 
+/// N19 of 2026-12-04: a tenant key linked to a disabled person, a
+/// reviewer key a person uses included, is refused `person_disabled` on
+/// the held listing, the named read, a bulk verdict and a single verdict:
+/// a disabled person neither reads others' held text nor approves (ADR-0085
+/// R7, N19; review finding read-8).
+#[tokio::test]
+async fn a_disabled_persons_linked_reviewer_key_reads_no_held_row_and_posts_no_verdict() {
+    let r = rig().await;
+    let rhea = r.reviewer.value.clone();
+    let held = |key: String| {
+        let app = &r.app;
+        async move {
+            app.review_held(
+                key.as_str(),
+                &oml_app::types::HeldListingRequest {
+                    limit: 50,
+                    ..Default::default()
+                },
+            )
+            .await
+        }
+    };
+    let page = held(rhea.clone()).await.expect("rhea's held listing");
+    assert!(
+        page.items
+            .iter()
+            .any(|m| m.served.memory.memory_id == r.held),
+        "the held row while rhea is enabled"
+    );
+    let alice = r.admin_session("alice").await;
+    r.app
+        .disable_web_user_with_reason(&alice, &name("rhea"), Some("rhea left"))
+        .await
+        .expect("rhea is disabled");
+    let refused = |what: &str, err: AppError| {
+        assert!(
+            err.to_string().contains("person_disabled"),
+            "{what}: {err:?}"
+        );
+    };
+    refused("the held listing", held(rhea.clone()).await.unwrap_err());
+    refused(
+        "the named read",
+        r.app
+            .review_named(rhea.as_str(), &[r.held])
+            .await
+            .unwrap_err(),
+    );
+    refused(
+        "a bulk verdict",
+        r.app
+            .review_bulk(
+                rhea.as_str(),
+                &oml_app::types::BulkVerdictRequest {
+                    verdict: Verdict::Approve,
+                    artifact_ids: vec![r.held],
+                    reason: None,
+                    idempotency_key: "bulk-1".to_owned(),
+                    attests_not_source_author: false,
+                },
+            )
+            .await
+            .unwrap_err(),
+    );
+    refused(
+        "a verdict",
+        r.app
+            .post_verdict(rhea.as_str(), r.held, Verdict::Approve, None)
+            .await
+            .unwrap_err(),
+    );
+}
+
 /// `member` proposed for `node`'s brief by `proposer` and ratified by
 /// `ratifier`.
 async fn briefed_by(r: &Rig, proposer: &str, ratifier: &str, member: Uuid, node: &str) {

@@ -1089,7 +1089,7 @@ Requires: reviewer(review).
 
 Verdict against a valid serve; the journalled verdict records the served digests.
 
-Requires: reviewer(review), valid unexpired unconsumed serve bound to this key (review.serve_invalid names the failure), and reviewer effective access on the row's workspace, resolved by the refusal order of docs/architecture/roles-and-keys.md: access.grant_refused with needed_role reviewer where reader is effective there, access.not_found otherwise; a used_by: service key is refused with access.verb_ceiling before any lookup.
+Requires: reviewer(review), valid unexpired unconsumed serve bound to this key (review.serve_invalid names the failure); a key linked to a disabled person is access.verb_ceiling, details.reason person_disabled (N19; since v0.9.1), and reviewer effective access on the row's workspace, resolved by the refusal order of docs/architecture/roles-and-keys.md: access.grant_refused with needed_role reviewer where reader is effective there, access.not_found otherwise; a used_by: service key is refused with access.verb_ceiling before any lookup.
 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|
@@ -1175,7 +1175,7 @@ Requires: a person's review session key, <user>-review, through its capacity cre
 
 One verdict per named held item, each judged, journalled and signed as a single verdict; outcomes per item.
 
-Requires: a reviewer key used_by person. artifact_ids names 1 to 200 distinct ids the reviewer was listed; a filter is never evaluated.
+Requires: a reviewer key used_by person.
 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|

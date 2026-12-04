@@ -1043,13 +1043,22 @@ const BULK_CHAIN_RETRIES: usize = 16;
 /// an agent, whose crew reviews one serve at a time.
 fn require_person_reviewer(key: &KeyRecord) -> Result<(), AppError> {
     if key.role == Role::Reviewer && key.used_by == UsedBy::Person {
-        Ok(())
+        refuse_disabled_reviewer(key, "review")
     } else {
         Err(AppError::BulkReviewHumanOnly {
             role: key.role,
             used_by: key.used_by,
         })
     }
+}
+
+/// A key linked to a disabled person reviews nothing, whatever its role
+/// and user (ADR-0085 R7, N19 of 2026-12-04; review finding read-8).
+fn refuse_disabled_reviewer(key: &KeyRecord, verb: &'static str) -> Result<(), AppError> {
+    if key.linked_person_disabled {
+        return Err(AppError::PersonDisabled { verb });
+    }
+    Ok(())
 }
 
 /// The rows a review read serves `key` under `needs`: a key that cannot
@@ -10023,6 +10032,7 @@ where
         attests: bool,
         recording: Option<VerdictRecording>,
     ) -> Result<VerdictOutcome, AppError> {
+        refuse_disabled_reviewer(&caller.key, "verdict")?;
         let curator = caller.key.profile == Some(KeyProfile::Curator);
         // A curator never approves, inside or out: it narrows and never
         // widens (ADR-0030 d9).
