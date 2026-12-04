@@ -208,16 +208,64 @@ fn skill_description(s: &oml_app::types::ServedSkill) -> String {
     text
 }
 
+/// A served item's binding marks, `(fallback, withdrawn, lapsed)`, as the
+/// claim item carries them (ADR-0085 d6, D2, R4; R7 reading (1)).
+type Marks = (bool, bool, bool);
+
+/// A resource's binding marks on its `_meta.oml`, each present only when
+/// set, so a resource read or a `resources/list` entry says what the claim
+/// item over `oml_read` says: `binding_fallback: "tip"`, `withdrawn: true`,
+/// `reviewer_tip_lapsed: true` (ADR-0085 d6, D2, R4; R7 reading (1);
+/// review finding read-3).
+fn with_marks(mut resource: Value, marks: Marks) -> Value {
+    if marks == (false, false, false) {
+        return resource;
+    }
+    if let Some(obj) = resource.as_object_mut() {
+        let meta = obj.entry("_meta").or_insert_with(|| json!({}));
+        if let Some(meta) = meta.as_object_mut() {
+            let oml = meta.remove("oml").unwrap_or_else(|| json!({}));
+            meta.insert("oml".to_owned(), crate::marked_fallback(oml, marks));
+        }
+    }
+    resource
+}
+
+/// The sentence a `resources/list` description ends with for a marked
+/// item, empty for one that is not (ADR-0085 d6, D2, R4, R7).
+fn marks_clause(marks: Marks) -> String {
+    let (fallback, withdrawn, lapsed) = marks;
+    let mut text = String::new();
+    if fallback {
+        text.push_str(". Served from the tip: the workspace has no published release");
+    }
+    if withdrawn {
+        text.push_str(". Served from a pinned release since withdrawn");
+    }
+    if lapsed {
+        text.push_str(". Served from the latest release: this key's tip read has lapsed");
+    }
+    text
+}
+
 /// A skill's `resources/list` entry (ADR-0080 d7; ADR-0081 d6).
 fn skill_resource_listing(s: &oml_app::types::ServedSkill) -> Value {
-    json!({
-        "uri": s.uri,
-        "name": s.name,
-        "title": format!("{} ({})", s.name, s.workspace_path),
-        "description": skill_description(s),
-        "mimeType": "text/markdown",
-        "size": s.body_bytes,
-    })
+    let marks = (
+        s.binding_fallback,
+        s.release_withdrawn,
+        s.reviewer_tip_lapsed,
+    );
+    with_marks(
+        json!({
+            "uri": s.uri,
+            "name": s.name,
+            "title": format!("{} ({})", s.name, s.workspace_path),
+            "description": format!("{}{}", skill_description(s), marks_clause(marks)),
+            "mimeType": "text/markdown",
+            "size": s.body_bytes,
+        }),
+        marks,
+    )
 }
 
 /// The clause naming an admin fix and its confirmation (ADR-0089 d7).
@@ -284,19 +332,28 @@ fn document_resource_listing(
             )
         ));
     }
-    Some(json!({
-        "uri": oml_app::domain::skills::document_uri(
-            name,
-            &record.claim_key,
-            None,
-            unreviewed.then_some(u64::from(record.version)),
-        ),
-        "name": record.claim_key,
-        "title": title,
-        "description": description,
-        "mimeType": record.format.media_type,
-        "size": record.body_bytes,
-    }))
+    let marks = (
+        m.binding_fallback,
+        m.release_withdrawn,
+        m.reviewer_tip_lapsed,
+    );
+    description.push_str(&marks_clause(marks));
+    Some(with_marks(
+        json!({
+            "uri": oml_app::domain::skills::document_uri(
+                name,
+                &record.claim_key,
+                None,
+                unreviewed.then_some(u64::from(record.version)),
+            ),
+            "name": record.claim_key,
+            "title": title,
+            "description": description,
+            "mimeType": record.format.media_type,
+            "size": record.body_bytes,
+        }),
+        marks,
+    ))
 }
 
 /// One entry per document of a listing page (ADR-0081 d6; the review's
@@ -1127,10 +1184,15 @@ where
         };
         let s = &skill.skill;
         Self::log_resource_read(st, presented, uri, s.artifact_id).await;
+        let marks = (
+            s.binding_fallback,
+            s.release_withdrawn,
+            s.reviewer_tip_lapsed,
+        );
         rpc_result(
             id,
             &json!({
-                "contents": [{
+                "contents": [with_marks(json!({
                     "uri": s.uri,
                     "mimeType": "text/markdown",
                     "text": format!("{}\n\n{}", skill_header(s), skill.body),
@@ -1148,7 +1210,7 @@ where
                         "unreviewed": s.unreviewed,
                         "workspace_path": s.workspace_path,
                     }},
-                }],
+                }), marks)],
             }),
         )
     }
@@ -1394,29 +1456,37 @@ where
         let approval = (m.status == oml_app::domain::MemoryStatus::Promoted)
             .then_some(m.approval.as_deref())
             .flatten();
-        Some(json!({
-            "uri": uri,
-            "mimeType": m.format.media_type,
-            "text": text,
-            "_meta": { "oml": {
-                "artifact_id": m.memory_id,
-                "version": m.version,
-                "approved_at": approval.map(|a| a.at.as_str()),
-                "approver": approval.map(|a| json!({
-                    "used_by": a.used_by.as_str(),
-                    "same_user": a.same_user,
-                    "act": a.act(),
-                    "confirmed": a.confirmed(),
-                    "reverted": a.reverted(),
-                })),
-                "unreviewed": m.status == oml_app::domain::MemoryStatus::Held,
-                "workspace_path": served.workspace_path,
-                "anchor": m.anchor.as_deref().map_or(Value::Null, oml_app::domain::anchor::Anchor::to_json),
-                "findings": served.scan_findings.as_ref().map(|list| {
-                    list.iter().map(crate::scan_finding_json).collect::<Vec<_>>()
-                }),
-            }},
-        }))
+        let marks = (
+            served.binding_fallback,
+            served.release_withdrawn,
+            served.reviewer_tip_lapsed,
+        );
+        Some(with_marks(
+            json!({
+                "uri": uri,
+                "mimeType": m.format.media_type,
+                "text": text,
+                "_meta": { "oml": {
+                    "artifact_id": m.memory_id,
+                    "version": m.version,
+                    "approved_at": approval.map(|a| a.at.as_str()),
+                    "approver": approval.map(|a| json!({
+                        "used_by": a.used_by.as_str(),
+                        "same_user": a.same_user,
+                        "act": a.act(),
+                        "confirmed": a.confirmed(),
+                        "reverted": a.reverted(),
+                    })),
+                    "unreviewed": m.status == oml_app::domain::MemoryStatus::Held,
+                    "workspace_path": served.workspace_path,
+                    "anchor": m.anchor.as_deref().map_or(Value::Null, oml_app::domain::anchor::Anchor::to_json),
+                    "findings": served.scan_findings.as_ref().map(|list| {
+                        list.iter().map(crate::scan_finding_json).collect::<Vec<_>>()
+                    }),
+                }},
+            }),
+            marks,
+        ))
     }
 
     /// What `Authorization: Bearer` presents, resolved: a key value
