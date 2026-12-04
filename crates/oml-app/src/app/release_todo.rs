@@ -213,10 +213,13 @@ where
             }
             let mut carried: BTreeSet<Uuid> = BTreeSet::new();
             // A release's notes document is never "not in a release": a cut
-            // to carry it would write notes of its own (ADR-0085 O6; the
-            // reading of 2026-12-03 beside N4 to N6).
+            // to carry it would write notes of its own (ADR-0085 O6; N7 of
+            // 2026-12-03); a person's version at its key is counted (N7 as
+            // amended 2026-12-04).
             for (w, key) in notes.iter().filter(|(w, _)| subtree.contains(w)) {
-                if let Some(tip) = self.journal.claim_tip(tenant_id, *w, key).await? {
+                if let Some(tip) = self.journal.claim_tip(tenant_id, *w, key).await?
+                    && super::release_notes::is_notes_document(&notes, &tip)
+                {
                     carried.insert(tip.memory_id);
                 }
             }

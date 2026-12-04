@@ -3889,6 +3889,96 @@ async fn a_publish_writes_its_notes_as_a_document_the_server_authors_and_the_pub
     );
 }
 
+/// N7 exempts the server's notes document alone: a person's version that
+/// supersedes it at `doc/releases/<label>` is counted "approved, not in a
+/// release" and retired by a restore like any other claim (ADR-0085 N7, as
+/// amended 2026-12-04; review finding export-6).
+#[tokio::test]
+async fn a_persons_version_at_a_notes_key_is_counted_and_restored_like_any_claim() {
+    let r = rig().await;
+    let dave = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &key_req(
+                Role::Reviewer,
+                UsedBy::Person,
+                "dave",
+                vec![grant("team", Role::Reader), grant("team", Role::Reviewer)],
+            ),
+            Some("a person's reviewer key, which supersedes others' claims"),
+        )
+        .await
+        .expect("dave");
+    r.approved("a", "team", MemoryKind::Memory).await;
+    let first = r.cut(&r.alice).await;
+    let view = r
+        .app
+        .publish_release(r.bob.value.as_str(), by_name("team"), first, "1.0.0")
+        .await
+        .expect("1.0.0");
+    let team = view.record.workspace_id;
+    let server_doc = notes_tip(&r, team, "1.0.0").await.expect("the notes");
+    assert!(
+        todo_of(&r, &r.bob).await.unreleased.is_empty(),
+        "the server's notes document is never counted"
+    );
+    let own = r
+        .app
+        .supersede(
+            dave.value.as_str(),
+            &SupersedeRequest {
+                idempotency_key: "own-notes".to_owned(),
+                on_similar: Default::default(),
+                target_id: server_doc.memory_id,
+                body: "# Notes a person wrote\n\nthe team's own text".to_owned(),
+                kind: None,
+                retirement: false,
+                derives_from: Vec::new(),
+                reason: None,
+                workspace: None,
+                refuse_vocabulary_target: false,
+                severity: None,
+                rule: None,
+                kind_fields: None,
+                valid_from: None,
+                valid_until: None,
+                anchor: None,
+                format: None,
+                title: None,
+                origin: None,
+                expected_version: 1,
+            },
+        )
+        .await
+        .expect("dave supersedes the notes")
+        .receipt
+        .memory_id;
+    r.approve(own).await;
+    let rows = todo_of(&r, &r.bob).await.unreleased;
+    assert_eq!(
+        rows.iter()
+            .map(|x| (x.workspace_id, x.approved_not_released))
+            .collect::<Vec<_>>(),
+        vec![(team, 1)],
+        "a person's version is approved, not in a release"
+    );
+    let done = r
+        .app
+        .restore_release(dave.value.as_str(), by_name("team"), "1.0.0")
+        .await
+        .expect("restored");
+    assert!(
+        done.iter().all(|d| d.reason != Some("release_notes")),
+        "{done:?}"
+    );
+    let notes = done
+        .iter()
+        .find(|d| d.claim_key == "doc/releases/1.0.0")
+        .expect("the notes key is restored");
+    assert_eq!(notes.action, "retired", "{done:?}");
+}
+
 #[tokio::test]
 async fn a_publish_in_a_frozen_workspace_writes_no_notes_document() {
     use oml_app::domain::ladder::WorkspaceStatus;
