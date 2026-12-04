@@ -2683,7 +2683,9 @@ const MEMORY_COLUMNS: &str = "m.id, m.tenant_id, m.workspace_id, m.claim_key, m.
      AS created_at_signed, \
      to_char(m.promoted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS promoted_at_signed, \
-     m.approver_used_by, m.approver_same_user, m.admin_fix_id, m.admin_fix_confirmed, m.admin_fix_same_user, \
+     to_char(m.decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+     AS decided_at_signed, \
+     m.approver_used_by, m.approver_same_user, m.approver_person, m.admin_fix_id, m.admin_fix_confirmed, m.admin_fix_same_user, \
      m.admin_fix_reverted, \
      CASE WHEN m.admin_fix_id IS NOT NULL THEN (SELECT f.act FROM admin_fixes f \
           WHERE f.tenant_id = m.tenant_id AND f.id = m.admin_fix_id) END AS admin_fix_act, \
@@ -2819,6 +2821,7 @@ fn memory_from_row(row: &PgRow) -> Result<MemoryRecord, StoreError> {
     let claim_digest: Vec<u8> = row.try_get("claim_digest").map_err(backend)?;
     let created: String = row.try_get("created_at_signed").map_err(backend)?;
     let promoted: Option<String> = row.try_get("promoted_at_signed").map_err(backend)?;
+    let decided: Option<String> = row.try_get("decided_at_signed").map_err(backend)?;
     let severity: Option<String> = row.try_get("severity").map_err(backend)?;
     let guardrail = severity
         .map(|word| {
@@ -2844,6 +2847,11 @@ fn memory_from_row(row: &PgRow) -> Result<MemoryRecord, StoreError> {
         status: status_from_str(&status)?,
         is_tip: row.try_get("is_tip").map_err(backend)?,
         promoted_at: promoted
+            .as_deref()
+            .map(EventTime::parse)
+            .transpose()
+            .map_err(backend)?,
+        decided_at: decided
             .as_deref()
             .map(EventTime::parse)
             .transpose()
@@ -3009,6 +3017,7 @@ fn approval_from_row(row: &PgRow) -> Result<Option<Approval>, StoreError> {
         return Ok(Some(Approval {
             used_by: UsedBy::Person,
             same_user: Some(same_user.unwrap_or(false)),
+            person: Some(true),
             at: EventTime::parse(&at).map_err(backend)?,
             fix: Some(oml_app::types::FixMark {
                 fix_id,
@@ -3027,6 +3036,7 @@ fn approval_from_row(row: &PgRow) -> Result<Option<Approval>, StoreError> {
     Ok(Some(Approval {
         used_by: used_by_from_str(&used_by)?,
         same_user: row.try_get("approver_same_user").map_err(backend)?,
+        person: row.try_get("approver_person").map_err(backend)?,
         at: EventTime::parse(&at).map_err(backend)?,
         fix: None,
     }))
@@ -4105,6 +4115,9 @@ async fn insert_memory(
         .execute(&mut **tx)
         .await
         .map_err(backend)?;
+        if let Some(person) = approval.person {
+            set_approver_person(tx, m.tenant_id, m.memory_id, person).await?;
+        }
     }
     Ok(())
 }
@@ -4123,19 +4136,57 @@ async fn enqueue_review(
     Ok(())
 }
 
-async fn set_memory_status(
+/// Whether the approving key was a person's reviewer key, in its own
+/// statement, written only where the schema keeps it, as the migration laws
+/// send a schema before migration 0095 (ADR-0080 d16; #460).
+async fn set_approver_person(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    memory_id: Uuid,
+    person: bool,
+) -> Result<(), StoreError> {
+    let keeps: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_attribute \
+         WHERE attrelid = 'memories'::regclass AND attname = 'approver_person' \
+           AND NOT attisdropped)",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(backend)?;
+    if !keeps {
+        return Ok(());
+    }
+    sqlx::query("UPDATE memories SET approver_person = $3 WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant_id)
+        .bind(memory_id)
+        .bind(person)
+        .execute(&mut **tx)
+        .await
+        .map_err(backend)?;
+    Ok(())
+}
+
+/// A held version rejected or withdrawn: its state, and the instant of the
+/// event that ended it, which the author's own read serves (ADR-0083 d15;
+/// #487); it leaves the review queue.
+async fn end_held_memory(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
     memory_id: Uuid,
     status: MemoryStatus,
+    at: &EventTime,
 ) -> Result<(), StoreError> {
-    sqlx::query("UPDATE memories SET status = $3 WHERE tenant_id = $1 AND id = $2")
-        .bind(tenant_id)
-        .bind(memory_id)
-        .bind(status.as_str())
-        .execute(&mut **tx)
-        .await
-        .map_err(backend)?;
+    sqlx::query(
+        "UPDATE memories SET status = $3, decided_at = ($4)::timestamptz \
+         WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(memory_id)
+    .bind(status.as_str())
+    .bind(at.as_str())
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
     sqlx::query("DELETE FROM review_queue WHERE tenant_id = $1 AND memory_id = $2")
         .bind(tenant_id)
         .bind(memory_id)
@@ -4199,6 +4250,9 @@ async fn promote_memory(
             .bind(approval.at.as_str());
     }
     promote.execute(&mut **tx).await.map_err(backend)?;
+    if let Some(person) = approval.and_then(|a| a.person) {
+        set_approver_person(tx, tenant_id, memory_id, person).await?;
+    }
     sqlx::query("DELETE FROM review_queue WHERE tenant_id = $1 AND memory_id = $2")
         .bind(tenant_id)
         .bind(memory_id)
@@ -4721,7 +4775,8 @@ async fn apply_fold(
         // a verdict short of the policy's k is journalled, metadata unchanged.
         MetadataFold::TenantGenesis { .. }
         | MetadataFold::VerdictRecorded { .. }
-        | MetadataFold::AdminRead => {}
+        | MetadataFold::AdminRead
+        | MetadataFold::SigningKeyRotated => {}
         MetadataFold::AdminMemoryRead {
             investigation_id,
             key_id,
@@ -4866,6 +4921,25 @@ async fn apply_fold(
         }
         MetadataFold::AdminAct(act) => {
             fold_admin_act(tx, tenant_id, &act, seq, at).await?;
+        }
+        MetadataFold::AdminActEffectKept { act_id, effect } => {
+            // A pending act's first of two confirmations (ADR-0097 d5;
+            // amendment of 2026-12-03, answer 33).
+            let kept = sqlx::query(
+                "UPDATE admin_acts SET effect = $3 \
+                  WHERE tenant_id = $1 AND id = $2 AND state = 'pending_confirmation'",
+            )
+            .bind(tenant_id)
+            .bind(act_id)
+            .bind(&effect)
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if kept.rows_affected() != 1 {
+                return Err(StoreError::Backend(format!(
+                    "admin act {act_id} is not pending"
+                )));
+            }
         }
         MetadataFold::AdminFixRecorded(fix) => {
             // The fix's row, unconfirmed, and its mark on the version it
@@ -5217,6 +5291,31 @@ async fn apply_fold(
             .await
             .map_err(backend)?;
         }
+        MetadataFold::ExportPolicySet(policy) => {
+            sqlx::query("UPDATE tenants SET export_policy = $2 WHERE id = $1")
+                .bind(tenant_id)
+                .bind(policy.as_str())
+                .execute(&mut **tx)
+                .await
+                .map_err(backend)?;
+        }
+        MetadataFold::ExportAllowanceSet(allowance) => {
+            sqlx::query(
+                "INSERT INTO export_allowances (tenant_id, workspace_id, until, set_by_key_id, event_id) \
+                 VALUES ($1, $2, ($3)::timestamptz, $4, $5) \
+                 ON CONFLICT (tenant_id, workspace_id) DO UPDATE \
+                 SET until = EXCLUDED.until, set_by_key_id = EXCLUDED.set_by_key_id, \
+                     event_id = EXCLUDED.event_id",
+            )
+            .bind(tenant_id)
+            .bind(allowance.workspace_id)
+            .bind(allowance.until.as_ref().map(EventTime::as_str))
+            .bind(allowance.set_by_key_id)
+            .bind(event_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+        }
         MetadataFold::WorkspaceFederationSet {
             workspace_id,
             accept_federated,
@@ -5426,6 +5525,25 @@ async fn apply_fold(
                 ));
             }
             fold_sole_admin(tx, tenant_id).await?;
+        }
+        MetadataFold::WebEntryRestored {
+            fold,
+            email_hash,
+            admin_since,
+        } => {
+            Box::pin(apply_fold(tx, tenant_id, event_id, seq, at, *fold)).await?;
+            // The restored flag keeps the acceptance the act took away, so
+            // the seven-day count does not restart (ADR-0097 d8, d11; #536).
+            sqlx::query(
+                "UPDATE web_emails SET admin_since = ($3)::timestamptz \
+                 WHERE tenant_id = $1 AND email_hash = $2 AND admin_since IS NOT NULL",
+            )
+            .bind(tenant_id)
+            .bind(email_hash.0.to_vec())
+            .bind(admin_since.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
         }
         MetadataFold::WebEmailAccepted {
             email_hash,
@@ -6255,10 +6373,10 @@ async fn apply_fold(
             promote_memory(tx, tenant_id, memory_id, at, approval.as_deref()).await?;
         }
         MetadataFold::MemoryRejected { memory_id } => {
-            set_memory_status(tx, tenant_id, memory_id, MemoryStatus::Rejected).await?;
+            end_held_memory(tx, tenant_id, memory_id, MemoryStatus::Rejected, at).await?;
         }
         MetadataFold::MemoryWithdrawn { memory_id } => {
-            set_memory_status(tx, tenant_id, memory_id, MemoryStatus::Withdrawn).await?;
+            end_held_memory(tx, tenant_id, memory_id, MemoryStatus::Withdrawn, at).await?;
         }
         MetadataFold::MemoryDemoted {
             memory_id,
@@ -7324,9 +7442,11 @@ async fn meter_plan(
         | MetadataFold::FindingsRecorded { .. }
         | MetadataFold::WebEmailAllowed(_)
         | MetadataFold::WebEmailChanged { .. }
+        | MetadataFold::WebEntryRestored { .. }
         | MetadataFold::WebEmailAccepted { .. }
         | MetadataFold::WebEmailRemoved { .. }
         | MetadataFold::AdminRead
+        | MetadataFold::SigningKeyRotated
         | MetadataFold::AdminMemoryRead { .. }
         | MetadataFold::NoticeWritten { .. }
         | MetadataFold::NoticeDismissed { .. }
@@ -7338,6 +7458,7 @@ async fn meter_plan(
         | MetadataFold::AdminFixRecorded(_)
         | MetadataFold::AdminFixSettled { .. }
         | MetadataFold::AdminAct(_)
+        | MetadataFold::AdminActEffectKept { .. }
         // An import's end moves no meter: each version it wrote was
         // metered by its own commit (ADR-0084 d15).
         | MetadataFold::WorkspaceImported(_)
@@ -7370,6 +7491,8 @@ async fn meter_plan(
         | MetadataFold::SearchDefaultSet { .. }
         | MetadataFold::TelemetrySettingsSet { .. }
         | MetadataFold::FederationPolicySet(_)
+        | MetadataFold::ExportPolicySet(_)
+        | MetadataFold::ExportAllowanceSet(_)
         | MetadataFold::WorkspaceFederationSet { .. }
         | MetadataFold::WorkspacePublicSet { .. } => {}
         // The `exports` meter is a flow the fold counts itself, held under
@@ -10365,6 +10488,36 @@ impl JournalStore for PgStore {
         Ok(allowed)
     }
 
+    async fn export_allowances(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<oml_app::types::ExportAllowance>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows: Vec<(Uuid, Option<String>, Uuid)> = sqlx::query_as(
+            "SELECT workspace_id, \
+                    to_char(until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
+                    set_by_key_id \
+               FROM export_allowances WHERE tenant_id = $1 ORDER BY workspace_id",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.into_iter()
+            .map(|(workspace_id, until, set_by_key_id)| {
+                Ok(oml_app::types::ExportAllowance {
+                    workspace_id,
+                    until: until
+                        .map(|u| EventTime::parse(&u).map_err(backend))
+                        .transpose()?,
+                    set_by_key_id,
+                })
+            })
+            .collect()
+    }
+
     async fn export_versions(
         &self,
         tenant_id: Uuid,
@@ -11561,8 +11714,10 @@ impl JournalStore for PgStore {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
         // The instruction class is read off the domain, as the queue read
-        // reads it; `approver_used_by` is the approving key's attestation,
-        // and a row with none is counted (ADR-0080 d16; #436).
+        // reads it; `approver_person` is whether the approving key was a
+        // person's reviewer key, so a person's key that had a crew or a
+        // profile is counted, and a row with none is counted (ADR-0080
+        // d16; #436, #460).
         let instructions: Vec<&str> = MemoryKind::ALL
             .iter()
             .filter(|k| k.class().needs_person())
@@ -11593,7 +11748,7 @@ impl JournalStore for PgStore {
                                                       AND q.memory_id = m.id)), \
                     count(*) FILTER (WHERE status = 'promoted' AND is_tip \
                                        AND NOT retirement AND kind = ANY($3::text[]) \
-                                       AND approver_used_by IS DISTINCT FROM 'person'), \
+                                       AND approver_person IS NOT TRUE), \
                     count(*) FILTER (WHERE status = 'held' AND replaces_artifact_id IS NOT NULL \
                                        AND NOT EXISTS (SELECT 1 FROM memories t \
                                                         WHERE t.tenant_id = m.tenant_id \
@@ -11960,11 +12115,17 @@ impl JournalStore for PgStore {
             .execute(&mut *tx)
             .await
             .map_err(backend)?;
-        let oldest: Option<String> =
-            sqlx::query_scalar("SELECT to_char(min(day), 'YYYY-MM-DD') FROM key_authentications")
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(backend)?;
+        // The newest heartbeat days, oldest first (0090; answer 35 of
+        // 2026-12-03).
+        let mut heartbeat_days: Vec<String> = sqlx::query_scalar(
+            "SELECT to_char(day, 'YYYY-MM-DD') FROM server_heartbeat_days \
+              ORDER BY day DESC LIMIT $1",
+        )
+        .bind(oml_app::types::HEARTBEAT_DAYS_READ)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        heartbeat_days.reverse();
         let installed: String = sqlx::query_scalar(
             "SELECT to_char(installed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
                FROM key_authentications_installed",
@@ -11974,9 +12135,21 @@ impl JournalStore for PgStore {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         Ok(oml_app::types::AuthenticationCoverage {
-            oldest_day: oldest,
+            heartbeat_days,
             installed_at: EventTime::parse(&installed).map_err(backend)?,
         })
+    }
+
+    async fn record_heartbeat(&self, day: &str) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO server_heartbeat_days (day) VALUES (($1)::date) \
+             ON CONFLICT (day) DO NOTHING",
+        )
+        .bind(day)
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(())
     }
 
     async fn purge_authentications(
@@ -14632,6 +14805,11 @@ impl WebStore for PgStore {
             |q| q,
         )
         .await
+    }
+
+    async fn live_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        self.keys_where(tenant_id, "revoked_at IS NULL AND role <> 'admin'", |q| q)
+            .await
     }
 
     async fn live_tip_agent_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {

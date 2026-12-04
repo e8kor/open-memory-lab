@@ -69,6 +69,7 @@ class ErrorCode(StrEnum):
     OPERATOR_RECOVER_REFUSED = "operator.recover_refused"
     PROPOSAL_PENDING = "proposal.pending"
     RELEASE_NONE_PUBLISHED = "release.none_published"
+    RELEASE_NOTES_KEY_TAKEN = "release.notes_key_taken"
     REQUEST_IDEMPOTENCY_KEY_REQUIRED = "request.idempotency_key_required"
     REQUEST_PAYLOAD_TOO_LARGE = "request.payload_too_large"
     REQUEST_UNSUPPORTED_MEDIA = "request.unsupported_media"

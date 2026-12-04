@@ -397,14 +397,31 @@ async fn drop_dbs(created: &Mutex<Vec<String>>) {
 // The identical contract suite
 // ---------------------------------------------------------------------------
 
-#[tokio::test]
-async fn journal_store_contract_suite() {
-    if !splits().await {
-        return;
-    }
-    let created = Mutex::new(Vec::new());
-    run_journal_store_suite(|| fresh_store(&created)).await;
-    drop_dbs(&created).await;
+/// The suite runs on its own thread with a 64 MiB stack: polling its largest
+/// laws in a debug build outgrows the 2 MiB a test thread gets, which aborts
+/// the whole binary with a stack overflow rather than failing one test.
+#[test]
+fn journal_store_contract_suite() {
+    std::thread::Builder::new()
+        .name("journal_store_contract_suite".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime for the suite")
+                .block_on(async {
+                    if !splits().await {
+                        return;
+                    }
+                    let created = Mutex::new(Vec::new());
+                    run_journal_store_suite(|| fresh_store(&created)).await;
+                    drop_dbs(&created).await;
+                });
+        })
+        .expect("the suite's thread starts")
+        .join()
+        .expect("the suite passes");
 }
 
 /// The double's law over the real store: a legacy row with no stored
@@ -3151,7 +3168,10 @@ async fn poc_rows(conn: &mut PgConnection, tenant: Uuid, renamed: bool) -> Vec<S
             // existing row (ADR-0089 d16); 0061 adds the author's person,
             // null for the PoC's agent keys, which act for no person
             // (ADR-0085 d16); 0064 adds the fix mark, null on every existing
-            // row (ADR-0089 d7).
+            // row (ADR-0089 d7); 0094 adds the decision instant of a
+            // rejected or withdrawn version (ADR-0083 d15) and 0095 whether a
+            // person's reviewer key approved it (ADR-0080 d16), each read
+            // from the journal or null.
             (true, "memories") => {
                 "to_jsonb(t) - 'severity' - 'rule' - 'search_vector' - 'search_len' \
                  - 'anchor_repo' - 'anchor_uri' - 'anchor_rev' - 'anchor_path' \
@@ -3166,7 +3186,7 @@ async fn poc_rows(conn: &mut PgConnection, tenant: Uuid, renamed: bool) -> Vec<S
                  - 'valid_until_ratified' - 'valid_until_before' - 'valid_until_before_us' \
                  - 'author_person' \
                  - 'admin_fix_id' - 'admin_fix_confirmed' - 'admin_fix_same_user' \
-                 - 'admin_fix_reverted'"
+                 - 'admin_fix_reverted' - 'decided_at' - 'approver_person'"
             }
             (true, "key_denials") => "to_jsonb(t) - 'lifted_epoch'",
             // 0066 makes a writer key a contributor and a writer grant a

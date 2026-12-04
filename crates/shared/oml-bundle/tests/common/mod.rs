@@ -104,7 +104,11 @@ pub fn manifest() -> Manifest {
         dropped: Vec::new(),
         exported_at: "2026-11-17T09:00:00.000000Z".to_owned(),
         exporter_pseudonym: pseudonym(SALT, "key-ada"),
-        event_keys: vec![hex::encode(test_key().verifying_key().as_bytes())],
+        event_keys: vec![oml_bundle::EventKey {
+            public_key: hex::encode(test_key().verifying_key().as_bytes()),
+            from_seq: 1,
+            until_seq: None,
+        }],
         files: Vec::new(),
         signature: None,
     }

@@ -232,6 +232,14 @@ pub mod event_types {
     /// digest, the mode, the counts and the recipients' fingerprints, never
     /// a line of content (ADR-0084 d10).
     pub const WORKSPACE_EXPORTED: &str = "workspace.exported";
+    /// The admin act that sets the tenant's export policy took effect
+    /// (ADR-0084 d10, I9's note of 2026-12-03): `{policy, from, by_key_id,
+    /// act_id}`.
+    pub const TENANT_EXPORT_POLICY_SET: &str = "tenant.export_policy_set";
+    /// The admin act that allows one workspace's export under `own_root`
+    /// took effect (ADR-0084 d10): `{workspace_id, until, from, by_key_id,
+    /// act_id}`; `from` is the allowance it replaced, `null` for none.
+    pub const EXPORT_ALLOWANCE_SET: &str = "export.allowance_set";
     /// An admin key set the tenant's default search pipeline, or cleared
     /// it to follow the deployment's (ADR-0049 d4).
     pub const SEARCH_DEFAULT_SET: &str = "search.default_set";

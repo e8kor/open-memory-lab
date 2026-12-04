@@ -26,8 +26,16 @@
   lineage approves it, so one agent's mistake does not become the crew's fact.
 - **Provenance on every row.** Author, reviewer, source revision and valid time, in a signed
   history where nothing is deleted silently.
-- **Checked administration.** An admin act that widens access, such as a new key, waits for a
-  second admin person, and every admin key belongs to a person.
+- **Releases for production agents.** One person cuts a release of a workspace, it passes its
+  tests and an impact report, and a second person publishes it; agent keys bound to `latest` read
+  that release and their own held writes, never another key's held work, with marked exceptions
+  the [guarantees](docs/product/commitments.md) bound ([releases and bindings](docs/concepts/releases-and-bindings.md)).
+- **Checked administration.** An admin act that widens access, such as a new key or marking a
+  workspace public, waits for a second admin person, and every admin key belongs to a person;
+  services hold a maintenance key that reads counts and runs a rescan, and no admin key.
+- **Fixes in production, marked.** An admin can fix a production workspace at once; the fix is
+  marked wherever it is served, and a person other than the admin confirms or reverts it
+  afterwards.
 - **Recall that explains itself.** Each hit names the words it matched, and each answer names
   the search pipeline that ran.
 
@@ -38,7 +46,7 @@ A server and an agent key from it are needed. Run one on the machine with `oml q
 its administrator gives the address and the key. Then, with that address:
 
 ```sh
-curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/e8kor/open-memory-lab/v0.8.7/scripts/install/install.sh | sh
+curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/e8kor/open-memory-lab/v0.9.0/scripts/install/install.sh | sh
 oml login https://oml.example.com
 oml setup claude-code
 ```
@@ -81,7 +89,7 @@ it is slower than the default above a few thousand memories in scope.
 ## Docs
 
 [Documentation](https://e8kor.github.io/open-memory-lab/) · [why a write is held](docs/concepts/why-a-write-is-held.md) ·
-[evaluate OML](docs/product/evaluate.md) · [release notes](docs/changelog.md) · [FAQ](docs/faq.md) ·
+[releases and bindings](docs/concepts/releases-and-bindings.md) · [evaluate OML](docs/product/evaluate.md) · [release notes](docs/changelog.md) · [FAQ](docs/faq.md) ·
 [design system](design/README.md)
 
 ## Help and contributing

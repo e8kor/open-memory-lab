@@ -755,6 +755,21 @@ where
             out.extend(nodes.iter().copied());
             return Ok(out);
         }
+        out.extend(self.person_reviewer_nodes(tenant_id, person, nodes).await?);
+        Ok(out)
+    }
+
+    /// The nodes of `nodes` on which a live key of `person`'s, neither
+    /// revoked, expired nor suspended, that counts as them holds reviewer
+    /// effective access, on the node or an ancestor (R1 of 2026-12-01;
+    /// ADR-0097 d5's reviewer person, amendment of 2026-12-03, answer 33).
+    pub(crate) async fn person_reviewer_nodes(
+        &self,
+        tenant_id: Uuid,
+        person: &oml_domain::name::Name,
+        nodes: &[Uuid],
+    ) -> Result<BTreeSet<Uuid>, AppError> {
+        let mut out = BTreeSet::new();
         let now = self.clock.now();
         let mut reviewers = Vec::new();
         for r in self.journal.web_person_reviewers(tenant_id).await? {
@@ -788,6 +803,26 @@ where
         Ok(out)
     }
 
+    /// Whether `key` is a tenant key whose accepted link names a person who
+    /// is disabled now: it reads as `latest` and runs no test against the
+    /// tip (ADR-0085 R7 of 2026-12-03; #563). `false` for a user key, whose
+    /// person's disable cuts it off, and for a key with no accepted link.
+    pub(crate) async fn linked_person_disabled(&self, key: &KeyRecord) -> Result<bool, AppError> {
+        let Some(root) = key.linked_user.filter(|_| key.user.is_none()) else {
+            return Ok(false);
+        };
+        let Some(person) = self
+            .journal
+            .workspace(key.tenant_id, root)
+            .await?
+            .filter(|w| w.user_root)
+            .map(|w| w.name)
+        else {
+            return Ok(false);
+        };
+        Ok(self.journal.person_disabled(key.tenant_id, &person).await?)
+    }
+
     /// Whether `key`, marked `reviewer_tip` and at `tip`, reads as `latest`
     /// because its issuer's person no longer qualifies (R4 of 2026-12-01):
     /// that person, `issuer_person`, is neither a live admin person nor
@@ -795,6 +830,11 @@ where
     /// disabled. An issuer that counted as no person, or a key with no
     /// default workspace, never qualifies. `false` for every other key.
     pub(crate) async fn reviewer_tip_lapsed(&self, key: &KeyRecord) -> Result<bool, AppError> {
+        // A tenant key linked to a disabled person reads as `latest` too,
+        // its items marked as R4's are (R7 of 2026-12-03; #563).
+        if key.binding.binding == Binding::Tip && self.linked_person_disabled(key).await? {
+            return Ok(true);
+        }
         if !key.binding.reviewer_tip || key.binding.binding != Binding::Tip {
             return Ok(false);
         }
@@ -1122,6 +1162,16 @@ where
             .filter(|k| k.binding.one_person)
             .map(|k| k.key_id)
             .collect();
+        // R7 of 2026-12-03: a tenant key at `tip` linked to a disabled
+        // person reads as latest, named on R4's line (#563).
+        for key in self.journal.live_reading_keys(tenant_id).await? {
+            if key.binding.binding == Binding::Tip
+                && !key.binding.reviewer_tip
+                && self.linked_person_disabled(&key).await?
+            {
+                out.reviewer_tip_lapsed.push(key.key_id);
+            }
+        }
         // R4 of 2026-12-01: a key whose issuer's person no longer
         // qualifies reads as latest, named on its own line.
         for key in tip_agents.iter().filter(|k| k.binding.reviewer_tip) {

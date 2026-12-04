@@ -472,7 +472,7 @@ struct TenantState {
     /// each with its end (`tenants.export_policy`, `export_allowances`;
     /// ADR-0084 d10).
     export_policy: oml_domain::export::ExportPolicy,
-    export_allowances: BTreeMap<Uuid, Option<EventTime>>,
+    export_allowances: BTreeMap<Uuid, crate::types::ExportAllowance>,
     /// The profile an admin assigned each account (`account_profiles`;
     /// ADR-0071 d5).
     account_profiles: BTreeMap<Uuid, String>,
@@ -514,6 +514,9 @@ pub struct MemStore {
     /// When the authentication table was installed, deployment wide: the
     /// epoch until a test sets it (ADR-0097, answer 24).
     authentications_installed_at: Arc<Mutex<Option<EventTime>>>,
+    /// The days the server ran, deployment wide (0090; answer 35 of
+    /// 2026-12-03).
+    heartbeat_days: Arc<Mutex<BTreeSet<String>>>,
     /// Every authentication row write fails as a lost connection would,
     /// until disarmed (ADR-0097, answer 26 reading 2).
     fail_authentication_writes: Arc<AtomicBool>,
@@ -1044,7 +1047,14 @@ impl MemStore {
             .lock()
             .expect("tenant lock")
             .export_allowances
-            .insert(workspace_id, until);
+            .insert(
+                workspace_id,
+                crate::types::ExportAllowance {
+                    workspace_id,
+                    until,
+                    set_by_key_id: Uuid::nil(),
+                },
+            );
     }
 
     fn tenant_existing(&self, tenant_id: Uuid) -> Option<Arc<Mutex<TenantState>>> {
@@ -1900,7 +1910,8 @@ fn apply_fold(
         // The tenant's name is the deployment's, applied by the commit.
         MetadataFold::TenantGenesis { .. }
         | MetadataFold::VerdictRecorded { .. }
-        | MetadataFold::AdminRead => {}
+        | MetadataFold::AdminRead
+        | MetadataFold::SigningKeyRotated => {}
         MetadataFold::AdminMemoryRead {
             investigation_id,
             key_id,
@@ -2001,6 +2012,20 @@ fn apply_fold(
                 )));
             }
         },
+        MetadataFold::AdminActEffectKept { act_id, effect } => {
+            match state.admin_acts.get_mut(&act_id) {
+                Some(held)
+                    if held.state == oml_domain::admin_act::AdminActState::PendingConfirmation =>
+                {
+                    held.effect = effect;
+                }
+                _ => {
+                    return Err(StoreError::Backend(format!(
+                        "admin act {act_id} is not pending"
+                    )));
+                }
+            }
+        }
         MetadataFold::AdminAct(act) => {
             use oml_domain::admin_act::AdminActState as St;
             match state.admin_acts.get_mut(&act.act_id) {
@@ -2100,6 +2125,7 @@ fn apply_fold(
                 memory.approval = Some(Box::new(crate::types::Approval {
                     used_by: oml_domain::UsedBy::Person,
                     same_user: Some(false),
+                    person: Some(true),
                     at,
                     fix: Some(crate::types::FixMark {
                         fix_id: fix.fix_id,
@@ -2283,6 +2309,12 @@ fn apply_fold(
         }
         MetadataFold::SearchDefaultSet { pipeline } => state.search_default = pipeline,
         MetadataFold::FederationPolicySet(policy) => state.federation = policy,
+        MetadataFold::ExportPolicySet(policy) => state.export_policy = policy,
+        MetadataFold::ExportAllowanceSet(allowance) => {
+            state
+                .export_allowances
+                .insert(allowance.workspace_id, allowance);
+        }
         MetadataFold::WorkspaceFederationSet {
             workspace_id,
             accept_federated,
@@ -2346,6 +2378,18 @@ fn apply_fold(
             }
             state.web_entries.insert(hash, entry);
             fold_admin_standing(state, hash, at, false);
+        }
+        MetadataFold::WebEntryRestored {
+            fold,
+            email_hash,
+            admin_since,
+        } => {
+            apply_fold(state, tenant_id, *fold, seq, at)?;
+            // The restored flag keeps the acceptance the act took away
+            // (ADR-0097 d8, d11; #536).
+            if state.admin_since.contains_key(&email_hash.0) {
+                state.admin_since.insert(email_hash.0, admin_since);
+            }
         }
         MetadataFold::WebEmailChanged {
             entry,
@@ -3077,12 +3121,14 @@ fn apply_fold(
         MetadataFold::MemoryRejected { memory_id } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
                 memory.status = MemoryStatus::Rejected;
+                memory.decided_at = Some(at.clone());
             }
             state.queue.retain(|e| e.memory_id != memory_id);
         }
         MetadataFold::MemoryWithdrawn { memory_id } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
                 memory.status = MemoryStatus::Withdrawn;
+                memory.decided_at = Some(at.clone());
             }
             state.queue.retain(|e| e.memory_id != memory_id);
         }
@@ -5114,14 +5160,28 @@ impl JournalStore for MemStore {
             return Ok(false);
         };
         let state = state.lock().expect("tenant lock");
-        Ok(state
-            .export_allowances
-            .get(&workspace_id)
-            .is_some_and(|until| {
-                until
-                    .as_ref()
-                    .is_none_or(|u| u.unix_micros() > at.unix_micros())
-            }))
+        Ok(state.export_allowances.get(&workspace_id).is_some_and(|a| {
+            a.until
+                .as_ref()
+                .is_none_or(|u| u.unix_micros() > at.unix_micros())
+        }))
+    }
+
+    async fn export_allowances(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<crate::types::ExportAllowance>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|s| {
+                s.lock()
+                    .expect("tenant lock")
+                    .export_allowances
+                    .values()
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     async fn export_versions(
@@ -6049,7 +6109,7 @@ impl JournalStore for MemStore {
                     && m.is_tip
                     && !m.retirement
                     && m.kind.class().needs_person()
-                    && m.approval.as_ref().map(|a| a.used_by) != Some(UsedBy::Person)
+                    && m.approval.as_ref().and_then(|a| a.person) != Some(true)
             })
             .count();
         Ok(crate::ports::ScanBacklog {
@@ -6281,24 +6341,14 @@ impl JournalStore for MemStore {
     async fn authentication_coverage(
         &self,
     ) -> Result<crate::types::AuthenticationCoverage, StoreError> {
-        let tenants: Vec<Arc<Mutex<TenantState>>> = self
-            .tenants
-            .lock()
-            .expect("tenants lock")
-            .values()
+        let held = self.heartbeat_days.lock().expect("heartbeat lock");
+        let keep = usize::try_from(crate::types::HEARTBEAT_DAYS_READ).unwrap_or(usize::MAX);
+        let heartbeat_days: Vec<String> = held
+            .iter()
+            .skip(held.len().saturating_sub(keep))
             .cloned()
             .collect();
-        let oldest_day = tenants
-            .iter()
-            .filter_map(|t| {
-                t.lock()
-                    .expect("tenant lock")
-                    .authentications
-                    .keys()
-                    .map(|(_, day)| day.clone())
-                    .min()
-            })
-            .min();
+        drop(held);
         let installed_at = self
             .authentications_installed_at
             .lock()
@@ -6312,9 +6362,17 @@ impl JournalStore for MemStore {
                 EventTime::parse(FIXED_CLOCK_START).expect("the fixed clock's start")
             });
         Ok(crate::types::AuthenticationCoverage {
-            oldest_day,
+            heartbeat_days,
             installed_at,
         })
+    }
+
+    async fn record_heartbeat(&self, day: &str) -> Result<(), StoreError> {
+        self.heartbeat_days
+            .lock()
+            .expect("heartbeat lock")
+            .insert(day.to_owned());
+        Ok(())
     }
 
     async fn purge_authentications(
@@ -7973,6 +8031,12 @@ impl WebStore for MemStore {
             k.revoked_at.is_none()
                 && k.credential == crate::types::Credential::Bearer
                 && k.role != Role::Admin
+        }))
+    }
+
+    async fn live_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        Ok(self.tenant_keys(tenant_id, |k| {
+            k.revoked_at.is_none() && k.role != Role::Admin
         }))
     }
 

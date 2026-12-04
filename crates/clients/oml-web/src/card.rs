@@ -362,6 +362,9 @@ pub(crate) struct Card {
     /// it: never who (ADR-0077 d2, d4).
     approved: Option<String>,
     approver: Option<Approver>,
+    /// When the person's own version was rejected or withdrawn, as their
+    /// own read serves it; never who decided (ADR-0083 d15; #487).
+    decided: Option<String>,
     anchor: Option<String>,
     /// The media type, where it is not prose.
     format: Option<String>,
@@ -415,6 +418,7 @@ impl Card {
             scan: m.scan_finding.clone(),
             findings: m.scan_findings.clone(),
             approved: m.approved_at.clone(),
+            decided: m.rejected_at.clone().or_else(|| m.withdrawn_at.clone()),
             approver: m.approver.as_ref().map(|a| Approver {
                 kind: kind_word(&a.used_by),
                 same_user: a.same_user,
@@ -479,17 +483,22 @@ impl Card {
     }
 
     /// Submitted's sentence, by state, from what the listing serves: the
-    /// version a held edit or retirement replaces, and the approval's day
-    /// and claim. A rejection's or a withdrawal's day is not served to the
-    /// author, so neither sentence names one (ADR-0083 d3, d10).
+    /// version a held edit or retirement replaces, the approval's day and
+    /// claim, and the day of a rejection or a withdrawal, which the
+    /// author's own read serves; a version decided before the server kept
+    /// that day reads with none (ADR-0083 d3, d10, d15; #487).
     fn submitted_lead(&self) -> String {
+        let on = self
+            .decided
+            .as_deref()
+            .map_or_else(String::new, |at| format!(" {}", text(&day(at))));
         match self.state {
             "held" => match self.replaces.as_ref().and_then(|(_, v)| *v) {
                 Some(v) => format!("Waiting for review. v{v} is still served."),
                 None => "Waiting for review.".to_owned(),
             },
-            "rejected" => "Rejected. The text is kept and never served.".to_owned(),
-            "withdrawn" => "Withdrawn. The text is kept and never served.".to_owned(),
+            "rejected" => format!("Rejected{on}. The text is kept and never served."),
+            "withdrawn" => format!("Withdrawn{on}. The text is kept and never served."),
             _ => {
                 let on = self
                     .approved
@@ -547,6 +556,7 @@ impl Card {
             // and nothing of who.
             approved: None,
             approver: None,
+            decided: None,
             id: m.artifact_id.clone(),
             state: admin_state(&m.state),
             workspace: m.workspace_path.clone(),
@@ -612,6 +622,7 @@ impl Card {
                 })
                 .flatten(),
             approver: None,
+            decided: None,
             id: m.artifact_id.clone(),
             state: admin_state(&m.state),
             workspace: m.workspace_path.clone(),

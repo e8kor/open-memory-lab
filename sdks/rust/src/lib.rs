@@ -553,6 +553,14 @@ pub struct ImportedAuthor {
     pub pseudonym: Option<String>,
 }
 
+/// What a reviewer is told of a held version continuing a claim whose
+/// versions were demoted (ADR-0089 O8; #503).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ContinuesDemoted {
+    pub versions: Vec<u32>,
+    pub fix_ids: Vec<String>,
+}
+
 /// A memory as the listings and recall serve it (openapi.yaml `Memory`),
 /// the fields the Memories list reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -607,6 +615,12 @@ pub struct Memory {
     /// an API before v0.9.0 (ADR-0084 d4; ADR-0083 d11).
     #[serde(default)]
     pub import_provenance: Option<ImportProvenance>,
+    /// On a held version continuing a claim whose versions an admin fix
+    /// demoted, on the review serve, the held listing and the named read:
+    /// those versions and the fixes; `None` elsewhere and from an API
+    /// before v0.9.1 (ADR-0089 O8; #503).
+    #[serde(default)]
+    pub continues_demoted: Option<ContinuesDemoted>,
     /// When the approving verdict was given; `None` on a version that is
     /// not promoted, on an anonymous `universe` row and from an API before
     /// v0.7.2 (ADR-0077 d1, d4).
@@ -616,6 +630,16 @@ pub struct Memory {
     /// `approved_at` is (ADR-0077 d2).
     #[serde(default)]
     pub approver: Option<Approver>,
+    /// When the version was rejected, served to its author's own key set
+    /// alone and naming no reviewer; `None` on every other read and from
+    /// an API before v0.9.1 (ADR-0083 d15; #487).
+    #[serde(default)]
+    pub rejected_at: Option<String>,
+    /// When its author withdrew the version, served to its author's own
+    /// key set alone; `None` on every other read and from an API before
+    /// v0.9.1 (ADR-0083 d15; #487).
+    #[serde(default)]
+    pub withdrawn_at: Option<String>,
     /// `memory`, `derived_fact`, `steering`, `guardrail` or a vocabulary
     /// kind; `None` from an API that does not name it.
     #[serde(default)]
@@ -1959,6 +1983,11 @@ pub struct RotatedKey {
     pub rotated_at: String,
     #[serde(default)]
     pub previous_valid_until: Option<String>,
+    /// The `rotate_held_key` act of a rotation of another admin's key or a
+    /// person's key, and its state; `pending_confirmation` while it waits
+    /// on a second admin person (ADR-0097 d14).
+    #[serde(default)]
+    pub admin_act: Option<IssuedAct>,
 }
 
 /// One admin fix as a person's review read serves it (openapi.yaml `Fix`;
@@ -3659,10 +3688,31 @@ impl<T: Transport> Client<T> {
         key: &str,
         grace_seconds: Option<u32>,
     ) -> Result<RotatedKey, Error> {
-        let body = match grace_seconds {
+        self.rotate_key_with_reason(call, idempotency_key, key, grace_seconds, None)
+            .await
+    }
+
+    /// [`Self::rotate_key`] with the admin's reason, which a rotation of
+    /// another admin's key or a person's key requires outside `sole_admin`
+    /// (ADR-0097 d14, d26).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn rotate_key_with_reason(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        key: &str,
+        grace_seconds: Option<u32>,
+        reason: Option<&str>,
+    ) -> Result<RotatedKey, Error> {
+        let mut body = match grace_seconds {
             Some(grace) => serde_json::json!({ "grace_seconds": grace }),
             None => serde_json::json!({}),
         };
+        if let Some(reason) = reason {
+            body["reason"] = serde_json::json!(reason);
+        }
         self.post(
             call,
             format!("/v2/keys/{}/rotate", encode(key)),

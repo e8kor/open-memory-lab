@@ -1,5 +1,5 @@
 //! Workspace export (ADR-0084 d1-d5, d8, d10, d13, d15; #425, #543): a
-//! person's key writes a signed `oml-bundle/1` of one workspace's subtree,
+//! person's key writes a signed `oml-bundle/2` of one workspace's subtree,
 //! encrypted to the age recipients the request names, and the export is
 //! journalled as `workspace.exported` with its bytes counted on the
 //! `exports` meter. `history` mode carries the record; `release` mode, the
@@ -40,7 +40,7 @@ struct Released {
 
 /// A bundle assembled and signed, before it is encrypted or imported.
 pub(super) struct BuiltBundle {
-    /// The plain `oml-bundle/1` tar.
+    /// The plain `oml-bundle/2` tar.
     pub tar: Vec<u8>,
     pub manifest: Manifest,
     released: Option<Released>,
@@ -209,6 +209,9 @@ fn hex_lower(bytes: &[u8]) -> String {
 struct JournalFacts {
     submissions: BTreeMap<Uuid, SignedEnvelope>,
     verdicts: Vec<SignedEnvelope>,
+    /// The chain's first event and its key rotations: what its key
+    /// schedule is built from (ADR-0084 R4a of 2026-12-03).
+    schedule_events: Vec<SignedEnvelope>,
 }
 
 impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
@@ -649,7 +652,7 @@ where
                     .unwrap_or_default(),
                 exported_at: self.clock.now().as_str().to_owned(),
                 exporter_pseudonym,
-                event_keys: vec![hex_lower(public.as_bytes())],
+                event_keys: event_keys(&facts.schedule_events, &public)?,
                 files: Vec::new(),
                 signature: None,
             },
@@ -837,6 +840,9 @@ where
             let full = page.len() == EVENT_PAGE;
             for event in page {
                 let e = &event.envelope;
+                if e.seq == 1 || e.event_type == event_types::SYSTEM_SIGNING_KEY_ROTATED {
+                    facts.schedule_events.push(event.clone());
+                }
                 let Some(id) = e.payload["artifact_id"].as_str() else {
                     continue;
                 };
@@ -962,6 +968,31 @@ fn workspace_paths(
         paths.insert(w.workspace_id, parts.join("."));
     }
     paths
+}
+
+/// The manifest's `event_keys` (ADR-0084 R4a of 2026-12-03): the source
+/// chain's key schedule, from its first event and its rotations, confirmed
+/// by this server's key, each key with the seqs it was in force for.
+fn event_keys(
+    schedule_events: &[SignedEnvelope],
+    public: &ed25519_dalek::VerifyingKey,
+) -> Result<Vec<oml_bundle::EventKey>, AppError> {
+    let schedule =
+        oml_domain::KeySchedule::build(schedule_events, &oml_domain::KeySet::new(vec![*public]))
+            .map_err(|e| {
+                AppError::Store(crate::ports::StoreError::Backend(format!(
+                    "the journal's key schedule does not build: {e}"
+                )))
+            })?;
+    Ok(schedule
+        .spans()
+        .iter()
+        .map(|s| oml_bundle::EventKey {
+            public_key: hex_lower(s.key.as_bytes()),
+            from_seq: s.from_seq,
+            until_seq: s.until_seq,
+        })
+        .collect())
 }
 
 #[cfg(test)]

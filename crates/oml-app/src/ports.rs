@@ -311,6 +311,14 @@ pub enum MetadataFold {
     /// `pending_act` of the key the act issued, which authenticates from
     /// this commit on (d23).
     AdminAct(Box<crate::types::AdminActRecord>),
+    /// `admin.act` re-journalled with its state unchanged: a pending act's
+    /// first of two confirmations, kept in its `effect` while it waits on
+    /// the other (ADR-0097 d5; amendment of 2026-12-03, answer 33). The
+    /// store refuses an act that is not pending.
+    AdminActEffectKept {
+        act_id: Uuid,
+        effect: Value,
+    },
     /// `key.revoked`: the key resolves by its hash no more; its row, grants
     /// and denials stay as history. The store refuses a revocation of a key
     /// it does not hold (roles-and-keys.md key lifecycle; ADR-0025 d2). It
@@ -576,6 +584,17 @@ pub enum MetadataFold {
         /// tenant's last admin entry (ADR-0070 d5).
         keep_an_admin: bool,
     },
+    /// A contest's or a reversed settlement's restoration of an admin
+    /// entry (`web.email_allowed` or `web.email_changed`, applied as
+    /// `fold`), whose admin flag then keeps the acceptance time the act took
+    /// away, `admin_since`, rather than the restoration's, so the restored
+    /// admin person counts for a second admin person's confirmation as
+    /// before the act (ADR-0097 d8, d11; #536).
+    WebEntryRestored {
+        fold: Box<MetadataFold>,
+        email_hash: Sha256Hash,
+        admin_since: EventTime,
+    },
     /// `web.email_accepted`: the pending entry of `email_hash`, naming
     /// `user` with the admin flag `admin`, signs in from this commit on. The
     /// store refuses an entry it does not hold, one that is not pending, one
@@ -600,6 +619,10 @@ pub enum MetadataFold {
     /// An admin read that changes nothing but the journal: a read of other
     /// keys' recall telemetry or its replay (ADR-0054 d2, d11).
     AdminRead,
+    /// `system.signing_key_rotated`: the journal key changed at the lead's
+    /// start, which changes nothing but the journal (ADR-0002, the
+    /// amendment of 2026-12-03, d7b).
+    SigningKeyRotated,
     /// `memory.admin_read`: an admin key read memories' text under one of
     /// its open investigations, whose read count moves; the store refuses
     /// an investigation that is not open or not the key's with
@@ -961,6 +984,12 @@ pub enum MetadataFold {
     /// `federation.policy_set`: the tenant's federation policy, whole
     /// (ADR-0072 d5).
     FederationPolicySet(crate::federation::FederationPolicy),
+    /// `tenant.export_policy_set`: the tenant's export policy (ADR-0084
+    /// d10, I9's note of 2026-12-03).
+    ExportPolicySet(oml_domain::export::ExportPolicy),
+    /// `export.allowance_set`: one workspace's allowance under `own_root`,
+    /// replacing any it had (ADR-0084 d10). It reads no content.
+    ExportAllowanceSet(crate::types::ExportAllowance),
     /// `workspace.federation_set`: the node's `accept_federated`; the store
     /// refuses a node it does not hold (ADR-0072 d5).
     WorkspaceFederationSet {
@@ -1582,6 +1611,14 @@ pub trait JournalStore: Retriever + Send + Sync {
         at: &EventTime,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
+    /// The tenant's export allowances, each with its `until`, past ones
+    /// included, ordered by workspace id (ADR-0084 d10; I9's note of
+    /// 2026-12-03).
+    fn export_allowances(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<crate::types::ExportAllowance>, StoreError>> + Send;
+
     /// A history export's versions of `nodes` (ADR-0084 d2, reading I6), in
     /// creation order: every version that is promoted, tip or superseded;
     /// every erased version that was promoted once; and every version a key
@@ -2085,13 +2122,17 @@ pub trait JournalStore: Retriever + Send + Sync {
         since_day: &str,
     ) -> impl Future<Output = Result<u64, StoreError>> + Send;
 
-    /// What the authentication table covers, deployment wide (answer 24):
-    /// the oldest retained row's day, bounded below by the time the table
-    /// was installed, and when that was. `None` for the oldest day while
-    /// no row is held.
+    /// What recovery's coverage reads, deployment wide (answer 24, as
+    /// answer 35 of 2026-12-03 amends it): the newest heartbeat days, at
+    /// most [`HEARTBEAT_DAYS_READ`](crate::types::HEARTBEAT_DAYS_READ),
+    /// oldest first, and when the authentication table was installed.
     fn authentication_coverage(
         &self,
     ) -> impl Future<Output = Result<crate::types::AuthenticationCoverage, StoreError>> + Send;
+
+    /// Records `day`, `YYYY-MM-DD`, as a day the server ran; a day already
+    /// held is kept (ADR-0097 d19; answer 35 of 2026-12-03; 0090).
+    fn record_heartbeat(&self, day: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     /// Deletes the tenant's authentication rows of a day before
     /// `before_day` and answers how many (answer 24's purge sweep).
@@ -2850,6 +2891,15 @@ pub trait WebStore: JournalStore {
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
 
+    /// Every live key of the tenant whose role is not `admin`, whatever its
+    /// credential, in name order: the keys whose grants the first start's
+    /// root-reach row reads (ADR-0097, the production migration; amendment
+    /// of 2026-12-03, answer 34).
+    fn live_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
+
     /// Every key of the tenant `issuer` issued, revoked ones included, in
     /// name order: doctor reads the server issuer's issuances against the
     /// four session-key shapes (ADR-0097 d18).
@@ -3473,8 +3523,8 @@ pub struct ScanBacklog {
     /// Served instruction-class tips whose approving key was not a
     /// person's, or that carry no approval: approved before #391 made an
     /// instruction a person's to approve (ADR-0080 d16; #436). Read off the
-    /// row's `approver_used_by`, so a person's key that had a crew is not
-    /// counted (#460).
+    /// row's `approver_person`, so a `used_by: person` key that had a crew
+    /// or a profile is counted (#460).
     pub instructions_without_person_approval: u64,
     /// Held versions that replace a version which is no longer their
     /// claim's promoted tip, so no verdict can approve them: a demoted

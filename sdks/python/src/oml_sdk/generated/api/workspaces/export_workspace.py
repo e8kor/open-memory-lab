@@ -89,13 +89,14 @@ def sync_detailed(
     effective access on every node of the subtree. Any other key is refused before any lookup with
     access.verb_ceiling, details.reason export_person_only. No recipient, or one that is not an age
     X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle,
-    format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every
-    version ever promoted and the exporter's own held, rejected, demoted and withdrawn versions, never
-    another key's; an erased version travels as a marker. release mode (since v0.9.0, #543) carries
-    exactly one published release's manifest: the one release names, or the workspace's newest published
-    release, its members as the cut approved them and no superseded version, an erased member as its
-    marker; since names a base label and carries only the members that differ from it, the claim keys
-    the release dropped, and both manifest digests. history is the default in a user root and release
+    format oml-bundle/2 (since v0.9.1; event_keys names each journal key with the seqs it was in force
+    for), as a binary age file (docs/data/bundle-format.md). history mode carries every version ever
+    promoted and the exporter's own held, rejected, demoted and withdrawn versions, never another key's;
+    an erased version travels as a marker. release mode (since v0.9.0, #543) carries exactly one
+    published release's manifest: the one release names, or the workspace's newest published release,
+    its members as the cut approved them and no superseded version, an erased member as its marker;
+    since names a base label and carries only the members that differ from it, the claim keys the
+    release dropped, and both manifest digests. history is the default in a user root and release
     elsewhere. In a user root release mode, release and since are request.validation, details.reason
     user_root; release or since with mode history is details.reason history_mode; a label the workspace
     never published is access.not_found, and the default release mode on a workspace with no published
@@ -156,13 +157,14 @@ def sync(
     effective access on every node of the subtree. Any other key is refused before any lookup with
     access.verb_ceiling, details.reason export_person_only. No recipient, or one that is not an age
     X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle,
-    format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every
-    version ever promoted and the exporter's own held, rejected, demoted and withdrawn versions, never
-    another key's; an erased version travels as a marker. release mode (since v0.9.0, #543) carries
-    exactly one published release's manifest: the one release names, or the workspace's newest published
-    release, its members as the cut approved them and no superseded version, an erased member as its
-    marker; since names a base label and carries only the members that differ from it, the claim keys
-    the release dropped, and both manifest digests. history is the default in a user root and release
+    format oml-bundle/2 (since v0.9.1; event_keys names each journal key with the seqs it was in force
+    for), as a binary age file (docs/data/bundle-format.md). history mode carries every version ever
+    promoted and the exporter's own held, rejected, demoted and withdrawn versions, never another key's;
+    an erased version travels as a marker. release mode (since v0.9.0, #543) carries exactly one
+    published release's manifest: the one release names, or the workspace's newest published release,
+    its members as the cut approved them and no superseded version, an erased member as its marker;
+    since names a base label and carries only the members that differ from it, the claim keys the
+    release dropped, and both manifest digests. history is the default in a user root and release
     elsewhere. In a user root release mode, release and since are request.validation, details.reason
     user_root; release or since with mode history is details.reason history_mode; a label the workspace
     never published is access.not_found, and the default release mode on a workspace with no published
@@ -218,13 +220,14 @@ async def asyncio_detailed(
     effective access on every node of the subtree. Any other key is refused before any lookup with
     access.verb_ceiling, details.reason export_person_only. No recipient, or one that is not an age
     X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle,
-    format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every
-    version ever promoted and the exporter's own held, rejected, demoted and withdrawn versions, never
-    another key's; an erased version travels as a marker. release mode (since v0.9.0, #543) carries
-    exactly one published release's manifest: the one release names, or the workspace's newest published
-    release, its members as the cut approved them and no superseded version, an erased member as its
-    marker; since names a base label and carries only the members that differ from it, the claim keys
-    the release dropped, and both manifest digests. history is the default in a user root and release
+    format oml-bundle/2 (since v0.9.1; event_keys names each journal key with the seqs it was in force
+    for), as a binary age file (docs/data/bundle-format.md). history mode carries every version ever
+    promoted and the exporter's own held, rejected, demoted and withdrawn versions, never another key's;
+    an erased version travels as a marker. release mode (since v0.9.0, #543) carries exactly one
+    published release's manifest: the one release names, or the workspace's newest published release,
+    its members as the cut approved them and no superseded version, an erased member as its marker;
+    since names a base label and carries only the members that differ from it, the claim keys the
+    release dropped, and both manifest digests. history is the default in a user root and release
     elsewhere. In a user root release mode, release and since are request.validation, details.reason
     user_root; release or since with mode history is details.reason history_mode; a label the workspace
     never published is access.not_found, and the default release mode on a workspace with no published
@@ -283,13 +286,14 @@ async def asyncio(
     effective access on every node of the subtree. Any other key is refused before any lookup with
     access.verb_ceiling, details.reason export_person_only. No recipient, or one that is not an age
     X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle,
-    format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every
-    version ever promoted and the exporter's own held, rejected, demoted and withdrawn versions, never
-    another key's; an erased version travels as a marker. release mode (since v0.9.0, #543) carries
-    exactly one published release's manifest: the one release names, or the workspace's newest published
-    release, its members as the cut approved them and no superseded version, an erased member as its
-    marker; since names a base label and carries only the members that differ from it, the claim keys
-    the release dropped, and both manifest digests. history is the default in a user root and release
+    format oml-bundle/2 (since v0.9.1; event_keys names each journal key with the seqs it was in force
+    for), as a binary age file (docs/data/bundle-format.md). history mode carries every version ever
+    promoted and the exporter's own held, rejected, demoted and withdrawn versions, never another key's;
+    an erased version travels as a marker. release mode (since v0.9.0, #543) carries exactly one
+    published release's manifest: the one release names, or the workspace's newest published release,
+    its members as the cut approved them and no superseded version, an erased member as its marker;
+    since names a base label and carries only the members that differ from it, the claim keys the
+    release dropped, and both manifest digests. history is the default in a user root and release
     elsewhere. In a user root release mode, release and since are request.validation, details.reason
     user_root; release or since with mode history is details.reason history_mode; a label the workspace
     never published is access.not_found, and the default release mode on a workspace with no published

@@ -180,6 +180,7 @@ where
             by_node.entry(r.workspace_id).or_default().push(r);
         }
         let mut rows = Vec::new();
+        let notes = self.notes_documents(tenant_id).await?;
         for &node in nodes {
             let Some(record) = walked.get(&node) else {
                 continue;
@@ -211,6 +212,14 @@ where
                 continue;
             }
             let mut carried: BTreeSet<Uuid> = BTreeSet::new();
+            // A release's notes document is never "not in a release": a cut
+            // to carry it would write notes of its own (ADR-0085 O6; the
+            // reading of 2026-12-03 beside N4 to N6).
+            for (w, key) in notes.iter().filter(|(w, _)| subtree.contains(w)) {
+                if let Some(tip) = self.journal.claim_tip(tenant_id, *w, key).await? {
+                    carried.insert(tip.memory_id);
+                }
+            }
             for r in own.iter().filter(|r| {
                 r.state == ReleaseState::Proposed
                     || latest.is_some_and(|l| l.release_id == r.release_id)

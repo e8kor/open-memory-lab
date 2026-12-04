@@ -100,7 +100,13 @@ def sync_detailed(
     MAJOR.MINOR.PATCH), label_taken (not above the workspace's latest published label) or
     label_not_major (a candidate with a breaking item whose label keeps the major number); the candidate
     stays proposed and the label stays unused. Journals workspace.release_ratified with the gate
-    records. Since v0.9.0.
+    records. Since v0.9.1 the same commit writes the release's notes as the markdown document
+    doc/releases/<label> in the workspace, authored by the server's reserved key and promoted by this
+    verdict, a Release <label> heading and one line per added, changed or removed claim key with its
+    version (ADR-0085 O6; N4 to N7 of 2026-12-03); a frozen workspace gets no document, and its notes
+    stay generated on read. A held or approved claim already at doc/releases/<label> refuses the publish
+    409 release.notes_key_taken with details.workspace and details.claim_key, and nothing is written.
+    Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -162,7 +168,13 @@ def sync(
     MAJOR.MINOR.PATCH), label_taken (not above the workspace's latest published label) or
     label_not_major (a candidate with a breaking item whose label keeps the major number); the candidate
     stays proposed and the label stays unused. Journals workspace.release_ratified with the gate
-    records. Since v0.9.0.
+    records. Since v0.9.1 the same commit writes the release's notes as the markdown document
+    doc/releases/<label> in the workspace, authored by the server's reserved key and promoted by this
+    verdict, a Release <label> heading and one line per added, changed or removed claim key with its
+    version (ADR-0085 O6; N4 to N7 of 2026-12-03); a frozen workspace gets no document, and its notes
+    stay generated on read. A held or approved claim already at doc/releases/<label> refuses the publish
+    409 release.notes_key_taken with details.workspace and details.claim_key, and nothing is written.
+    Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -219,7 +231,13 @@ async def asyncio_detailed(
     MAJOR.MINOR.PATCH), label_taken (not above the workspace's latest published label) or
     label_not_major (a candidate with a breaking item whose label keeps the major number); the candidate
     stays proposed and the label stays unused. Journals workspace.release_ratified with the gate
-    records. Since v0.9.0.
+    records. Since v0.9.1 the same commit writes the release's notes as the markdown document
+    doc/releases/<label> in the workspace, authored by the server's reserved key and promoted by this
+    verdict, a Release <label> heading and one line per added, changed or removed claim key with its
+    version (ADR-0085 O6; N4 to N7 of 2026-12-03); a frozen workspace gets no document, and its notes
+    stay generated on read. A held or approved claim already at doc/releases/<label> refuses the publish
+    409 release.notes_key_taken with details.workspace and details.claim_key, and nothing is written.
+    Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -279,7 +297,13 @@ async def asyncio(
     MAJOR.MINOR.PATCH), label_taken (not above the workspace's latest published label) or
     label_not_major (a candidate with a breaking item whose label keeps the major number); the candidate
     stays proposed and the label stays unused. Journals workspace.release_ratified with the gate
-    records. Since v0.9.0.
+    records. Since v0.9.1 the same commit writes the release's notes as the markdown document
+    doc/releases/<label> in the workspace, authored by the server's reserved key and promoted by this
+    verdict, a Release <label> heading and one line per added, changed or removed claim key with its
+    version (ADR-0085 O6; N4 to N7 of 2026-12-03); a frozen workspace gets no document, and its notes
+    stay generated on read. A held or approved claim already at doc/releases/<label> refuses the publish
+    409 release.notes_key_taken with details.workspace and details.claim_key, and nothing is written.
+    Since v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved

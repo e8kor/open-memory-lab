@@ -74,6 +74,7 @@ Three roles reach the database. The owner role owns every table and runs the mig
 | [`search_term_rows`](#search_term_rows) | owns | SELECT, INSERT, UPDATE, DELETE |  |
 | [`search_vocabulary`](#search_vocabulary) | owns | SELECT, INSERT, UPDATE, DELETE |  |
 | [`search_workspace_rows`](#search_workspace_rows) | owns | SELECT, INSERT, UPDATE, DELETE |  |
+| [`server_heartbeat_days`](#server_heartbeat_days) | owns | SELECT, INSERT |  |
 | [`similar_keys`](#similar_keys) | owns | SELECT, INSERT, UPDATE, DELETE |  |
 | [`tenant_activity`](#tenant_activity) | owns | SELECT, INSERT, UPDATE, DELETE |  |
 | [`tenants`](#tenants) | owns | SELECT, INSERT, UPDATE | SELECT |
@@ -1270,6 +1271,8 @@ Kind: partitioned table, `PARTITION BY LIST (tenant_id)`.
 | `admin_fix_confirmed` | `boolean` | null |  | Whether a person confirmed the fix that serves this version: approver.confirmed. |
 | `admin_fix_same_user` | `boolean` | null |  | Whether that confirmation was by the admin's own person, in a development scope: approver.same_user. |
 | `admin_fix_reverted` | `boolean` | null |  | Whether a person reverted the fix that served this version: approver.reverted (the decision of 2026-11-19). |
+| `decided_at` | `timestamp(6) with time zone` | null |  | The at of the review.reject or memory.withdrawn event that ended a held version; NULL on every other state (. |
+| `approver_person` | `boolean` | null |  | Whether the approving verdict came from a person's reviewer key: reviewer, used_by person, no crew, no profile (. |
 
 Checks:
 
@@ -2086,6 +2089,28 @@ Row-level security: enabled and forced, so the owner is bound too.
     - with check `tenant_id = NULLIF(current_setting('oml.tenant_id'::text, true), ''::text)::uuid`
 
 Grants: serving: SELECT, INSERT, UPDATE, DELETE.
+
+### server_heartbeat_days
+
+One row per UTC day the server ran: recovery counts a day with a row as covered (answer 35;.
+
+Kind: table.
+
+| Column | Type | Null | Default | Purpose |
+|---|---|---|---|---|
+| `day` | `date` | not null |  |  |
+
+Keys:
+
+- `server_heartbeat_days_pkey` (primary key): `PRIMARY KEY (day)`
+
+Row-level security: enabled and forced, so the owner is bound too.
+
+- Policy `heartbeat_rows`, ALL for PUBLIC, permissive:
+    - using `true`
+    - with check `true`
+
+Grants: serving: SELECT, INSERT.
 
 ### similar_keys
 

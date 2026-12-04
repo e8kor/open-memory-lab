@@ -67,9 +67,9 @@ class RescanReport:
         instructions_without_person_approval (int | Unset): After this call, served instruction-class versions (promoted
             steering, guardrail and skill tips, retirements aside) whose approving key was not a person's reviewer key, or
             that carry no approval: approved before an instruction became a person's to approve. A person reviews one again
-            by superseding it; the replaced version is then no tip and not counted. Read off the row's approver_used_by, so
-            a person's key that had a crew is not counted. Doctor's instruction_approvals (ADR-0080 d16, #436). Since
-            v0.8.3.
+            by superseding it; the replaced version is then no tip and not counted. Read off the row's approver_person,
+            recorded at the verdict, so a used_by person key that had a crew or a profile is counted (#460, since v0.9.1).
+            Doctor's instruction_approvals (ADR-0080 d16, #436). Since v0.8.3.
         withdrawn_in_queue (int | Unset): After this call, withdrawn versions still in a review queue, which a
             withdrawal's own transaction rules out: doctor's memory.withdrawn_in_queue (ADR-0083 d13).
         held_successors_stranded (int | Unset): Held successors of a version that is no longer its claim's promoted tip,
@@ -126,6 +126,14 @@ class RescanReport:
         binding_reviewer_tip_read_keys (int | Unset): Person's keys this process served a workspace's tip because their
             person is an admin person or reviews it, marked binding_fallback, since it started; counted apart from
             binding_fallback_keys: doctor's binding.reviewer_tip_reads (ADR-0085 R1 of 2026-12-01). Since v0.9.0.
+        user_root_write_keys (list[str] | Unset): Each tenant key, by name or id, that writes (a contributor or a
+            submitter acting for no person) with a submitter grant on a node inside a person's root, where its new memories
+            are refused: doctor's user_root.tenant_writers; empty to a maintenance key (ADR-0044 d16, note of 2026-12-03;
+            #345). Since v0.9.1.
+        user_root_write_key_count (int | Unset): How many such keys. Since v0.9.1.
+        user_root_universe_write_key_count (int | Unset): Tenant writer keys whose submitter grant covers universe's
+            subtree, which reaches every person's root, and that user_root_write_keys does not list: doctor's
+            user_root.universe_writers. Since v0.9.1.
         tenant_persons (int | Unset): The tenant's persons, its user roots (B4 of 2026-11-30): a one_person key is one
             to narrow once it passes one. Since v0.9.0.
         binding_tip_agent_keys (int | Unset): Live agent and service keys at tip outside a user root whose scope lies
@@ -133,6 +141,8 @@ class RescanReport:
             2026-11-29). Since v0.9.0.
         release_none_published_refusals (int | Unset): Reads this process refused release.none_published since it
             started: doctor's release.none_published (ADR-0085 D2). Since v0.9.0.
+        release_notes_key_taken_refusals (int | Unset): Publishes this process refused release.notes_key_taken since it
+            started: doctor's release.notes_key_taken (ADR-0085 O6, N5 of 2026-12-03). Since v0.9.1.
         web_emails_pending (int | Unset): Allowlist entries that wait on their person's acceptance.
         admin_acts_pending (int | Unset): Admin acts that wait on a second admin person: doctor's
             admin.act_pending_confirmation (ADR-0097 d5).
@@ -227,9 +237,13 @@ class RescanReport:
     binding_reviewer_tip_lapsed_key_count: int | Unset = UNSET
     binding_reviewer_tip_lapsed_keys: list[UUID] | Unset = UNSET
     binding_reviewer_tip_read_keys: int | Unset = UNSET
+    user_root_write_keys: list[str] | Unset = UNSET
+    user_root_write_key_count: int | Unset = UNSET
+    user_root_universe_write_key_count: int | Unset = UNSET
     tenant_persons: int | Unset = UNSET
     binding_tip_agent_keys: int | Unset = UNSET
     release_none_published_refusals: int | Unset = UNSET
+    release_notes_key_taken_refusals: int | Unset = UNSET
     web_emails_pending: int | Unset = UNSET
     admin_acts_pending: int | Unset = UNSET
     admin_act_oldest_pending_seconds: int | Unset = UNSET
@@ -407,11 +421,21 @@ class RescanReport:
 
         binding_reviewer_tip_read_keys = self.binding_reviewer_tip_read_keys
 
+        user_root_write_keys: list[str] | Unset = UNSET
+        if not isinstance(self.user_root_write_keys, Unset):
+            user_root_write_keys = self.user_root_write_keys
+
+        user_root_write_key_count = self.user_root_write_key_count
+
+        user_root_universe_write_key_count = self.user_root_universe_write_key_count
+
         tenant_persons = self.tenant_persons
 
         binding_tip_agent_keys = self.binding_tip_agent_keys
 
         release_none_published_refusals = self.release_none_published_refusals
+
+        release_notes_key_taken_refusals = self.release_notes_key_taken_refusals
 
         web_emails_pending = self.web_emails_pending
 
@@ -559,6 +583,14 @@ class RescanReport:
             field_dict["binding_reviewer_tip_read_keys"] = (
                 binding_reviewer_tip_read_keys
             )
+        if user_root_write_keys is not UNSET:
+            field_dict["user_root_write_keys"] = user_root_write_keys
+        if user_root_write_key_count is not UNSET:
+            field_dict["user_root_write_key_count"] = user_root_write_key_count
+        if user_root_universe_write_key_count is not UNSET:
+            field_dict["user_root_universe_write_key_count"] = (
+                user_root_universe_write_key_count
+            )
         if tenant_persons is not UNSET:
             field_dict["tenant_persons"] = tenant_persons
         if binding_tip_agent_keys is not UNSET:
@@ -566,6 +598,10 @@ class RescanReport:
         if release_none_published_refusals is not UNSET:
             field_dict["release_none_published_refusals"] = (
                 release_none_published_refusals
+            )
+        if release_notes_key_taken_refusals is not UNSET:
+            field_dict["release_notes_key_taken_refusals"] = (
+                release_notes_key_taken_refusals
             )
         if web_emails_pending is not UNSET:
             field_dict["web_emails_pending"] = web_emails_pending
@@ -853,12 +889,24 @@ class RescanReport:
 
         binding_reviewer_tip_read_keys = d.pop("binding_reviewer_tip_read_keys", UNSET)
 
+        user_root_write_keys = cast(list[str], d.pop("user_root_write_keys", UNSET))
+
+        user_root_write_key_count = d.pop("user_root_write_key_count", UNSET)
+
+        user_root_universe_write_key_count = d.pop(
+            "user_root_universe_write_key_count", UNSET
+        )
+
         tenant_persons = d.pop("tenant_persons", UNSET)
 
         binding_tip_agent_keys = d.pop("binding_tip_agent_keys", UNSET)
 
         release_none_published_refusals = d.pop(
             "release_none_published_refusals", UNSET
+        )
+
+        release_notes_key_taken_refusals = d.pop(
+            "release_notes_key_taken_refusals", UNSET
         )
 
         web_emails_pending = d.pop("web_emails_pending", UNSET)
@@ -964,9 +1012,13 @@ class RescanReport:
             binding_reviewer_tip_lapsed_key_count=binding_reviewer_tip_lapsed_key_count,
             binding_reviewer_tip_lapsed_keys=binding_reviewer_tip_lapsed_keys,
             binding_reviewer_tip_read_keys=binding_reviewer_tip_read_keys,
+            user_root_write_keys=user_root_write_keys,
+            user_root_write_key_count=user_root_write_key_count,
+            user_root_universe_write_key_count=user_root_universe_write_key_count,
             tenant_persons=tenant_persons,
             binding_tip_agent_keys=binding_tip_agent_keys,
             release_none_published_refusals=release_none_published_refusals,
+            release_notes_key_taken_refusals=release_notes_key_taken_refusals,
             web_emails_pending=web_emails_pending,
             admin_acts_pending=admin_acts_pending,
             admin_act_oldest_pending_seconds=admin_act_oldest_pending_seconds,
