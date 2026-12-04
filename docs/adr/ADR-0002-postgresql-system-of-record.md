@@ -172,3 +172,31 @@ autonomously overnight, for operator confirmation**.
 - **d7e — The lake.** No reader in this build replays the lake's bronze events against the journal
   key; a replay that verifies them reads the key in force by the same rule as d7a.
 
+
+### Note of 2026-12-04: one writes-open state, and the rotation only on a verified chain
+
+Review round 1 of the v0.9.1 bulk found the lead signing on a chain its own start had refused: the
+recovery sweep and two journalled admin reads sealed events after `journal_key_changed`, and the
+rotation was sealed after checking only the head. Both readings below were **taken autonomously
+overnight, for operator confirmation**.
+
+- **d7f — One writes-open state gates every signer.** The start decides once whether the lead may
+  sign: the fork check passed and the journal key needs no rotation it could not journal. Every
+  event the lead seals reads that one state, whatever asked for it: a request, a journalled read
+  (an admin read with its reason is a write), the start's naming and upgrade sweeps, and every
+  background task (the recovery sweep's cancellations, completions and suspensions). With writes
+  closed the seal is refused `system.unavailable` `fork_check_failed` before anything is written,
+  and the recovery sweep skips its signing acts, logging `recovery_sweep_writes_closed` once, so a
+  start refused `journal_key_changed` journals nothing and a later start with the settings can
+  still rotate.
+  - *Rejected:* gating each background task on its own copy of the check, which a new task can
+    forget; and stopping the sweep altogether, which also stops the heartbeat and the purge of old
+    authentication rows, neither of which signs.
+- **d7g — The rotation is sealed only on a chain that verifies.** Before the start seals
+  `system.signing_key_rotated`, the whole stored chain verifies against its stored head under the
+  previous key and the rotations already in it (d7a). A chain that does not journals nothing and
+  the start refuses `journal_key_changed` with the detail `previous_chain_unverified`, so the new
+  key never endorses a forked or tampered head (d7: the lead never signs on top of a fork).
+  - *Rejected:* journalling the rotation first and letting the fork check fail after it, which
+    leaves the new key's signature on the forged head and an extra event in the state an operator
+    restores from.
