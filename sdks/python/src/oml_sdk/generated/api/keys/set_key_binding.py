@@ -106,9 +106,9 @@ def sync_detailed(
     newer label. Refusals are request.validation with details.field binding and details.reason
     own_binding (the key itself), admin_widens, not_widener, not_pin_move, unchanged, pin_unpublished (a
     pin names a label no published release of that workspace holds; a candidate never has one), revoked
-    or session_key; a binding that is not one is unknown_kind or malformed_pin. Journalled as
-    key.binding_set {key_id, from, to, by_kind}. The binding holds from the key's next request (ADR-0085
-    d7, d12; since v0.9.0).
+    or session_key; a binding that is not one is unknown_kind or malformed_pin; an expected binding the
+    key no longer holds is changed_since (since v0.9.1). Journalled as key.binding_set {key_id, from,
+    to, by_kind}. The binding holds from the key's next request (ADR-0085 d7, d12; since v0.9.0).
 
     Args:
         key (str): A key, by its id or its name, resolved server-side like every reference; a
@@ -163,9 +163,9 @@ def sync(
     newer label. Refusals are request.validation with details.field binding and details.reason
     own_binding (the key itself), admin_widens, not_widener, not_pin_move, unchanged, pin_unpublished (a
     pin names a label no published release of that workspace holds; a candidate never has one), revoked
-    or session_key; a binding that is not one is unknown_kind or malformed_pin. Journalled as
-    key.binding_set {key_id, from, to, by_kind}. The binding holds from the key's next request (ADR-0085
-    d7, d12; since v0.9.0).
+    or session_key; a binding that is not one is unknown_kind or malformed_pin; an expected binding the
+    key no longer holds is changed_since (since v0.9.1). Journalled as key.binding_set {key_id, from,
+    to, by_kind}. The binding holds from the key's next request (ADR-0085 d7, d12; since v0.9.0).
 
     Args:
         key (str): A key, by its id or its name, resolved server-side like every reference; a
@@ -215,9 +215,9 @@ async def asyncio_detailed(
     newer label. Refusals are request.validation with details.field binding and details.reason
     own_binding (the key itself), admin_widens, not_widener, not_pin_move, unchanged, pin_unpublished (a
     pin names a label no published release of that workspace holds; a candidate never has one), revoked
-    or session_key; a binding that is not one is unknown_kind or malformed_pin. Journalled as
-    key.binding_set {key_id, from, to, by_kind}. The binding holds from the key's next request (ADR-0085
-    d7, d12; since v0.9.0).
+    or session_key; a binding that is not one is unknown_kind or malformed_pin; an expected binding the
+    key no longer holds is changed_since (since v0.9.1). Journalled as key.binding_set {key_id, from,
+    to, by_kind}. The binding holds from the key's next request (ADR-0085 d7, d12; since v0.9.0).
 
     Args:
         key (str): A key, by its id or its name, resolved server-side like every reference; a
@@ -270,9 +270,9 @@ async def asyncio(
     newer label. Refusals are request.validation with details.field binding and details.reason
     own_binding (the key itself), admin_widens, not_widener, not_pin_move, unchanged, pin_unpublished (a
     pin names a label no published release of that workspace holds; a candidate never has one), revoked
-    or session_key; a binding that is not one is unknown_kind or malformed_pin. Journalled as
-    key.binding_set {key_id, from, to, by_kind}. The binding holds from the key's next request (ADR-0085
-    d7, d12; since v0.9.0).
+    or session_key; a binding that is not one is unknown_kind or malformed_pin; an expected binding the
+    key no longer holds is changed_since (since v0.9.1). Journalled as key.binding_set {key_id, from,
+    to, by_kind}. The binding holds from the key's next request (ADR-0085 d7, d12; since v0.9.0).
 
     Args:
         key (str): A key, by its id or its name, resolved server-side like every reference; a
