@@ -694,7 +694,7 @@ where
         release_id: Uuid,
     ) -> Result<ReleaseRecord, AppError> {
         const VERB: &str = "acknowledge_release_withdrawal";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let tenant_id = caller.key.tenant_id;
         let workspace_id = self
             .resolve(&caller.key, NamedKind::Workspace, &workspace)

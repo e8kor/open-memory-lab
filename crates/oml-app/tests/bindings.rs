@@ -3167,6 +3167,137 @@ async fn a_disabled_persons_linked_key_cuts_ratifies_overrides_and_confirms_noth
     assert!(not_refused.is_empty(), "{not_refused:#?}");
 }
 
+/// N19 of 2026-12-04, as extended after the third re-review of #598: a
+/// key linked to a disabled person widens no binding as the key's own
+/// person, moves no other key's pin as a pinned workspace's reviewer (O7),
+/// and acknowledges no loosening withdrawal as its second person, each
+/// refused `person_disabled`; the same acts succeed while the person is
+/// enabled (ADR-0085 R7, N19; review finding read-11).
+#[tokio::test]
+async fn a_disabled_persons_linked_key_widens_no_binding_and_acknowledges_no_withdrawal() {
+    let r = rig().await;
+    let rhea = r.reviewer.value.clone();
+    let rhea = rhea.as_str();
+    let (_, shared) = publish_at(&r, "shared", "1.0.0").await;
+    let pinned = |principal: &'static str| {
+        bound_key(
+            &r,
+            principal,
+            UsedBy::Agent,
+            vec![grant("shared", Role::Reader)],
+            Some(Binding::Pin([(shared, "1.0.0".to_owned())].into())),
+        )
+    };
+    let p1 = pinned("pin-one").await.expect("pinned");
+    let p2 = pinned("pin-two").await.expect("pinned");
+    let own = |principal: &'static str| {
+        let r = &r;
+        async move {
+            let key = bound_key(
+                r,
+                principal,
+                UsedBy::Person,
+                vec![grant("shared", Role::Reader)],
+                Some(Binding::Latest),
+            )
+            .await
+            .expect("rhea's key at latest");
+            counted::link_to(&r.app, r.admin(), key.key_id, "rhea").await;
+            key
+        }
+    };
+    let k1 = own("rhea-one").await;
+    let k2 = own("rhea-two").await;
+    let guard = r
+        .app
+        .submit_memory(
+            r.writer.value.as_str(),
+            &SubmitRequest {
+                severity: Some(Severity::Should),
+                ..submit(
+                    "guard",
+                    "Ask before naming a term.",
+                    "shared",
+                    MemoryKind::Guardrail,
+                )
+            },
+        )
+        .await
+        .expect("a guardrail")
+        .receipt
+        .memory_id;
+    r.app
+        .post_verdict(rhea, guard, Verdict::Approve, None)
+        .await
+        .expect("approved");
+    let (second, _) = publish_at(&r, "shared", "1.1.0").await;
+    let moved = |_key: Uuid| Binding::Pin([(shared, "1.1.0".to_owned())].into());
+    // While rhea is enabled, each act is rhea's to take.
+    r.app
+        .set_key_binding(rhea, Reference::Id(p1.key_id), moved(p1.key_id), None)
+        .await
+        .expect("rhea moves a pin forward");
+    r.app
+        .set_key_binding(rhea, Reference::Id(k1.key_id), Binding::Tip, None)
+        .await
+        .expect("rhea widens her own key");
+    let alice = r.admin_session("alice").await;
+    r.app
+        .disable_web_user_with_reason(&alice, &name("rhea"), Some("rhea left"))
+        .await
+        .expect("rhea is disabled");
+    let not_refused = std::cell::RefCell::new(Vec::<String>::new());
+    let refused = |what: &str, err: Option<AppError>| match err {
+        Some(err) if err.to_string().contains("person_disabled") => {}
+        Some(err) => not_refused.borrow_mut().push(format!("{what}: {err}")),
+        None => not_refused.borrow_mut().push(format!("{what}: served")),
+    };
+    refused(
+        "a pin moved by a pinned workspace's reviewer",
+        r.app
+            .set_key_binding(rhea, Reference::Id(p2.key_id), moved(p2.key_id), None)
+            .await
+            .err(),
+    );
+    refused(
+        "a binding widened by the key's own person",
+        r.app
+            .set_key_binding(rhea, Reference::Id(k2.key_id), Binding::Tip, None)
+            .await
+            .err(),
+    );
+    let pia = r
+        .key(
+            Role::Reviewer,
+            "pia",
+            vec![
+                grant("shared", Role::Reviewer),
+                grant("shared", Role::Reader),
+            ],
+        )
+        .await;
+    let withdrawn = r
+        .app
+        .withdraw_release(
+            pia.value.as_str(),
+            by_name("shared"),
+            second,
+            Some("a bad rule"),
+        )
+        .await
+        .expect("pia withdraws 1.1.0");
+    assert!(withdrawn.awaits_acknowledgement(), "{withdrawn:?}");
+    refused(
+        "a loosening withdrawal acknowledged",
+        r.app
+            .acknowledge_release_withdrawal(rhea, by_name("shared"), second)
+            .await
+            .err(),
+    );
+    let not_refused = not_refused.into_inner();
+    assert!(not_refused.is_empty(), "{not_refused:#?}");
+}
+
 /// `member` proposed for `node`'s brief by `proposer` and ratified by
 /// `ratifier`.
 async fn briefed_by(r: &Rig, proposer: &str, ratifier: &str, member: Uuid, node: &str) {

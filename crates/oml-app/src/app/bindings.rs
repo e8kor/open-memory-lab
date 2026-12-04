@@ -515,6 +515,16 @@ where
         let widening_adds = self.widening_adds(tenant_id, &from, &to).await?;
         let direction =
             change_check_over(&from, &to, actor, &widening_adds).map_err(binding_refused)?;
+        // A person's widening, or an O7 pin move, counts the caller as a
+        // person: a key linked to a disabled person takes none; a narrowing
+        // stays open (ADR-0085 N19; review finding read-11).
+        if matches!(
+            actor,
+            BindingActor::Issuer | BindingActor::OwnPerson | BindingActor::PinReviewer
+        ) && direction != Direction::Narrow
+        {
+            super::refuse_disabled_person(&actor_key, "set_key_binding")?;
+        }
         self.check_pins(tenant_id, &from, &to).await?;
         let by_kind = match actor {
             BindingActor::Admin => "admin",
