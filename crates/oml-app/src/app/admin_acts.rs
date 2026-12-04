@@ -218,6 +218,13 @@ pub(crate) fn to_confirm(view: &ConfirmerView, act: &AdminActRecord, now: &Event
     }
 }
 
+/// Whether `key` is one a person uses themselves: `used_by: person`, in
+/// no crew and with no profile. Only such a key confirms an act as its
+/// reviewer person (answer 33; the note of 2026-12-04, N15).
+fn own_key_of_a_person(key: &KeyRecord) -> bool {
+    key.used_by == oml_domain::UsedBy::Person && key.crew_id.is_none() && key.profile.is_none()
+}
+
 /// The in-progress nodes an act's target names (ADR-0097 d5; amendment of
 /// 2026-12-03, answer 33).
 pub(crate) fn in_progress_of(act: &AdminActRecord) -> Vec<Uuid> {
@@ -511,6 +518,12 @@ where
         caller: &KeyRecord,
         filter: crate::types::AdminActsFilter,
     ) -> Result<Vec<(AdminActRecord, bool)>, AppError> {
+        // Only a key the person uses themselves confirms as them, so no
+        // other key of theirs is offered the act (the note of 2026-12-04,
+        // N15).
+        if !own_key_of_a_person(caller) {
+            return Ok(Vec::new());
+        }
         let Some(person) = self.counted_person_of(caller).await? else {
             return Ok(Vec::new());
         };
@@ -1237,9 +1250,11 @@ where
         act_id: Uuid,
         reason: Option<&str>,
     ) -> Result<AdminActRecord, AppError> {
-        let caller = self
-            .key_act_caller(bearer.into(), "confirm_admin_act")
-            .await?;
+        let bearer = bearer.into();
+        // An OAuth connection's access token is no key a person uses
+        // themselves (the note of 2026-12-04, N15).
+        let via_connection = matches!(bearer, Bearer::Connection(_));
+        let caller = self.key_act_caller(bearer, "confirm_admin_act").await?;
         let admin = caller.key.clone();
         let tenant_id = admin.tenant_id;
         // A confirmation requires a reason, stored with the act (ADR-0097
@@ -1299,7 +1314,13 @@ where
                 && admin_done.is_none()
                 && reviewer_done.as_deref() != Some(person.as_str()));
         if as_reviewer {
-            if reviewer_done.is_some()
+            // Only a key the reviewer person uses themselves confirms as
+            // them: `used_by: person`, in no crew, with no profile, never
+            // over a connection, so the key a widened grant reaches never
+            // confirms it (answer 33; the note of 2026-12-04, N15).
+            if via_connection
+                || !own_key_of_a_person(&admin)
+                || reviewer_done.is_some()
                 || admin_done.as_deref() == Some(person.as_str())
                 || !self.reviews_every(tenant_id, &person, &in_progress).await?
             {

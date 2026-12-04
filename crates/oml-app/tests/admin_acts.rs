@@ -4665,6 +4665,68 @@ async fn an_admin_grant_into_an_in_progress_subtree_waits_on_a_second_admin_and_
         .expect("the key authenticates once both confirmed");
 }
 
+/// The reviewer person's confirmation is accepted only from a key the
+/// person uses themselves: an agent key rhea issued, which counts as rhea,
+/// is refused `not_admin_person`, so the key a widened grant reaches can
+/// never confirm it, and rhea's own web session key then confirms
+/// (ADR-0097 answer 33; the note of 2026-12-04, N15; review finding
+/// admin-2).
+#[tokio::test]
+async fn an_agent_key_counting_as_the_reviewer_person_cannot_confirm_as_the_reviewer() {
+    let r = lab_with_a_reviewer_person().await;
+    let rhea = r.person_session("rhea", Capacity::Web).await;
+    let agent = r
+        .app
+        .issue_own_key(
+            &rhea,
+            "agent",
+            Role::Reader,
+            false,
+            &oml_app::app::OwnKeyShape {
+                grants: Vec::new(),
+                default_workspace: None,
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                create_workspaces: Vec::new(),
+            },
+        )
+        .await
+        .expect("rhea's own agent key");
+    r.app
+        .issue_key_with_reason(
+            r.admin(),
+            &IssueKeyRequest {
+                grants: vec![on_lab(Role::Reader), on_lab(Role::Submitter)],
+                ..agent_req()
+            },
+            Some("an agent in the lab"),
+        )
+        .await
+        .expect("a pending issuance");
+    let act = last_act(&r, "issue_key").await;
+    let bob = r.admin_session("bob").await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("confirmed"))
+        .await
+        .expect("bob confirms as the second admin person");
+    let err = r
+        .app
+        .confirm_admin_act(agent.value.as_str(), act.act_id, Some("mine"))
+        .await
+        .expect_err("an agent key is no reviewer person's own key");
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::NotAdminPerson)),
+        "{err:?}"
+    );
+    let done = r
+        .app
+        .confirm_admin_act(Bearer::Session(&rhea), act.act_id, Some("fine in the lab"))
+        .await
+        .expect("rhea's own session confirms");
+    assert_eq!(done.state, AdminActState::Confirmed);
+}
+
 /// The reviewer person may confirm first, and the second admin person's
 /// confirmation then applies the act, a workspace the issuance creates
 /// under the in-progress node among it (ADR-0097 d5, d30; amendment of
