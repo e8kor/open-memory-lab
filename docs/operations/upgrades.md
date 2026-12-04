@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-12-02
-answers: "how to upgrade an OML server: how migrations run, v0.9.0's export default, federation read at each source's latest release, key bindings and the doctor's tip agent key line, what a tenant with one person must do, the attestation an imported version's approval needs, the import targets and the gates a publish passes, and what migrations 0080 to 0089 cost, the v0.8.7 hotfix that a v0.8.5 server upgrades to with v0.8.6's steps, v0.8.6's migrations 0070 to 0079, the unlinked admin key suspended at the first start, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
+verified: 2026-12-04
+answers: "how to upgrade an OML server: how migrations run, the upgrade from v0.8.7 to v0.9.0 in order, v0.9.0's export default, federation read at each source's latest release, key bindings and the doctor's tip agent key line, what a tenant with one person must do, the attestation an imported version's approval needs, the import targets and the gates a publish passes, and what migrations 0080 to 0089 cost, the v0.8.7 hotfix that a v0.8.5 server upgrades to with v0.8.6's steps, v0.8.6's migrations 0070 to 0079, the unlinked admin key suspended at the first start, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
 ---
 
 # Upgrade OML
@@ -84,6 +84,34 @@ Update the plugin with `claude plugin update oml@open-memory-lab`. Then set its 
 `/plugin configure oml@open-memory-lab`. The plugin serves no tools until both are set.
 
 ## Upgrading to v0.9.0
+
+### From v0.8.7, in order
+
+v0.9.0 upgrades from v0.8.7 through [Upgrade in order](#upgrade-in-order), with these steps added. A
+server on v0.8.5 upgrades to v0.8.7 first ([Upgrading to v0.8.7](#upgrading-to-v087)) and lets
+its `maintenance-key` post-step finish before installing v0.9.0.
+
+1. **Count on v0.8.7, read-only.** Run `scripts/ops/read_only_counts.sh` and keep its
+   `federation_sources_without_release`: every source it counts stops serving federated recall at
+   the upgrade until a release is published there ([below](#federated-recall-reads-each-source-at-its-latest-release)).
+2. **Check scripts and integrations against the changed codes.** An import target that is not in
+   progress is no longer refused, a frozen one is refused `import.target_frozen`, and an import into
+   a new name lands `standard` ([below](#imports-land-in-any-open-or-protected-workspace)). An
+   unflagged export of a shared workspace exports its latest release ([below](#an-unflagged-export-of-a-shared-workspace-exports-its-latest-release)).
+3. **Let the deployer install the release.** The v0.9.0 notes carry no `oml-deployer` marker: the
+   scanner's rule set stays `oml-scan/1.3` and the `maintenance` role exists at v0.8.7, so a
+   deployer that installed v0.8.7 installs v0.9.0 with no post-step and no rescan. Migrations 0080
+   to 0089 run at the first start ([below](#migrations-0080-to-0089)); a lock wait longer than 5 s
+   fails the start, and the next start runs the migration again.
+4. **Upgrade the CLI, the SDKs and the plugins with the server.** Approving an imported version
+   needs `--attest-not-source-author` from this release's CLI, or `attests_not_source_author=True`
+   from this release's SDKs ([below](#approving-an-imported-version-needs-the-attestation)).
+5. **Issue new agent and service keys with a binding in mind.** Keys issued before the upgrade stay
+   at `tip`. A new one outside a user root defaults to `latest`; until its protected workspaces
+   publish a release, issue it with `--binding tip` ([below](#migration-0081-key-bindings)), and in
+   a tenant with one person always ([below](#a-tenant-with-one-person)).
+6. **Check.** `/readyz` names 0.9.0 and `oml doctor` answers `ok` for the agent and admin keys;
+   its `binding.tenant_persons` line says how many persons the server counts.
 
 ### An unflagged export of a shared workspace exports its latest release
 
