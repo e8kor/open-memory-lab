@@ -358,6 +358,8 @@ where
         headers: HeaderMap,
     ) -> Response {
         let result = async {
+            // A journalled read is a write (ADR-0002 d7f).
+            st.require_writes_open()?;
             let acting = acting(&headers, None)?;
             let Query(params) = query.map_err(|e| {
                 ApiError::validation(format!(

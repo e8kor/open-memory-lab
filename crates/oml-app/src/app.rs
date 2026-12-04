@@ -396,6 +396,11 @@ pub struct App<J, S, C, I, Sc> {
     /// `release.notes_key_taken`: the doctor's line (ADR-0085 O6, N5 of
     /// 2026-12-03).
     notes_key_taken: std::sync::Mutex<BTreeMap<Uuid, u64>>,
+    /// The one writes-open state (ADR-0002 d7f): closed after a start whose
+    /// fork check failed or whose journal key changed with no rotation it
+    /// could journal, and then every seal is refused before anything is
+    /// written, whatever asked for it.
+    writes_open: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The authenticated key and what its effective access is computed from,
@@ -2313,7 +2318,28 @@ where
             binding_reads: std::sync::Mutex::new(BTreeMap::new()),
             run_refusals: std::sync::Mutex::new(BTreeMap::new()),
             notes_key_taken: std::sync::Mutex::new(BTreeMap::new()),
+            writes_open: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
+    }
+
+    /// Opens or closes this app's writes (ADR-0002 d7f): the lead's start
+    /// closes them when its journal checks fail, and every seal then answers
+    /// [`AppError::WritesClosed`].
+    pub fn set_writes_open(&self, open: bool) {
+        self.writes_open.store(open, Ordering::SeqCst);
+    }
+
+    /// Whether this app may seal an event (ADR-0002 d7f).
+    #[must_use]
+    pub fn writes_open(&self) -> bool {
+        self.writes_open.load(Ordering::SeqCst)
+    }
+
+    /// The writes-open state itself, which the transport's readiness and
+    /// its write refusals read, so the two cannot disagree (ADR-0002 d7f).
+    #[must_use]
+    pub fn writes_gate(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.writes_open)
     }
 
     /// The app that serves `formats`, the compiled-in adapters of ADR-0056
@@ -3521,6 +3547,12 @@ where
         payload: Value,
         at: EventTime,
     ) -> Result<SignedEnvelope, AppError> {
+        // The lead never signs on top of a chain its start refused, whoever
+        // asks: a request, a journalled read or a background sweep
+        // (ADR-0002 d7, d7f).
+        if !self.writes_open() {
+            return Err(AppError::WritesClosed);
+        }
         let draft = EventDraft {
             tenant_id,
             event_id: self.ids.new_id(),

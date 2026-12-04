@@ -667,11 +667,16 @@ where
         fork_check_ok: bool,
         enrollment_token: Option<String>,
     ) -> Self {
+        // One writes-open state: the app's, which every seal reads, so a
+        // route or task that forgets `require_writes_open` still signs
+        // nothing (ADR-0002 d7f).
+        app.set_writes_open(fork_check_ok);
+        let fork_check_ok = app.writes_gate();
         Self {
             app,
             store,
             db_ping,
-            fork_check_ok: Arc::new(AtomicBool::new(fork_check_ok)),
+            fork_check_ok,
             names_assigned: true,
             former_names: None,
             journal_key: None,
@@ -759,8 +764,9 @@ where
     /// Why the start refused a changed journal key, `None` when every
     /// chain's head is the lead's key's or its rotation is journalled:
     /// `/readyz` then reports `journal_key` not ready with that detail,
-    /// `no_previous_key`, `previous_key_mismatch` or `cross_sig_invalid`
-    /// (ADR-0002, the amendment of 2026-12-03, d7d).
+    /// `no_previous_key`, `previous_key_mismatch`, `cross_sig_invalid` or
+    /// `previous_chain_unverified` (ADR-0002, the amendment of 2026-12-03,
+    /// d7d; note of 2026-12-04, d7g).
     #[must_use]
     pub fn with_journal_key(mut self, refusal: Option<&'static str>) -> Self {
         self.journal_key = refusal;

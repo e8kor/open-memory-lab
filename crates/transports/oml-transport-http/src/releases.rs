@@ -510,6 +510,8 @@ where
         headers: HeaderMap,
     ) -> Response {
         let inner = async {
+            // A journalled read is a write (ADR-0002 d7f).
+            st.require_writes_open()?;
             let acting = acting(&headers, None)?;
             if let Some(other) = params
                 .keys()
@@ -561,6 +563,8 @@ where
         headers: HeaderMap,
     ) -> Response {
         let inner = async {
+            // A journalled read is a write (ADR-0002 d7f).
+            st.require_writes_open()?;
             let acting = acting(&headers, None)?;
             if let Some(other) = params.keys().find(|k| k.as_str() != "reason") {
                 return Err(

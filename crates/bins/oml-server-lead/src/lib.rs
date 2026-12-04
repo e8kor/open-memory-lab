@@ -2190,6 +2190,9 @@ pub const RECOVERY_SWEEP_SECONDS: u64 = 60;
 pub const EVENT_RECOVERY_SWEEP: &str = "recovery_sweep";
 /// The `event` field of the log line a pass that failed in a tenant writes.
 pub const EVENT_RECOVERY_SWEEP_FAILED: &str = "recovery_sweep_failed";
+/// The `event` field of the log line the first pass that skipped its
+/// signing acts, the lead's writes being closed, writes (ADR-0002 d7f).
+pub const EVENT_RECOVERY_SWEEP_WRITES_CLOSED: &str = "recovery_sweep_writes_closed";
 
 /// Runs the recovery sweep at the lead's start and every
 /// [`RECOVERY_SWEEP_SECONDS`] after (ADR-0097 d19; answers 22, 24): over
@@ -2204,6 +2207,7 @@ pub fn spawn_recovery_sweep(state: LeadState, store: PgStore) -> tokio::task::Jo
         let mut ticks =
             tokio::time::interval(std::time::Duration::from_secs(RECOVERY_SWEEP_SECONDS));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut told_closed = false;
         loop {
             ticks.tick().await;
             let tenants = match enumerate_tenants(store.pool()).await {
@@ -2218,6 +2222,13 @@ pub fn spawn_recovery_sweep(state: LeadState, store: PgStore) -> tokio::task::Jo
                 }
             };
             let report = state.recovery_sweep(&tenants).await;
+            if report.writes_closed && !told_closed {
+                told_closed = true;
+                tracing::warn!(
+                    event = EVENT_RECOVERY_SWEEP_WRITES_CLOSED,
+                    "the lead's writes are closed: the recovery sweep purges and records the day, and cancels, completes and revokes nothing until a start whose journal checks pass (ADR-0002 d7f)"
+                );
+            }
             if report.completed + report.cancelled + report.purged + report.revoked_unlinked > 0 {
                 tracing::info!(
                     event = EVENT_RECOVERY_SWEEP,
@@ -3002,7 +3013,9 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
     };
     // The naming signs, and the lead never signs on top of a fork (ADR-0002
     // d7): after a failed fork check the start only reads whether a row has
-    // no name.
+    // no name. The one writes-open state closes here, so nothing this start
+    // composes seals on a refused chain (d7f).
+    app.set_writes_open(fork_check.is_ok());
     let names = if fork_check.is_ok() {
         startup_names(&app, store, &tenants).await
     } else {

@@ -1278,6 +1278,260 @@ async fn a_start_under_a_rotated_key_journals_the_rotation_only_from_its_cross_s
     drop_db(&db_name).await;
 }
 
+/// Every unlinked suspension in `tenant` backdated past its 30 days, so
+/// the recovery sweep's pass revokes it (ADR-0097 d21, d22).
+async fn lapse_unlinked_suspensions(db_name: &str, tenant: Uuid) {
+    let mut owner = PgConnection::connect(&owner_url(db_name))
+        .await
+        .expect("the owner connects");
+    sqlx::query("SELECT set_config('oml.tenant_id', $1, false)")
+        .bind(tenant.to_string())
+        .execute(&mut owner)
+        .await
+        .expect("bind the tenant");
+    let lapsed = sqlx::query(
+        "UPDATE api_keys SET suspended_at = now() - interval '31 days' \
+         WHERE tenant_id = $1 AND suspended_cause = 'unlinked'",
+    )
+    .bind(tenant)
+    .execute(&mut owner)
+    .await
+    .expect("backdate the suspension")
+    .rows_affected();
+    assert!(
+        lapsed > 0,
+        "the first start suspended the unlinked admin key"
+    );
+    owner.close().await.expect("close");
+}
+
+/// Each tenant's chain head seq, in order.
+async fn head_seqs(store: &PgStore, tenants: &[Uuid]) -> Vec<u64> {
+    let mut seqs = Vec::new();
+    for tenant in tenants {
+        seqs.push(
+            store
+                .chain_head(*tenant)
+                .await
+                .expect("the head reads")
+                .map_or(0, |h| h.seq),
+        );
+    }
+    seqs
+}
+
+/// export-1: the recovery sweep reads the one writes-open state, so a
+/// state whose writes are closed sweeps and seals nothing, where the same
+/// sweep with writes open revokes the lapsed key (ADR-0002 d7f).
+#[tokio::test]
+async fn a_state_whose_writes_are_closed_sweeps_and_seals_nothing() {
+    let signing = SigningKey::from_bytes(&OsIds.new_secret());
+    let tenants = [(Uuid::from_u128(0xA5F1), Uuid::from_u128(0xB5F1), "oml")];
+    let Some((db_name, store)) = poc_chains_store(&signing, &tenants).await else {
+        return;
+    };
+    let first = start_lead(&store, signing.clone(), None)
+        .await
+        .expect("the start reads the store");
+    assert_eq!(first.fork_check, Ok(()));
+    drop(first);
+    lapse_unlinked_suspensions(&db_name, tenants[0].0).await;
+    let ids = enumerate_tenants(store.pool()).await.expect("enumerate");
+    let before = head_seqs(&store, &ids).await;
+
+    let closed = lead_state(
+        &store,
+        signing.clone(),
+        pg_ping(store.pool().clone()),
+        false,
+        None,
+    );
+    let report = closed.recovery_sweep(&ids).await;
+    assert_eq!(report.revoked_unlinked, 0, "{:?}", report.failed);
+    assert_eq!(head_seqs(&store, &ids).await, before, "nothing is sealed");
+
+    let open = lead_state(&store, signing, pg_ping(store.pool().clone()), true, None);
+    let report = open.recovery_sweep(&ids).await;
+    assert_eq!(report.revoked_unlinked, 1, "{:?}", report.failed);
+    drop(store);
+    drop_db(&db_name).await;
+}
+
+/// export-1: a start refused `journal_key_changed` whose recovery sweep
+/// runs journals nothing, so a later start with the previous key and its
+/// cross-signature still rotates and its fork check passes (ADR-0002 d7d,
+/// d7f).
+#[tokio::test]
+async fn a_start_refused_journal_key_changed_journals_nothing_and_a_later_start_still_rotates() {
+    let old = SigningKey::from_bytes(&OsIds.new_secret());
+    let tenants = [(Uuid::from_u128(0xA5F2), Uuid::from_u128(0xB5F2), "oml")];
+    let Some((db_name, store)) = poc_chains_store(&old, &tenants).await else {
+        return;
+    };
+    let first = start_lead(&store, old.clone(), None)
+        .await
+        .expect("the start reads the store");
+    assert_eq!(first.fork_check, Ok(()));
+    drop(first);
+    lapse_unlinked_suspensions(&db_name, tenants[0].0).await;
+    let ids = enumerate_tenants(store.pool()).await.expect("enumerate");
+    let before = head_seqs(&store, &ids).await;
+
+    let token_dir = std::env::temp_dir().join(format!("oml-export-1-{}", OsIds.new_id()));
+    let new = SigningKey::from_bytes(&OsIds.new_secret());
+    let refused = oml_server_lead::start_lead_hosted(
+        &store,
+        new.clone(),
+        None,
+        oml_fetch::PinnedFetcher,
+        oml_transport_http::traffic::Traffic::default(),
+        None,
+        oml_app::domain::brief::BRIEF_MAX_TOKENS_DEFAULT,
+        None,
+        None,
+        None,
+        oml_transport_http::session::WebClient::default(),
+        false,
+        None,
+        None,
+        oml_server_lead::host::HostVerbs {
+            token_dir: Some(token_dir.clone()),
+            mailer: None,
+        },
+        None,
+    )
+    .await
+    .expect("the start reads the store");
+    let failure = refused.fork_check.as_ref().expect_err("writes are refused");
+    assert!(failure.starts_with("journal_key_changed:"), "{failure}");
+    // The sweep's first pass runs at once; give it time to finish.
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert_eq!(
+        head_seqs(&store, &ids).await,
+        before,
+        "a refused start journals nothing"
+    );
+    drop(refused);
+    let _ = std::fs::remove_dir_all(&token_dir);
+
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(oml_app::domain::keys::cross_sign_rotation(
+            &old,
+            &new.verifying_key(),
+        )),
+    };
+    let started = start_rotated(&store, new, Some(previous)).await;
+    started
+        .fork_check
+        .as_ref()
+        .expect("the later start rotates and verifies");
+    drop(store);
+    drop_db(&db_name).await;
+}
+
+/// export-2: a journalled admin read is a write, so after a refused start
+/// the release and import reads answer `system.unavailable`
+/// `fork_check_failed` and seal nothing (ADR-0002 d7d, d7f).
+#[tokio::test]
+async fn the_admin_release_and_import_reads_are_refused_while_writes_are_closed() {
+    let Some(rig) = fresh_rig().await else {
+        return;
+    };
+    let (admin, tenant, _root) = bootstrap(&rig.router).await;
+    let before = head_seqs(&rig.store, &[tenant]).await;
+    let forked = lead_state(
+        &rig.store,
+        rig.signing.clone(),
+        pg_ping(rig.store.pool().clone()),
+        false,
+        None,
+    )
+    .into_router();
+    for path in [
+        "/v2/admin/imports?reason=checking".to_owned(),
+        "/v2/admin/releases?reason=checking".to_owned(),
+        format!("/v2/admin/releases/{}?reason=checking", OsIds.new_id()),
+    ] {
+        let (status, _, body) = send(&forked, "GET", &path, Call::auth(&admin)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+        assert_envelope(&body, "system.unavailable");
+        assert_eq!(
+            body["error"]["details"]["reason"], "fork_check_failed",
+            "{path}: {body}"
+        );
+    }
+    assert_eq!(
+        head_seqs(&rig.store, &[tenant]).await,
+        before,
+        "nothing is sealed"
+    );
+    drop_db(&rig.db_name).await;
+}
+
+/// export-3: a chain whose head the previous key signed but whose middle
+/// was tampered gets no rotation: the start refuses `journal_key_changed`
+/// naming `previous_chain_unverified` and the new key signs nothing on it
+/// (ADR-0002 d7, d7g).
+#[tokio::test]
+async fn a_tampered_chain_gets_no_rotation_from_a_cross_signed_previous_key() {
+    let old = SigningKey::from_bytes(&OsIds.new_secret());
+    let tenants = [(Uuid::from_u128(0xA5F3), Uuid::from_u128(0xB5F3), "oml")];
+    let Some((db_name, store)) = poc_chains_store(&old, &tenants).await else {
+        return;
+    };
+    let (head, _) = base_url()
+        .rsplit_once('/')
+        .map(|(h, p)| (h.to_owned(), p.to_owned()))
+        .expect("DATABASE_URL names a database path");
+    let mut superuser = PgConnection::connect(&format!("{head}/{db_name}"))
+        .await
+        .expect("the superuser connects");
+    superuser
+        .execute("SET session_replication_role = replica")
+        .await
+        .expect("past the append-only guard");
+    let tampered = sqlx::query(
+        "UPDATE journal SET sig = (SELECT sig FROM journal WHERE tenant_id = $1 AND seq = 3) \
+         WHERE tenant_id = $1 AND seq = 2",
+    )
+    .bind(tenants[0].0)
+    .execute(&mut superuser)
+    .await
+    .expect("tamper the middle event")
+    .rows_affected();
+    assert_eq!(tampered, 1);
+    superuser.close().await.expect("close");
+    let ids = enumerate_tenants(store.pool()).await.expect("enumerate");
+    let before = head_seqs(&store, &ids).await;
+
+    let new = SigningKey::from_bytes(&OsIds.new_secret());
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(oml_app::domain::keys::cross_sign_rotation(
+            &old,
+            &new.verifying_key(),
+        )),
+    };
+    let refused = start_rotated(&store, new, Some(previous)).await;
+    let failure = refused.fork_check.as_ref().expect_err("writes are refused");
+    assert!(failure.starts_with("journal_key_changed:"), "{failure}");
+    assert!(failure.contains("previous_chain_unverified"), "{failure}");
+    let (_, _, body) = send(&refused.router, "GET", "/readyz", Call::default()).await;
+    assert_eq!(
+        body["checks"]["journal_key"], "previous_chain_unverified",
+        "{body}"
+    );
+    assert_eq!(
+        head_seqs(&store, &ids).await,
+        before,
+        "no rotation on a tampered chain"
+    );
+    drop(refused);
+    drop(store);
+    drop_db(&db_name).await;
+}
+
 #[tokio::test]
 async fn auth_and_media_refusals() {
     let Some(rig) = fresh_rig().await else {
