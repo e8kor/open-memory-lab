@@ -2439,6 +2439,81 @@ async fn a_tip_key_at_an_in_progress_ancestor_is_served_the_held_guardrail_and_s
     );
 }
 
+/// A `latest` key, and a `tip` key read as `latest` because its person is
+/// disabled, at an ancestor of an in-progress root are served no held
+/// guardrail, no held steering and no held skill from below it, while a
+/// `tip` key is served all three: a release-bound read never serves another
+/// author's held row (ADR-0080 d16, the note of 2026-12-03; ADR-0085 d6,
+/// R7; #458; review finding read-5).
+#[tokio::test]
+async fn a_latest_or_lapsed_key_at_an_in_progress_ancestor_is_served_nothing_held_below_it() {
+    let w = world().await;
+    w.mark(w.proj).await;
+    let admin = w.boot.admin_key.value.clone();
+    w.instruction(
+        &w.ann,
+        "g1",
+        MemoryKind::Guardrail,
+        "Ask before draining a pool.",
+        w.proj,
+    )
+    .await;
+    w.instruction(
+        &w.ann,
+        "s1",
+        MemoryKind::Steering,
+        "Prefer the canary pool for rollouts.",
+        w.proj,
+    )
+    .await;
+    w.skill(&w.ann, "k1", "canary", "Drain the canary.", w.proj)
+        .await;
+    let reader = |principal: &'static str, used_by: UsedBy| {
+        key(
+            &w.app,
+            &admin,
+            Role::Reader,
+            used_by,
+            None,
+            principal,
+            vec![grant(w.crew, Role::Reader)],
+        )
+    };
+    // The suite's keys fold at tip; an admin narrows this one to latest.
+    let latest = reader("lena", UsedBy::Agent).await.expect("lena");
+    w.app
+        .set_key_binding(
+            admin.as_str(),
+            Reference::Id(latest.key_id),
+            oml_app::domain::binding::Binding::Latest,
+            Some("narrowed to latest"),
+        )
+        .await
+        .expect("narrowed");
+    let lapsed = reader("lee", UsedBy::Person).await.expect("lee");
+    counted::link_to(&w.app, &admin, lapsed.key_id, "lee").await;
+    let tip = reader("tia", UsedBy::Agent).await.expect("tia");
+    for key in [&tip, &lapsed] {
+        assert_eq!(w.guardrails_at(key, w.crew).await.len(), 1, "the tip");
+        assert_eq!(w.steering_at(key, w.crew).await.len(), 1, "the tip");
+        assert_eq!(w.offered(key, w.crew, false).await.len(), 1, "the tip");
+    }
+    let ops = counted::linker(&w.app, &admin).await;
+    let by = counted::session_of(&w.app, &ops, oml_app::app::Capacity::Admin).await;
+    w.app
+        .disable_web_user_with_reason(&by, &Name::parse("lee").expect("a name"), Some("lee left"))
+        .await
+        .expect("lee is disabled");
+    for (key, what) in [
+        (&latest, "a latest key"),
+        (&lapsed, "a disabled person's tip key"),
+    ] {
+        assert!(w.guardrails_at(key, w.crew).await.is_empty(), "{what}");
+        assert!(w.steering_at(key, w.crew).await.is_empty(), "{what}");
+        assert!(w.offered(key, w.crew, false).await.is_empty(), "{what}");
+    }
+}
+
 /// Guardrails and steering served from below the scope node join the
 /// scope's own as a union: a promoted rule on the scope node and a held
 /// one below are both served, and nothing is dropped for a clash
