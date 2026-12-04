@@ -510,6 +510,8 @@ where
         headers: HeaderMap,
     ) -> Response {
         let inner = async {
+            // A journalled read is a write (ADR-0002 d7f).
+            st.require_writes_open()?;
             let acting = acting(&headers, None)?;
             if let Some(other) = params
                 .keys()
@@ -561,6 +563,8 @@ where
         headers: HeaderMap,
     ) -> Response {
         let inner = async {
+            // A journalled read is a write (ADR-0002 d7f).
+            st.require_writes_open()?;
             let acting = acting(&headers, None)?;
             if let Some(other) = params.keys().find(|k| k.as_str() != "reason") {
                 return Err(
@@ -658,9 +662,9 @@ where
                 "workspace.restore",
                 &digest,
                 move |st, acting| async move {
-                    let done = st
-                        .app
-                        .restore_release(acting.bearer(), node, &req.to)
+                    // On the heap: the restore's future outgrows a 2 MiB
+                    // worker stack in a debug build (review finding data-2).
+                    let done = Box::pin(st.app.restore_release(acting.bearer(), node, &req.to))
                         .await
                         .map_err(|e| map_app_error(e, ErrorContext::Write))?;
                     Ok(json!({ "items": done.iter().map(|d| json!({

@@ -400,6 +400,13 @@ async fn drop_dbs(created: &Mutex<Vec<String>>) {
 /// The suite runs on its own thread with a 64 MiB stack: polling its largest
 /// laws in a debug build outgrows the 2 MiB a test thread gets, which aborts
 /// the whole binary with a stack overflow rather than failing one test.
+/// The overflow is the suite's own composition (review finding data-2,
+/// checked 2026-12-04: it overflows on 2 MiB): one async function awaits
+/// every law of the port in turn, and an unoptimised build gives each
+/// awaited law's future its own slot in that function's poll frame, so the
+/// frame grows with the number of laws. No served path composes the laws;
+/// each store call they make is served one per request, and the lead's
+/// request paths run on the 2 MiB test stack in its HTTP suite.
 #[test]
 fn journal_store_contract_suite() {
     std::thread::Builder::new()

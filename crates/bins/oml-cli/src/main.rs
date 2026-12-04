@@ -10313,6 +10313,10 @@ fn journal_key_doctor(ready: Option<&(u16, Value)>) -> Option<String> {
             "ok journal.key_changed: every chain's head is the lead's key's, or its rotation is journalled"
                 .to_owned(),
         ),
+        "previous_chain_unverified" => Some(
+            "fail journal.key_changed: previous_chain_unverified: a chain's head is the previous key's but the chain does not verify under it, so no rotation was journalled and every write is refused; run oml audit verify-chain to find the break and restore the store from a backup taken before it (ADR-0002 d7g)"
+                .to_owned(),
+        ),
         reason => Some(format!(
             "fail journal.key_changed: {reason}: the keyring's journal key did not sign a chain's head and no rotation was journalled, so every write is refused; set journal.previous_public_key and journal.previous_key_cross_sig (the old key's signature over the rotation message) and restart, or restore the previous key"
         )),
@@ -11900,6 +11904,19 @@ mod tests {
         let line = journal_key_doctor(Some(&refused)).expect("a line");
         assert!(
             line.starts_with("fail journal.key_changed: no_previous_key:"),
+            "{line}"
+        );
+        // export-3: a chain the previous key cannot verify is a break to
+        // restore from, not a setting to add (ADR-0002 d7g).
+        let broken = (
+            503,
+            json!({"checks": {"journal_key": "previous_chain_unverified"}}),
+        );
+        let line = journal_key_doctor(Some(&broken)).expect("a line");
+        assert!(
+            line.starts_with("fail journal.key_changed: previous_chain_unverified:")
+                && line.contains("oml audit verify-chain")
+                && !line.contains("journal.previous_public_key"),
             "{line}"
         );
         let ok = (200, json!({"checks": {"journal_key": "ok"}}));

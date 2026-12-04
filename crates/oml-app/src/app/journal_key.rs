@@ -4,7 +4,7 @@
 //! cross-signed by the old one, before anything else is written on it.
 
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
-use oml_domain::event_types;
+use oml_domain::{ChainHead, KeySet, event_types};
 use uuid::Uuid;
 
 use super::{App, commit_request};
@@ -44,6 +44,12 @@ pub enum JournalKeyRefusal {
     /// the previous key over the rotation message naming the lead's key.
     #[error("cross_sig_invalid")]
     CrossSigInvalid,
+    /// The head verifies under the previous key, but the stored chain does
+    /// not verify against its stored head under the previous key and the
+    /// rotations already in it: the new key never endorses a forked or
+    /// tampered head (d7, d7g).
+    #[error("previous_chain_unverified")]
+    PreviousChainUnverified,
 }
 
 impl JournalKeyRefusal {
@@ -54,6 +60,7 @@ impl JournalKeyRefusal {
             JournalKeyRefusal::NoPreviousKey => "no_previous_key",
             JournalKeyRefusal::PreviousKeyMismatch => "previous_key_mismatch",
             JournalKeyRefusal::CrossSigInvalid => "cross_sig_invalid",
+            JournalKeyRefusal::PreviousChainUnverified => "previous_chain_unverified",
         }
     }
 }
@@ -69,9 +76,10 @@ where
     /// At the lead's start, `tenant_id`'s chain under this signer's key
     /// (d7b to d7d): read the head first; a head this key signed, or no
     /// chain, is [`JournalKeyOutcome::Current`]; a head `previous` signed,
-    /// with its cross-signature verifying, gets the rotation event, sealed
-    /// on it and committed alone; anything else journals nothing and is
-    /// the refusal that names why.
+    /// with its cross-signature verifying and the whole stored chain
+    /// verifying against its stored head under `previous` (d7g), gets the
+    /// rotation event, sealed on it and committed alone; anything else
+    /// journals nothing and is the refusal that names why.
     ///
     /// # Errors
     /// The store's; a refusal is the inner `Err`.
@@ -102,6 +110,24 @@ where
         }) else {
             return Ok(Err(JournalKeyRefusal::CrossSigInvalid));
         };
+        // The new key signs on nothing it has not verified: the whole chain,
+        // under the previous key and the rotations already in it, ending at
+        // the head read above (d7, d7g).
+        let events = self.whole_chain(tenant_id).await?;
+        let stated = ChainHead {
+            tenant_id,
+            seq: head.envelope.seq,
+            hash: head.hash,
+        };
+        if oml_domain::verify_chain(
+            &events,
+            &KeySet::new(vec![previous.public_key]),
+            Some(&stated),
+        )
+        .is_err()
+        {
+            return Ok(Err(JournalKeyRefusal::PreviousChainUnverified));
+        }
         let event = self.seal(
             Some(&head),
             tenant_id,

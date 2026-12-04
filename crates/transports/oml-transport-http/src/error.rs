@@ -1596,6 +1596,7 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
         // The lead's startup naming; no request reaches it, and a lead that
         // could not name its rows serves none (ADR-0026 d11).
         AppError::NamingRefused { .. } => ApiError::unavailable("names_assigned"),
+        AppError::WritesClosed => ApiError::unavailable("fork_check_failed"),
         // A stale or foreign pagination cursor (errors.md request.validation).
         AppError::Cursor(e) => ApiError::validation(e.to_string()),
         AppError::StoredResponse(e) => ApiError::internal(e),

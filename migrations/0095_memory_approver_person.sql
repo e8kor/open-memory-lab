@@ -1,3 +1,4 @@
+-- no-transaction
 -- 0095_memory_approver_person — whether the approving verdict that
 -- ratified a memory version came from a person's reviewer key, kept on its
 -- row (ADR-0080 d16; #460, the follow-up of #436).
@@ -27,24 +28,42 @@
 -- instruction_approvals took before, approver_used_by = 'person'; a row
 -- with no approval stays NULL and is counted.
 --
--- What it costs a live database: one nullable column, a catalog change;
--- then two UPDATEs per tenant, which read that tenant's promotion and
--- approval events once and rewrite each promoted row at most twice. They
--- fire no search trigger, since each names its columns and none names this
--- one. A lock is waited for at most 5 s.
-
-SET LOCAL lock_timeout = '5s';
-
-ALTER TABLE memories ADD COLUMN approver_person boolean;
-COMMENT ON COLUMN memories.approver_person IS
-    'Whether the approving verdict came from a person''s reviewer key: reviewer, used_by person, no crew, no profile (ADR-0080 d16; #460).';
+-- What it costs a live database, stated. The file is one DO statement run
+-- outside a migration transaction, `-- no-transaction`, and it commits after
+-- each step, as 0061 does, so no lock outlives its own step:
+--
+-- 1. One nullable column with no default: a catalog change on the parent and
+--    each partition under one short ACCESS EXCLUSIVE lock on memories,
+--    committed before any row is read.
+-- 2. Two UPDATEs per tenant under its row security, each tenant committed
+--    alone: they read that tenant's promotion and approval events once and
+--    rewrite each promoted row at most twice, holding ROW EXCLUSIVE on that
+--    tenant's partition, so reads never wait and writes wait only for the
+--    rows they touch.
+--
+-- They fire no search trigger, since each names its columns and none names
+-- this one. Each step waits at most 5 s for its lock, then the migration
+-- fails and is run again: the column is added only when missing, and a
+-- backfill run twice writes what it wrote once, so a retry resumes where
+-- the failure left off.
 
 DO $$
 DECLARE
     t uuid;
 BEGIN
+    SET LOCAL lock_timeout = '5s';
+    ALTER TABLE memories ADD COLUMN IF NOT EXISTS approver_person boolean;
+    COMMENT ON COLUMN memories.approver_person IS
+        'Whether the approving verdict came from a person''s reviewer key: reviewer, used_by person, no crew, no profile (ADR-0080 d16; #460).';
+    COMMIT;
+
+    -- The tenant list is read under 0003's startup policy; the loop's first
+    -- COMMIT materializes it, so the setting need only hold for its first
+    -- fetch.
     PERFORM set_config('oml.startup_check', 'on', true);
     FOR t IN SELECT id FROM tenants ORDER BY id LOOP
+        SET LOCAL lock_timeout = '5s';
+        PERFORM set_config('oml.startup_check', 'on', true);
         PERFORM set_config('oml.tenant_id', t::text, true);
         UPDATE memories m
            SET approver_person = v.person
@@ -71,7 +90,7 @@ BEGIN
            SET approver_person = (approver_used_by = 'person')
          WHERE tenant_id = t AND approver_person IS NULL
            AND approved_at IS NOT NULL AND approver_used_by IS NOT NULL;
+        COMMIT;
     END LOOP;
-    PERFORM set_config('oml.tenant_id', '', true);
-    PERFORM set_config('oml.startup_check', '', true);
-END $$;
+END
+$$;
