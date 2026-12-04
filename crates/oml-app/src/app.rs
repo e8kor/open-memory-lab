@@ -9636,21 +9636,23 @@ where
             {
                 continue;
             }
-            count += self
+            for act in self
                 .journal
                 .admin_acts(admin.tenant_id, Some(state))
                 .await?
-                .iter()
-                .filter(|a| admin_acts::to_confirm(&view, a, &now))
-                .count() as u64;
+            {
+                // And an act that waits on them as its reviewer person, a
+                // second admin person having confirmed it (answer 33; the
+                // note of 2026-12-04; review finding admin-4).
+                if admin_acts::to_confirm(&view, &act, &now)
+                    || self
+                        .waits_on_admin_as_reviewer(admin, &view, &act, &now)
+                        .await?
+                {
+                    count += 1;
+                }
+            }
         }
-        // And the acts that wait on them as the reviewer person, a second
-        // admin person having confirmed them (answer 33; the note of
-        // 2026-12-04; review finding admin-4).
-        count += self
-            .reviewer_acts_of_admin(admin, crate::types::AdminActsFilter::default())
-            .await?
-            .len() as u64;
         Ok(count)
     }
 
