@@ -891,18 +891,21 @@ where
             if let Some(c) = from {
                 query.push(("cursor".to_owned(), c.to_owned()));
             }
-            let page =
-                Self::documents_inner(st, &query, &ring_headers(presented), presented.connection)
-                    .await;
+            // A listing serves sizes, never text: no body is read (#486).
+            let page = Self::documents_inner(
+                st,
+                &query,
+                &ring_headers(presented),
+                presented.connection,
+                false,
+            )
+            .await;
             match page {
-                Ok(mut page) => {
-                    // The key's own held documents, which the scoped
-                    // listing does not serve, join the first page (R10).
-                    if from.is_none() {
-                        page.items
-                            .extend(Self::own_held_documents(st, presented, &[]).await);
-                    }
-                    resources.extend(document_listings(&page.items));
+                Ok(page) => {
+                    resources.extend(
+                        Self::document_page_entries(st, presented, &page.items, from.is_none())
+                            .await,
+                    );
                     if let Some(next) = page.next_cursor {
                         return Ok((resources, Some(format!("doc:{next}"))));
                     }
@@ -1069,6 +1072,12 @@ where
                 else {
                     return not_found(call);
                 };
+                if let Some(served) = contents["_meta"]["oml"]["artifact_id"]
+                    .as_str()
+                    .and_then(|a| uuid::Uuid::parse_str(a).ok())
+                {
+                    Self::log_resource_read(st, presented, uri, served).await;
+                }
                 return rpc_result(id, &json!({ "contents": [contents] }));
             }
             Err(UriRefusal::NotFound) => {
@@ -1102,6 +1111,7 @@ where
             return not_found(call);
         };
         let s = &skill.skill;
+        Self::log_resource_read(st, presented, uri, s.artifact_id).await;
         rpc_result(
             id,
             &json!({
@@ -1130,11 +1140,13 @@ where
 
     /// The key's own held documents, at most one page, narrowed by `extra`
     /// (R10): the own-work listing, which serves a key its held rows. A
-    /// refused or failed read lists none.
+    /// refused or failed read lists none. `bodies` false reads none of
+    /// their text (#486).
     async fn own_held_documents(
         st: &Self,
         presented: Presented<'_>,
         extra: &[(String, String)],
+        bodies: bool,
     ) -> Vec<oml_app::types::ServedMemory> {
         let mut query = vec![
             ("own".to_owned(), "true".to_owned()),
@@ -1142,10 +1154,142 @@ where
             ("limit".to_owned(), DOCUMENT_PAGE.to_string()),
         ];
         query.extend_from_slice(extra);
-        Self::documents_inner(st, &query, &ring_headers(presented), presented.connection)
-            .await
-            .map(|page| page.items)
-            .unwrap_or_default()
+        Self::documents_inner(
+            st,
+            &query,
+            &ring_headers(presented),
+            presented.connection,
+            bodies,
+        )
+        .await
+        .map(|page| page.items)
+        .unwrap_or_default()
+    }
+
+    /// Logs a served `resources/read` of `artifact_id` at `uri` in the recall
+    /// telemetry, kind `resource_read` (#479). A failure to record is logged
+    /// and never fails the read, as a recall's event never fails the recall
+    /// (ADR-0054 d2).
+    async fn log_resource_read(
+        st: &Self,
+        presented: Presented<'_>,
+        uri: &str,
+        artifact_id: uuid::Uuid,
+    ) {
+        let headers = ring_headers(presented);
+        let recorded = match crate::acting(&headers, presented.connection) {
+            Ok(acting) => st
+                .app
+                .record_resource_read(acting.bearer(), uri, artifact_id)
+                .await
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.message),
+        };
+        if let Err(reason) = recorded {
+            tracing::warn!(%reason, "a resource read was not recorded");
+        }
+    }
+
+    /// The `resources/list` entries of one page of the scoped listing,
+    /// each document once across every page (ADR-0081 d6, R10; #485). A
+    /// document is listed on the page that holds its first row in the
+    /// listing's order, newest first, the key's own held documents counting
+    /// as the first page's, as R10 merges them there; its entry is read
+    /// from every version of it the key reads, so a promoted tip on a later
+    /// page and a held edit on an earlier one make one entry. Each document
+    /// that is not complete on the first page costs one body-less read of
+    /// its claim key at the listing's own scope.
+    async fn document_page_entries(
+        st: &Self,
+        presented: Presented<'_>,
+        items: &[oml_app::types::ServedMemory],
+        first_page: bool,
+    ) -> Vec<Value> {
+        use oml_app::domain::MemoryStatus;
+        type Doc<'a> = (Option<&'a str>, &'a str);
+        let position = |m: &oml_app::types::ServedMemory| {
+            (m.memory.created_at.as_str().to_owned(), m.memory.memory_id)
+        };
+        // The own held set as the first page merges it, read again on every
+        // page, so a later page knows what the first one listed.
+        let own_held = Self::own_held_documents(st, presented, &[], false).await;
+        // The first row of this page: a document with a row before it was
+        // met on an earlier page.
+        let boundary = items.first().map(position);
+        let mut on_page: Vec<&oml_app::types::ServedMemory> = items.iter().collect();
+        if first_page {
+            on_page.extend(own_held.iter());
+        }
+        let mut order: Vec<Doc<'_>> = Vec::new();
+        for m in &on_page {
+            let at = (m.workspace_path.as_deref(), m.memory.claim_key.as_str());
+            if !order.contains(&at) {
+                order.push(at);
+            }
+        }
+        let mut entries = Vec::new();
+        for (path, key) in order {
+            let of_doc = |m: &&oml_app::types::ServedMemory| {
+                (m.workspace_path.as_deref(), m.memory.claim_key.as_str()) == (path, key)
+            };
+            let here: Vec<oml_app::types::ServedMemory> =
+                on_page.iter().copied().filter(of_doc).cloned().collect();
+            // On the first page a document with its promoted tip here is
+            // complete: every newer row sorts before the tip, so here too.
+            let complete = first_page
+                && here
+                    .iter()
+                    .any(|m| m.memory.status == MemoryStatus::Promoted);
+            let (scoped, mine): (Vec<_>, Vec<_>) = if complete {
+                (here, Vec::new())
+            } else {
+                let query = vec![
+                    ("claim_key".to_owned(), key.to_owned()),
+                    ("limit".to_owned(), DOCUMENT_PAGE.to_string()),
+                ];
+                let read = Self::documents_inner(
+                    st,
+                    &query,
+                    &ring_headers(presented),
+                    presented.connection,
+                    false,
+                )
+                .await
+                .map(|page| page.items)
+                .unwrap_or_default();
+                let mut scoped: Vec<_> = read.into_iter().filter(|m| of_doc(&m)).collect();
+                // A failed read leaves this page's rows, as before #485.
+                for m in here {
+                    if !scoped
+                        .iter()
+                        .any(|s| s.memory.memory_id == m.memory.memory_id)
+                    {
+                        scoped.push(m);
+                    }
+                }
+                let mine: Vec<_> = own_held.iter().filter(of_doc).cloned().collect();
+                (scoped, mine)
+            };
+            let earlier = !first_page
+                && (!mine.is_empty()
+                    || boundary
+                        .as_ref()
+                        .is_some_and(|b| scoped.iter().any(|m| position(m) > *b)));
+            if earlier {
+                continue;
+            }
+            let mut versions = scoped;
+            for m in mine {
+                if !versions
+                    .iter()
+                    .any(|v| v.memory.memory_id == m.memory.memory_id)
+                {
+                    versions.push(m);
+                }
+            }
+            entries.extend(document_listings(&versions));
+        }
+        entries
     }
 
     /// A document URI's one content (ADR-0081 d6; the review's readings
@@ -1173,12 +1317,23 @@ where
             ("claim_key".to_owned(), key.clone()),
             ("limit".to_owned(), DOCUMENT_PAGE.to_string()),
         ];
-        let mut page =
-            Self::documents_inner(st, &query, &ring_headers(presented), presented.connection)
-                .await
-                .ok()?;
+        let mut page = Self::documents_inner(
+            st,
+            &query,
+            &ring_headers(presented),
+            presented.connection,
+            true,
+        )
+        .await
+        .ok()?;
         page.items.extend(
-            Self::own_held_documents(st, presented, &[("claim_key".to_owned(), key.clone())]).await,
+            Self::own_held_documents(
+                st,
+                presented,
+                &[("claim_key".to_owned(), key.clone())],
+                true,
+            )
+            .await,
         );
         let on_node = |m: &&oml_app::types::ServedMemory| {
             m.memory.claim_key == key
@@ -1964,10 +2119,13 @@ where
                 Value::Object(item)
             })
             .collect();
-        out.insert(
-            "brief".to_owned(),
-            json!({ "items": items, "budget": view["brief"]["budget"] }),
-        );
+        let mut brief = json!({ "items": items, "budget": view["brief"]["budget"] });
+        // The members a `latest` or pinned key was not served, named as the
+        // workspace read names them (ADR-0085 d6).
+        if let (Some(skipped), Some(obj)) = (view["brief"].get("skipped"), brief.as_object_mut()) {
+            obj.insert("skipped".to_owned(), skipped.clone());
+        }
+        out.insert("brief".to_owned(), brief);
         Ok(Value::Object(out))
     }
 }
@@ -2017,6 +2175,15 @@ fn claim_item(m: &Value) -> Map<String, Value> {
     ]
     .into_iter()
     .map(|(from, to)| (to.to_owned(), m[from].clone()))
+    .chain(
+        // A release-bound key's marks, present only where the ring serves
+        // them, so an agent reads over MCP what the HTTP item says: the
+        // tip served in place of a release, a pinned release since
+        // withdrawn, a lapsed `reviewer_tip` key (ADR-0085 d6, D2, R4).
+        ["binding_fallback", "withdrawn", "reviewer_tip_lapsed"]
+            .into_iter()
+            .filter_map(|field| m.get(field).map(|v| (field.to_owned(), v.clone()))),
+    )
     .collect()
 }
 
@@ -2497,6 +2664,7 @@ mod tests {
         oml_app::types::Approval {
             used_by: oml_app::domain::UsedBy::Person,
             same_user: Some(false),
+            person: Some(true),
             at: oml_app::domain::EventTime::parse("2026-11-19T10:00:00.000000Z").expect("time"),
             fix: Some(oml_app::types::FixMark {
                 fix_id: uuid::Uuid::nil(),

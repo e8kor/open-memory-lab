@@ -8,7 +8,7 @@ use uuid::Uuid;
 use oml_domain::admin_act::{AdminActClass, AdminActKind};
 use oml_domain::name::{Name, NamedKind};
 use oml_domain::web::{Email, check_user, session_key_names};
-use oml_domain::{Sha256Hash, event_types};
+use oml_domain::{EventTime, Sha256Hash, event_types};
 
 use super::App;
 use crate::ports::{Clock, IdGen, MetadataFold, Scanner, Signer, WebStore};
@@ -111,13 +111,20 @@ where
         } else {
             AdminActKind::ChangePerson
         };
+        // The flag's acceptance, so a contest restores it (ADR-0097 d8,
+        // d11; #536).
+        let admin_since = match (standing, &existing) {
+            (Some(_), Some(e)) => self.admin_since_of(tenant_id, &e.user).await?,
+            _ => None,
+        };
         let (target, effect) = match (standing, &existing) {
             (Some(_), Some(e)) => (
                 json!({ "user": e.user.as_str(), "admin": req.admin, "to_user": req.user.as_str(),
                         "email_digest": req.email.digest().to_prefixed() }),
                 json!({
                     "before": { "email": req.email.as_str(), "user": e.user.as_str(),
-                                "admin": true, "disabled": e.disabled_at.is_some() },
+                                "admin": true, "disabled": e.disabled_at.is_some(),
+                                "admin_since": admin_since.as_ref().map(EventTime::as_str) },
                     "after": { "user": req.user.as_str(), "admin": req.admin },
                 }),
             ),
@@ -309,6 +316,9 @@ where
         let act = match act {
             Some(act) if kind.class() == AdminActClass::AgainstAdmin => {
                 let mut act = act;
+                // The flag's acceptance, so a contest restores it (ADR-0097
+                // d8, d11; #536).
+                let admin_since = self.admin_since_of(tenant_id, &entry.user).await?;
                 // The entry as it was, its pinned subjects included, so the
                 // contest-only sign-in matches a removed admin as their entry
                 // stood (ADR-0097 d8, the operator's decision of 2026-11-27).
@@ -319,7 +329,8 @@ where
                                 "github_subject": entry.github_subject,
                                 // Restored too (re-review of core-8).
                                 "terms_version": entry.terms_version,
-                                "disabled_at": entry.disabled_at.as_ref().map(|t| t.as_str()) },
+                                "disabled_at": entry.disabled_at.as_ref().map(|t| t.as_str()),
+                                "admin_since": admin_since.as_ref().map(EventTime::as_str) },
                 });
                 Some(act)
             }

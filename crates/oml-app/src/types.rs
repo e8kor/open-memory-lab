@@ -549,8 +549,12 @@ pub enum AdminActRefusal {
     /// reviewer's confirmation is not built in v0.8.6, so outside
     /// `sole_admin` the grant is refused by name rather than confirmed by an
     /// admin alone (review
-    /// finding core-9; the fix round's note of 2026-11-28).
-    InProgressSubtree,
+    /// finding core-9; the fix round's note of 2026-11-28). Since v0.9.1 the
+    /// act waits on both instead, and an admin person who would confirm
+    /// it after a second admin person already has is told the reviewer
+    /// person's confirmation is what it waits on (amendment of 2026-12-03,
+    /// answer 33).
+    ReviewerRequired,
     /// A profile raise's confirmation found a member the act changes, the
     /// profile or an override, moved since the act recorded it: the
     /// confirmation would apply a change against a state no admin reviewed
@@ -576,7 +580,7 @@ impl AdminActRefusal {
             AdminActRefusal::FewerThanThree => "fewer_than_three",
             AdminActRefusal::NotFrozen => "not_frozen",
             AdminActRefusal::FreezeTooRecent => "freeze_too_recent",
-            AdminActRefusal::InProgressSubtree => "in_progress_subtree",
+            AdminActRefusal::ReviewerRequired => "reviewer_required",
             AdminActRefusal::ChangedSince => "changed_since",
         }
     }
@@ -623,8 +627,8 @@ impl AdminActRefusal {
             AdminActRefusal::ChangedSince => {
                 "the account's profile or one of its overrides has moved since the act was taken: decline the act and send the change again"
             }
-            AdminActRefusal::InProgressSubtree => {
-                "an admin's grant into an in-progress subtree also waits on a person holding reviewer there, which this build does not take yet: grant outside the subtree, or let the subtree's own people issue the key"
+            AdminActRefusal::ReviewerRequired => {
+                "a second admin person has confirmed this act; it waits on a person holding reviewer in the in-progress workspace it reaches"
             }
         }
     }
@@ -634,7 +638,6 @@ impl AdminActRefusal {
     pub fn field(self) -> &'static str {
         match self {
             AdminActRefusal::KeyPending => "key",
-            AdminActRefusal::InProgressSubtree => "/grants",
             _ => "act",
         }
     }
@@ -742,14 +745,6 @@ pub enum KeyRotationRefusal {
     Expired,
     /// A grace longer than 24 hours.
     GraceTooLong,
-    /// An admin names another admin's key: until the confirmation of
-    /// ADR-0097 lands in v0.8.6, an admin rotates its own admin key alone
-    /// (the operator's decision of 2026-11-25).
-    NotAdminsKey,
-    /// An admin names a key in a person's root, a user key or one linked
-    /// to a person: that person rotates it from their own session (the
-    /// operator's decision of 2026-11-25).
-    InPersonsRoot,
     /// A person's session names a key of theirs whose role the console
     /// never issues: a person rotates the contributor, reader and
     /// submitter keys alone, as `issue_own_key` admits them.
@@ -777,8 +772,6 @@ impl KeyRotationRefusal {
             KeyRotationRefusal::CutOff => "cut_off",
             KeyRotationRefusal::Expired => "expired",
             KeyRotationRefusal::GraceTooLong => "grace_too_long",
-            KeyRotationRefusal::NotAdminsKey => "not_admins_key",
-            KeyRotationRefusal::InPersonsRoot => "in_persons_root",
             KeyRotationRefusal::NotPersonsRole => "not_persons_role",
         }
     }
@@ -800,12 +793,6 @@ impl KeyRotationRefusal {
             }
             KeyRotationRefusal::GraceTooLong => {
                 "grace_seconds is a whole number from 0 to 86400 (24 hours)"
-            }
-            KeyRotationRefusal::NotAdminsKey => {
-                "an admin rotates its own admin key, not another admin's"
-            }
-            KeyRotationRefusal::InPersonsRoot => {
-                "a key in a person's root is rotated by that person, from their own session"
             }
             KeyRotationRefusal::NotPersonsRole => {
                 "a person rotates their contributor, reader and submitter keys; a reviewer or curator key rotates itself"
@@ -870,6 +857,11 @@ pub struct RotatedKey {
     pub rotated_at: EventTime,
     pub previous_valid_until: Option<EventTime>,
     pub journal_seq: u64,
+    /// The admin act of a rotation of another admin's key or a person's
+    /// key, and its state: `pending_confirmation` until a second admin
+    /// person confirms it, its value authenticating nothing until then
+    /// (ADR-0097 d14; amendment of 2026-12-03, answer 32).
+    pub admin_act: Option<(Uuid, oml_domain::admin_act::AdminActState)>,
 }
 
 impl KeyLimitsRefusal {
@@ -1914,6 +1906,12 @@ pub struct MemoryRecord {
     pub is_tip: bool,
     /// The `at` of the event that promoted this version; `None` until then.
     pub promoted_at: Option<EventTime>,
+    /// The `at` of the `review.reject` or `memory.withdrawn` that ended this
+    /// held version; `None` on every other state, and on a version ended
+    /// before migration 0094 whose event the journal does not hold. Served
+    /// to the author's own key set alone, never naming who decided
+    /// (ADR-0083 d15; ADR-0077 d2; #487).
+    pub decided_at: Option<EventTime>,
     /// A retirement version: ratified as tip, it retires the claim (ADR-0025
     /// d11).
     pub retirement: bool,
@@ -2072,6 +2070,12 @@ pub struct Approval {
     /// as the promotion's event marks it (ADR-0055 d7); `None` on a version
     /// ratified before the mark.
     pub same_user: Option<bool>,
+    /// Whether the approving key was a person's reviewer key at the
+    /// verdict: reviewer, used by a person, no crew, no profile
+    /// ([`oml_domain::is_person_reviewer`]); `None` on a row promoted
+    /// before migration 0095 whose verdict the journal does not name
+    /// (ADR-0080 d16; #460).
+    pub person: Option<bool>,
     /// The verdict's `at`.
     pub at: EventTime,
     /// The admin fix the version is served because of: `approver.act` is
@@ -2328,6 +2332,26 @@ pub struct ServedMemory {
     /// held listing and the named read only (ADR-0084 d4; ADR-0083 d11;
     /// ADR-0055 d2); `None` elsewhere and on a version no import wrote.
     pub import_provenance: Option<Box<serde_json::Value>>,
+    /// A held version that continues a claim whose earlier versions were
+    /// all demoted (ADR-0089 O8): those versions and the fixes that demoted
+    /// them, on the surfaces a reviewer judges from (the review serve, the
+    /// held listing and the named read); `None` elsewhere and on every
+    /// other version (#503).
+    pub continues_demoted: Option<Box<ContinuesDemoted>>,
+}
+
+/// What a reviewer is told of a held version that continues a claim whose
+/// approved versions were all demoted: it replaces nothing, yet its claim
+/// had versions before it (ADR-0089 O8; #503).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContinuesDemoted {
+    /// The claim's demoted versions below this one, ascending.
+    pub versions: Vec<u32>,
+    /// Every admin fix on the claim in its workspace, whichever version
+    /// it names, and an import rollback by its own id when one of its
+    /// members is a version of the claim, oldest first (the operator,
+    /// 2026-12-03).
+    pub fix_ids: Vec<Uuid>,
 }
 
 impl ServedMemory {
@@ -3623,6 +3647,10 @@ pub struct ListingFilter {
     /// On the tips scope: the tips at this instant and the held rows
     /// recorded by it, instead of today's tips (ADR-0059 d15, d19).
     pub as_of: Option<EventTime>,
+    /// Whether the rows carry their bodies. `false` selects none, nor the
+    /// search text, which carries a titled version's body; `body_bytes`
+    /// still says each body's size, as `resources/list` serves it (#486).
+    pub bodies: bool,
 }
 
 /// One state a listing admits: a status, whether the row must be its
@@ -3814,6 +3842,10 @@ pub struct ListRequest {
     /// refused with `own`, `author` and a tip or `promoted_since` clause
     /// (ADR-0059 d14, d19).
     pub as_of: Option<EventTime>,
+    /// Whether the rows carry their bodies: `false` for MCP's
+    /// `resources/list`, which serves each document's size and never its
+    /// text (ADR-0081 d6; #486). Every API listing sets `true`.
+    pub bodies: bool,
 }
 
 /// One listing page: summaries as the calling key is served them, and the
@@ -4176,11 +4208,17 @@ pub struct BriefEdgeListed {
 
 /// A workspace's brief as the workspace read and the session-start hook
 /// serve it: the ratified members the key reads that are still served
-/// tips, in ratification order, cut by `brief.max_tokens` (ADR-0046 d8, d9).
+/// tips, in ratification order, cut by `brief.max_tokens` (ADR-0046 d8, d9);
+/// for a `latest` or pinned key each member as its binding serves it
+/// (ADR-0085 d6, D2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Brief {
     pub items: Vec<ServedMemory>,
     pub budget: oml_domain::budget::Budget,
+    /// The workspaces whose members a `latest` or pinned key was not served,
+    /// a public node outside its scope with no published release, each
+    /// named `none_published` (decision 2 of 2026-11-29); empty otherwise.
+    pub skipped: Vec<crate::federation::SkippedSource>,
 }
 
 /// The stored idempotent response of a claim-edge proposal, the committed
@@ -4597,6 +4635,35 @@ impl FixState {
     }
 }
 
+/// An admin's allowance of one workspace's export under `own_root`, as
+/// stored (ADR-0084 d10; migration 0054): in force while `until` is `None`
+/// or later than the export's instant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportAllowance {
+    pub workspace_id: Uuid,
+    pub until: Option<EventTime>,
+    pub set_by_key_id: Uuid,
+}
+
+/// The tenant's export settings, as `GET /v2/tenant/export-policy` answers
+/// them (ADR-0084 I9's note of 2026-12-03).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportSettings {
+    pub policy: oml_domain::export::ExportPolicy,
+    pub allowances: Vec<ExportAllowance>,
+    /// The server's instant of the read: an allowance is in force when its
+    /// `until` is absent or later.
+    pub at: EventTime,
+}
+
+/// An export-policy or allowance act's outcome: the settings as they now
+/// stand, and the act when it waits on a second admin person (ADR-0097 d5).
+#[derive(Debug, Clone)]
+pub struct ExportActTaken {
+    pub now: ExportSettings,
+    pub pending: Option<AdminActRecord>,
+}
+
 /// An admin's fix as stored (ADR-0089 d3, d15, d16; migration 0064).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixRecord {
@@ -4679,20 +4746,48 @@ pub(crate) const DAY_US: i64 = 86_400 * 1_000_000;
 /// install; with no row held it covers nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthenticationCoverage {
-    /// The oldest day any tenant's row holds, `YYYY-MM-DD`; `None` with no
-    /// row held.
-    pub oldest_day: Option<String>,
-    /// When the table was installed: the migration's time.
+    /// The newest days the server ran, `YYYY-MM-DD`, oldest first, at most
+    /// [`HEARTBEAT_DAYS_READ`] (0090; answer 35 of 2026-12-03).
+    pub heartbeat_days: Vec<String>,
+    /// When the authentication table was installed: 0076's time.
     pub installed_at: EventTime,
 }
 
+/// How many of the newest heartbeat days the coverage read takes: enough
+/// for recovery's 30 days and a margin, so the doctor's coverage reads at
+/// most this many days (answer 35 of 2026-12-03).
+pub const HEARTBEAT_DAYS_READ: i64 = 64;
+
 impl AuthenticationCoverage {
-    /// When the coverage starts: the oldest retained row's day, bounded
-    /// below by the install; `None` with no row held, which covers nothing.
+    /// When the coverage starts at `now` (answer 35 of 2026-12-03): the
+    /// first day of the contiguous run of heartbeat days that ends today or
+    /// yesterday, bounded below by the install; `None` when no heartbeat is
+    /// that recent, which covers nothing. A day with no heartbeat, the
+    /// server down all day, ends the run, failing closed.
     #[must_use]
-    pub fn since(&self) -> Option<EventTime> {
-        let day = self.oldest_day.as_deref()?;
-        let start = EventTime::parse(&format!("{day}T00:00:00.000000Z")).ok()?;
+    pub fn since(&self, now: &EventTime) -> Option<EventTime> {
+        let index = |day: &str| {
+            EventTime::parse(&format!("{day}T00:00:00.000000Z"))
+                .ok()
+                .map(|t| t.unix_micros().div_euclid(DAY_US))
+        };
+        let days: std::collections::BTreeSet<i64> = self
+            .heartbeat_days
+            .iter()
+            .filter_map(|d| index(d))
+            .collect();
+        let today = now.unix_micros().div_euclid(DAY_US);
+        let mut first = if days.contains(&today) {
+            today
+        } else if days.contains(&(today - 1)) {
+            today - 1
+        } else {
+            return None;
+        };
+        while days.contains(&(first - 1)) {
+            first -= 1;
+        }
+        let start = EventTime::from_unix_micros(first.saturating_mul(DAY_US))?;
         Some(if start.unix_micros() >= self.installed_at.unix_micros() {
             start
         } else {
@@ -4700,19 +4795,20 @@ impl AuthenticationCoverage {
         })
     }
 
-    /// The whole days covered at `now`, 0 with no row held.
+    /// The whole days covered at `now`, 0 when nothing is covered.
     #[must_use]
     pub fn days(&self, now: &EventTime) -> i64 {
-        self.since().map_or(0, |since| {
+        self.since(now).map_or(0, |since| {
             now.unix_micros().saturating_sub(since.unix_micros()) / DAY_US
         })
     }
 
-    /// Whether the table reaches back `days` whole days from `now`: never
-    /// with no row held, so a missing row is never read as dormancy.
+    /// Whether the coverage reaches back `days` whole days from `now`:
+    /// never with no recent heartbeat, so a missing day is never read as
+    /// dormancy.
     #[must_use]
     pub fn covers(&self, now: &EventTime, days: i64) -> bool {
-        self.since().is_some_and(|since| {
+        self.since(now).is_some_and(|since| {
             now.unix_micros().saturating_sub(since.unix_micros()) >= days.saturating_mul(DAY_US)
         })
     }

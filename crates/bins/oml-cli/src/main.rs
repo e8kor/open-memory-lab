@@ -446,7 +446,8 @@ enum KeysCommand {
         ttl: Option<String>,
         /// Why the code is minted; scanned and journalled with the mint.
         /// Outside a tenant that has only ever had one admin person an
-        /// admin's mint waits on a second admin person and requires it.
+        /// admin's mint waits on a second admin person and requires it; on
+        /// a terminal the CLI asks for one when it is not given.
         #[arg(long)]
         reason: Option<String>,
     },
@@ -506,6 +507,12 @@ enum KeysCommand {
         /// no value.
         #[arg(long, value_name = "FILE")]
         out: Option<std::path::PathBuf>,
+        /// Why the key is rotated; scanned and journalled. An admin's
+        /// rotation of another admin's key or a person's key waits on a
+        /// second admin person and requires it outside a tenant that has
+        /// only ever had one admin person.
+        #[arg(long)]
+        reason: Option<String>,
     },
     /// Revoke one key: it authenticates nothing afterwards on any path, and
     /// the keys it issued keep working. Journals key.revoked. An admin key
@@ -872,6 +879,33 @@ enum WorkspacesCommand {
     Crew {
         #[command(subcommand)]
         command: WorkspaceCrewCommand,
+    },
+    /// Show the tenant's export policy and its allowances; --set changes the
+    /// policy and journals tenant.export_policy_set. Admin key; a loosening
+    /// waits on another admin person unless the tenant has only ever had
+    /// one.
+    ExportPolicy {
+        /// `off`, `own_root` (a person exports only inside their own root, or
+        /// a workspace an admin allowed) or `allowed` (shared subtrees too).
+        #[arg(long, value_parser = ["off", "own_root", "allowed"])]
+        set: Option<String>,
+        /// Why: a loosening waits on another admin person and requires one,
+        /// unless the tenant has only ever had one admin person.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Allow one workspace's export under the own_root policy, until a time
+    /// or without an end; journals export.allowance_set. Admin key; waits on
+    /// another admin person unless the tenant has only ever had one.
+    ExportAllow {
+        /// Workspace id or name.
+        workspace: String,
+        /// An RFC 3339 instant the allowance ends at; omitted, it has no end.
+        #[arg(long)]
+        until: Option<String>,
+        /// Why: required when the allowance waits on another admin person.
+        #[arg(long)]
+        reason: Option<String>,
     },
     /// Export a workspace's subtree as a signed bundle encrypted to named age
     /// recipients, written to a new owner-only file. A person's key only;
@@ -2684,6 +2718,9 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
         } => {
             let client = resolve(cli, &stored)?;
             let path = format!("/v2/keys/{}/connect-codes", segment(key_ref)?);
+            // An admin's mint is widening and, outside `sole_admin`, is
+            // refused without a reason (ADR-0097 d5, d6, d26; #569).
+            let reason = reason_or_prompt(reason.as_deref(), "the connect code")?;
             let mut body = match ttl {
                 Some(ttl) => json!({ "ttl_seconds": parse_ttl(ttl).map_err(CliError::Local)? }),
                 None => json!({}),
@@ -2708,6 +2745,7 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     key_ref,
                     grace,
                     out,
+                    reason,
                 },
         } => {
             if cli.json && out.is_some() {
@@ -2715,7 +2753,7 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     "--out writes the value to a file and prints none; drop --json",
                 ));
             }
-            let body = match grace {
+            let mut body = match grace {
                 Some(grace) => {
                     let secs = parse_ttl(grace)
                         .map_err(|e| CliError::Local(e.replacen("--ttl", "--grace", 1)))?;
@@ -2723,6 +2761,11 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 }
                 None => json!({}),
             };
+            // A rotation of another admin's key or a person's key is
+            // widening (ADR-0097 d14, d26).
+            if let Some(reason) = reason {
+                body["reason"] = json!(reason);
+            }
             let path = format!("/v2/keys/{}/rotate", segment(key_ref)?);
             let client = resolve(cli, &stored)?;
             // The owner-only file is created and claimed before anything is
@@ -2743,10 +2786,19 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 }
             };
             let value = response["value"].as_str().unwrap_or_default();
-            let until = response["previous_valid_until"].as_str().map_or_else(
-                || "now: it no longer authenticates".to_owned(),
-                |t| t.to_owned(),
-            );
+            let pending = response["admin_act"]["state"] == "pending_confirmation";
+            let until = if pending {
+                format!(
+                    "the confirmation: the rotation waits on another admin person, who confirms it \
+                     with oml admin confirm {}, and the new value authenticates nothing until then",
+                    field(&response["admin_act"], "act_id")
+                )
+            } else {
+                response["previous_valid_until"].as_str().map_or_else(
+                    || "now: it no longer authenticates".to_owned(),
+                    |t| t.to_owned(),
+                )
+            };
             match key_file {
                 Some(file) => {
                     let shown = file.shown().to_owned();
@@ -3087,6 +3139,58 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                         "declines"
                     }
                 );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Workspaces {
+            command: WorkspacesCommand::ExportPolicy { set, reason },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let (status, settings) = match set {
+                None => client.get("/v2/tenant/export-policy")?,
+                Some(policy) => client.put(
+                    "/v2/tenant/export-policy",
+                    &json!({ "policy": policy, "reason": reason }),
+                )?,
+            };
+            if cli.json {
+                print_json(&settings);
+            } else if status == 202 {
+                println!("{}", federation_pending("the export policy", &settings));
+            } else {
+                for line in export_settings_lines(&settings) {
+                    println!("{line}");
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Workspaces {
+            command:
+                WorkspacesCommand::ExportAllow {
+                    workspace,
+                    until,
+                    reason,
+                },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let (status, settings) = client.post(
+                &format!("/v2/workspaces/{}/export-allowance", segment(workspace)?),
+                &json!({ "until": until, "reason": reason }),
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&settings);
+            } else if status == 202 {
+                println!(
+                    "{}",
+                    federation_pending(&format!("the export allowance of {workspace}"), &settings)
+                );
+            } else {
+                for line in export_settings_lines(&settings) {
+                    println!("{line}");
+                }
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -4031,6 +4135,20 @@ fn federation_pending(what: &str, act: &Value) -> String {
     format!(
         "{what}: the change waits on another admin person (act {id}); they confirm it with oml admin confirm {id}"
     )
+}
+
+/// `oml workspaces export-policy`'s lines: the policy, then each allowance
+/// with its end (ADR-0084 d10).
+fn export_settings_lines(settings: &Value) -> Vec<String> {
+    let mut lines = vec![format!("export policy: {}", field(settings, "policy"))];
+    for a in settings["allowances"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "allowed: {} until {}",
+            field(a, "workspace_id"),
+            a["until"].as_str().unwrap_or("no end")
+        ));
+    }
+    lines
 }
 
 fn public_printed(workspace: &str, status: u16, response: &Value) -> String {
@@ -5872,10 +5990,12 @@ fn run_rescan(
         std::collections::BTreeMap::new();
     loop {
         let path = format!("/v2/admin/rescan?after_seq={after}");
+        // A maintenance key is held to a request budget, so a window answered
+        // 429 is asked again after its Retry-After, from the same cursor.
         let (_, page) = if record_held {
-            client.post(&path, &json!({}), &write_opts())?
+            client.post_waiting(&path, &json!({}), &write_opts())?
         } else {
-            client.get(&path)?
+            client.get_waiting(&path)?
         };
         version = page["scanner_version"].clone();
         scanned += page["scanned"].as_u64().unwrap_or(0);
@@ -7858,6 +7978,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     let mut waiting_edges: Option<usize> = None;
     let mut search_settings: Option<Value> = None;
     let mut federation_settings: Option<Value> = None;
+    let mut export_settings: Option<Value> = None;
     let mut usage_drift: Option<Result<Value, String>> = None;
     // The chat workspace's path and whether the server takes origin_kinds
     // (ADR-0063 d13).
@@ -7988,6 +8109,9 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
                 // The tenant's federation policy and its wide keys
                 // (ADR-0072 d12, Consequences).
                 federation_settings = client.get("/v2/federation").ok().map(|(_, v)| v);
+                // The tenant's export policy as the server serves it
+                // (ADR-0084 I9's note of 2026-12-03).
+                export_settings = client.get("/v2/tenant/export-policy").ok().map(|(_, v)| v);
                 // One event's window, read for the counts it carries
                 // (ADR-0074 d28).
                 rescan_read = Some(
@@ -8054,7 +8178,9 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     let mut lifecycle = lifecycle_doctor(rescan_read.as_ref());
     lifecycle.extend(public_doctor(rescan_read.as_ref()));
     lifecycle.extend(flagged_creates_doctor(rescan_read.as_ref()));
+    lifecycle.extend(stranded_skills_doctor(rescan_read.as_ref()));
     lifecycle.extend(binding_doctor(rescan_read.as_ref()));
+    lifecycle.extend(user_root_writers_doctor(rescan_read.as_ref()));
     lifecycle.extend(operator_token_doctor(ready.as_ref()));
     let lifecycle_warn = lifecycle.iter().any(|line| line.starts_with("warn"));
     let lifecycle_fail = lifecycle.iter().any(|line| line.starts_with("fail"));
@@ -8071,7 +8197,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     let uploads_warn = uploads.iter().any(|line| line.starts_with("warn"));
     let imports = imports_doctor(scrape.as_ref());
     let imports_warn = imports.iter().any(|line| line.starts_with("warn"));
-    let exports = exports_doctor(scrape.as_ref());
+    let exports = exports_doctor(export_settings.as_ref(), scrape.as_ref());
     // The sync failures of ADR-0057 d17 that the clone alone answers; the
     // stale count and the waiting edges are the sources lines'.
     let sync = oml_cli::sync::doctor::lines(
@@ -8653,13 +8779,33 @@ fn handlers_doctor(scrape: Option<&Scrape>) -> Vec<String> {
     lines
 }
 
-/// The `exports` section (ADR-0084 d10, d15; reading I9): the tenant's
-/// export policy, which is `own_root` while no route sets another, and the
+/// The `exports` section (ADR-0084 d10, d15; I9's note of 2026-12-03): the
+/// export policy the server serves at `GET /v2/tenant/export-policy`, read
+/// by an admin or maintenance key, with the allowances in force, and the
 /// bundles served since start, from the metrics listener.
-fn exports_doctor(scrape: Option<&Scrape>) -> Vec<String> {
-    let policy = "export_policy: own_root, the default: a person exports only inside their own \
-                  root, in history mode; no route sets another policy in this build"
-        .to_owned();
+fn exports_doctor(settings: Option<&Value>, scrape: Option<&Scrape>) -> Vec<String> {
+    let policy = match settings.and_then(|s| s["policy"].as_str()) {
+        Some(policy) => {
+            let in_force = settings
+                .and_then(|s| s["allowances"].as_array())
+                .into_iter()
+                .flatten()
+                .filter(|a| a["in_force"] == true)
+                .count();
+            format!(
+                "export_policy: {policy} ({}); {in_force} export allowance(s) in force",
+                match policy {
+                    "off" => "no workspace leaves the server",
+                    "allowed" => "a person exports shared subtrees too",
+                    _ =>
+                        "a person exports only inside their own root, or a workspace an admin allowed",
+                }
+            )
+        }
+        None => "export_policy: not read: an admin or maintenance key reads it at GET \
+                 /v2/tenant/export-policy"
+            .to_owned(),
+    };
     match scrape {
         Some(scrape) if scrape.0.contains("oml_exports") => {
             let mut lines = vec![
@@ -9166,6 +9312,52 @@ fn public_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// `binding.reviewer_tip_key` each `reviewer_tip` key still at `tip` (R1(b)
 /// of 2026-12-01), with the tenant's person count as an info line. A server
 /// before these fields reports none, and the lines are then absent.
+/// The admin's user-root lines (ADR-0044 d16; #345): the tenant keys that
+/// write, contributors and submitters acting for no person, with a
+/// submitter grant on a node inside a person's root, where only that
+/// person's keys start memories, so their new memories there are refused
+/// (`user_root.tenant_writers`, each key named to an admin key); and, an
+/// info line, the count of such keys whose submitter grant covers
+/// `universe`'s subtree, which reaches every root without naming one
+/// (`user_root.universe_writers`). Nothing from a server before the fields.
+fn user_root_writers_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
+    let Some(Ok(report)) = read else {
+        return Vec::new();
+    };
+    let Some(count) = report
+        .get("user_root_write_key_count")
+        .and_then(Value::as_u64)
+    else {
+        return Vec::new();
+    };
+    let mut lines = vec![if count == 0 {
+        "user_root.tenant_writers: 0".to_owned()
+    } else {
+        format!(
+            "warn user_root.tenant_writers: {count} tenant key(s) hold a submitter grant on a node inside a person's root, where only that person's keys start memories, so their new memories there are refused (submission.user_root_refused); issue each agent a key with --user <user>"
+        )
+    }];
+    for k in report
+        .get("user_root_write_keys")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        lines.push(format!(
+            "warn user_root.tenant_writers: key {}",
+            k.as_str().unwrap_or("?")
+        ));
+    }
+    let universe = report
+        .get("user_root_universe_write_key_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    lines.push(format!(
+        "info user_root.universe_writers: {universe} tenant key(s) hold a submitter grant over universe's subtree, which reaches every person's root; their new memories inside a root are refused"
+    ));
+    lines
+}
+
 fn binding_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
     let Some(Ok(report)) = read else {
         return Vec::new();
@@ -9267,7 +9459,7 @@ fn binding_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "binding.reviewer_tip_lapsed: 0".to_owned()
         } else {
             format!(
-                "warn binding.reviewer_tip_lapsed: {marked} agent key(s) issued at tip by an admin or a reviewer read as latest, because that person is no longer an admin person or a reviewer of the key's workspace, or is disabled; their reads of a protected or frozen workspace with approved content and no release are refused release.none_published. A person who qualifies issues a new key, or an admin narrows each with oml keys bind <key> latest"
+                "warn binding.reviewer_tip_lapsed: {marked} key(s) at tip read as latest: agent keys issued at tip by an admin or a reviewer who is no longer an admin person or a reviewer of the key's workspace, or is disabled, and tenant keys linked to a disabled person; their reads of a protected or frozen workspace with approved content and no release are refused release.none_published. A person who qualifies issues a new key, or an admin narrows each with oml keys bind <key> latest"
             )
         });
         for k in lapsed {
@@ -9319,6 +9511,32 @@ fn flagged_creates_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
         ));
     }
     lines
+}
+
+/// Doctor's `skill.held_successor_stranded` (ADR-0080 R21; #481), from the
+/// admin rescan window: one warning per skill whose bare command an
+/// unreviewed held successor of a demoted version takes, naming the skill
+/// and its workspace; the count of every stranded held version is
+/// `memory.held_successor_stranded`'s. A server before the list, a key that
+/// could not read the window and a maintenance key's empty list print
+/// nothing.
+fn stranded_skills_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
+    let Some(Ok(report)) = read else {
+        return Vec::new();
+    };
+    let Some(skills) = report.get("stranded_skills").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    skills
+        .iter()
+        .map(|s| {
+            format!(
+                "warn skill.held_successor_stranded: {} in {} is served under its bare command from an unreviewed held successor of a demoted version, which no verdict can approve; its author withdraws it or a reviewer rejects it",
+                s["name"].as_str().unwrap_or("?"),
+                s["workspace"].as_str().unwrap_or("?"),
+            )
+        })
+        .collect()
 }
 
 /// Doctor's lifecycle lines (ADR-0089 d16, notes of 2026-11-18; ADR-0085
@@ -10403,9 +10621,8 @@ mod tests {
         });
         let lines = super::binding_doctor(Some(&Ok(report)));
         assert!(
-            lines
-                .iter()
-                .any(|l| l.starts_with("warn binding.reviewer_tip_lapsed: 1 agent key(s)")),
+            lines.iter().any(|l| l
+                .starts_with("warn binding.reviewer_tip_lapsed: 1 key(s) at tip read as latest")),
             "{lines:?}"
         );
         assert!(
@@ -10952,31 +11169,52 @@ mod tests {
 
     #[test]
     fn the_exports_doctor_names_export_refusals_by_code() {
-        let lines = exports_doctor(Some(&Scrape(
-            "oml_exports_total 3\n\
+        let lines = exports_doctor(
+            None,
+            Some(&Scrape(
+                "oml_exports_total 3\n\
              oml_export_refusals_total{code=\"export.too_large\"} 1\n\
              oml_export_refusals_total{code=\"export.busy\"} 2\n"
-                .to_owned(),
-        )));
+                    .to_owned(),
+            )),
+        );
         assert_eq!(
             lines.get(2).map(String::as_str),
             Some("export_refusals since start: export.busy 2, export.too_large 1"),
             "{lines:?}"
         );
-        let quiet = exports_doctor(Some(&Scrape("oml_exports_total 3\n".to_owned())));
+        let quiet = exports_doctor(None, Some(&Scrape("oml_exports_total 3\n".to_owned())));
         assert_eq!(quiet.len(), 2, "no line without a refusal");
     }
 
     #[test]
     fn the_exports_doctor_names_the_tenant_export_policy_and_counts_bundles_served() {
-        let lines = exports_doctor(Some(&Scrape("oml_exports_total 3\n".to_owned())));
-        assert!(lines[0].starts_with("export_policy: own_root"), "{lines:?}");
+        let settings = json!({
+            "policy": "allowed",
+            "allowances": [
+                { "workspace_id": "w1", "until": null, "in_force": true },
+                { "workspace_id": "w2", "until": "2001-01-01T00:00:00.000000Z", "in_force": false },
+            ],
+        });
+        let lines = exports_doctor(
+            Some(&settings),
+            Some(&Scrape("oml_exports_total 3\n".to_owned())),
+        );
+        assert_eq!(
+            lines[0],
+            "export_policy: allowed (a person exports shared subtrees too); 1 export allowance(s) in force",
+            "the policy the server serves, and only the allowances in force"
+        );
+        assert!(
+            exports_doctor(None, None)[0].starts_with("export_policy: not read"),
+            "named when the policy is not read"
+        );
         assert_eq!(
             lines[1],
             "3 bundle(s) served since start, each journalled as workspace.exported"
         );
         assert!(
-            exports_doctor(None)[1].starts_with("bundles served: not read"),
+            exports_doctor(None, None)[1].starts_with("bundles served: not read"),
             "named when the listener is not read"
         );
     }
@@ -11046,6 +11284,27 @@ mod tests {
             uploads_doctor(None),
             vec!["not read: set OML_METRICS_URL to the lead's metrics listener".to_owned()]
         );
+    }
+
+    #[test]
+    fn the_doctor_names_each_skill_a_stranded_held_successor_serves_bare() {
+        let report = json!({
+            "held_successors_stranded": 3,
+            "stranded_skills": [
+                { "workspace": "universe.team", "name": "deploy" },
+                { "workspace": "universe.lab", "name": "probe" },
+            ],
+        });
+        assert_eq!(
+            stranded_skills_doctor(Some(&Ok(report))),
+            vec![
+                "warn skill.held_successor_stranded: deploy in universe.team is served under its bare command from an unreviewed held successor of a demoted version, which no verdict can approve; its author withdraws it or a reviewer rejects it".to_owned(),
+                "warn skill.held_successor_stranded: probe in universe.lab is served under its bare command from an unreviewed held successor of a demoted version, which no verdict can approve; its author withdraws it or a reviewer rejects it".to_owned(),
+            ]
+        );
+        assert!(stranded_skills_doctor(Some(&Ok(json!({ "stranded_skills": [] })))).is_empty());
+        assert!(stranded_skills_doctor(Some(&Ok(json!({})))).is_empty());
+        assert!(stranded_skills_doctor(None).is_empty());
     }
 
     #[test]
@@ -11255,6 +11514,34 @@ mod tests {
             lifecycle_doctor(Some(&Ok(report))),
             vec!["warn admin.erase_shred_pending: 1 erase(s) demoted their claim and keep its bytes until a second admin person confirms the shred with oml admin confirm <act>, or declines it; the oldest is 7200 s old".to_owned()]
         );
+    }
+
+    #[test]
+    fn the_admin_doctor_names_the_tenant_keys_a_persons_root_refuses_and_counts_universe_writers() {
+        let report = json!({
+            "user_root_write_key_count": 2,
+            "user_root_write_keys": ["loader", "nightly"],
+            "user_root_universe_write_key_count": 3,
+        });
+        let lines = super::user_root_writers_doctor(Some(&Ok(report)));
+        assert!(
+            lines[0].starts_with("warn user_root.tenant_writers: 2 tenant key(s)"),
+            "{lines:?}"
+        );
+        assert_eq!(lines[1], "warn user_root.tenant_writers: key loader");
+        assert_eq!(lines[2], "warn user_root.tenant_writers: key nightly");
+        assert!(
+            lines[3].starts_with("info user_root.universe_writers: 3 tenant key(s)"),
+            "{lines:?}"
+        );
+        let quiet = json!({
+            "user_root_write_key_count": 0,
+            "user_root_write_keys": [],
+            "user_root_universe_write_key_count": 0,
+        });
+        let lines = super::user_root_writers_doctor(Some(&Ok(quiet)));
+        assert_eq!(lines[0], "user_root.tenant_writers: 0");
+        assert!(super::user_root_writers_doctor(Some(&Ok(json!({})))).is_empty());
     }
 
     #[test]

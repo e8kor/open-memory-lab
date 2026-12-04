@@ -96,16 +96,23 @@ def sync_detailed(
     """A second admin person confirms a pending widening act, which takes effect in this commit.
 
      Requires: admin key role, a key that counts as a live admin person of the tenant: a <user>-admin
-    session key, or an admin key linked to its person (ADR-0097 d5, d11). The act's effect applies in
-    the confirmation's commit: a pending key's grants and connect code, a grant, a raised limit. Refused
-    with request.validation, details.field act and details.reason: not_pending (the act took effect or
-    was settled), expired (pending seven days; a late confirm never revives it), own_act (the key counts
-    as the person who took the act), not_admin_person (the key counts as no live admin person) or
-    too_new (that person's admin flag was accepted less than seven days before the act). reason is
-    required and scanned, and the act keeps it as confirm_reason; a confirmation without one is refused
-    request.validation with details.field /reason and details.reason required (ADR-0097 d26; amendment
-    of 2026-11-27, answer 18). An act the tenant does not hold is access.not_found. Journalled as
-    admin.act with state confirmed, confirmed_by_person and confirm_reason. Since v0.8.6.
+    session key, or an admin key linked to its person (ADR-0097 d5, d11); or, for an act whose target
+    names in_progress nodes, any key that counts as a person holding reviewer on each of them, on the
+    node or an ancestor, who is neither the actor nor the admin person who confirmed it (ADR-0097 d5,
+    amendment of 2026-12-03; since v0.9.1). Such an act waits on both confirmations, in either order:
+    the first is journalled as admin.act with the state unchanged and kept in effect.confirmations, and
+    the act applies at the second; an admin person who would confirm it after a second admin person
+    already has is refused request.validation, details.reason reviewer_required. GET
+    /v2/admin/acts?to_confirm=true answers such a reviewer person the acts that wait on them. The act's
+    effect applies in the confirmation's commit: a pending key's grants and connect code, a grant, a
+    raised limit. Refused with request.validation, details.field act and details.reason: not_pending
+    (the act took effect or was settled), expired (pending seven days; a late confirm never revives it),
+    own_act (the key counts as the person who took the act), not_admin_person (the key counts as no live
+    admin person) or too_new (that person's admin flag was accepted less than seven days before the
+    act). reason is required and scanned, and the act keeps it as confirm_reason; a confirmation without
+    one is refused request.validation with details.field /reason and details.reason required (ADR-0097
+    d26; amendment of 2026-11-27, answer 18). An act the tenant does not hold is access.not_found.
+    Journalled as admin.act with state confirmed, confirmed_by_person and confirm_reason. Since v0.8.6.
 
     Args:
         act (UUID):
@@ -149,16 +156,23 @@ def sync(
     """A second admin person confirms a pending widening act, which takes effect in this commit.
 
      Requires: admin key role, a key that counts as a live admin person of the tenant: a <user>-admin
-    session key, or an admin key linked to its person (ADR-0097 d5, d11). The act's effect applies in
-    the confirmation's commit: a pending key's grants and connect code, a grant, a raised limit. Refused
-    with request.validation, details.field act and details.reason: not_pending (the act took effect or
-    was settled), expired (pending seven days; a late confirm never revives it), own_act (the key counts
-    as the person who took the act), not_admin_person (the key counts as no live admin person) or
-    too_new (that person's admin flag was accepted less than seven days before the act). reason is
-    required and scanned, and the act keeps it as confirm_reason; a confirmation without one is refused
-    request.validation with details.field /reason and details.reason required (ADR-0097 d26; amendment
-    of 2026-11-27, answer 18). An act the tenant does not hold is access.not_found. Journalled as
-    admin.act with state confirmed, confirmed_by_person and confirm_reason. Since v0.8.6.
+    session key, or an admin key linked to its person (ADR-0097 d5, d11); or, for an act whose target
+    names in_progress nodes, any key that counts as a person holding reviewer on each of them, on the
+    node or an ancestor, who is neither the actor nor the admin person who confirmed it (ADR-0097 d5,
+    amendment of 2026-12-03; since v0.9.1). Such an act waits on both confirmations, in either order:
+    the first is journalled as admin.act with the state unchanged and kept in effect.confirmations, and
+    the act applies at the second; an admin person who would confirm it after a second admin person
+    already has is refused request.validation, details.reason reviewer_required. GET
+    /v2/admin/acts?to_confirm=true answers such a reviewer person the acts that wait on them. The act's
+    effect applies in the confirmation's commit: a pending key's grants and connect code, a grant, a
+    raised limit. Refused with request.validation, details.field act and details.reason: not_pending
+    (the act took effect or was settled), expired (pending seven days; a late confirm never revives it),
+    own_act (the key counts as the person who took the act), not_admin_person (the key counts as no live
+    admin person) or too_new (that person's admin flag was accepted less than seven days before the
+    act). reason is required and scanned, and the act keeps it as confirm_reason; a confirmation without
+    one is refused request.validation with details.field /reason and details.reason required (ADR-0097
+    d26; amendment of 2026-11-27, answer 18). An act the tenant does not hold is access.not_found.
+    Journalled as admin.act with state confirmed, confirmed_by_person and confirm_reason. Since v0.8.6.
 
     Args:
         act (UUID):
@@ -197,16 +211,23 @@ async def asyncio_detailed(
     """A second admin person confirms a pending widening act, which takes effect in this commit.
 
      Requires: admin key role, a key that counts as a live admin person of the tenant: a <user>-admin
-    session key, or an admin key linked to its person (ADR-0097 d5, d11). The act's effect applies in
-    the confirmation's commit: a pending key's grants and connect code, a grant, a raised limit. Refused
-    with request.validation, details.field act and details.reason: not_pending (the act took effect or
-    was settled), expired (pending seven days; a late confirm never revives it), own_act (the key counts
-    as the person who took the act), not_admin_person (the key counts as no live admin person) or
-    too_new (that person's admin flag was accepted less than seven days before the act). reason is
-    required and scanned, and the act keeps it as confirm_reason; a confirmation without one is refused
-    request.validation with details.field /reason and details.reason required (ADR-0097 d26; amendment
-    of 2026-11-27, answer 18). An act the tenant does not hold is access.not_found. Journalled as
-    admin.act with state confirmed, confirmed_by_person and confirm_reason. Since v0.8.6.
+    session key, or an admin key linked to its person (ADR-0097 d5, d11); or, for an act whose target
+    names in_progress nodes, any key that counts as a person holding reviewer on each of them, on the
+    node or an ancestor, who is neither the actor nor the admin person who confirmed it (ADR-0097 d5,
+    amendment of 2026-12-03; since v0.9.1). Such an act waits on both confirmations, in either order:
+    the first is journalled as admin.act with the state unchanged and kept in effect.confirmations, and
+    the act applies at the second; an admin person who would confirm it after a second admin person
+    already has is refused request.validation, details.reason reviewer_required. GET
+    /v2/admin/acts?to_confirm=true answers such a reviewer person the acts that wait on them. The act's
+    effect applies in the confirmation's commit: a pending key's grants and connect code, a grant, a
+    raised limit. Refused with request.validation, details.field act and details.reason: not_pending
+    (the act took effect or was settled), expired (pending seven days; a late confirm never revives it),
+    own_act (the key counts as the person who took the act), not_admin_person (the key counts as no live
+    admin person) or too_new (that person's admin flag was accepted less than seven days before the
+    act). reason is required and scanned, and the act keeps it as confirm_reason; a confirmation without
+    one is refused request.validation with details.field /reason and details.reason required (ADR-0097
+    d26; amendment of 2026-11-27, answer 18). An act the tenant does not hold is access.not_found.
+    Journalled as admin.act with state confirmed, confirmed_by_person and confirm_reason. Since v0.8.6.
 
     Args:
         act (UUID):
@@ -248,16 +269,23 @@ async def asyncio(
     """A second admin person confirms a pending widening act, which takes effect in this commit.
 
      Requires: admin key role, a key that counts as a live admin person of the tenant: a <user>-admin
-    session key, or an admin key linked to its person (ADR-0097 d5, d11). The act's effect applies in
-    the confirmation's commit: a pending key's grants and connect code, a grant, a raised limit. Refused
-    with request.validation, details.field act and details.reason: not_pending (the act took effect or
-    was settled), expired (pending seven days; a late confirm never revives it), own_act (the key counts
-    as the person who took the act), not_admin_person (the key counts as no live admin person) or
-    too_new (that person's admin flag was accepted less than seven days before the act). reason is
-    required and scanned, and the act keeps it as confirm_reason; a confirmation without one is refused
-    request.validation with details.field /reason and details.reason required (ADR-0097 d26; amendment
-    of 2026-11-27, answer 18). An act the tenant does not hold is access.not_found. Journalled as
-    admin.act with state confirmed, confirmed_by_person and confirm_reason. Since v0.8.6.
+    session key, or an admin key linked to its person (ADR-0097 d5, d11); or, for an act whose target
+    names in_progress nodes, any key that counts as a person holding reviewer on each of them, on the
+    node or an ancestor, who is neither the actor nor the admin person who confirmed it (ADR-0097 d5,
+    amendment of 2026-12-03; since v0.9.1). Such an act waits on both confirmations, in either order:
+    the first is journalled as admin.act with the state unchanged and kept in effect.confirmations, and
+    the act applies at the second; an admin person who would confirm it after a second admin person
+    already has is refused request.validation, details.reason reviewer_required. GET
+    /v2/admin/acts?to_confirm=true answers such a reviewer person the acts that wait on them. The act's
+    effect applies in the confirmation's commit: a pending key's grants and connect code, a grant, a
+    raised limit. Refused with request.validation, details.field act and details.reason: not_pending
+    (the act took effect or was settled), expired (pending seven days; a late confirm never revives it),
+    own_act (the key counts as the person who took the act), not_admin_person (the key counts as no live
+    admin person) or too_new (that person's admin flag was accepted less than seven days before the
+    act). reason is required and scanned, and the act keeps it as confirm_reason; a confirmation without
+    one is refused request.validation with details.field /reason and details.reason required (ADR-0097
+    d26; amendment of 2026-11-27, answer 18). An act the tenant does not hold is access.not_found.
+    Journalled as admin.act with state confirmed, confirmed_by_person and confirm_reason. Since v0.8.6.
 
     Args:
         act (UUID):

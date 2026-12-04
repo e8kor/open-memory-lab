@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Open Memory Lab HTTP API
-  version: 0.8.7-design
+  version: 0.9.0-design
   summary: >-
     The two-ring JSON API of OML, an agentic external memory provider: /v1 the provider ring,
     /v2 the memory lab.
@@ -694,7 +694,7 @@ paths:
       tags: [workspaces]
       operationId: getWorkspace
       summary: One node — id, parent, derived path, status, crew record — with the calling key's view of it.
-      description: 'Requires: reader effective access (access.not_found otherwise), or the admin key role, which reads the structure of every workspace in its tenant without grants and never claim content — for an admin key every child and edge is present and my_effective_verbs is empty (docs/architecture/roles-and-keys.md, permission matrix footnote 6; ADR-0026 d15). children, my_effective_verbs and permission_epoch are relative to the calling key: children (ordered by path_leaf, then id) and edges (ordered by edge_id) outside read access are absent; my_effective_verbs is the union over the grant roles effective on the node (the effective-verbs table in docs/architecture/roles-and-keys.md), with remember for a person''s session reviewer key where it holds reviewer and reader outside its person''s own root (ADR-0082 d11, d10), create_workspace for a contributor key that names a user on a node inside that user''s root where it holds submitter, and propose_brief for a contributor key holding submitter or a reviewer key holding reviewer (ADR-0095 d8; since v0.8.5); permission_epoch is the calling key''s permission epoch as declared in docs/architecture/workspaces.md (ADR-0025 d14). One call carries all of it.'
+      description: 'Requires: reader effective access (access.not_found otherwise), or the admin key role, which reads the structure of every workspace in its tenant without grants and never claim content — for an admin key every child and edge is present and my_effective_verbs is empty (docs/architecture/roles-and-keys.md, permission matrix footnote 6; ADR-0026 d15). children, my_effective_verbs and permission_epoch are relative to the calling key: children (ordered by path_leaf, then id) and edges (ordered by edge_id) outside read access are absent; my_effective_verbs is the union over the grant roles effective on the node (the effective-verbs table in docs/architecture/roles-and-keys.md), with remember for a person''s session reviewer key where it holds reviewer and reader outside its person''s own root (ADR-0082 d11, d10), create_workspace for a contributor key that names a user on a node inside that user''s root where it holds submitter, and propose_brief for a contributor key holding submitter or a reviewer key holding reviewer (ADR-0095 d8; since v0.8.5); permission_epoch is the calling key''s permission epoch as declared in docs/architecture/workspaces.md (ADR-0025 d14). One call carries all of it. A latest or pinned key reads the brief through its binding: a brief member in a protected or frozen workspace of the key''s scope with approved content and no published release refuses the whole read with 409 release.none_published, as recall does there (ADR-0085 d6, D2; since v0.9.0).'
       parameters: [{ $ref: '#/components/parameters/XRequestId' }, { $ref: '#/components/parameters/XCorrelationId' }, { $ref: '#/components/parameters/Traceparent' }, { $ref: '#/components/parameters/WorkspaceId' }]
       responses:
         '200':
@@ -1166,6 +1166,46 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
         default: { $ref: '#/components/responses/Error' }
 
+  /v2/workspaces/{workspace}/export-allowance:
+    post:
+      tags: [workspaces]
+      operationId: setExportAllowance
+      summary: An admin allows one workspace's export under the own_root policy (ADR-0084 d10).
+      description: 'Requires: admin key role. Allows a person who reads the workspace''s whole subtree to export it under own_root until until, or without an end, replacing any allowance it had; an until already past allows nothing. It reads no content. An allowance is a widening admin act whatever its until (ADR-0097 d5; ADR-0084 I9''s note of 2026-12-03): at once marked sole_admin in a tenant that has only ever had one admin person, and otherwise it answers 202 with the pending act and requires a reason. Journalled as export.allowance_set with the workspace, until, the allowance it replaced as from, the admin key and the act_id; the allowance the workspace holds already journals nothing. An until that is no RFC 3339 instant is request.validation at /until. Since v0.9.1.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { $ref: '#/components/parameters/WorkspaceId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              until: '2026-12-31T17:00:00Z'
+              reason: the platform team moves this workspace to the new server
+            schema: { $ref: '#/components/schemas/ExportAllowanceRequest' }
+      responses:
+        '200':
+          description: The tenant's export settings as they now are.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportSettings' }
+        '202':
+          description: "A loosening or an allowance in a tenant that has had two admin persons: it takes effect only once a second admin person confirms the act, which applies exactly what it showed and is admin_act.changed_since when the policy or the allowance moved since (ADR-0097 d5). Since v0.9.1."
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAct' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
   /v2/workspaces/{workspace}/releases:
     post:
       tags: [workspaces]
@@ -2551,7 +2591,7 @@ paths:
       tags: [keys]
       operationId: rotateKey
       summary: Give a bearer key a new value; the previous one stops at once or after a grace of at most 24 hours.
-      description: 'Requires: the key itself, so an agent rolls its own secret; an admin key role in the key''s tenant, a person''s <user>-admin session key included, for its own admin key and for a tenant key that is not an admin key and names no person, neither as a user key nor by a link; or a person''s <user>-web session key for that person''s own contributor, reader and submitter keys. An admin naming another admin''s key is request.validation with details.reason not_admins_key, and naming a key of a person in_persons_root, until v0.8.6 adds ADR-0097''s confirmation; a person''s session naming a reviewer or curator key of theirs is not_persons_role (the operator''s decision of 2026-11-25). A <user>-web session key that carries a denial rotates nothing: access.verb_ceiling with details.reason session_key_denied (ADR-0070 d2). A caller that authenticated with a key''s previous value, inside its grace, rotates nothing: access.verb_ceiling with details.reason previous_value, so whoever holds an old value cannot outlive its grace. Any other caller is access.verb_ceiling, and a person''s session naming another person''s key is access.not_found. The key keeps its id, name, grants, denials, limits, links, crew and history; only its value changes. grace_seconds, 0 to 86400, keeps the previous value authenticating until previous_valid_until; omitted or 0, it stops at once, and a later rotation ends any earlier grace. A session key, a connector key (mint a new connect code instead), a revoked key, a cut-off key and an expired key are request.validation with details.field key and details.reason session_key, connector_key, revoked, cut_off or expired; rotated_at is the key.rotated event''s instant and previous_valid_until that instant plus the grace; a longer grace is details.field /grace_seconds, details.reason grace_too_long. The value is answered once: the Idempotency-Key is claimed for the caller before the rotation, so a resubmission under it answers the recorded response without value, with Idempotency-Replay: true, and rotates nothing again. Journalled as key.rotated with the key, the rotating key and previous_valid_until, never a value or a hash. While a grace is open, the key''s whoami serves rotation_grace_until and oml doctor prints key.rotation_grace_open (ADR-0096 d13, the operator''s decision of 2026-11-25). Since v0.8.5.'
+      description: 'Requires: the key itself, so an agent rolls its own secret; an admin key role in the key''s tenant, a person''s <user>-admin session key included, for its own admin key and for a tenant key that is not an admin key and names no person, neither as a user key nor by a link; or a person''s <user>-web session key for that person''s own contributor, reader and submitter keys. An admin naming another admin person''s key, or a key of a person (a user key, or one linked or with a link pending), takes the widening admin act rotate_held_key (ADR-0097 d14; amendment of 2026-12-03, answer 32; since v0.9.1): outside sole_admin it requires reason and waits on a second admin person who counts, the key''s own person among them; the answer then carries admin_act {act_id, state: pending_confirmation}, and its value, shown once here, authenticates nothing until confirmed, while the key''s own value keeps working. The confirmation applies the rotation, its grace running from the confirmation, and is refused request.validation with details.reason changed_since once the key has a new value since or no longer takes one; the key''s person gets a root_reach notice when the rotation takes effect. Under sole_admin it takes effect at once, marked, and a decline restores the previous value while the key still holds the new one. A person''s session naming a reviewer or curator key of theirs is not_persons_role (the operator''s decision of 2026-11-25). A <user>-web session key that carries a denial rotates nothing: access.verb_ceiling with details.reason session_key_denied (ADR-0070 d2). A caller that authenticated with a key''s previous value, inside its grace, rotates nothing: access.verb_ceiling with details.reason previous_value, so whoever holds an old value cannot outlive its grace. Any other caller is access.verb_ceiling, and a person''s session naming another person''s key is access.not_found. The key keeps its id, name, grants, denials, limits, links, crew and history; only its value changes. grace_seconds, 0 to 86400, keeps the previous value authenticating until previous_valid_until; omitted or 0, it stops at once, and a later rotation ends any earlier grace. A session key, a connector key (mint a new connect code instead), a revoked key, a cut-off key and an expired key are request.validation with details.field key and details.reason session_key, connector_key, revoked, cut_off or expired; rotated_at is the key.rotated event''s instant and previous_valid_until that instant plus the grace; a longer grace is details.field /grace_seconds, details.reason grace_too_long. The value is answered once: the Idempotency-Key is claimed for the caller before the rotation, so a resubmission under it answers the recorded response without value, with Idempotency-Replay: true, and rotates nothing again. Journalled as key.rotated with the key, the rotating key and previous_valid_until, never a value or a hash. While a grace is open, the key''s whoami serves rotation_grace_until and oml doctor prints key.rotation_grace_open (ADR-0096 d13, the operator''s decision of 2026-11-25). Since v0.8.5.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
@@ -2569,6 +2609,7 @@ paths:
               additionalProperties: false
               properties:
                 grace_seconds: { type: integer, minimum: 0, maximum: 86400, description: 'How long the previous value keeps authenticating; omitted or 0, it stops at once.' }
+                reason: { type: string, description: 'The admin''s reason, scanned and journalled in a rotation of another admin''s key or a person''s key, which requires it outside sole_admin (ADR-0097 d26); ignored otherwise. Since v0.9.1.' }
       responses:
         '200':
           description: The key's new value, shown once, and when the previous one stops.
@@ -2593,8 +2634,15 @@ paths:
                   name: { type: [string, 'null'] }
                   value: { type: string, description: 'The new value, shown once; absent from a replayed answer.' }
                   rotated_at: { type: string, format: date-time }
-                  previous_valid_until: { type: [string, 'null'], format: date-time, description: 'When the previous value stops authenticating; null where it stopped at once.' }
+                  previous_valid_until: { type: [string, 'null'], format: date-time, description: 'When the previous value stops authenticating; null where it stopped at once, or where the rotation waits on a second admin person.' }
                   journal_seq: { type: integer }
+                  admin_act:
+                    type: object
+                    description: 'The rotate_held_key act of a rotation of another admin''s key or a person''s key, and its state; pending_confirmation while it waits on a second admin person. Since v0.9.1.'
+                    required: [act_id, state]
+                    properties:
+                      act_id: { type: string }
+                      state: { type: string }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         default: { $ref: '#/components/responses/Error' }
@@ -4001,6 +4049,67 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         default: { $ref: '#/components/responses/Error' }
 
+  /v2/tenant/export-policy:
+    get:
+      tags: [workspaces]
+      operationId: exportSettings
+      summary: The tenant's export policy and its export allowances.
+      description: 'Requires: admin or maintenance key role (ADR-0084 d10; ADR-0097 d18). policy is off, own_root (the default: a person exports only inside their own root, or a workspace an admin allowed) or allowed (shared subtrees too). allowances lists every allowance with its until, past ones included. It reads no content. Since v0.9.1.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+      responses:
+        '200':
+          description: The export settings.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              example:
+                policy: own_root
+                allowances: []
+              schema: { $ref: '#/components/schemas/ExportSettings' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [workspaces]
+      operationId: setExportPolicy
+      summary: Set the tenant's export policy.
+      description: 'Requires: admin key role (ADR-0084 d10). A policy other than off, own_root or allowed is request.validation at /policy. The change is an admin act (ADR-0097 d3, d5; ADR-0084 I9''s note of 2026-12-03): tightening (allowed to own_root or off, own_root to off) is narrowing, narrow_export_policy, and takes effect at once; loosening (off to own_root or allowed, own_root to allowed) is widening, widen_export_policy, at once marked sole_admin in a tenant that has only ever had one admin person, and otherwise answers 202 with the pending act and requires a reason. Journalled as tenant.export_policy_set with the policy, the previous one as from, the admin key and the act_id; the policy the tenant holds already journals nothing. No Idempotency-Key: a PUT replaces the policy. Since v0.9.1.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              policy: allowed
+              reason: teams move shared workspaces between servers this quarter
+            schema: { $ref: '#/components/schemas/ExportPolicyRequest' }
+      responses:
+        '200':
+          description: The tenant's export settings as they now are.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportSettings' }
+        '202':
+          description: "A loosening or an allowance in a tenant that has had two admin persons: it takes effect only once a second admin person confirms the act, which applies exactly what it showed and is admin_act.changed_since when the policy or the allowance moved since (ADR-0097 d5). Since v0.9.1."
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAct' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Error' }
+
   /v2/usage/settings:
     get:
       tags: [usage]
@@ -4647,7 +4756,7 @@ paths:
       tags: [admin]
       operationId: confirmAdminAct
       summary: A second admin person confirms a pending widening act, which takes effect in this commit.
-      description: 'Requires: admin key role, a key that counts as a live admin person of the tenant: a <user>-admin session key, or an admin key linked to its person (ADR-0097 d5, d11). The act''s effect applies in the confirmation''s commit: a pending key''s grants and connect code, a grant, a raised limit. Refused with request.validation, details.field act and details.reason: not_pending (the act took effect or was settled), expired (pending seven days; a late confirm never revives it), own_act (the key counts as the person who took the act), not_admin_person (the key counts as no live admin person) or too_new (that person''s admin flag was accepted less than seven days before the act). reason is required and scanned, and the act keeps it as confirm_reason; a confirmation without one is refused request.validation with details.field /reason and details.reason required (ADR-0097 d26; amendment of 2026-11-27, answer 18). An act the tenant does not hold is access.not_found. Journalled as admin.act with state confirmed, confirmed_by_person and confirm_reason. Since v0.8.6.'
+      description: 'Requires: admin key role, a key that counts as a live admin person of the tenant: a <user>-admin session key, or an admin key linked to its person (ADR-0097 d5, d11); or, for an act whose target names in_progress nodes, any key that counts as a person holding reviewer on each of them, on the node or an ancestor, who is neither the actor nor the admin person who confirmed it (ADR-0097 d5, amendment of 2026-12-03; since v0.9.1). Such an act waits on both confirmations, in either order: the first is journalled as admin.act with the state unchanged and kept in effect.confirmations, and the act applies at the second; an admin person who would confirm it after a second admin person already has is refused request.validation, details.reason reviewer_required. GET /v2/admin/acts?to_confirm=true answers such a reviewer person the acts that wait on them. The act''s effect applies in the confirmation''s commit: a pending key''s grants and connect code, a grant, a raised limit. Refused with request.validation, details.field act and details.reason: not_pending (the act took effect or was settled), expired (pending seven days; a late confirm never revives it), own_act (the key counts as the person who took the act), not_admin_person (the key counts as no live admin person) or too_new (that person''s admin flag was accepted less than seven days before the act). reason is required and scanned, and the act keeps it as confirm_reason; a confirmation without one is refused request.validation with details.field /reason and details.reason required (ADR-0097 d26; amendment of 2026-11-27, answer 18). An act the tenant does not hold is access.not_found. Journalled as admin.act with state confirmed, confirmed_by_person and confirm_reason. Since v0.8.6.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
@@ -6424,13 +6533,13 @@ components:
         mode:
           type: string
           enum: [history, release]
-          description: history is the default in a user root; release is refused until releases are built.
+          description: history is the default in a user root and release elsewhere; release mode in a user root is request.validation, details.reason user_root.
         recipients:
           type: array
           items: { type: string, description: 'An age X25519 public key, age1...' }
           description: At least one; the bundle is encrypted to each.
-        release: { type: string, description: A release label; refused until releases are built. }
-        since: { type: string, description: A base release label; refused until releases are built. }
+        release: { type: string, description: 'Release mode: the published release label to carry, the newest published release when absent. With mode history, request.validation, details.reason history_mode; in a user root, details.reason user_root. Since v0.9.0.' }
+        since: { type: string, description: 'Release mode: a base release label; the bundle carries only the members that differ from it and the claim keys the release dropped. With mode history, request.validation, details.reason history_mode; in a user root, details.reason user_root. Since v0.9.0.' }
 
     ErrorEnvelope:
       type: object
@@ -6635,6 +6744,13 @@ components:
           description: "Every finding stored on the version, in the order recorded, on the review serve, the held listing and the named read alone; absent elsewhere, so an empty list means the scan found nothing (ADR-0074 d17, d23)."
           items: { $ref: '#/components/schemas/ScanFinding' }
         import_provenance: { $ref: '#/components/schemas/ImportProvenance', description: "On a held version an import wrote, on the held listing and the named read alone: its source's verdict and its source author's pseudonym, the evidence a reviewer judges with (ADR-0083 d11; ADR-0084 d4; ADR-0055 d2). Since v0.9.0." }
+        continues_demoted:
+          type: object
+          description: "On a held version that replaces nothing yet continues a claim whose earlier versions an admin fix demoted, on the review serve, the held listing and the named read alone: those versions and the fixes that demoted them, so the reviewer judges it as the claim's return to service (ADR-0089 O8; #503). Absent elsewhere. Since v0.9.1."
+          required: [versions, fix_ids]
+          properties:
+            versions: { type: array, items: { type: integer, minimum: 1 }, description: 'The claim''s demoted versions below this one, ascending.' }
+            fix_ids: { type: array, items: { type: string, format: uuid }, description: 'Every admin fix on the claim in its workspace, whichever version it names, and an import rollback by its own id when one of its members is a version of the claim, oldest first.' }
         principal: { type: [string, 'null'], description: "The authoring principal; null on a version in universe served to a key outside its authoring key set, which is served with derives_from empty and workspace_path universe, so no field names its source (ADR-0044 d9)." }
         author_key_id: { type: [string, 'null'], description: "The authoring key's id; null wherever principal is (ADR-0044 d9). The web console names the kind of its person's own keys by it and narrows a search to one of them (ADR-0070 d5). Since v0.7.0." }
         scan_finding: { type: [string, 'null'], description: "Admission's scan finding on the version, class: rule at place, never the matched text; null when the scan found nothing, and null wherever principal is (ADR-0065 d8; ADR-0044 d9; ADR-0070 d5). Since v0.7.0." }
@@ -6660,6 +6776,8 @@ components:
         created_at: { type: string, format: date-time }
         promoted_at: { type: [string, 'null'], format: date-time }
         approved_at: { type: [string, 'null'], format: date-time, description: "When the approving verdict that ratified the version was given: the verdict's own time, at or just before promoted_at. Null on a version that is not promoted, wherever principal is null (ADR-0044 d9), and on a version ratified before the journal named its verdict (ADR-0077 d1, d3, d4). Since v0.7.2." }
+        rejected_at: { type: string, format: date-time, description: "When the review.reject that rejected this version was given. Present only on a rejected version served to its author's own key set, absent on every other read; it never names the reviewer (ADR-0083 d15; ADR-0077 d2; #487). Absent on a version rejected before migration 0094 whose event the journal does not hold. Since v0.9.1." }
+        withdrawn_at: { type: string, format: date-time, description: "When its author withdrew this held version (memory.withdrawn). Present only on a withdrawn version served to its author's own key set, absent on every other read (ADR-0083 d13, d15; #487). Since v0.9.1." }
         approver:
           description: "What kind of reviewer gave the approving verdict that ratified the version, never who; null wherever approved_at is (ADR-0077 d2, d4). Since v0.7.2."
           oneOf:
@@ -7037,6 +7155,37 @@ components:
             count: { type: integer, minimum: 0 }
             matches_at_least: { type: integer, minimum: 0 }
 
+    ExportSettings:
+      type: object
+      additionalProperties: false
+      required: [policy, allowances]
+      description: The tenant's export policy and its allowances (ADR-0084 d10). Since v0.9.1.
+      properties:
+        policy: { type: string, enum: ['off', own_root, allowed] }
+        allowances:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [workspace_id, until, set_by_key_id, in_force]
+            properties:
+              workspace_id: { type: string, format: uuid }
+              in_force: { type: boolean, description: "Whether the allowance allows an export at the server's instant of the read." }
+              until: { type: [string, 'null'], format: date-time, description: 'The allowance ends here; null for none. One already past allows nothing.' }
+              set_by_key_id: { type: string, format: uuid, description: 'The admin key whose act set it.' }
+    ExportPolicyRequest:
+      type: object
+      additionalProperties: false
+      required: [policy]
+      properties:
+        policy: { type: string, enum: ['off', own_root, allowed] }
+        reason: { type: string, description: "The admin act's reason, scanned as a verdict's; a loosening that waits requires one (ADR-0097 d26)." }
+    ExportAllowanceRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        until: { type: string, format: date-time, description: 'An RFC 3339 instant with its offset; absent, the allowance has no end.' }
+        reason: { type: string, description: "The admin act's reason, scanned as a verdict's; an allowance that waits requires one (ADR-0097 d26)." }
     FederationSettings:
       type: object
       additionalProperties: false
@@ -7114,9 +7263,10 @@ components:
     RecallEvent:
       type: object
       additionalProperties: false
-      description: One recall as recorded (ADR-0054 d2).
-      required: [recall_id, created_at, key_id, principal, workspace_id, pipeline, access, query_digest, query_text, hits, labels]
+      description: One recall, or one MCP resources/read, as recorded (ADR-0054 d2; #479).
+      required: [kind, recall_id, created_at, key_id, principal, workspace_id, pipeline, access, query_digest, query_text, hits, labels]
       properties:
+        kind: { type: string, enum: [recall, resource_read], description: 'recall, or resource_read for an MCP resources/read of a document or a skill: its pipeline is resources-read, its access none, its query_digest the URI''s, its one hit the version served, its query_text always null, and it takes no label (#479). Since v0.9.1.' }
         recall_id: { type: string, format: uuid }
         created_at: { type: string }
         key_id: { type: string, format: uuid }
@@ -7570,11 +7720,22 @@ components:
     Brief:
       type: object
       additionalProperties: false
-      description: The workspace's ratified brief as this key reads it, in ratification order, cut by brief.max_tokens; empty for an admin key (ADR-0046 d8, d9).
+      description: "The workspace's ratified brief as this key reads it, in ratification order, cut by brief.max_tokens; empty for an admin key (ADR-0046 d8, d9). A latest or pinned key reads each member through its binding, as recall does: from a released workspace the version of the member's claim its release serves, an admin fix overlaid, and nothing where the release holds none; from an open workspace with no published release the promoted tip, each item marked binding_fallback: tip (ADR-0085 d6, D2). Since v0.9.0."
       required: [items, budget]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Memory' } }
         budget: { $ref: '#/components/schemas/RecallBudget' }
+        skipped:
+          type: array
+          description: "For a latest or pinned key, the public nodes outside its scope whose members it was not served because they have no published release, reason none_published, as recall names them; absent when none is (ADR-0085 d6; decision 2 of 2026-11-29). Since v0.9.0."
+          items:
+            type: object
+            additionalProperties: false
+            required: [workspace_id, workspace_path, reason]
+            properties:
+              workspace_id: { type: string }
+              workspace_path: { type: string }
+              reason: { type: string, enum: [none_published] }
 
     ClaimEdgeProposal:
       type: object
@@ -8953,9 +9114,19 @@ components:
         rescan_due: { type: integer, minimum: 0, description: 'After this call, every stored version, erased ones aside, last scanned under another rule set: doctor''s scan_rescan_due (ADR-0074 d28).' }
         findings_unlisted: { type: integer, minimum: 0, description: 'After this call, held versions whose stored scan finding has no row in the findings list, written by a server older than migration 0043: doctor''s scan_findings_unlisted (ADR-0074 d23).' }
         promoted_unapproved: { type: integer, minimum: 0, description: 'After this call, served versions (promoted tips) with no approval: their approved_at is null because migration 0044''s fill could not match the verdict their promotion names. A version a ratified successor replaced is not counted. Doctor''s approval_unmatched (ADR-0077 d6). A count, never a list.' }
-        instructions_without_person_approval: { type: integer, minimum: 0, description: 'After this call, served instruction-class versions (promoted steering, guardrail and skill tips, retirements aside) whose approving key was not a person''s reviewer key, or that carry no approval: approved before an instruction became a person''s to approve. A person reviews one again by superseding it; the replaced version is then no tip and not counted. Read off the row''s approver_used_by, so a person''s key that had a crew is not counted. Doctor''s instruction_approvals (ADR-0080 d16, #436). Since v0.8.3.' }
+        instructions_without_person_approval: { type: integer, minimum: 0, description: 'After this call, served instruction-class versions (promoted steering, guardrail and skill tips, retirements aside) whose approving key was not a person''s reviewer key, or that carry no approval: approved before an instruction became a person''s to approve. A person reviews one again by superseding it; the replaced version is then no tip and not counted. Read off the row''s approver_person, recorded at the verdict, so a used_by person key that had a crew or a profile is counted (#460, since v0.9.1). Doctor''s instruction_approvals (ADR-0080 d16, #436). Since v0.8.3.' }
         withdrawn_in_queue: { type: integer, minimum: 0, description: 'After this call, withdrawn versions still in a review queue, which a withdrawal''s own transaction rules out: doctor''s memory.withdrawn_in_queue (ADR-0083 d13).' }
         held_successors_stranded: { type: integer, minimum: 0, description: 'Held successors of a version that is no longer its claim''s promoted tip, so no verdict can approve them: doctor''s memory.held_successor_stranded (ADR-0089 d16).' }
+        stranded_skills:
+          type: array
+          maxItems: 100
+          description: 'Skills whose bare command an unreviewed held successor of a demoted version takes, the claim holding no promoted tip, by workspace path and name, at most 100: doctor''s skill.held_successor_stranded (ADR-0080 R21, #481). Empty to a maintenance key, which names nothing (ADR-0097 d18). Since v0.9.1.'
+          items:
+            type: object
+            required: [workspace, name]
+            properties:
+              workspace: { type: string }
+              name: { type: string }
         erased_keys_live: { type: integer, minimum: 0, description: 'Erased versions whose data key is still live, which the erase''s own transaction and the lake writer''s fold rule out: doctor''s lake.erased_key_live (ADR-0005 d2).' }
         investigations_open_long: { type: integer, minimum: 0, description: 'Admin investigations open for more than seven days: doctor''s admin.investigation_open_long (ADR-0089 d10).' }
         investigations_past_pages: { type: integer, minimum: 0, description: 'Open admin investigations past 50 pages, a placeholder: doctor''s admin.investigation_pages (ADR-0097 d16).' }
@@ -8998,6 +9169,9 @@ components:
         binding_reviewer_tip_lapsed_key_count: { type: integer, minimum: 0, description: 'Live keys marked reviewer_tip and still at tip whose issuer''s person no longer qualifies, so they read as latest: doctor''s binding.reviewer_tip_lapsed (ADR-0085 R4 of 2026-12-01). Since v0.9.0.' }
         binding_reviewer_tip_lapsed_keys: { type: array, items: { type: string, format: uuid }, description: 'Each such key; empty to a maintenance key (ADR-0085 R4 of 2026-12-01). Since v0.9.0.' }
         binding_reviewer_tip_read_keys: { type: integer, minimum: 0, description: 'Person''s keys this process served a workspace''s tip because their person is an admin person or reviews it, marked binding_fallback, since it started; counted apart from binding_fallback_keys: doctor''s binding.reviewer_tip_reads (ADR-0085 R1 of 2026-12-01). Since v0.9.0.' }
+        user_root_write_keys: { type: array, items: { type: string }, description: 'Each tenant key, by name or id, that writes (a contributor or a submitter acting for no person) with a submitter grant on a node inside a person''s root, where its new memories are refused: doctor''s user_root.tenant_writers; empty to a maintenance key (ADR-0044 d16, note of 2026-12-03; #345). Since v0.9.1.' }
+        user_root_write_key_count: { type: integer, minimum: 0, description: 'How many such keys. Since v0.9.1.' }
+        user_root_universe_write_key_count: { type: integer, minimum: 0, description: 'Tenant writer keys whose submitter grant covers universe''s subtree, which reaches every person''s root, and that user_root_write_keys does not list: doctor''s user_root.universe_writers. Since v0.9.1.' }
         tenant_persons: { type: integer, minimum: 0, description: 'The tenant''s persons, its user roots (B4 of 2026-11-30): a one_person key is one to narrow once it passes one. Since v0.9.0.' }
         binding_tip_agent_keys: { type: integer, minimum: 0, description: 'Live agent and service keys at tip outside a user root whose scope lies outside every in-progress workspace: doctor''s binding.tip_agent_key (ADR-0085 d7, d12; decision 4 of 2026-11-29). Since v0.9.0.' }
         release_none_published_refusals: { type: integer, minimum: 0, description: 'Reads this process refused release.none_published since it started: doctor''s release.none_published (ADR-0085 D2). Since v0.9.0.' }

@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-12-02
-answers: "what a team lead needs to decide whether to adopt OML: the experience it aims for and the audiences it serves, why writes are held, how administration is checked, what it costs, its limits, benchmarks and security, each with the page that owns the detail"
+verified: 2026-12-03
+answers: "what a team lead needs to decide whether to adopt OML: the experience it aims for and the audiences it serves, why writes are held, how releases reach production agents, how administration is checked, what it costs, its limits, benchmarks and security, each with the page that owns the detail"
 ---
 
 # Evaluate OML
@@ -10,13 +10,21 @@ OML is a memory server for AI agents in which no write is readable by others unt
 
 ## The experience
 
-Frictionless in development, controlled toward production. Inside a development workspace whose drafts a person made visible to everyone working there, the team and its agents read each other's held work at once, marked unreviewed, and a person approves their own agents' work in their own root, marked as the same person's. In protected and frozen workspaces the author's own person never approves: a reviewer crew or another person approves knowledge, and only a person approves standing instructions. An admin fixes a production workspace at once and a person confirms or reverts the fix afterwards. Releases that a second person publishes, and keys bound to them, are designed and not built ([workspace lifecycle](../architecture/lifecycle.md)).
+Frictionless in development, controlled toward production. Inside a development workspace whose drafts a person made visible to everyone working there, the team and its agents read each other's held work at once, marked unreviewed, and a person approves their own agents' work in their own root, marked as the same person's. In protected and frozen workspaces the author's own person never approves: a reviewer crew or another person approves knowledge, and only a person approves standing instructions. An admin fixes a production workspace at once and a person confirms or reverts the fix afterwards. Since v0.9.0 production agents read a release: one person cuts a fixed list of a workspace's approved versions, it passes the scan, the workspace's tests and an impact report, and a second person publishes it. An agent key bound to `latest` reads the newest published release, so an approval reaches it only with the next release; a key bound to `tip` reads each approval at once ([releases and bindings](../concepts/releases-and-bindings.md), [workspace lifecycle](../architecture/lifecycle.md)).
 
 | Audience | Scenario |
 |---|---|
 | One person with their own agents | [Individual users](../scenarios/individual.md) |
 | An engineering team and its agent crew | [Engineering teams](../scenarios/engineering-teams.md) |
 | A business-analyst team preparing knowledge for production agents | [Business-analyst teams](../scenarios/analyst-teams.md) |
+
+## Releases
+
+- **Two persons per release.** One person cuts a candidate and another publishes it under a semantic-version label; a candidate that drops a skill or weakens a guardrail needs a new major number. The console's Releases view and To do page carry the same acts.
+- **Ordered gates.** A publish is refused until the scan, the workspace's `test` cases and the impact report pass, or a person who may publish overrides each failing case with a reason ([cut and publish a release](../guides/releases.md)).
+- **Rollback.** One person withdraws a release and `latest` keys read the previous one on their next request; an admin withdraws or re-points at once as a fix that another person confirms; `oml workspaces restore --to <label>` drafts the way back as held writes.
+- **Moving a release.** An export carries the latest published release, or `--since` an earlier one only what changed; a same-server copy needs no file. Every imported version lands held and is approved by a key outside the importer's person, and only by another person in a protected workspace or one a release covers; the approver attests not having written it on the source ([import and export](../scenarios/import-export.md)).
+- **Where it bends.** An admin, or a person who reviews a workspace, reads its tip and may issue an agent key at `tip` there, marked and named by `oml doctor`; a tenant with one person never publishes, since publishing needs a second person ([what OML guarantees](commitments.md)).
 
 ## Why writes are held
 
@@ -33,7 +41,7 @@ The rule that a second identity checks a write applies to administration too.
 - **One revoke.** `oml keys revoke` ends a key, its OAuth tokens and its connect codes at once. Nothing cascades to the keys it issued.
 - **Public workspaces.** An admin can mark a protected or frozen workspace outside every user root public, as a widening act. Every reader, contributor and reviewer key of the tenant then recalls its approved memories by default, marked public, without a grant there. A submitter key still recalls nothing, and no key of another tenant reads it.
 
-Not built yet: rotating another admin's key or a person's key under a second admin's confirmation; today it is refused, and the admin issues a new key and revokes the old one ([issue #534](https://github.com/e8kor/open-memory-lab/issues/534)). A grant into an in-progress workspace, which is to wait on a second admin person and that subtree's reviewer person, is refused today ([issue #535](https://github.com/e8kor/open-memory-lab/issues/535)). [Roles and keys](../architecture/roles-and-keys.md#admin-acts) has every act and refusal, and [administer a server](../guides/administering.md) the commands.
+Rotating another admin's key or a person's key waits on a second admin person's confirmation, and the new value works only from then. A grant into an in-progress workspace waits on a second admin person and a person who reviews that workspace, in either order. [Roles and keys](../architecture/roles-and-keys.md#admin-acts) has every act and refusal, and [administer a server](../guides/administering.md) the commands.
 
 ## What it costs
 

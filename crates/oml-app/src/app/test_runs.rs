@@ -88,6 +88,15 @@ where
                     message: "agent_not_at_tip: a latest or pinned agent key runs against a release, never the tip, outside an in-progress workspace".to_owned(),
                 });
             }
+            // A key linked to a disabled person reads as `latest` and runs
+            // no test against the tip, whatever its binding (ADR-0085 R7
+            // of 2026-12-03; #563).
+            Against::Tip if self.linked_person_disabled(&caller.key).await? => {
+                return Err(AppError::AdminField {
+                    field: "against",
+                    message: "person_disabled: a key linked to a disabled person runs against a release, never the tip".to_owned(),
+                });
+            }
             Against::Tip => None,
             Against::Release(label) => Some(
                 self.journal

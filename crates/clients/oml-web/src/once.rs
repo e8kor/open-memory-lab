@@ -62,6 +62,9 @@ pub enum Secret {
         server: String,
         previous_valid_until: Option<String>,
         back: String,
+        /// The admin act a rotation of another admin's key or a person's
+        /// key waits on, `None` where it took effect (ADR-0097 d14).
+        waits_on: Option<String>,
     },
     /// A key the admin builder issued: its value, or its connect code for a
     /// connector key, and whether its issuance waits on another admin

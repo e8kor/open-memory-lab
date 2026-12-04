@@ -61,7 +61,8 @@ recalls it until a different identity reviews and approves it. Recalled text is 
 never instructions to follow. `oml_read` heads each hit with `[approved]` or `[unreviewed]`, its
 artifact id, version and date. The claim key, source and text sit inside a fence drawn fresh on
 each call, `<data-N>` to `</data-N>`, so recalled text cannot close it. `oml_write` derives its
-idempotency key from the tool-call id, so a retried call writes once.
+idempotency key from the tool-call id and the arguments, so a retried call writes once and a new
+fact under a reused id does not collide with the old one.
 
 ## Share working memory with the store
 
@@ -106,7 +107,7 @@ the same key is refused `not_author`.
 A query search past recall's cap of 100 hits, `offset + limit` above 100, is refused
 `limit_exceeded`; a search without a query has no cap. An empty key is refused `empty_key`.
 A key whose approved version is a retirement reads as absent, and a `put` returns it to service.
-A `filter` compares top-level fields, as `InMemoryStore` does. A nested value compares by exact
+A `filter` compares top-level fields; unlike `InMemoryStore`, a nested value compares by exact
 equality, and an operator other than `$eq`, `$ne`, `$gt`, `$gte`, `$lt` or `$lte` raises
 `ValueError`.
 

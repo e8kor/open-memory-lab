@@ -166,7 +166,7 @@ conversation. See the
 the `PATH`. One line installs it for the current user alone and checks the download:
 
 ```sh
-curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/e8kor/open-memory-lab/v0.8.7/scripts/install/install.sh | sh
+curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/e8kor/open-memory-lab/v0.9.0/scripts/install/install.sh | sh
 ```
 
 v0.4.0 is the first release to carry the installer. Windows, the inspect-first form and the
@@ -277,7 +277,9 @@ decides nothing and says so once per call; restart the session to load the rules
 fails or takes longer than 5 seconds lets the call through unchecked, and its one line on stderr
 names the cause. `OML_HOOK_DISABLE=1`, set before the session starts, skips every hook of the
 plugin without running `oml`: no memory or guardrails load and no call is checked. `oml doctor`
-warns while it is set. A text rule is
+warns while it is set. Both live in this plugin's `hooks.json`, so update the plugin with the CLI;
+an older cached plugin still blocks on a stall and ignores the variable, which a repository's
+`.claude/settings.json` `env` can also set. A text rule is
 an instruction to Claude, not a guarantee, and a checked rule holds only where this plugin's hooks
 run. See the
 [CLI reference](../../docs/cli/reference.md#oml-hook-guardrails-and-oml-hook-pre-tool-use).

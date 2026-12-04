@@ -481,6 +481,21 @@ def check_hook(
                 f"{shown}: with OML_HOOK_DISABLE=1 the {event} command exits {run.returncode} "
                 f"or runs oml, not 0 in silence without oml: {command}"
             )
+        argv.unlink(missing_ok=True)
+
+        # Only `1` skips the hooks: every other value runs them (#540).
+        for value in NOT_THE_BYPASS:
+            run = sh(command, stand_in, {"OML_HOOK_DISABLE": value})
+            ran = argv.read_text().splitlines() if argv.exists() else None
+            if ran != args:
+                errors.append(
+                    f"{shown}: with OML_HOOK_DISABLE={value!r} the {event} command runs oml with {ran}, "
+                    f"not `{' '.join(args)}`; only 1 skips the hooks: {command}"
+                )
+            argv.unlink(missing_ok=True)
+
+        # An `oml` whose verb succeeds: its stdout comes through and the command exits 0 (#540).
+        check_verb_success(shown, event, command, tmp, errors)
 
 
 def check_checked_command(shown: Path, event: str, command: str, args: list[str], errors: list[str]) -> None:
@@ -532,6 +547,46 @@ def check_checked_command(shown: Path, event: str, command: str, args: list[str]
                     f"{shown}: with OML_HOOK_DISABLE=1 the {event} command exits {run.returncode} "
                     f"or runs oml, not 0 in silence without oml: {command}"
                 )
+            argv.unlink(missing_ok=True)
+
+        # Only `1` skips the hooks: every other value runs the check (#540).
+        for value in NOT_THE_BYPASS:
+            run = sh(command, failing, {"OML_HOOK_DISABLE": value})
+            ran = argv.read_text().splitlines() if argv.exists() else None
+            if ran != args:
+                errors.append(
+                    f"{shown}: with OML_HOOK_DISABLE={value!r} the {event} command runs oml with {ran}, "
+                    f"not `{' '.join(args)}`; only 1 skips the hooks: {command}"
+                )
+            argv.unlink(missing_ok=True)
+
+        check_verb_success(shown, event, command, tmp, errors)
+
+
+# Values of OML_HOOK_DISABLE that are not the bypass: the hooks run (ADR-0037 d9; `oml doctor`
+# prints `hooks_off` for `1` and for a value it does not take).
+NOT_THE_BYPASS = ("0", "", "yes", "true", "2")
+VERB_OUTPUT = '{"hookSpecificOutput":{"stand_in":true}}'
+
+
+def check_verb_success(shown: Path, event: str, command: str, tmp: str, errors: list[str]) -> None:
+    """With an `oml` that answers `--help` and prints a JSON line from its verb, exiting 0, the
+    command exits 0 and prints exactly that line: a command that drops the verb's stdout, or
+    exits non-zero after it, passes every failing-verb check above and still breaks the hook."""
+    working = Path(tmp) / "working"
+    working.mkdir(exist_ok=True)
+    (working / "oml").write_text(
+        "#!/bin/sh\n"
+        "for a in \"$@\"; do [ \"$a\" = --help ] && exit 0; done\n"
+        f"printf '%s\\n' '{VERB_OUTPUT}'\nexit 0\n"
+    )
+    (working / "oml").chmod(0o755)
+    run = sh(command, working)
+    if (run.returncode, run.stdout, run.stderr) != (0, VERB_OUTPUT + "\n", ""):
+        errors.append(
+            f"{shown}: with an oml whose verb succeeds the {event} command exits {run.returncode} "
+            f"(stdout {run.stdout!r}, stderr {run.stderr!r}), not 0 with the verb's own stdout: {command}"
+        )
 
 
 def sh(command: str, path: Path, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:

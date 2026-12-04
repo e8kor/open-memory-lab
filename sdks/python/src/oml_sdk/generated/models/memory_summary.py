@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from ..models.attachment_descriptor import AttachmentDescriptor
     from ..models.document_fields import DocumentFields
     from ..models.import_provenance import ImportProvenance
+    from ..models.memory_summary_continues_demoted import MemorySummaryContinuesDemoted
     from ..models.memory_summary_replaces_type_0 import MemorySummaryReplacesType0
     from ..models.origin import Origin
     from ..models.scan_finding import ScanFinding
@@ -80,6 +81,10 @@ class MemorySummary:
             nothing (ADR-0074 d17, d23).
         import_provenance (ImportProvenance | Unset): Where an imported version came from, as its row keeps it (ADR-0084
             d4): never the source's text. Since v0.9.0.
+        continues_demoted (MemorySummaryContinuesDemoted | Unset): On a held version that replaces nothing yet continues
+            a claim whose earlier versions an admin fix demoted, on the review serve, the held listing and the named read
+            alone: those versions and the fixes that demoted them, so the reviewer judges it as the claim's return to
+            service (ADR-0089 O8; #503). Absent elsewhere. Since v0.9.1.
         principal (None | str | Unset): The authoring principal; null on a version in universe served to a key outside
             its authoring key set, which is served with derives_from empty and workspace_path universe, so no field names
             its source (ADR-0044 d9).
@@ -104,6 +109,13 @@ class MemorySummary:
             the verdict's own time, at or just before promoted_at. Null on a version that is not promoted, wherever
             principal is null (ADR-0044 d9), and on a version ratified before the journal named its verdict (ADR-0077 d1,
             d3, d4). Since v0.7.2.
+        rejected_at (datetime.datetime | Unset): When the review.reject that rejected this version was given. Present
+            only on a rejected version served to its author's own key set, absent on every other read; it never names the
+            reviewer (ADR-0083 d15; ADR-0077 d2; #487). Absent on a version rejected before migration 0094 whose event the
+            journal does not hold. Since v0.9.1.
+        withdrawn_at (datetime.datetime | Unset): When its author withdrew this held version (memory.withdrawn). Present
+            only on a withdrawn version served to its author's own key set, absent on every other read (ADR-0083 d13, d15;
+            #487). Since v0.9.1.
         approver (Approver | None | Unset): What kind of reviewer gave the approving verdict that ratified the version,
             never who; null wherever approved_at is (ADR-0077 d2, d4). Since v0.7.2.
         origin (None | Origin | Unset): What kind of source the version's text came from, as signed; null on versions
@@ -149,6 +161,7 @@ class MemorySummary:
     load_warning: str | Unset = UNSET
     scan_findings: list[ScanFinding] | Unset = UNSET
     import_provenance: ImportProvenance | Unset = UNSET
+    continues_demoted: MemorySummaryContinuesDemoted | Unset = UNSET
     principal: None | str | Unset = UNSET
     author_key_id: None | str | Unset = UNSET
     scan_finding: None | str | Unset = UNSET
@@ -159,6 +172,8 @@ class MemorySummary:
     derives_from: list[str] | Unset = UNSET
     attachments: list[AttachmentDescriptor] | Unset = UNSET
     approved_at: datetime.datetime | None | Unset = UNSET
+    rejected_at: datetime.datetime | Unset = UNSET
+    withdrawn_at: datetime.datetime | Unset = UNSET
     approver: Approver | None | Unset = UNSET
     origin: None | Origin | Unset = UNSET
     valid_from: None | str | Unset = UNSET
@@ -269,6 +284,10 @@ class MemorySummary:
         if not isinstance(self.import_provenance, Unset):
             import_provenance = self.import_provenance.to_dict()
 
+        continues_demoted: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.continues_demoted, Unset):
+            continues_demoted = self.continues_demoted.to_dict()
+
         principal: None | str | Unset
         if isinstance(self.principal, Unset):
             principal = UNSET
@@ -319,6 +338,14 @@ class MemorySummary:
             approved_at = self.approved_at.isoformat()
         else:
             approved_at = self.approved_at
+
+        rejected_at: str | Unset = UNSET
+        if not isinstance(self.rejected_at, Unset):
+            rejected_at = self.rejected_at.isoformat()
+
+        withdrawn_at: str | Unset = UNSET
+        if not isinstance(self.withdrawn_at, Unset):
+            withdrawn_at = self.withdrawn_at.isoformat()
 
         approver: dict[str, Any] | None | Unset
         if isinstance(self.approver, Unset):
@@ -400,6 +427,8 @@ class MemorySummary:
             field_dict["scan_findings"] = scan_findings
         if import_provenance is not UNSET:
             field_dict["import_provenance"] = import_provenance
+        if continues_demoted is not UNSET:
+            field_dict["continues_demoted"] = continues_demoted
         if principal is not UNSET:
             field_dict["principal"] = principal
         if author_key_id is not UNSET:
@@ -420,6 +449,10 @@ class MemorySummary:
             field_dict["attachments"] = attachments
         if approved_at is not UNSET:
             field_dict["approved_at"] = approved_at
+        if rejected_at is not UNSET:
+            field_dict["rejected_at"] = rejected_at
+        if withdrawn_at is not UNSET:
+            field_dict["withdrawn_at"] = withdrawn_at
         if approver is not UNSET:
             field_dict["approver"] = approver
         if origin is not UNSET:
@@ -446,6 +479,9 @@ class MemorySummary:
         from ..models.attachment_descriptor import AttachmentDescriptor
         from ..models.document_fields import DocumentFields
         from ..models.import_provenance import ImportProvenance
+        from ..models.memory_summary_continues_demoted import (
+            MemorySummaryContinuesDemoted,
+        )
         from ..models.memory_summary_replaces_type_0 import MemorySummaryReplacesType0
         from ..models.origin import Origin
         from ..models.scan_finding import ScanFinding
@@ -626,6 +662,15 @@ class MemorySummary:
         else:
             import_provenance = ImportProvenance.from_dict(_import_provenance)
 
+        _continues_demoted = d.pop("continues_demoted", UNSET)
+        continues_demoted: MemorySummaryContinuesDemoted | Unset
+        if isinstance(_continues_demoted, Unset):
+            continues_demoted = UNSET
+        else:
+            continues_demoted = MemorySummaryContinuesDemoted.from_dict(
+                _continues_demoted
+            )
+
         def _parse_principal(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -700,6 +745,20 @@ class MemorySummary:
             return cast(datetime.datetime | None | Unset, data)
 
         approved_at = _parse_approved_at(d.pop("approved_at", UNSET))
+
+        _rejected_at = d.pop("rejected_at", UNSET)
+        rejected_at: datetime.datetime | Unset
+        if isinstance(_rejected_at, Unset):
+            rejected_at = UNSET
+        else:
+            rejected_at = datetime.datetime.fromisoformat(_rejected_at)
+
+        _withdrawn_at = d.pop("withdrawn_at", UNSET)
+        withdrawn_at: datetime.datetime | Unset
+        if isinstance(_withdrawn_at, Unset):
+            withdrawn_at = UNSET
+        else:
+            withdrawn_at = datetime.datetime.fromisoformat(_withdrawn_at)
 
         def _parse_approver(data: object) -> Approver | None | Unset:
             if data is None:
@@ -795,6 +854,7 @@ class MemorySummary:
             load_warning=load_warning,
             scan_findings=scan_findings,
             import_provenance=import_provenance,
+            continues_demoted=continues_demoted,
             principal=principal,
             author_key_id=author_key_id,
             scan_finding=scan_finding,
@@ -805,6 +865,8 @@ class MemorySummary:
             derives_from=derives_from,
             attachments=attachments,
             approved_at=approved_at,
+            rejected_at=rejected_at,
+            withdrawn_at=withdrawn_at,
             approver=approver,
             origin=origin,
             valid_from=valid_from,
