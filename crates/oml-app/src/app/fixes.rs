@@ -1894,6 +1894,7 @@ where
             suspended: None,
             issuer_person: None,
             binding: oml_domain::binding::KeyBinding::default(),
+            linked_person_disabled: false,
         }
     }
 

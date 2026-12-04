@@ -166,6 +166,13 @@ pub struct KeyRecord {
     /// issuance and changed only by `key.binding_set`; `tip` for every key
     /// issued before migration 0081 (ADR-0085 d6, d7).
     pub binding: oml_domain::binding::KeyBinding,
+    /// Whether the key is a tenant key whose accepted link names a person
+    /// who is disabled now: such a key reads as `latest` at `tip` and runs
+    /// no test against the tip (ADR-0085 R7 of 2026-12-03). The store reads
+    /// it with the key, from the linked user root's person, so resolving a
+    /// key costs no call more (#587); it is never stored, and `false` for a
+    /// user key, a key with no accepted link, and a key being written.
+    pub linked_person_disabled: bool,
 }
 
 /// Why and since when a key is suspended (ADR-0097 d8, d21).

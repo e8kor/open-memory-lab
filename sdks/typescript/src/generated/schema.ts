@@ -2234,6 +2234,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/admin/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's ended imports, newest first, read with a reason (ADR-0089, note of 2026-12-04).
+         * @description Requires: admin key role, counting as a person (a person-linked admin key or an admin session; admin.read_requires_person otherwise, ADR-0097 d16). reason is 1 to 1,024 bytes, stored in clear and scanned; a missing one is request.validation, details.field reason. Lists the imports that have ended, done or failed, of every key of the tenant; a running import is not listed, since import_rollback refuses it. workspace names the node the imports landed in. Newest first, at most 50 a page (limit from 1 to 50). Each item is the Import GET /v2/imports/{id} serves, with key, the importing key's id. No investigation is needed, since an import's row holds no claim text (A2 of 2026-11-30). Journals one memory.admin_read naming import_ids and the reason, an empty page included. Since v0.9.1.
+         */
+        get: operations["adminListImports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/admin/releases/{release}": {
         parameters: {
             query?: never;
@@ -12411,6 +12431,51 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["Release"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminListImports: {
+        parameters: {
+            query: {
+                reason: string;
+                /** @description A node by name, path or id; the imports into it alone. */
+                workspace?: string;
+                limit?: number;
+                /** @description The next_cursor a page served. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the tenant's ended imports. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: (components["schemas"]["Import"] & {
+                            key: {
+                                /** Format: uuid */
+                                id: string;
+                            };
+                        })[];
+                        next_cursor: string | null;
                     };
                 };
             };

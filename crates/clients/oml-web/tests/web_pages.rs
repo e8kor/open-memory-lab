@@ -13459,3 +13459,73 @@ async fn the_fix_tab_lists_published_releases_after_a_reason_and_reviews_a_relea
     assert_ne!(status, StatusCode::SEE_OTHER, "{answer}");
     assert!(!answer.contains("act is demote"), "{answer}");
 }
+
+/// The Fix tab rolls an import back without a typed id (ADR-0089, note of
+/// 2026-12-04; #555): it asks for the reason first, then lists the imports
+/// that ended in the workspace, read through `GET /v2/admin/imports` with
+/// that reason, here none; a chosen import's review names it and posts it
+/// as an `import_rollback` target; and the post reaches `POST
+/// /v2/admin/fixes`, whose refusal of an import the tenant does not hold
+/// is drawn, never refused by the page.
+#[tokio::test]
+async fn the_fix_tab_lists_ended_imports_after_a_reason_and_reviews_an_import_rollback() {
+    let rig = rig().await;
+    rig.allow("boss@example.com", "boss", true).await;
+    let boss = signed_in(&rig, "sub-boss", "boss@example.com").await;
+    let tab = "/web/admin/workspace?workspace=universe&view=fix";
+    let (status, _, page) = send(&rig.router, get(tab, Some(&boss))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Roll an import back"), "{page}");
+    assert!(page.contains(r#"name="import_reason""#), "{page}");
+    assert!(page.contains("List ended imports"), "{page}");
+    let (status, _, listed) = send(
+        &rig.router,
+        get(&format!("{tab}&import_reason=ticket+88"), Some(&boss)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert!(listed.contains("No ended import here."), "{listed}");
+    let import = "00000000-0000-4000-8000-0000000000bb";
+    let (_, _, review) = send(
+        &rig.router,
+        get(
+            &format!(
+                "{tab}&import_reason=ticket+88&import={import}%7Cfrom+prod&step=review_import"
+            ),
+            Some(&boss),
+        ),
+    )
+    .await;
+    assert!(
+        review.contains("Roll back the import from prod?"),
+        "{review}"
+    );
+    assert!(
+        review.contains(&format!(r#"name="target" value="{import}""#)),
+        "{review}"
+    );
+    assert!(
+        review.contains(r#"name="act" value="import_rollback""#),
+        "{review}"
+    );
+    let (_, _, fresh) = send(&rig.router, get(tab, Some(&boss))).await;
+    let csrf = csrf_of(&fresh);
+    let (status, _, answer) = send(
+        &rig.router,
+        post(
+            "/web/admin/fixes",
+            &[
+                ("csrf_token", &csrf),
+                ("action", "fix"),
+                ("workspace", "universe"),
+                ("act", "import_rollback"),
+                ("target", import),
+                ("reason", "ticket 88"),
+            ],
+            Some(&boss),
+        ),
+    )
+    .await;
+    assert_ne!(status, StatusCode::SEE_OTHER, "{answer}");
+    assert!(!answer.contains("act is demote"), "{answer}");
+}

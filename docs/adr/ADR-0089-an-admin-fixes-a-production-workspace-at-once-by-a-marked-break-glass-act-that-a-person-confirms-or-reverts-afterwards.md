@@ -901,3 +901,29 @@ were reachable from the API and the CLI only. #555 adds them to the tab.
   person lists every import of the tenant, metadata only, journalling nothing, as the admin's key
   listing of a person does.
 - **Rejected alternative.** An admin Releases view first (ADR-0083 d9), with the fixes on it.
+
+## Note of 2026-12-04: an admin lists the tenant's ended imports, and the Fix tab rolls one back (#555, reading N7; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-04, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night", reading N7). The note of 2026-12-03 left the import
+rollback off the Fix tab because no route lists the tenant's imports to an admin. N7 takes the
+conservative reading: a new admin read that takes a reason and journals itself, the A2 pattern of
+2026-11-30 that `GET /v2/admin/releases` follows.
+
+- **The read.** `GET /v2/admin/imports?reason=[&workspace=][&limit=][&cursor=]`, operation
+  `adminListImports`: the tenant's ended imports (`done` and `failed`), newest first by
+  `created_at` then id, into `workspace` where one is named, a page of 1 to 50 (default 50) with a
+  `next_cursor`. Each item is the import as `GET /v2/imports/{import}` serves it, with
+  `key.id`, the importing key; no key name is served, since naming each key would cost a read per
+  key. A `running` import is not listed: the rollback refuses it (`import_running`).
+- **The gate and the journal.** As A2: an admin key that counts as a person (ADR-0097 d16), a
+  reason of 1 to 1,024 bytes the scan does not veto, and one `memory.admin_read` naming the imports
+  served as `import_ids`, with the reason, no investigation and no artifact, since an import's row
+  holds no claim text. An empty page is journalled too.
+- **The tab.** The Fix tab's **Roll an import back** form asks for the reason first, lists the
+  imports that landed in the workspace as radio choices read through that route, and a review step
+  names the import and what the rollback does before `POST /v2/admin/fixes` with
+  `act: import_rollback` and the import as `target`, as `<user>-admin`. No id is typed.
+- **Rejected alternative.** Opening `GET /v2/imports` to an admin key counting as a person with no
+  journal entry, the lane's recommendation of 2026-12-03: it widens what an admin reads without a
+  reason or a record, which the admin release read does not do.

@@ -346,6 +346,83 @@ where
         finish(&rid, result)
     }
 
+    /// `GET /v2/admin/imports?reason=[&workspace=][&limit=][&cursor=]`,
+    /// operation `adminListImports`: the tenant's ended imports, newest
+    /// first, a page of at most 50, each as `GET /v2/imports/{id}` serves
+    /// it with `key.id`, journalled as `memory.admin_read` with the reason
+    /// (ADR-0089, note of 2026-12-04; #555).
+    pub(crate) async fn admin_imports_route(
+        State(st): State<Self>,
+        rid: Rid,
+        query: Result<Query<Vec<(String, String)>>, QueryRejection>,
+        headers: HeaderMap,
+    ) -> Response {
+        let result = async {
+            let acting = acting(&headers, None)?;
+            let Query(params) = query.map_err(|e| {
+                ApiError::validation(format!(
+                    "the query string is not this operation's shape: {e}"
+                ))
+            })?;
+            let (mut reason, mut workspace, mut limit, mut cursor) =
+                (None, None, IMPORTS_PAGE_MAX, None);
+            let mut seen = std::collections::HashSet::new();
+            for (name, value) in &params {
+                if !seen.insert(name.as_str()) {
+                    return Err(ApiError::validation(format!(
+                        "the query parameter {name} is given more than once"
+                    )));
+                }
+                match name.as_str() {
+                    "reason" => reason = Some(value.as_str()),
+                    "workspace" => workspace = Some(crate::reference("workspace", value)?),
+                    "limit" => {
+                        limit = value
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|n| (1..=IMPORTS_PAGE_MAX).contains(n))
+                            .ok_or_else(|| {
+                                ApiError::validation(format!(
+                                    "limit is a whole number from 1 to {IMPORTS_PAGE_MAX}"
+                                ))
+                                .with_details(json!({ "field": "limit" }))
+                            })?;
+                    }
+                    "cursor" => cursor = Some(position_cursor(value)?),
+                    other => {
+                        return Err(ApiError::validation(format!(
+                            "unknown query parameter {other:?}"
+                        ))
+                        .with_details(json!({ "field": other })));
+                    }
+                }
+            }
+            let listing = st
+                .app
+                .admin_imports(acting.bearer(), workspace, cursor, limit, reason)
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            let items: Vec<Value> = listing
+                .items
+                .iter()
+                .map(|(import, _)| {
+                    let mut item = import_json(import);
+                    item["key"] = json!({ "id": import.importer_key_id });
+                    item
+                })
+                .collect();
+            Ok(json_response(
+                StatusCode::OK,
+                &json!({
+                    "items": items,
+                    "next_cursor": listing.next.as_ref().map(|(at, id)| position_cursor_of(at, *id)),
+                }),
+            ))
+        }
+        .await;
+        finish(&rid, result)
+    }
+
     /// `GET /v2/imports/{id}`: as the importing key, or as a person's
     /// `<user>-web` for an import any key of the person ran (ADR-0096 d6).
     pub(crate) async fn import_status_route(

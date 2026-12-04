@@ -1334,3 +1334,97 @@ async fn a_claim_an_import_rollback_demoted_lists_the_rollback_in_continues_demo
     every.sort();
     assert_eq!(listed, every, "the rollback is named by its own fix id");
 }
+
+/// An admin lists the tenant's ended imports, newest first and into one
+/// workspace where it names one, only with a reason, and the read is
+/// journalled as one `memory.admin_read` naming the imports and the reason
+/// with no investigation; a key that is not an admin's is refused
+/// (ADR-0089, note of 2026-12-04; #555).
+#[tokio::test]
+async fn an_admin_lists_the_tenants_ended_imports_with_a_reason_and_the_read_is_journalled() {
+    use oml_app::types::Bearer;
+    let r = rig().await;
+    let (first, second) = two_imports(&r).await;
+    let ops = ops(&r).await;
+    let err = r
+        .app
+        .admin_imports(Bearer::Session(&ops), None, None, 50, None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::AdminField {
+                field: "reason",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    let listed = r
+        .app
+        .admin_imports(Bearer::Session(&ops), None, None, 50, Some("ticket 88"))
+        .await
+        .expect("the admin list");
+    let ids: Vec<Uuid> = listed.items.iter().map(|(i, _)| i.import_id).collect();
+    assert_eq!(ids, vec![second.import_id, first.import_id], "newest first");
+    assert!(listed.next.is_none());
+    let head = r
+        .store
+        .events_range(r.boot.tenant_id, 1, 100_000)
+        .await
+        .expect("read")
+        .pop()
+        .expect("a head");
+    assert_eq!(head.envelope.event_type, "memory.admin_read");
+    assert_eq!(head.envelope.payload["reason"], "ticket 88");
+    assert_eq!(
+        head.envelope.payload["import_ids"],
+        json!([second.import_id.to_string(), first.import_id.to_string()])
+    );
+    assert!(head.envelope.payload["investigation_id"].is_null());
+    // A page of one names the next; a workspace no import landed in lists
+    // none.
+    let page = r
+        .app
+        .admin_imports(Bearer::Session(&ops), None, None, 1, Some("ticket 88"))
+        .await
+        .expect("a page");
+    assert_eq!(page.items.len(), 1);
+    let rest = r
+        .app
+        .admin_imports(Bearer::Session(&ops), None, page.next, 1, Some("ticket 88"))
+        .await
+        .expect("the next page");
+    assert_eq!(rest.items[0].0.import_id, first.import_id);
+    let into_team = r
+        .app
+        .admin_imports(
+            Bearer::Session(&ops),
+            Some(Reference::parse("team").expect("a reference")),
+            None,
+            50,
+            Some("ticket 88"),
+        )
+        .await
+        .expect("into team");
+    assert_eq!(into_team.items.len(), 2);
+    let elsewhere = r
+        .app
+        .admin_imports(
+            Bearer::Session(&ops),
+            Some(Reference::parse("universe").expect("a reference")),
+            None,
+            50,
+            Some("ticket 88"),
+        )
+        .await
+        .expect("into universe");
+    assert!(elsewhere.items.is_empty());
+    let err = r
+        .app
+        .admin_imports(r.alice.value.as_str(), None, None, 50, Some("ticket 88"))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::VerbCeiling { .. }), "{err:?}");
+}

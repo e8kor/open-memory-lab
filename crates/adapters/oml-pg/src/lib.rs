@@ -3365,10 +3365,26 @@ fn workspace_from_row(row: &PgRow) -> Result<WorkspaceRecord, StoreError> {
     })
 }
 
+/// Whether the `api_keys` row is a tenant key whose accepted link names a
+/// person disabled now: its linked user root's name holds a disabled
+/// allowlist entry (ADR-0085 R7 of 2026-12-03). A key read selects it as
+/// `linked_person_disabled`, so resolving a key costs no call more (#587);
+/// it reads `workspaces` and `web_emails` under the tenant's row security.
+macro_rules! linked_person_disabled_sql {
+    () => {
+        "(api_keys.user_root_id IS NULL \
+     AND api_keys.linked_user_id IS NOT NULL AND EXISTS (SELECT 1 FROM workspaces w \
+     JOIN web_emails e ON e.tenant_id = w.tenant_id AND e.user_name::text = w.name::text \
+     WHERE w.tenant_id = api_keys.tenant_id AND w.id = api_keys.linked_user_id \
+     AND w.user_root AND e.disabled_at IS NOT NULL))"
+    };
+}
+
 /// The `api_keys` columns a key read selects. `revoked_at` and
 /// `expires_at` come back through `to_char` in the fixed-width signed form,
 /// as a memory's `promoted_at` does, so `EventTime` round-trips exactly.
-const KEY_COLUMNS: &str = "id, tenant_id, role, principal, used_by, default_workspace_id, \
+const KEY_COLUMNS: &str = concat!(
+    "id, tenant_id, role, principal, used_by, default_workspace_id, \
      issued_by, hash, credential, name, crew_id, user_root_id, session_for, guardrail_scope, \
      profile, requests_per_minute, linked_user_id, link_pending_user_id, pending_act_id, \
      suspended_cause, suspended_act_id, issuer_person::text AS issuer_person, binding, \
@@ -3377,7 +3393,10 @@ const KEY_COLUMNS: &str = "id, tenant_id, role, principal, used_by, default_work
      to_char(revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS revoked_at_signed, \
      to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-     AS expires_at_signed";
+     AS expires_at_signed, ",
+    linked_person_disabled_sql!(),
+    " AS linked_person_disabled"
+);
 
 /// A claim edge's columns, `e` the edge and `k` its proposer's key row;
 /// `created_at` comes back through `to_char` in the fixed-width signed
@@ -3576,6 +3595,7 @@ fn key_from_row(row: &PgRow) -> Result<KeyRecord, StoreError> {
                 .map_err(backend)?,
         )
         .map_err(|e| StoreError::Backend(format!("api_keys.binding: {e}")))?,
+        linked_person_disabled: row.try_get("linked_person_disabled").map_err(backend)?,
     })
 }
 
@@ -10387,6 +10407,37 @@ impl JournalStore for PgStore {
         rows.iter().map(import_from_row).collect()
     }
 
+    async fn ended_imports(
+        &self,
+        tenant_id: Uuid,
+        workspace: Option<Uuid>,
+        before: Option<(&EventTime, Uuid)>,
+        limit: usize,
+    ) -> Result<Vec<oml_app::types::ImportRecord>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        // An admin read, a page at a time: the tenant's imports are not
+        // indexed by `created_at` alone, so this scans the tenant's rows
+        // (ADR-0089, note of 2026-12-04; #555).
+        let rows = sqlx::query(&format!(
+            "SELECT {IMPORT_COLUMNS} FROM imports i \
+              WHERE i.tenant_id = $1 AND i.state <> 'running' \
+                AND ($2::uuid IS NULL OR i.target_workspace_id = $2) \
+                AND ($3::text IS NULL OR (i.created_at, i.id) < (($3)::timestamptz, $4)) \
+              ORDER BY i.created_at DESC, i.id DESC LIMIT $5"
+        ))
+        .bind(tenant_id)
+        .bind(workspace)
+        .bind(before.map(|(at, _)| at.as_str().to_owned()))
+        .bind(before.map(|(_, id)| id))
+        .bind(i64::try_from(limit).map_err(backend)?)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.iter().map(import_from_row).collect()
+    }
+
     async fn import_stats(
         &self,
         tenant_id: Uuid,
@@ -12646,8 +12697,28 @@ impl JournalStore for PgStore {
         .fetch_optional(&mut *tx)
         .await
         .map_err(backend)?;
+        let Some(mut key) = row.as_ref().map(key_from_row).transpose()? else {
+            tx.commit().await.map_err(backend)?;
+            return Ok(None);
+        };
+        // Before the tenant is set, row security hides the linked person's
+        // root and entry, so a linked tenant key's person is read again
+        // under its tenant, in this call (ADR-0085 R7; #587).
+        if key.user.is_none() && key.linked_user.is_some() {
+            set_tenant(&mut tx, key.tenant_id).await?;
+            key.linked_person_disabled = sqlx::query_scalar(concat!(
+                "SELECT ",
+                linked_person_disabled_sql!(),
+                " FROM api_keys WHERE tenant_id = $1 AND id = $2"
+            ))
+            .bind(key.tenant_id)
+            .bind(key.key_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(backend)?;
+        }
         tx.commit().await.map_err(backend)?;
-        row.as_ref().map(key_from_row).transpose()
+        Ok(Some(key))
     }
 
     async fn key_by_previous_hash(
