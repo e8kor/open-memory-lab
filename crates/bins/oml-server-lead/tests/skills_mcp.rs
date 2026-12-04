@@ -1045,6 +1045,83 @@ async fn held_documents_and_edits_are_marked_and_retired_documents_are_neither_l
     }
 }
 
+/// A document whose promoted tip lands on the second `resources/list` page
+/// while its author's held edit joins the first is listed once across the
+/// pages, its tip with the edit named beside it (ADR-0081 d6, R10; #485).
+#[tokio::test]
+async fn resources_list_lists_a_document_once_across_pages() {
+    let router = doubles_router();
+    let t = tenant(&router).await;
+    let gamma = write_doc(
+        &router,
+        &t,
+        &t.writer,
+        "gamma-1",
+        json!({"text": "# Gamma\n\nVersion one.\n", "document": {"title": "Gamma"}}),
+    )
+    .await;
+    approve_next(&router, &t, 1).await;
+    for n in 0..50 {
+        write_doc(
+            &router,
+            &t,
+            &t.writer,
+            &format!("later-doc-{n}"),
+            json!({"text": format!(
+                       "# Later {n}\n\n{}\n",
+                       (0..12_u64).map(|i| format!("w{:x}", (n as u64 + 1) * 7919 * (i + 3) * 104_729)).collect::<Vec<_>>().join(" ")
+                   ),
+                   "document": {"title": format!("Later {n}")}}),
+        )
+        .await;
+        approve_next(&router, &t, u32::try_from(n).expect("small") + 2).await;
+    }
+    let edit = http_supersede(
+        &router,
+        &t.writer,
+        "gamma-2",
+        &gamma["artifact_id"],
+        json!({"body": "# Gamma\n\nVersion two.\n", "expected_version": 1,
+               "format": "text/markdown"}),
+    )
+    .await;
+    assert_eq!(edit["version"], 2, "{edit}");
+    let first = rpc(&router, &t.writer, "resources/list", json!({})).await;
+    let cursor = first["nextCursor"].as_str().expect("a cursor");
+    assert!(cursor.starts_with("doc:"), "{cursor}");
+    let second = rpc(
+        &router,
+        &t.writer,
+        "resources/list",
+        json!({"cursor": cursor}),
+    )
+    .await;
+    let entries: Vec<&Value> = [&first, &second]
+        .iter()
+        .flat_map(|page| page["resources"].as_array().expect("resources"))
+        .filter(|r| r["name"] == "doc/gamma")
+        .collect();
+    assert_eq!(
+        entries.len(),
+        1,
+        "one entry across the pages: {first} {second}"
+    );
+    assert_eq!(entries[0]["uri"], "oml://workspace/metals-crew/doc/gamma");
+    assert!(
+        entries[0]["description"].as_str().is_some_and(|d| d.contains(
+            "An unreviewed edit, version 2, is held beside it: oml://workspace/metals-crew/doc/gamma?version=2"
+        )),
+        "{}",
+        entries[0]
+    );
+    let documents = [&first, &second]
+        .iter()
+        .flat_map(|page| page["resources"].as_array().expect("resources"))
+        .filter(|r| r["name"].as_str().is_some_and(|n| n.starts_with("doc/")))
+        .count();
+    assert_eq!(documents, 51, "every document once");
+}
+
 /// `resources/list` pages 50 documents, then carries on into the skills
 /// under one cursor whose prefix names the list it continues; a cursor
 /// this server did not serve is refused (ADR-0081 d6; the build's reading

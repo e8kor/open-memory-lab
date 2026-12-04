@@ -9345,13 +9345,15 @@ async fn submitted_leads_each_of_the_persons_rows_with_a_sentence_and_offers_wit
         .to_owned()
     };
     assert_eq!(lead(held), "Waiting for review.");
+    // The author's own read serves the day of a rejection or a withdrawal
+    // (ADR-0083 d15; #487).
     assert_eq!(
         lead(rejected),
-        "Rejected. The text is kept and never served."
+        "Rejected 2026-10-29. The text is kept and never served."
     );
     assert_eq!(
         lead(withdrawn),
-        "Withdrawn. The text is kept and never served."
+        "Withdrawn 2026-10-29. The text is kept and never served."
     );
     let withdraw = |id: uuid::Uuid| format!("/web/memory?id={id}&amp;act=withdraw");
     assert!(page.contains(&withdraw(held)), "{page}");
@@ -12355,16 +12357,17 @@ async fn the_keys_tab_rotates_a_key_after_asking_and_shows_the_new_value_once() 
     assert!(!again.contains(&new), "{again}");
 }
 
-/// The admin Keys tab offers no Rotate on a person's key, since an admin
-/// rotates no key in a person's root, and a rotation posted anyway is
-/// refused by name; the one-key page of a tenant key naming no one offers
-/// Rotate, shows the value once on the admin page with its way back to that
-/// key, and without a grace the old value stops at once (ADR-0096 d13, the
-/// operator's decision of 2026-11-25).
+/// The admin Keys tab lists a person's keys with no Rotate; the one-key
+/// page of a person's key offers Rotate with a reason, as the widening act
+/// `rotate_held_key`, which the console says waits on another admin person
+/// when it does (ADR-0097 d14; amendment of 2026-12-03, answer 32); the
+/// one-key page of a tenant key naming no one offers Rotate, shows the value
+/// once on the admin page with its way back to that key, and without a grace
+/// the old value stops at once (ADR-0096 d13).
 #[tokio::test]
-async fn the_admin_console_rotates_a_tenant_key_and_offers_no_rotate_on_a_persons_key() {
+async fn the_admin_console_rotates_a_tenant_key_and_a_persons_key_with_a_reason() {
     let rig = rig().await;
-    let (_alice, laptop) = person_with_agent(&rig, "sub-1", EMAIL).await;
+    let (_alice, _laptop) = person_with_agent(&rig, "sub-1", EMAIL).await;
     rig.allow("boss@example.com", "boss", true).await;
     let boss = signed_in(&rig, "sub-boss", "boss@example.com").await;
     let (_, _, listed) = send(&rig.router, get("/web/admin/keys?user=alice", Some(&boss))).await;
@@ -12374,8 +12377,20 @@ async fn the_admin_console_rotates_a_tenant_key_and_offers_no_rotate_on_a_person
         get("/web/admin/keys?key=alice-laptop", Some(&boss)),
     )
     .await;
-    assert!(!one.contains(">Rotate<"), "{one}");
-    let (_, _, refused) = act_and_follow(
+    assert!(one.contains(">Rotate<"), "{one}");
+    let (_, _, asked) = act_and_follow(
+        &rig,
+        &boss,
+        "/web/admin/keys",
+        &[
+            ("action", "rotate_key"),
+            ("key", "alice-laptop"),
+            ("user", "alice"),
+        ],
+    )
+    .await;
+    assert!(asked.contains(r#"name="reason""#), "{asked}");
+    let (_, _, rotated) = act_and_follow(
         &rig,
         &boss,
         "/web/admin/keys",
@@ -12384,18 +12399,12 @@ async fn the_admin_console_rotates_a_tenant_key_and_offers_no_rotate_on_a_person
             ("key", "alice-laptop"),
             ("user", "alice"),
             ("grace", "0"),
+            ("reason", "a lost laptop"),
             ("confirm", "yes"),
         ],
     )
     .await;
-    assert!(
-        refused.contains("rotated by that person, from their own session"),
-        "{refused}"
-    );
-    rig.app
-        .whoami(&laptop)
-        .await
-        .expect("the person's key keeps its value");
+    assert!(rotated.contains("Key rotated"), "{rotated}");
     let old = rig
         .app
         .issue_key(

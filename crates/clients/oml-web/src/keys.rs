@@ -612,6 +612,7 @@ fn secret_card(secret: &Secret) -> (&'static str, String) {
             server,
             previous_valid_until,
             back,
+            waits_on,
         } => {
             let url = if server.is_empty() {
                 String::new()
@@ -619,7 +620,14 @@ fn secret_card(secret: &Secret) -> (&'static str, String) {
                 format!("OML_URL={}\n", attr(server))
             };
             let previous = previous_valid_until.as_deref().map_or_else(
-                || "The previous value stopped working now.".to_owned(),
+                || match waits_on {
+                    // A held rotation that waits (ADR-0097 d14).
+                    Some(act) => format!(
+                        r#"The rotation waits on another admin person: this value works only once they <a href="/web/admin/acts?act={}">confirm it</a>, and the previous value keeps working until then."#,
+                        attr(&oml_sdk::encode(act))
+                    ),
+                    None => "The previous value stopped working now.".to_owned(),
+                },
                 |at| {
                     format!(
                         "The previous value works until {} UTC, then stops.",
@@ -1152,16 +1160,12 @@ async fn one_key(
                         enc = attr(&enc)
                     );
                 }
-                // Rotate where an admin may (ADR-0096 d13, the operator's
-                // decision of 2026-11-25): a live tenant bearer key that is
-                // not an admin key and names no person. The API refuses a
-                // key linked to a person by name, which the read serves no
-                // field for.
-                if record.credential == "bearer"
-                    && record.role != "admin"
-                    && record.user.is_none()
-                    && !record.expired
-                {
+                // Rotate on any live bearer key (ADR-0096 d13): another
+                // admin person's key or a person's key is the widening act
+                // `rotate_held_key`, which waits on a second admin person
+                // outside `sole_admin` (ADR-0097 d14; amendment of
+                // 2026-12-03, answer 32).
+                if record.credential == "bearer" && !record.expired {
                     body.push_str(&form(
                         ADMIN_KEYS_PATH,
                         "rotate_key",
@@ -1392,7 +1396,8 @@ fn defined(side: Side, action: &str, name: &str) -> bool {
         "build_key" => crate::builder::defined(name),
         "cut_off" => matches!(name, "key" | "confirm") || (side == Side::Admin && name == "user"),
         "rotate_key" => {
-            matches!(name, "key" | "confirm" | "grace") || (side == Side::Admin && name == "user")
+            matches!(name, "key" | "confirm" | "grace")
+                || (side == Side::Admin && matches!(name, "user" | "reason"))
         }
         "link_key" => matches!(name, "key" | "user" | "reason"),
         "unlink_key" => matches!(name, "key" | "user"),
@@ -1461,12 +1466,21 @@ fn rotate_confirmation(session: &Session, side: Side, key: &str, user: Option<&s
         r#"<h1>Rotate {}?</h1><p class="oml-consequence">The key gets a new value, shown once. Its name, grants and limits stay. Every client that holds the previous value needs the new one.</p>"#,
         short(key)
     );
+    // An admin's rotation of another admin person's key or a person's key
+    // waits on another admin person, and requires a reason outside a
+    // tenant that has only ever had one admin person (ADR-0097 d14, d26).
+    let reason = if side == Side::Admin {
+        body.push_str(r#"<p class="desc">For another admin person's key or a person's key, the rotation waits on another admin person, and the new value works only once they confirm it.</p>"#);
+        input("reason", "Reason", "", false)
+    } else {
+        String::new()
+    };
     body.push_str(&form(
         page,
         "rotate_key",
         &session.csrf(),
         &format!(
-            "{}{listed}{}{}{}",
+            "{}{listed}{reason}{}{}{}",
             hidden("key", key),
             select(
                 "grace",
@@ -1730,7 +1744,12 @@ async fn act(
                 g @ ("3600" | "86400") => g.parse().ok(),
                 _ => return acts::invalid("grace is 0, 3600 or 86400 seconds", &calls),
             };
-            match web.api.rotate_key(&call, &key, name, grace).await {
+            let reason = fields.given("reason").filter(|_| side == Side::Admin);
+            match web
+                .api
+                .rotate_key_with_reason(&call, &key, name, grace, reason)
+                .await
+            {
                 Ok(rotated) => match rotated.value {
                     Some(value) => Secret::Rotated {
                         name: name.to_owned(),
@@ -1738,6 +1757,10 @@ async fn act(
                         server: server(&web).await,
                         previous_valid_until: rotated.previous_valid_until,
                         back: rotated_back(side, name, fields.given("user")),
+                        waits_on: rotated
+                            .admin_act
+                            .filter(|a| a.state == "pending_confirmation")
+                            .map(|a| a.act_id),
                     },
                     // A replay, which shows no value: as for an issue.
                     None => return acts::see_other(page, &[]),

@@ -631,3 +631,28 @@ Decided by the operator on 2026-11-26; recorded in [ADR-0098](ADR-0098-a-protect
   crowding cost #145 measures now covers public nodes too, accepted by the operator.
 - **d9 is unchanged.** A public `universe` node is served without its source, as before
   (ADR-0098 d4, d5).
+
+## Note of 2026-12-03: the admin's doctor lines for d16 (decided by the operator, 2026-12-03; #345)
+
+Decided by the operator on 2026-12-03, answering the questions of #345. It is **decided by the
+operator, 2026-12-03**, and adds doctor lines only; no rule of d16 changes.
+
+- **The admin's line lists only the tenant keys whose write grant sits on a node inside a user
+  root.** `oml doctor` under an admin key prints `user_root.tenant_writers`, a warning naming each
+  tenant key that writes (a contributor or a submitter that acts for no person) and holds a
+  submitter grant on a node inside a person's root, where its new memories are refused
+  `submission.user_root_refused`; under a `maintenance` key the line counts them and names none
+  (ADR-0097 d18).
+- **Universe-subtree keys are counted apart.** A tenant writer key whose submitter grant covers
+  `universe`'s subtree reaches every root without naming one, so it is not listed: the info line
+  `user_root.universe_writers` counts such keys. A key listed by the first line is not counted
+  again.
+- **The reviewer case is documented, not checked.** A tenant reviewer key, or a key whose default
+  workspace lies inside a person's in-progress workspace, gets no line of its own: its successors and
+  retirements there stay under the grants (d16), and only a new memory is refused, which the key's
+  own `user root   :` line reports when its default workspace lies in a person's root.
+- **The JSON fields.** `oml doctor --json` carries `user_root_writes`, the line under the calling
+  tenant key (null when none applies), and the rescan read `GET /v2/admin/rescan` carries
+  `user_root_write_keys` (names, or ids for a key with no name; empty to a `maintenance` key),
+  `user_root_write_key_count` and `user_root_universe_write_key_count`.
+

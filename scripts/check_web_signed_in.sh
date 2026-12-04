@@ -65,7 +65,7 @@ session="$(cookie "$work/callback" __Host-oml_session)"
 
 code="$(curl -s -o /dev/null -D "$work/moved" -w '%{http_code}' \
     -H "Cookie: __Host-oml_session=$session" "$origin/web/guardrails")"
-location="$(header "$work/moved" location)"
+location="$(header "$work/moved" location || true)"
 [ "$code $location" = "308 /web/workspace?kind=guardrail" ] || fail "GET /web/guardrails answered '$code $location'"
 code="$(curl -s -o "$work/page.html" -w '%{http_code}' \
     -H "Cookie: __Host-oml_session=$session" "$origin$location")"
@@ -99,7 +99,7 @@ for attempt in first resubmitted; do
     code="$(curl -s -o "$work/create.html" -D "$work/create" -w '%{http_code}' -X POST -H "$jar" \
         -H "Origin: $issuer" -H 'Content-Type: application/x-www-form-urlencoded' \
         --data "action=create_workspace&name=proj&csrf_token=$csrf&nonce=$create_nonce" "$origin/web/workspaces")"
-    location="$(header "$work/create" location)"
+    location="$(header "$work/create" location || true)"
     [ "$code $location" = "303 /web/workspaces?done=created" ] \
         || fail "the $attempt create answered '$code $location': $(head -c 400 "$work/create.html")"
 done
@@ -115,7 +115,7 @@ for attempt in first resubmitted; do
         -H "Origin: $issuer" -H 'Content-Type: application/x-www-form-urlencoded' \
         --data "action=workspace_mode&workspace=$user.proj&mode=in_progress&csrf_token=$csrf&nonce=$nonce" \
         "$origin/web/workspaces")"
-    location="$(header "$work/act" location)"
+    location="$(header "$work/act" location || true)"
     [ "$code $location" = "303 /web/workspaces?done=mode+set" ] \
         || fail "the $attempt act answered '$code $location': $(head -c 400 "$work/act.html")"
 done
@@ -142,7 +142,7 @@ location="$(header "$work/old-memories" location || true)"
 
 
 code="$(curl -s -o /dev/null -D "$work/landing" -w '%{http_code}' -H "$jar" "$origin/web")"
-location="$(header "$work/landing" location)"
+location="$(header "$work/landing" location || true)"
 [ "$code $location" = "303 /web/keys" ] || fail "GET /web answered '$code $location'"
 code="$(curl -s -o "$work/keys.html" -w '%{http_code}' -H "$jar" "$origin/web/keys")"
 [ "$code" = 200 ] || fail "GET /web/keys answered $code: $(head -c 400 "$work/keys.html")"
@@ -157,7 +157,7 @@ nonce="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 code="$(curl -s -o "$work/issue.html" -D "$work/issue" -w '%{http_code}' -X POST -H "$jar" \
     -H "Origin: $issuer" -H 'Content-Type: application/x-www-form-urlencoded' \
     --data "action=issue_key&name=ci&role=reader&csrf_token=$csrf&nonce=$nonce" "$origin/web/keys")"
-location="$(header "$work/issue" location)"
+location="$(header "$work/issue" location || true)"
 [ "$code $location" = "303 /web/keys" ] || fail "POST /web/keys issue_key answered '$code $location': $(head -c 400 "$work/issue.html")"
 once="$(cookie "$work/issue" __Host-oml_once)"
 [ -n "$once" ] || fail "the issue carried no sealed secret to its page"
@@ -171,7 +171,7 @@ code="$(curl -s -o /dev/null -D "$work/old-review" -w '%{http_code}' -H "$jar" "
 location="$(header "$work/old-review" location || true)"
 [ "$code $location" = "404 " ] || fail "GET /web?view=review answered '$code $location'"
 code="$(curl -s -o /dev/null -D "$work/review" -w '%{http_code}' -H "$jar" "$origin/web/review")"
-location="$(header "$work/review" location)"
+location="$(header "$work/review" location || true)"
 [ "$code $location" = "308 /web/todo" ] || fail "GET /web/review answered '$code $location'"
 code="$(curl -s -o "$work/todo.html" -w '%{http_code}' -H "$jar" "$origin/web/todo")"
 [ "$code" = 200 ] || fail "GET /web/todo answered $code: $(head -c 400 "$work/todo.html")"
@@ -179,7 +179,7 @@ grep -q '<h1>To do</h1>' "$work/todo.html" || fail "GET /web/todo did not draw T
 code="$(curl -s -o "$work/next.html" -D "$work/next" -w '%{http_code}' -X POST -H "$jar" \
     -H "Origin: $issuer" -H 'Content-Type: application/x-www-form-urlencoded' \
     --data "action=next&csrf_token=$csrf" "$origin/web/todo")"
-location="$(header "$work/next" location)"
+location="$(header "$work/next" location || true)"
 case "$code $location" in
     "303 /web/todo?done=empty" | "303 /web/todo/judge?memory="*) ;;
     *) fail "POST /web/todo next answered '$code $location': $(head -c 400 "$work/next.html")" ;;

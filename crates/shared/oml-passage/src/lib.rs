@@ -104,6 +104,34 @@ pub fn blocks(lines: &[Line<'_>], start: usize, end: usize) -> Vec<(usize, usize
     out
 }
 
+/// Whether `c` hides or reorders text where it is printed: a C0 or C1
+/// control, a bidi override or isolate (U+202A to U+202E, U+2066 to
+/// U+2069), or a zero-width character (U+200B to U+200D, U+2060, U+FEFF).
+/// A skill's name and description refuse it (ADR-0080 d1), a document's
+/// title is stripped of it (ADR-0081 d1), and so is each entry of a
+/// passage's `heading_path` (#484).
+#[must_use]
+pub fn hidden_character(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{200B}'..='\u{200D}'
+                | '\u{2060}'
+                | '\u{FEFF}'
+        )
+}
+
+/// `text` without any [`hidden_character`], trimmed.
+fn visible(text: &str) -> String {
+    text.chars()
+        .filter(|c| !hidden_character(*c))
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
 /// A heading outside fences, comments and front matter: its line index,
 /// level and plain text.
 #[derive(Debug, Clone)]
@@ -206,7 +234,11 @@ pub fn passages(text: &str, format: Format) -> Result<Vec<Passage>, TooManyPassa
                 }
                 bound += 1;
                 stack.retain(|(l, _)| *l < h.level);
-                stack.push((h.level, h.text.clone()));
+                // The slug reads the text as the `headings` adapter does,
+                // so the fragment is the one sync names (R7); the path
+                // entry, which a hit and the search text carry, is
+                // stripped of hidden characters (#484).
+                stack.push((h.level, visible(&h.text)));
                 let next = bounds.get(bound).copied().unwrap_or(lines.len());
                 // R1: a heading with no content line is no passage.
                 let Some((_, e)) = content_span(&lines, &mask, h.at + 1, next) else {

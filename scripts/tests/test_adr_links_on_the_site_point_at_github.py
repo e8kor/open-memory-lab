@@ -22,23 +22,43 @@ class AdrLinks(unittest.TestCase):
         self.assertEqual(f"[r]: {BLOB}ADR-0005-erasure-by-crypto-shredding.md\n", out)
 
     def test_every_other_link_is_left_as_written(self):
-        md = ("[a](roles-and-keys.md) [b](../adr/index.md) [c](https://example.com/adr/ADR-0001-x.md) "
+        md = ("[a](roles-and-keys.md) [c](https://example.com/adr/ADR-0001-x.md) "
               "[d](#the-admin-read) [e](../data/adr/ADR-0001-x.md)")
         self.assertEqual(md, H.rewrite(md, "architecture/overview.md"))
+
+    def test_a_titled_link_and_a_link_to_a_page_in_the_records_directory_are_rewritten(self):
+        out = H.rewrite('[a](../adr/ADR-0001-the-constitution.md "The constitution") [b](../adr/index.md#renamed-records)',
+                        "architecture/overview.md")
+        self.assertIn(f'[a]({BLOB}ADR-0001-the-constitution.md "The constitution")', out)
+        self.assertIn(f"[b]({BLOB}index.md#renamed-records)", out)
+
+    def test_a_link_inside_fenced_code_is_left_as_written(self):
+        code = "```md\n[a](adr/ADR-0001-the-constitution.md)\n```"
+        out = H.rewrite(f"[b](adr/ADR-0001-the-constitution.md)\n\n{code}\n\n~~~\n[c](adr/index.md)\n~~~\n", "faq.md")
+        self.assertIn(code, out)
+        self.assertIn("~~~\n[c](adr/index.md)\n~~~", out)
+        self.assertIn(f"[b]({BLOB}ADR-0001-the-constitution.md)", out)
+
+    def test_a_fence_closes_only_on_its_own_marker_at_least_as_long(self):
+        out = H.rewrite("```\n~~~\n```\n[b](adr/ADR-0001-the-constitution.md)\n", "faq.md")
+        self.assertIn(f"[b]({BLOB}ADR-0001-the-constitution.md)", out)
+        inside = H.rewrite("````\n```\n[b](adr/ADR-0001-the-constitution.md)\n````\n", "faq.md")
+        self.assertIn("[b](adr/ADR-0001-the-constitution.md)", inside)
+        self.assertNotIn(BLOB, inside)
 
     def test_the_blob_is_the_design_records_page_s(self):
         self.assertEqual(BLOB, H.BLOB)
 
     def test_no_published_page_keeps_a_relative_record_link(self):
         import re
-        excluded = ("includes/", "contributing/", "adr/", "legal/")
+        excluded = ("includes/", "contributing/", "adr/")  # mkdocs.yml exclude_docs
         left = []
         for f in sorted((ROOT / "docs").rglob("*.md")):
             rel = f.relative_to(ROOT / "docs").as_posix()
             if rel.startswith(excluded):
                 continue
             out = H.rewrite(f.read_text(), rel)
-            left += [f"{rel}: {m}" for m in re.findall(r"\]\(((?:\.\./)*adr/ADR-[^)]*)\)", out)]
+            left += [f"{rel}: {m}" for m in re.findall(r"\]\(((?:\.\./)*adr/[^)\s]*)", out)]
         self.assertEqual([], left)
 
     def test_a_link_to_a_former_record_name_fails_the_strict_build_naming_the_current_one(self):

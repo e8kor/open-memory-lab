@@ -840,7 +840,7 @@ wheels = [
 
 [[package]]
 name = "open-memory-lab-sdk"
-version = "0.8.7"
+version = "0.9.0"
 source = { editable = "." }
 dependencies = [
     { name = "attrs" },

@@ -13414,13 +13414,14 @@ fn assert_rotation_refused(status: StatusCode, answer: &Value, reason: &str) {
     assert_eq!(answer["error"]["details"]["reason"], reason, "{answer}");
 }
 
-/// An admin rotates its own admin key and a tenant key naming no user; a
-/// key in a person's root and another admin's key are refused by name,
-/// `in_persons_root` and `not_admins_key`, and nothing rotates, until
-/// ADR-0097's confirmation lands in v0.8.6 (ADR-0096 d13, the operator's
-/// decision of 2026-11-25).
+/// An admin rotates its own admin key and a tenant key naming no user at
+/// once; a key in a person's root and another admin's key are rotated as
+/// the widening act `rotate_held_key`, at once and marked in a tenant that
+/// has only ever had one admin person, the answer carrying its `admin_act`
+/// (ADR-0096 d13; ADR-0097 d14, amendment of 2026-12-03, answer 32).
 #[tokio::test]
-async fn an_admin_rotates_its_own_and_tenant_keys_and_never_a_persons_or_another_admins() {
+async fn an_admin_rotates_its_own_and_tenant_keys_and_a_persons_or_another_admins_as_a_held_rotation()
+ {
     let Some(rig) = web_rig().await else {
         return;
     };
@@ -13437,24 +13438,7 @@ async fn an_admin_rotates_its_own_and_tenant_keys_and_never_a_persons_or_another
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{rotated}");
-    let (status, _, refused) = send(
-        &rig.router,
-        "POST",
-        "/v2/keys/alice-laptop/rotate",
-        rotate("persons"),
-    )
-    .await;
-    assert_rotation_refused(status, &refused, "in_persons_root");
-    assert_eq!(whoami_status(&rig, &laptop).await, StatusCode::OK);
-    let (status, _, refused) = send(
-        &rig.router,
-        "POST",
-        "/v2/keys/other-admin/rotate",
-        rotate("admins"),
-    )
-    .await;
-    assert_rotation_refused(status, &refused, "not_admins_key");
-    assert_eq!(whoami_status(&rig, &other).await, StatusCode::OK);
+    assert!(rotated.get("admin_act").is_none(), "{rotated}");
     let (status, _, own) = send(
         &rig.router,
         "POST",
@@ -13463,6 +13447,25 @@ async fn an_admin_rotates_its_own_and_tenant_keys_and_never_a_persons_or_another
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{own}");
+    let (status, _, held) = send(
+        &rig.router,
+        "POST",
+        "/v2/keys/alice-laptop/rotate",
+        rotate("persons"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{held}");
+    assert_eq!(held["admin_act"]["state"], "effective", "{held}");
+    assert_ne!(whoami_status(&rig, &laptop).await, StatusCode::OK);
+    let (status, _, held) = send(
+        &rig.router,
+        "POST",
+        "/v2/keys/other-admin/rotate",
+        rotate("admins"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{held}");
+    assert_eq!(held["admin_act"]["state"], "effective", "{held}");
     drop_db(&rig.db_name).await;
 }
 
@@ -14027,8 +14030,28 @@ async fn a_pending_ladder_move_and_gate_list_are_withdrawn_or_rejected_over_http
 /// key's bearer value is, with the same code: a label the workspace does
 /// not hold, and a frozen workspace, which writes nothing (ADR-0085 d11,
 /// d16, C2; review finding console-7 (c)).
-#[tokio::test]
-async fn a_restore_through_the_acting_key_writes_as_that_key_and_is_refused_as_its_bearer_is() {
+///
+/// It runs on its own thread with a 64 MiB stack: polling the restore in a
+/// debug build outgrows the 2 MiB a test thread gets, which aborts the whole
+/// binary with a stack overflow rather than failing one test.
+#[test]
+fn a_restore_through_the_acting_key_writes_as_that_key_and_is_refused_as_its_bearer_is() {
+    std::thread::Builder::new()
+        .name("restore_through_the_acting_key".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime for the test")
+                .block_on(restore_through_the_acting_key());
+        })
+        .expect("the test's thread starts")
+        .join()
+        .expect("the test passes");
+}
+
+async fn restore_through_the_acting_key() {
     let Some(rig) = web_rig().await else {
         return;
     };

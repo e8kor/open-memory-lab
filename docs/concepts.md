@@ -1,6 +1,6 @@
 ---
 status: Stable
-verified: 2026-11-14
+verified: 2026-12-03
 answers: "the five ideas OML is built on, in two or three sentences each, the page that owns each one, and where the architecture views and the lifecycle are drawn"
 ---
 
@@ -38,6 +38,8 @@ A workspace moves forward through three statuses: development, protected and fro
 A key is an API key with one role. The server reads the tenant and role from the key, never from the request. The roles are reader, contributor, submitter, reviewer, admin, maintenance and operator. A contributor recalls and writes; a submitter writes without recall; a maintenance key, for a service, reads health counts and issues nothing.
 
 A reviewer key has the role `reviewer`. An admin cannot approve content, and a contributor or submitter cannot approve its own. [Producers and reviewers](concepts/producers-and-reviewers.md) lists which pairs count in which scope. A grant gives a key a role on a workspace and its subtree. A deny always wins over a grant. An agent can write and recall, and it can never approve, sign, demote or delete. Every admin key belongs to a person, and an admin act that widens access, such as issuing a key, waits until a second admin person confirms it, unless the tenant has only ever had one admin person. See [roles and keys](architecture/roles-and-keys.md).
+
+A key also has a binding, which chooses the version it reads in each workspace: `tip`, each claim's newest approved version, or `latest` and a pin, a release that one person cut and a second person published. A person's key reads at `tip`; an agent key outside a user root reads `latest` by default, so an approval reaches it with the next release. See [releases and bindings](concepts/releases-and-bindings.md).
 
 ## Journal
 

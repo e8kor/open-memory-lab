@@ -350,6 +350,82 @@ async fn a_recall_answers_its_recall_id_and_its_event_records_the_digest_and_the
     drop_db(&w.db).await;
 }
 
+/// An MCP `resources/read` of a document is logged as a `recall_events`
+/// row of kind `resource_read`: the served version as its one hit, the
+/// URI's digest, no query text even with the tenant opted in; a recall
+/// beside it stays kind `recall` (the operator's decision on #479).
+#[tokio::test]
+async fn an_mcp_resource_read_is_a_resource_read_event_with_its_version_and_no_text() {
+    let Some(w) = world().await else { return };
+    w.set_query_text(&w.a, true).await;
+    let id = w
+        .side
+        .submit_memory(
+            &w.a.writer,
+            &SubmitRequest {
+                on_similar: Default::default(),
+                anchor: None,
+                origin: None,
+                idempotency_key: fresh_id().to_string(),
+                claim_key: Some("doc/guide".to_owned()),
+                verb: None,
+                kind: MemoryKind::Document,
+                body: "# Guide\n\nThe deploy runs on fridays.\n".to_owned(),
+                workspace: None,
+                derives_from: Vec::new(),
+                severity: None,
+                rule: None,
+                kind_fields: Some(oml_app::types::KindFields::Document {
+                    title: Some("Guide".to_owned()),
+                }),
+                valid_from: None,
+                valid_until: None,
+                format: Some("text/markdown".to_owned()),
+                title: None,
+            },
+        )
+        .await
+        .expect("submit")
+        .receipt
+        .memory_id;
+    w.side
+        .post_verdict(&w.a.reviewer, id, Verdict::Approve, None)
+        .await
+        .expect("approve");
+    let uri = "oml://workspace/universe/doc/guide";
+    let (status, body) = call(
+        &w.router,
+        post(
+            "/mcp",
+            &w.a.reader,
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "resources/read",
+                    "params": {"uri": uri}}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["result"]["contents"][0]["_meta"]["oml"]["artifact_id"],
+        id.to_string(),
+        "{body}"
+    );
+    let events = w.events(&w.a).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    let e = &events[0];
+    assert_eq!(e["kind"], "resource_read", "{e}");
+    assert_eq!(
+        e["query_text"],
+        Value::Null,
+        "a resource read keeps no text"
+    );
+    assert_eq!(e["hits"][0]["artifact_id"], id.to_string());
+    assert_eq!(e["hits"].as_array().map(Vec::len), Some(1));
+    w.recall(&w.a.reader, "deploy fridays").await;
+    let events = w.events(&w.a).await;
+    assert_eq!(events[0]["kind"], "recall", "{events:?}");
+    drop_db(&w.db).await;
+}
+
 #[tokio::test]
 async fn query_text_is_null_unless_the_tenant_opted_in() {
     let Some(w) = world().await else { return };
