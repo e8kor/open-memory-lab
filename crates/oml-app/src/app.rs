@@ -9644,6 +9644,13 @@ where
                 .filter(|a| admin_acts::to_confirm(&view, a, &now))
                 .count() as u64;
         }
+        // And the acts that wait on them as the reviewer person, a second
+        // admin person having confirmed them (answer 33; the note of
+        // 2026-12-04; review finding admin-4).
+        count += self
+            .reviewer_acts_of_admin(admin, crate::types::AdminActsFilter::default())
+            .await?
+            .len() as u64;
         Ok(count)
     }
 

@@ -4851,6 +4851,88 @@ async fn a_confirmation_refuses_an_act_whose_in_progress_reach_moved_since() {
     );
 }
 
+/// The acts "Admin acts to confirm" offers `admin`, and its To do count.
+async fn offered_to(r: &Rig, admin: &Caller) -> (Vec<Uuid>, u64) {
+    let listed = r
+        .app
+        .admin_acts_listed_by(
+            Bearer::Session(admin),
+            oml_app::types::AdminActsFilter::default(),
+            true,
+        )
+        .await
+        .expect("the acts to confirm")
+        .into_iter()
+        .map(|(a, _)| a.act_id)
+        .collect();
+    let count = r
+        .app
+        .admin_todo_counts(Bearer::Session(admin))
+        .await
+        .expect("the To do counts")
+        .acts_to_confirm;
+    (listed, count)
+}
+
+/// An admin person who is also the in-progress subtree's reviewer person
+/// sees, in "Admin acts to confirm" and its To do count, an act a second
+/// admin person confirmed that waits on them as its reviewer person, and
+/// confirms it from the admin session; an act they confirmed as its
+/// reviewer person is not offered to them again as its admin person
+/// (ADR-0097 answer 33; the note of 2026-12-04; review finding admin-4).
+#[tokio::test]
+async fn an_admin_person_who_reviews_the_subtree_sees_the_act_waiting_on_them_in_to_do() {
+    let r = lab_with_a_reviewer_person().await;
+    // Rhea, the lab's reviewer person, is an admin person too, her flag
+    // seven days old.
+    r.admin_person("rhea").await;
+    r.clock.advance(8 * DAY);
+    let take = || async {
+        r.app
+            .issue_key_with_reason(
+                r.admin(),
+                &IssueKeyRequest {
+                    grants: vec![on_lab(Role::Reader), on_lab(Role::Submitter)],
+                    ..agent_req()
+                },
+                Some("an agent in the lab"),
+            )
+            .await
+            .expect("a pending issuance");
+        last_act(&r, "issue_key").await
+    };
+    let rhea = r.admin_session("rhea").await;
+    // Bob confirms as the second admin person: the act waits on rhea as
+    // its reviewer person.
+    let first = take().await;
+    let bob = r.admin_session("bob").await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), first.act_id, Some("confirmed"))
+        .await
+        .expect("bob confirms");
+    assert_eq!(offered_to(&r, &rhea).await, (vec![first.act_id], 1));
+    let done = r
+        .app
+        .confirm_admin_act(Bearer::Session(&rhea), first.act_id, Some("fine"))
+        .await
+        .expect("rhea confirms as the reviewer person");
+    assert_eq!(done.state, AdminActState::Confirmed);
+    assert_eq!(offered_to(&r, &rhea).await, (Vec::new(), 0));
+    // Rhea confirms first as the reviewer person, from her web session:
+    // the act waits on a second admin person other than her.
+    let second = take().await;
+    let web = r.person_session("rhea", Capacity::Web).await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&web), second.act_id, Some("fine"))
+        .await
+        .expect("rhea confirms as the reviewer person");
+    assert_eq!(
+        offered_to(&r, &rhea).await,
+        (Vec::new(), 0),
+        "not offered again as its admin person"
+    );
+}
+
 /// The reviewer person may confirm first, and the second admin person's
 /// confirmation then applies the act, a workspace the issuance creates
 /// under the in-progress node among it (ADR-0097 d5, d30; amendment of

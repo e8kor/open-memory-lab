@@ -195,13 +195,18 @@ pub(crate) fn to_confirm(view: &ConfirmerView, act: &AdminActRecord, now: &Event
         return false;
     }
     // An act reaching an in-progress subtree that a second admin person
-    // already confirmed waits on its reviewer person alone (ADR-0097 d5;
-    // amendment of 2026-12-03, answer 33).
-    if act
-        .effect
-        .get("confirmations")
-        .and_then(|c| c.get("admin"))
-        .is_some_and(|a| !a.is_null())
+    // already confirmed waits on its reviewer person alone, whom
+    // [`App::acts_awaiting_reviewer`] finds; one the person confirmed as its
+    // reviewer person waits on another admin person (ADR-0097 d5;
+    // amendment of 2026-12-03, answer 33; the note of 2026-12-04).
+    let confirmed_as = |role: &str| {
+        act.effect
+            .get("confirmations")
+            .and_then(|c| c.get(role))
+            .filter(|a| !a.is_null())
+    };
+    if confirmed_as("admin").is_some()
+        || confirmed_as("reviewer").and_then(Value::as_str) == Some(view.person.as_str())
     {
         return false;
     }
@@ -602,7 +607,7 @@ where
     /// as the admin person, with no reviewer confirmation yet, and every
     /// in-progress node one they review. A key that counts as no person has
     /// none.
-    async fn acts_awaiting_reviewer(
+    pub(crate) async fn acts_awaiting_reviewer(
         &self,
         caller: &KeyRecord,
         filter: crate::types::AdminActsFilter,
@@ -652,6 +657,29 @@ where
         }
         out.sort_by(|(a, _), (b, _)| (a.at.as_str(), a.act_id).cmp(&(b.at.as_str(), b.act_id)));
         Ok(out)
+    }
+
+    /// The acts that wait on `admin`'s person as their reviewer person,
+    /// a second admin person having confirmed them: what an admin person
+    /// who reviews the subtree confirms in that role (answer 33; the note
+    /// of 2026-12-04; review finding admin-4).
+    pub(crate) async fn reviewer_acts_of_admin(
+        &self,
+        admin: &KeyRecord,
+        filter: crate::types::AdminActsFilter,
+    ) -> Result<std::collections::BTreeSet<Uuid>, AppError> {
+        Ok(self
+            .acts_awaiting_reviewer(admin, filter)
+            .await?
+            .into_iter()
+            .filter(|(act, _)| {
+                act.effect
+                    .get("confirmations")
+                    .and_then(|c| c.get("admin"))
+                    .is_some_and(|a| !a.is_null())
+            })
+            .map(|(act, _)| act.act_id)
+            .collect())
     }
 
     /// Whether an act against an admin is open in the tenant: then widening
@@ -770,10 +798,17 @@ where
         if let Some(wanted) = wanted.filter(|_| !to_confirm_only) {
             acts.retain(|a| a.state == wanted);
         }
+        // An admin person who is also the reviewer person of an act a
+        // second admin person confirmed confirms it as such (answer 33; the
+        // note of 2026-12-04; review finding admin-4).
+        let as_reviewer = self
+            .reviewer_acts_of_admin(&admin.key, crate::types::AdminActsFilter::default())
+            .await?;
         Ok(acts
             .into_iter()
             .map(|act| {
-                let flag = view.as_ref().is_some_and(|v| to_confirm(v, &act, &now));
+                let flag = view.as_ref().is_some_and(|v| to_confirm(v, &act, &now))
+                    || as_reviewer.contains(&act.act_id);
                 (act, flag)
             })
             .filter(|(_, flag)| *flag || !to_confirm_only)
