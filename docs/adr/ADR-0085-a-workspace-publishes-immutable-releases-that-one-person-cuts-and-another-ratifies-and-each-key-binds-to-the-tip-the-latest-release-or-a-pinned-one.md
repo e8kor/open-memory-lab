@@ -1396,7 +1396,11 @@ autonomously overnight, for operator confirmation**.
     before anything is read, covers each act that counts the key as a person to widen or approve:
     a release's cut, its publish and a restore; a gate list's proposal and ratification and a gate
     override; a ladder move's proposal and ratification; a claim edge's and a brief edge's
-    ratification; an admin fix's confirmation; and an admin act's confirmation and settlement.
+    ratification; an admin fix's confirmation; an admin act's confirmation and settlement; a
+    binding widened as the key's issuer or own person, or a pin moved forward as a pinned
+    workspace's reviewer (d7, O7); and a loosening withdrawal's acknowledgement as its second
+    person (d9; the last two added after the third re-review of #598, finding read-11). A
+    binding's narrowing by its issuer or own person stays open, as an admin's does.
     Narrowing acts stay open to the key: a rejection, a withdrawal, a revert, a decline, a contest
     and a revocation, as R7 keeps the key working.
     - *Rejected:* refusing inside the count of a person itself, which other reads use to count a
