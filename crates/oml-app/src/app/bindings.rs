@@ -515,6 +515,16 @@ where
         let widening_adds = self.widening_adds(tenant_id, &from, &to).await?;
         let direction =
             change_check_over(&from, &to, actor, &widening_adds).map_err(binding_refused)?;
+        // A person's widening, or an O7 pin move, counts the caller as a
+        // person: a key linked to a disabled person takes none; a narrowing
+        // stays open (ADR-0085 N19; review finding read-11).
+        if matches!(
+            actor,
+            BindingActor::Issuer | BindingActor::OwnPerson | BindingActor::PinReviewer
+        ) && direction != Direction::Narrow
+        {
+            super::refuse_disabled_person(&actor_key, "set_key_binding")?;
+        }
         self.check_pins(tenant_id, &from, &to).await?;
         let by_kind = match actor {
             BindingActor::Admin => "admin",
@@ -1155,7 +1165,10 @@ where
             .into_iter()
             .filter_map(|r| r.label.map(|label| (r.workspace_id, label)))
             .collect();
-        for key in self.journal.live_reading_keys(tenant_id).await? {
+        // One read of the tenant's reading keys serves the pin lines and
+        // R7's (#587; review finding read-7).
+        let reading = self.journal.live_reading_keys(tenant_id).await?;
+        for key in &reading {
             if let Binding::Pin(pins) = &key.binding.binding {
                 for (workspace, label) in pins {
                     if withdrawn.contains(&(*workspace, label.clone())) {
@@ -1175,9 +1188,7 @@ where
         // person reads as latest, named on R4's line (#563); each key
         // carries its person's state from the one read of the keys (#587).
         out.reviewer_tip_lapsed.extend(
-            self.journal
-                .live_reading_keys(tenant_id)
-                .await?
+            reading
                 .iter()
                 .filter(|k| {
                     k.binding.binding == Binding::Tip

@@ -170,7 +170,7 @@ where
         names: &[String],
     ) -> Result<GateListProposal, AppError> {
         const VERB: &str = "propose_gates";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let tenant_id = caller.key.tenant_id;
         let workspace_id = self
             .resolve(&caller.key, NamedKind::Workspace, &workspace)
@@ -246,7 +246,7 @@ where
         proposal_id: Uuid,
     ) -> Result<GateListProposal, AppError> {
         const VERB: &str = "ratify_gates";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let tenant_id = caller.key.tenant_id;
         let workspace_id = self
             .resolve(&caller.key, NamedKind::Workspace, &workspace)
@@ -521,7 +521,7 @@ where
         item: (Option<&str>, Option<&str>),
     ) -> Result<GateRecord, AppError> {
         const VERB: &str = "override_gate";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let key = &caller.key;
         if key.role == Role::Admin || key.used_by != UsedBy::Person {
             return Err(AppError::GateOverrideNotRatifier);

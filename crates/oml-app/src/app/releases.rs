@@ -180,7 +180,7 @@ where
         workspace: Reference,
     ) -> Result<ReleaseView, AppError> {
         const VERB: &str = "propose_release";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let tenant_id = caller.key.tenant_id;
         let workspace_id = self
             .resolve(&caller.key, NamedKind::Workspace, &workspace)
@@ -427,7 +427,7 @@ where
         label: &str,
     ) -> Result<ReleaseView, AppError> {
         const VERB: &str = "publish_release";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let tenant_id = caller.key.tenant_id;
         let workspace_id = self
             .resolve(&caller.key, NamedKind::Workspace, &workspace)
@@ -694,7 +694,7 @@ where
         release_id: Uuid,
     ) -> Result<ReleaseRecord, AppError> {
         const VERB: &str = "acknowledge_release_withdrawal";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let tenant_id = caller.key.tenant_id;
         let workspace_id = self
             .resolve(&caller.key, NamedKind::Workspace, &workspace)
@@ -741,9 +741,10 @@ where
 
     /// Whether `key` reads candidates (D3): a person's key and a service
     /// key do, under staging rules; an agent key reads published and
-    /// withdrawn releases alone.
+    /// withdrawn releases alone, and so does a key linked to a disabled
+    /// person (R7; N14 of 2026-12-04).
     fn reads_candidates(key: &KeyRecord) -> bool {
-        matches!(key.used_by, UsedBy::Person | UsedBy::Service)
+        matches!(key.used_by, UsedBy::Person | UsedBy::Service) && !key.linked_person_disabled
     }
 
     /// `GET /v2/workspaces/{w}/releases[?state=]` (ADR-0085 d12): the node's
@@ -816,7 +817,9 @@ where
     ///
     /// # Errors
     /// An id or label the node does not hold, a candidate to an agent key
-    /// (absent), the caller's key and access, and the store's.
+    /// (absent), a candidate to a key linked to a disabled person
+    /// (`request.validation`, `person_disabled`; N14), the caller's key and
+    /// access, and the store's.
     pub async fn read_release(
         &self,
         bearer: impl Into<Bearer<'_>>,
@@ -841,13 +844,14 @@ where
                 .find(|r| r.label.as_deref() == Some(release))
                 .ok_or(AppError::NotFound)?,
         };
-        if !Self::reads_candidates(&caller.key)
-            && !matches!(
-                record.state,
-                ReleaseState::Published | ReleaseState::Withdrawn
-            )
-        {
-            return Err(AppError::NotFound);
+        if !matches!(
+            record.state,
+            ReleaseState::Published | ReleaseState::Withdrawn
+        ) {
+            if !matches!(caller.key.used_by, UsedBy::Person | UsedBy::Service) {
+                return Err(AppError::NotFound);
+            }
+            refuse_disabled_candidate(&caller.key, "release")?;
         }
         let notes = self.notes_of(&record).await?;
         let mut view = self.release_view(record).await?;
@@ -911,4 +915,21 @@ where
                     && tip.approval.as_ref().is_some_and(|a| a.fix.is_some())
             }))
     }
+}
+
+/// A key linked to a disabled person reads published and withdrawn
+/// releases alone, so a candidate's read, its impact report or a test run
+/// against it is refused naming `person_disabled` on `field` (ADR-0085 R7;
+/// N14 of 2026-12-04; review finding read-2).
+pub(crate) fn refuse_disabled_candidate(
+    key: &KeyRecord,
+    field: &'static str,
+) -> Result<(), AppError> {
+    if key.linked_person_disabled {
+        return Err(AppError::AdminField {
+            field,
+            message: "person_disabled: a key linked to a disabled person reads published and withdrawn releases alone, never a candidate".to_owned(),
+        });
+    }
+    Ok(())
 }

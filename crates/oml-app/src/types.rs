@@ -5707,6 +5707,14 @@ pub enum AppError {
     /// errors.md `access.verb_ceiling`, reason `bulk_review_is_person_only`).
     #[error("bulk review is a person's act: a {} key used by {} is refused (ADR-0055 d1, access.verb_ceiling)", .role.as_str(), .used_by.as_str())]
     BulkReviewHumanOnly { role: Role, used_by: UsedBy },
+    /// A key linked to a disabled person reviews nothing: the held listing,
+    /// the named read, a bulk verdict and any verdict refuse it before any
+    /// row is read (ADR-0085 R7, N19 of 2026-12-04; `access.verb_ceiling`,
+    /// reason `person_disabled`).
+    #[error(
+        "person_disabled: a key linked to a disabled person reviews nothing, {verb} refused (ADR-0085 N19, access.verb_ceiling)"
+    )]
+    PersonDisabled { verb: &'static str },
     /// `origin` outside its grammar, or out of step with the anchor
     /// (ADR-0063 d1, d2; request.validation, `details.field`).
     #[error("{field}: {reason} (ADR-0063, request.validation)")]

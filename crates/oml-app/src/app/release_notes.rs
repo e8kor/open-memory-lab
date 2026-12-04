@@ -224,6 +224,7 @@ where
     ) -> Result<Vec<Restored>, AppError> {
         let bearer = bearer.into();
         let caller = self.authenticate_bearer(bearer).await?;
+        super::refuse_disabled_person(&caller.key, "restore_release")?;
         if caller.key.used_by != UsedBy::Person || caller.key.role == Role::Admin {
             return Err(AppError::VerbCeiling {
                 role: caller.key.role,
@@ -352,9 +353,10 @@ where
                 && !in_release.contains(&(t.workspace_id, t.claim_key.as_str()))
         }) {
             // A release's notes document describes a release that stays
-            // listed, so a restore never retires it (ADR-0085 O6; the
-            // reading of 2026-12-03 beside N4 to N6).
-            if notes.contains(&(tip.workspace_id, tip.claim_key.clone())) {
+            // listed, so a restore never retires it (ADR-0085 O6; N7 of
+            // 2026-12-03); a person's version at its key is any claim (N7
+            // as amended 2026-12-04).
+            if is_notes_document(&notes, tip) {
                 out.push(skipped(tip.workspace_id, &tip.claim_key, "release_notes"));
                 continue;
             }
@@ -686,7 +688,8 @@ where
         Ok(Some(version))
     }
 
-    /// The notes document keys of `tenant_id`'s releases:
+    /// The notes document keys of `tenant_id`'s releases, each exempt only
+    /// where [`is_notes_document`] says the server wrote its tip:
     /// `(workspace, doc/releases/<label>)` for each release that bound a
     /// label (ADR-0085 O6).
     ///
@@ -925,4 +928,17 @@ where
         ));
         Ok(links)
     }
+}
+
+/// Whether `tip` is a release's notes document: a version at one of the
+/// `notes` keys that the tenant's reserved server key wrote, as O6's
+/// publish writes it. A person's version at that key, written in a frozen
+/// workspace or superseding the server's document, is not (ADR-0085 O6;
+/// N7 as amended 2026-12-04; review finding export-6).
+pub(crate) fn is_notes_document(
+    notes: &BTreeSet<(Uuid, String)>,
+    tip: &crate::types::MemoryRecord,
+) -> bool {
+    tip.author_key_id == super::fixes::server_key_id(tip.tenant_id)
+        && notes.contains(&(tip.workspace_id, tip.claim_key.clone()))
 }

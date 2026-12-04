@@ -523,7 +523,8 @@ where
     /// report computed under a key that may ratify the candidate records
     /// gate 4 for its digest, the overrides of an earlier record kept for
     /// the findings still blocking (ADR-0086 d6). An agent key never reads
-    /// a candidate (absent, ADR-0085 D3); a candidate no longer `proposed`
+    /// a candidate (absent, ADR-0085 D3), and a key linked to a disabled
+    /// person is refused `person_disabled` (N14); a candidate no longer `proposed`
     /// is `workspace.release_refused`, `state`. The chain head is read
     /// before the candidate is read again (ADR-0097 d2).
     ///
@@ -546,6 +547,7 @@ where
         if !matches!(key.used_by, UsedBy::Person | UsedBy::Service) {
             return Err(AppError::NotFound);
         }
+        super::releases::refuse_disabled_candidate(&key, "candidate")?;
         let record = self
             .journal
             .release(tenant_id, candidate)

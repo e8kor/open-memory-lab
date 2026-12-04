@@ -1393,7 +1393,7 @@ where
         // An OAuth connection's access token is no key a person uses
         // themselves (the note of 2026-12-04, N15).
         let via_connection = matches!(bearer, Bearer::Connection(_));
-        let caller = self.key_act_caller(bearer, "confirm_admin_act").await?;
+        let caller = self.approval_caller(bearer, "confirm_admin_act").await?;
         let admin = caller.key.clone();
         let tenant_id = admin.tenant_id;
         // A confirmation requires a reason, stored with the act (ADR-0097

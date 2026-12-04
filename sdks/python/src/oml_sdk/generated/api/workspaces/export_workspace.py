@@ -98,13 +98,14 @@ def sync_detailed(
     since names a base label and carries only the members that differ from it, the claim keys the
     release dropped, and both manifest digests. history is the default in a user root and release
     elsewhere. In a user root release mode, release and since are request.validation, details.reason
-    user_root; release or since with mode history is details.reason history_mode; a label the workspace
-    never published is access.not_found, and the default release mode on a workspace with no published
-    release is release.none_published. The tenant's export policy (own_root by default) refuses with
-    export.disabled; a subtree node the key cannot read refuses the whole export with
-    export.not_readable. Journals workspace.exported with the manifest digest, the counts and the
-    recipients' fingerprints, and counts the bytes on the exports meter. Each call exports again under a
-    new salt, so it takes no Idempotency-Key. Since v0.8.3.
+    user_root; release or since with mode history is details.reason history_mode; history mode by a key
+    linked to a disabled person is request.validation, details.reason person_disabled (ADR-0085 R7, N14;
+    since v0.9.1); a label the workspace never published is access.not_found, and the default release
+    mode on a workspace with no published release is release.none_published. The tenant's export policy
+    (own_root by default) refuses with export.disabled; a subtree node the key cannot read refuses the
+    whole export with export.not_readable. Journals workspace.exported with the manifest digest, the
+    counts and the recipients' fingerprints, and counts the bytes on the exports meter. Each call
+    exports again under a new salt, so it takes no Idempotency-Key. Since v0.8.3.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -166,13 +167,14 @@ def sync(
     since names a base label and carries only the members that differ from it, the claim keys the
     release dropped, and both manifest digests. history is the default in a user root and release
     elsewhere. In a user root release mode, release and since are request.validation, details.reason
-    user_root; release or since with mode history is details.reason history_mode; a label the workspace
-    never published is access.not_found, and the default release mode on a workspace with no published
-    release is release.none_published. The tenant's export policy (own_root by default) refuses with
-    export.disabled; a subtree node the key cannot read refuses the whole export with
-    export.not_readable. Journals workspace.exported with the manifest digest, the counts and the
-    recipients' fingerprints, and counts the bytes on the exports meter. Each call exports again under a
-    new salt, so it takes no Idempotency-Key. Since v0.8.3.
+    user_root; release or since with mode history is details.reason history_mode; history mode by a key
+    linked to a disabled person is request.validation, details.reason person_disabled (ADR-0085 R7, N14;
+    since v0.9.1); a label the workspace never published is access.not_found, and the default release
+    mode on a workspace with no published release is release.none_published. The tenant's export policy
+    (own_root by default) refuses with export.disabled; a subtree node the key cannot read refuses the
+    whole export with export.not_readable. Journals workspace.exported with the manifest digest, the
+    counts and the recipients' fingerprints, and counts the bytes on the exports meter. Each call
+    exports again under a new salt, so it takes no Idempotency-Key. Since v0.8.3.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -229,13 +231,14 @@ async def asyncio_detailed(
     since names a base label and carries only the members that differ from it, the claim keys the
     release dropped, and both manifest digests. history is the default in a user root and release
     elsewhere. In a user root release mode, release and since are request.validation, details.reason
-    user_root; release or since with mode history is details.reason history_mode; a label the workspace
-    never published is access.not_found, and the default release mode on a workspace with no published
-    release is release.none_published. The tenant's export policy (own_root by default) refuses with
-    export.disabled; a subtree node the key cannot read refuses the whole export with
-    export.not_readable. Journals workspace.exported with the manifest digest, the counts and the
-    recipients' fingerprints, and counts the bytes on the exports meter. Each call exports again under a
-    new salt, so it takes no Idempotency-Key. Since v0.8.3.
+    user_root; release or since with mode history is details.reason history_mode; history mode by a key
+    linked to a disabled person is request.validation, details.reason person_disabled (ADR-0085 R7, N14;
+    since v0.9.1); a label the workspace never published is access.not_found, and the default release
+    mode on a workspace with no published release is release.none_published. The tenant's export policy
+    (own_root by default) refuses with export.disabled; a subtree node the key cannot read refuses the
+    whole export with export.not_readable. Journals workspace.exported with the manifest digest, the
+    counts and the recipients' fingerprints, and counts the bytes on the exports meter. Each call
+    exports again under a new salt, so it takes no Idempotency-Key. Since v0.8.3.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -295,13 +298,14 @@ async def asyncio(
     since names a base label and carries only the members that differ from it, the claim keys the
     release dropped, and both manifest digests. history is the default in a user root and release
     elsewhere. In a user root release mode, release and since are request.validation, details.reason
-    user_root; release or since with mode history is details.reason history_mode; a label the workspace
-    never published is access.not_found, and the default release mode on a workspace with no published
-    release is release.none_published. The tenant's export policy (own_root by default) refuses with
-    export.disabled; a subtree node the key cannot read refuses the whole export with
-    export.not_readable. Journals workspace.exported with the manifest digest, the counts and the
-    recipients' fingerprints, and counts the bytes on the exports meter. Each call exports again under a
-    new salt, so it takes no Idempotency-Key. Since v0.8.3.
+    user_root; release or since with mode history is details.reason history_mode; history mode by a key
+    linked to a disabled person is request.validation, details.reason person_disabled (ADR-0085 R7, N14;
+    since v0.9.1); a label the workspace never published is access.not_found, and the default release
+    mode on a workspace with no published release is release.none_published. The tenant's export policy
+    (own_root by default) refuses with export.disabled; a subtree node the key cannot read refuses the
+    whole export with export.not_readable. Journals workspace.exported with the manifest digest, the
+    counts and the recipients' fingerprints, and counts the bytes on the exports meter. Each call
+    exports again under a new salt, so it takes no Idempotency-Key. Since v0.8.3.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved

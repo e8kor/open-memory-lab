@@ -554,7 +554,7 @@ Requires: reader effective access on the workspace.
 
 One release by its candidate id or its published label, with its manifest, the members that dropped out since the cut and its gate records (D3).
 
-Requires: reader effective access on the workspace; a candidate is absent to an agent key. degraded names the members demoted, erased, or retired or edited by an admin fix since the cut (O4; B10 of 2026-11-30). gates records's five gates: tests and impact are recorded by a gate run and a ratifier's impact report against the candidate's digest, and read not_built on a release published before they were built (decision 1 of 2026-11-29; A7 of 2026-11-30).
+Requires: reader effective access on the workspace; a candidate is absent to an agent key, and to a key linked to a disabled person it is request.validation, details.field release, naming person_disabled (R7, N14; since v0.9.1). degraded names the members demoted, erased, or retired or edited by an admin fix since the cut (O4; B10 of 2026-11-30). gates records's five gates: tests and impact are recorded by a gate run and a ratifier's impact report against the candidate's digest, and read not_built on a release published before they were built (decision 1 of 2026-11-29; A7 of 2026-11-30).
 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|
@@ -714,7 +714,7 @@ Requires: the key that ran it, which reads the full result, or a person's review
 
 What a candidate release changes for the workspaces that receive it, under the caller's own reads.
 
-Requires: a person's or a service key that reads the workspace; an agent key never reads a candidate (access.not_found).
+Requires: a person's or a service key that reads the workspace; an agent key never reads a candidate (access.not_found), and a key linked to a disabled person is request.validation, details.field candidate, naming person_disabled (R7, N14; since v0.9.1).
 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|
@@ -1089,7 +1089,7 @@ Requires: reviewer(review).
 
 Verdict against a valid serve; the journalled verdict records the served digests.
 
-Requires: reviewer(review), valid unexpired unconsumed serve bound to this key (review.serve_invalid names the failure), and reviewer effective access on the row's workspace, resolved by the refusal order of docs/architecture/roles-and-keys.md: access.grant_refused with needed_role reviewer where reader is effective there, access.not_found otherwise; a used_by: service key is refused with access.verb_ceiling before any lookup.
+Requires: reviewer(review), valid unexpired unconsumed serve bound to this key (review.serve_invalid names the failure); a key linked to a disabled person is access.verb_ceiling, details.reason person_disabled (N19; since v0.9.1), and reviewer effective access on the row's workspace, resolved by the refusal order of docs/architecture/roles-and-keys.md: access.grant_refused with needed_role reviewer where reader is effective there, access.not_found otherwise; a used_by: service key is refused with access.verb_ceiling before any lookup.
 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|
@@ -1175,7 +1175,7 @@ Requires: a person's review session key, <user>-review, through its capacity cre
 
 One verdict per named held item, each judged, journalled and signed as a single verdict; outcomes per item.
 
-Requires: a reviewer key used_by person. artifact_ids names 1 to 200 distinct ids the reviewer was listed; a filter is never evaluated.
+Requires: a reviewer key used_by person.
 
 | Parameter | In | Type | Required | Meaning |
 |---|---|---|---|---|

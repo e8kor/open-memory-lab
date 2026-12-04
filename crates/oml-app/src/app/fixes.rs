@@ -1425,6 +1425,7 @@ where
     ) -> Result<FixRecord, AppError> {
         let caller = self.authenticate_bearer(bearer.into()).await?;
         let key = &caller.key;
+        super::refuse_disabled_person(key, "confirm_fix")?;
         let prev = self.head_event(key.tenant_id).await?;
         let (fix, same_user) = self.settle_checks(&caller, fix_id).await?;
         // An import rollback is confirmed whole: R2 by key and by person over

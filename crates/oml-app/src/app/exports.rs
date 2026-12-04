@@ -128,6 +128,23 @@ pub(super) fn export_mode(req: &ExportRequest, in_user_root: bool) -> Result<Mod
     Ok(mode)
 }
 
+/// A key linked to a disabled person reads published releases only, so it
+/// takes no `history` export, which carries every approved version
+/// (ADR-0085 R7; N14 of 2026-12-04): `request.validation`, `mode`,
+/// `person_disabled`.
+pub(super) fn refuse_disabled_history(
+    key: &crate::types::KeyRecord,
+    mode: Mode,
+) -> Result<(), AppError> {
+    if mode == Mode::History && key.linked_person_disabled {
+        return Err(AppError::ExportModeRefused {
+            field: "mode",
+            reason: "person_disabled",
+        });
+    }
+    Ok(())
+}
+
 /// Every recipient parses as an age X25519 public key, and there is at
 /// least one (d5), checked before anything is read.
 fn recipient_fingerprints(recipients: &[String]) -> Result<Vec<String>, AppError> {
@@ -229,7 +246,9 @@ where
     /// `bundle.unencrypted`; `release`, `since` or a `release` mode in a
     /// user root, or `release` or `since` in `history` mode, are
     /// `request.validation` (`user_root`, `history_mode`); a workspace the key cannot
-    /// read is `access.not_found`; the tenant's policy is `export.disabled`;
+    /// read is `access.not_found`; a `history` export by a key linked to a
+    /// disabled person is `request.validation`, `person_disabled` (N14);
+    /// the tenant's policy is `export.disabled`;
     /// a node of the subtree the key cannot read is `export.not_readable`;
     /// in `release` mode a label the node never published is
     /// `access.not_found` and no published release `release.none_published`.
@@ -277,6 +296,7 @@ where
             .unwrap_or_default();
         let in_user_root = ancestry.iter().any(|w| w.user_root);
         let mode = export_mode(req, in_user_root)?;
+        refuse_disabled_history(&key, mode)?;
         match self.journal.export_policy(tenant_id).await? {
             ExportPolicy::Off => return Err(AppError::ExportDisabled { reason: None }),
             ExportPolicy::OwnRoot => {

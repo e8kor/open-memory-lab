@@ -2518,7 +2518,11 @@ pub async fn a_latest_key_reads_the_published_member_not_the_newer_tip<
             .expect("a tip key's recall");
         assert_eq!(hits(&read), vec![newer], "{search}: a tip key read the tip");
     }
-    let listed = |key: &IssuedKey| {
+    // `notes` false drops the document `doc/releases/<label>` the publish
+    // writes, a tip only the tip key lists (ADR-0085 O6, N6); the latest
+    // key's listing is asserted whole, since the notes are never a member
+    // of the release they describe (O6; review finding read-4).
+    let listed = |key: &IssuedKey, notes: bool| {
         let w = &w;
         let key = key.value.clone();
         async move {
@@ -2547,20 +2551,21 @@ pub async fn a_latest_key_reads_the_published_member_not_the_newer_tip<
                 .expect("a listing")
                 .items
                 .iter()
-                // The publish writes its notes as the document
-                // `doc/releases/<label>`, a tip the tip key lists too
-                // (ADR-0085 O6, N6); the law is about the member.
-                .filter(|i| !i.memory.claim_key.starts_with("doc/releases/"))
+                .filter(|i| notes || !i.memory.claim_key.starts_with("doc/releases/"))
                 .map(|i| i.memory.memory_id)
                 .collect::<Vec<Uuid>>()
         }
     };
     assert_eq!(
-        listed(&latest).await,
+        listed(&latest, true).await,
         vec![member],
-        "the latest key's listing"
+        "the latest key's listing, unfiltered"
     );
-    assert_eq!(listed(&tip).await, vec![newer], "the tip key's listing");
+    assert_eq!(
+        listed(&tip, false).await,
+        vec![newer],
+        "the tip key's listing"
+    );
     // From another scope, legal federates at its release for both keys.
     let wide_latest = w
         .key_at(Role::Reader, &["crew", "legal"], &[], UsedBy::Agent, None)

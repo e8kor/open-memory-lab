@@ -59,7 +59,8 @@ where
 {
     /// `against` resolved on `workspace_id` (d2, d5): `tip`; a published or
     /// withdrawn release by its label; a candidate by its id, which an
-    /// agent key never reads (ADR-0085 D3). A label or id the node does not
+    /// agent key never reads (ADR-0085 D3), nor a key linked to a disabled
+    /// person (`person_disabled`; N14). A label or id the node does not
     /// hold is absent; a candidate no longer `proposed` is
     /// `workspace.release_refused`, `state`.
     pub(crate) async fn run_target(
@@ -113,6 +114,7 @@ where
                 if !matches!(caller.key.used_by, UsedBy::Person | UsedBy::Service) {
                     return Err(AppError::NotFound);
                 }
+                super::releases::refuse_disabled_candidate(&caller.key, "against")?;
                 let r = self
                     .journal
                     .release(tenant_id, *id)

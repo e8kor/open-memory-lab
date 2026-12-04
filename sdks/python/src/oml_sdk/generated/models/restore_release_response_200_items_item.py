@@ -22,7 +22,8 @@ class RestoreReleaseResponse200ItemsItem:
         action (RestoreReleaseResponse200ItemsItemAction):
         artifact_id (None | UUID): The held write; null when skipped.
         reason (None | str): Why a key was skipped, not_promoted, erased, vocabulary or release_notes (a release's notes
-            document, never retired; since v0.9.1); null for a write.
+            document the server wrote, never retired; a person's version at its key is retired like any claim; since
+            v0.9.1); null for a write.
     """
 
     workspace_id: UUID

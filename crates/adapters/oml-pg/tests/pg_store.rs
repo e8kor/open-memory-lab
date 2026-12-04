@@ -14471,6 +14471,179 @@ async fn person_disabled_answers_for_its_own_tenant_alone_under_row_security() {
     drop_dbs(&created).await;
 }
 
+/// A tenant key `pat` holds in the tenant `admin` bootstraps, linked to
+/// pat by the console admin ops and accepted from pat's console: its id,
+/// its value and ops's admin caller.
+async fn pats_linked_key(
+    app: &PgApp,
+    admin: &str,
+    team: Uuid,
+    domain: &str,
+) -> (Uuid, String, oml_app::app::Caller) {
+    use oml_app::app::Capacity;
+    use oml_app::types::Bearer;
+    let session = |user: &'static str, is_admin: bool| async move {
+        let (entry, _) = app
+            .allow_web_email(
+                admin,
+                &oml_app::types::WebEmailRequest {
+                    email: oml_app::domain::web::Email::parse(&format!("{user}@{domain}"))
+                        .expect("an email"),
+                    user: name(user),
+                    admin: is_admin,
+                },
+            )
+            .await
+            .expect("the entry is added");
+        app.web_ensure_keys(&entry).await.expect("the session keys");
+        let token = app
+            .web_session_open(&entry, 3600, None)
+            .await
+            .expect("the session opens")
+            .token;
+        app.web_session(&token)
+            .await
+            .expect("a read")
+            .expect("a live session")
+    };
+    let ops = session("ops", true).await;
+    let ops = app
+        .web_caller(&ops, Capacity::Admin)
+        .await
+        .expect("the console admin");
+    let pat = session("pat", false).await;
+    let key = app
+        .issue_key(
+            admin,
+            &oml_app::types::IssueKeyRequest {
+                profile: None,
+                role: Role::Reader,
+                name: name("pat-team"),
+                principal: "pat/team".to_owned(),
+                used_by: Some(oml_app::domain::UsedBy::Person),
+                default_workspace: Some(team.into()),
+                crew: None,
+                grants: vec![oml_app::types::GrantRequest {
+                    node: team.into(),
+                    role: Role::Reader,
+                    deny: Vec::new(),
+                    covers: Covers::Subtree,
+                    create: false,
+                }],
+                connect_code: false,
+                user: None,
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                person: None,
+                create_workspaces: Vec::new(),
+                binding: None,
+            },
+        )
+        .await
+        .expect("pat's tenant key");
+    app.link_key_to_person(
+        Bearer::Session(&ops),
+        key.key_id.into(),
+        &name("pat"),
+        Some("the person holds this key"),
+    )
+    .await
+    .expect("linked, pending");
+    let web = app
+        .web_caller(&pat, Capacity::Web)
+        .await
+        .expect("pat's console");
+    app.accept_key_link(Bearer::Session(&web), key.key_id.into())
+        .await
+        .expect("pat accepts");
+    (key.key_id, key.value, ops)
+}
+
+/// Over the serving login under forced row security, a tenant key linked to
+/// a person reads `linked_person_disabled` true once that person is
+/// disabled, through each key read: by its value's hash, by a previous
+/// value's hash, and by its id; the same-named person's linked key in
+/// another tenant still reads false (ADR-0085 R7, the note of 2026-12-04;
+/// #587; review finding admin-7).
+#[tokio::test]
+async fn a_disabled_persons_linked_key_reads_disabled_through_every_key_read_under_row_security() {
+    use oml_app::domain::sha256_digest_string;
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    let store = fresh_store(&created).await;
+    let app = app_over_pg(&store);
+    let acme = bootstrap_pg(&app, "acme").await;
+    let globex = bootstrap_pg(&app, "globex").await;
+    let acme_admin = acme.admin_key.value.as_str();
+    let acme_team = workspace_pg(&app, acme_admin, "team", acme.root_workspace_id).await;
+    let globex_team = workspace_pg(
+        &app,
+        globex.admin_key.value.as_str(),
+        "team",
+        globex.root_workspace_id,
+    )
+    .await;
+    let (key_id, value, ops) = pats_linked_key(&app, acme_admin, acme_team, "acme.example").await;
+    let (other_id, other_value, _) = pats_linked_key(
+        &app,
+        globex.admin_key.value.as_str(),
+        globex_team,
+        "globex.example",
+    )
+    .await;
+    let by_hash = |value: String| {
+        let store = &store;
+        async move {
+            store
+                .key_by_hash(&sha256_digest_string(value.as_bytes()))
+                .await
+                .expect("a read")
+                .expect("the key")
+                .linked_person_disabled
+        }
+    };
+    assert!(!by_hash(value.clone()).await, "pat is enabled");
+    // pat's key rotates its own value; the old one resolves by its
+    // previous hash inside the grace.
+    let rotated = app
+        .rotate_key(value.as_str(), key_id.into(), Some(3600))
+        .await
+        .expect("pat rotates the key");
+    app.disable_web_user_with_reason(&ops, &name("pat"), Some("pat left"))
+        .await
+        .expect("pat is disabled in acme");
+    assert!(by_hash(rotated.value.clone()).await, "by its value's hash");
+    let (previous, _) = store
+        .key_by_previous_hash(&sha256_digest_string(value.as_bytes()))
+        .await
+        .expect("a read")
+        .expect("the key by its previous value");
+    assert!(
+        previous.linked_person_disabled,
+        "by a previous value's hash"
+    );
+    let by_id = store
+        .key(acme.tenant_id, key_id)
+        .await
+        .expect("a read")
+        .expect("the key");
+    assert!(by_id.linked_person_disabled, "by its id");
+    assert!(
+        !by_hash(other_value).await,
+        "the same-named person in globex is enabled"
+    );
+    let other = store
+        .key(globex.tenant_id, other_id)
+        .await
+        .expect("a read")
+        .expect("globex's key");
+    assert!(!other.linked_person_disabled, "by its id in globex");
+    drop_dbs(&created).await;
+}
+
 /// `user`'s console session in the tenant `admin` bootstraps, an admin
 /// entry when `is_admin`.
 async fn signed_in_pg(
