@@ -5048,6 +5048,14 @@ pub enum AppError {
         workspace: Uuid,
         binding: &'static str,
     },
+    /// A publish whose notes document's key, `doc/releases/<label>`, a
+    /// held or approved version already holds in the release's workspace:
+    /// nothing is written and the candidate stays `proposed`
+    /// (`release.notes_key_taken`, 409; ADR-0085 O6, N5 of 2026-12-03).
+    #[error(
+        "{claim_key} is already a claim of workspace {workspace}; the release's notes take that key"
+    )]
+    ReleaseNotesKeyTaken { workspace: Uuid, claim_key: String },
     /// A key that takes no new value, or a grace too long (ADR-0096 d13).
     #[error("{}", .0.message())]
     KeyRotation(KeyRotationRefusal),

@@ -339,6 +339,20 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             ),
         )
         .with_details(json!({ "workspace": workspace.to_string(), "binding": binding })),
+        // The notes document's key is a claim already: the publish writes
+        // nothing (ADR-0085 O6, N5 of 2026-12-03; errors.md `release`).
+        AppError::ReleaseNotesKeyTaken {
+            workspace,
+            claim_key,
+        } => ApiError::new(
+            StatusCode::CONFLICT,
+            "release.notes_key_taken",
+            "A publish never supersedes a claim a person wrote with its notes (ADR-0085 O6).",
+            format!(
+                "{claim_key} is already a claim of workspace {workspace}; the release publishes once every version of it is rejected or demoted"
+            ),
+        )
+        .with_details(json!({ "workspace": workspace.to_string(), "claim_key": claim_key })),
         AppError::KeyLimits(refusal) => {
             let mut details = serde_json::Map::new();
             if let Some(field) = refusal.field() {

@@ -1,7 +1,8 @@
-//! The workspace bundle, format `oml-bundle/1` (ADR-0084).
+//! The workspace bundle, format `oml-bundle/2` (ADR-0084; R4a and R4b of
+//! 2026-12-03).
 //!
 //! A bundle is a ustar tar with a fixed layout (d1), its manifest signed by
-//! the source's journal key under the domain prefix `oml-bundle/1\n` (d5),
+//! the source's journal key under the domain prefix `oml-bundle/2\n` (d5),
 //! encrypted with age to one or more named recipients (d5). This crate:
 //!
 //! - writes a bundle from contents a caller assembled ([`write_bundle`]);
@@ -32,16 +33,16 @@ pub use lines::{
     VersionEntry, VersionLine, WorkspaceLine, pseudonym,
 };
 pub use manifest::{
-    FileEntry, Manifest, ManifestSignature, Mode, ReleaseRef, Source, is_chain_instant,
+    EventKey, FileEntry, Manifest, ManifestSignature, Mode, ReleaseRef, Source, is_chain_instant,
     key_fingerprint, manifest_signed_bytes, sign_manifest, sign_manifest_with, verify_manifest,
 };
 
 /// The one format this reader knows (d1).
-pub const FORMAT: &str = "oml-bundle/1";
+pub const FORMAT: &str = "oml-bundle/2";
 
 /// The domain prefix of the manifest's signed bytes (d5): a manifest
 /// signature can never be replayed as a journal event's, or the reverse.
-pub const SIGNING_PREFIX: &[u8] = b"oml-bundle/1\n";
+pub const SIGNING_PREFIX: &[u8] = b"oml-bundle/2\n";
 
 /// The manifest's entry name; always the first entry (d1).
 pub const MANIFEST: &str = "manifest.json";

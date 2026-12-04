@@ -619,6 +619,10 @@ pub enum MetadataFold {
     /// An admin read that changes nothing but the journal: a read of other
     /// keys' recall telemetry or its replay (ADR-0054 d2, d11).
     AdminRead,
+    /// `system.signing_key_rotated`: the journal key changed at the lead's
+    /// start, which changes nothing but the journal (ADR-0002, the
+    /// amendment of 2026-12-03, d7b).
+    SigningKeyRotated,
     /// `memory.admin_read`: an admin key read memories' text under one of
     /// its open investigations, whose read count moves; the store refuses
     /// an investigation that is not open or not the key's with

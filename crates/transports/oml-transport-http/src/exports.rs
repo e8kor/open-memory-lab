@@ -1,5 +1,5 @@
 //! `POST /v2/workspaces/{workspace}/exports` (ADR-0084 d15; #425): a
-//! person's key exports a workspace's subtree as a signed `oml-bundle/1`
+//! person's key exports a workspace's subtree as a signed `oml-bundle/2`
 //! encrypted to the age recipients the body names, answered as the age file
 //! itself. Each export journals `workspace.exported` and is a new bundle
 //! under a new salt, so the route takes no `Idempotency-Key`: sending it

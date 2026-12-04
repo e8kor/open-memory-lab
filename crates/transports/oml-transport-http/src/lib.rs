@@ -357,6 +357,10 @@ pub struct ApiState<J, S, C, I, Sc> {
     names_assigned: bool,
     /// Why the startup former-names check failed, or `None` (ADR-0091 d4).
     former_names: Option<Arc<String>>,
+    /// Why the start journalled no key rotation on a chain whose head the
+    /// lead's key did not sign, or `None` (ADR-0002, the amendment of
+    /// 2026-12-03, d7d).
+    journal_key: Option<&'static str>,
     enrollment: Arc<Mutex<Option<String>>>,
     build: Arc<BuildInfo>,
     /// The authorization request's sealer: one key per process, held in
@@ -389,6 +393,7 @@ impl<J: Clone, S, C, I, Sc> Clone for ApiState<J, S, C, I, Sc> {
             fork_check_ok: Arc::clone(&self.fork_check_ok),
             names_assigned: self.names_assigned,
             former_names: self.former_names.clone(),
+            journal_key: self.journal_key,
             enrollment: Arc::clone(&self.enrollment),
             build: Arc::clone(&self.build),
             sealer: Arc::clone(&self.sealer),
@@ -666,6 +671,7 @@ where
             fork_check_ok: Arc::new(AtomicBool::new(fork_check_ok)),
             names_assigned: true,
             former_names: None,
+            journal_key: None,
             enrollment: Arc::new(Mutex::new(enrollment_token)),
             build: Arc::new(BuildInfo::unknown()),
             sealer: Arc::new(oauth::seal::AeadSealer::generate()),
@@ -747,6 +753,17 @@ where
         self
     }
 
+    /// Why the start refused a changed journal key, `None` when every
+    /// chain's head is the lead's key's or its rotation is journalled:
+    /// `/readyz` then reports `journal_key` not ready with that detail,
+    /// `no_previous_key`, `previous_key_mismatch` or `cross_sig_invalid`
+    /// (ADR-0002, the amendment of 2026-12-03, d7d).
+    #[must_use]
+    pub fn with_journal_key(mut self, refusal: Option<&'static str>) -> Self {
+        self.journal_key = refusal;
+        self
+    }
+
     /// The composition's startup names check. `false` means the lead's
     /// start, which names every row that predates names before it serves
     /// (ADR-0026 d11; http-api.md "Rows created before names"), left a row
@@ -775,7 +792,11 @@ where
     async fn readyz(State(st): State<Self>, rid: Rid) -> Response {
         let postgres_ok = (st.db_ping)().await;
         let fork_ok = st.fork_check_ok.load(Ordering::SeqCst);
-        let ready = postgres_ok && fork_ok && st.names_assigned && st.former_names.is_none();
+        let ready = postgres_ok
+            && fork_ok
+            && st.names_assigned
+            && st.former_names.is_none()
+            && st.journal_key.is_none();
         let body = json!({
             "status": if ready { "ok" } else { "unavailable" },
             "checks": {
@@ -786,6 +807,10 @@ where
                 // the check found is the lead's start log's, never this
                 // answer's, which answers anyone (ADR-0091 d4).
                 "former_names": if st.former_names.is_none() { "ok" } else { "unmapped" },
+                // Doctor's journal.key_changed line reads it: a changed
+                // journal key the start journalled no rotation for
+                // (ADR-0002, the amendment of 2026-12-03, d7d).
+                "journal_key": st.journal_key.unwrap_or("ok"),
             },
             // Ready or not, the probe names the build it belongs to.
             "build": st.build.to_json(),

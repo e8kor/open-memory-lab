@@ -119,6 +119,12 @@ fn report_json(
             "release_none_published_refusals".to_owned(),
             json!(fixes.none_published_refusals),
         );
+        // Doctor's `release.notes_key_taken`, since this process started
+        // (ADR-0085 O6, N5 of 2026-12-03).
+        obj.insert(
+            "release_notes_key_taken_refusals".to_owned(),
+            json!(fixes.notes_key_taken_refusals),
+        );
         // Doctor's `binding.reviewer_tip_reads`, R1(a)'s reads apart from
         // D2's fallbacks (ADR-0085 R1; finding r2-new-5).
         obj.insert(
