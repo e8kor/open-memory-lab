@@ -1191,6 +1191,93 @@ async fn a_start_whose_fork_check_fails_names_nothing_and_serves_no_request() {
     drop_db(&db_name).await;
 }
 
+/// The lead's start under a new journal key with every argument `main`
+/// passes defaulted, and `previous` as the two journal settings give it.
+async fn start_rotated(
+    store: &PgStore,
+    key: SigningKey,
+    previous: Option<oml_app::app::PreviousJournalKey>,
+) -> oml_server_lead::LeadStart {
+    oml_server_lead::start_lead_hosted(
+        store,
+        key,
+        None,
+        oml_fetch::PinnedFetcher,
+        oml_transport_http::traffic::Traffic::default(),
+        None,
+        oml_app::domain::brief::BRIEF_MAX_TOKENS_DEFAULT,
+        None,
+        None,
+        None,
+        oml_transport_http::session::WebClient::default(),
+        false,
+        None,
+        None,
+        oml_server_lead::host::HostVerbs::default(),
+        previous,
+    )
+    .await
+    .expect("the start reads the store")
+}
+
+/// #466: a start under a changed journal key journals no rotation without
+/// the previous key and its cross-signature, refuses writes and names
+/// `journal_key` on `/readyz`; with them, it journals the rotation and the
+/// fork check passes under either key (ADR-0002, the amendment of
+/// 2026-12-03, d7a to d7d).
+#[tokio::test]
+async fn a_start_under_a_rotated_key_journals_the_rotation_only_from_its_cross_signed_previous_key()
+{
+    let old = SigningKey::from_bytes(&OsIds.new_secret());
+    let tenants = [(Uuid::from_u128(0xA466), Uuid::from_u128(0xB466), "oml")];
+    let Some((db_name, store)) = poc_chains_store(&old, &tenants).await else {
+        return;
+    };
+    let new = SigningKey::from_bytes(&OsIds.new_secret());
+    let refused = start_rotated(&store, new.clone(), None).await;
+    let failure = refused.fork_check.as_ref().expect_err("writes are refused");
+    assert!(failure.starts_with("journal_key_changed:"), "{failure}");
+    let (status, _, body) = send(&refused.router, "GET", "/readyz", Call::default()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["checks"]["journal_key"], "no_previous_key", "{body}");
+    let forged = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(oml_app::domain::keys::cross_sign_rotation(
+            &new,
+            &new.verifying_key(),
+        )),
+    };
+    let refused = start_rotated(&store, new.clone(), Some(forged)).await;
+    let (_, _, body) = send(&refused.router, "GET", "/readyz", Call::default()).await;
+    assert_eq!(body["checks"]["journal_key"], "cross_sig_invalid", "{body}");
+
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(oml_app::domain::keys::cross_sign_rotation(
+            &old,
+            &new.verifying_key(),
+        )),
+    };
+    let started = start_rotated(&store, new.clone(), Some(previous)).await;
+    started
+        .fork_check
+        .as_ref()
+        .expect("the rotated chain verifies");
+    let (_, _, body) = send(&started.router, "GET", "/readyz", Call::default()).await;
+    assert_eq!(body["checks"]["journal_key"], "ok", "{body}");
+    let ids = enumerate_tenants(store.pool()).await.expect("enumerate");
+    for key in [&old, &new] {
+        startup_fork_check(&store, key.verifying_key(), &ids)
+            .await
+            .expect("the cross-signature extends either key across the rotation");
+    }
+    // The next start finds every head under its key and journals nothing.
+    let again = start_rotated(&store, new, None).await;
+    again.fork_check.as_ref().expect("no rotation is due");
+    drop(store);
+    drop_db(&db_name).await;
+}
+
 #[tokio::test]
 async fn auth_and_media_refusals() {
     let Some(rig) = fresh_rig().await else {

@@ -970,6 +970,31 @@ fn workspace_paths(
     paths
 }
 
+/// The manifest's `event_keys` (ADR-0084 R4a of 2026-12-03): the source
+/// chain's key schedule, from its first event and its rotations, confirmed
+/// by this server's key, each key with the seqs it was in force for.
+fn event_keys(
+    schedule_events: &[SignedEnvelope],
+    public: &ed25519_dalek::VerifyingKey,
+) -> Result<Vec<oml_bundle::EventKey>, AppError> {
+    let schedule =
+        oml_domain::KeySchedule::build(schedule_events, &oml_domain::KeySet::new(vec![*public]))
+            .map_err(|e| {
+                AppError::Store(crate::ports::StoreError::Backend(format!(
+                    "the journal's key schedule does not build: {e}"
+                )))
+            })?;
+    Ok(schedule
+        .spans()
+        .iter()
+        .map(|s| oml_bundle::EventKey {
+            public_key: hex_lower(s.key.as_bytes()),
+            from_seq: s.from_seq,
+            until_seq: s.until_seq,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1058,29 +1083,4 @@ mod tests {
         .await
         .expect("the freed place admits the next export");
     }
-}
-
-/// The manifest's `event_keys` (ADR-0084 R4a of 2026-12-03): the source
-/// chain's key schedule, from its first event and its rotations, confirmed
-/// by this server's key, each key with the seqs it was in force for.
-fn event_keys(
-    schedule_events: &[SignedEnvelope],
-    public: &ed25519_dalek::VerifyingKey,
-) -> Result<Vec<oml_bundle::EventKey>, AppError> {
-    let schedule =
-        oml_domain::KeySchedule::build(schedule_events, &oml_domain::KeySet::new(vec![*public]))
-            .map_err(|e| {
-                AppError::Store(crate::ports::StoreError::Backend(format!(
-                    "the journal's key schedule does not build: {e}"
-                )))
-            })?;
-    Ok(schedule
-        .spans()
-        .iter()
-        .map(|s| oml_bundle::EventKey {
-            public_key: hex_lower(s.key.as_bytes()),
-            from_seq: s.from_seq,
-            until_seq: s.until_seq,
-        })
-        .collect())
 }
