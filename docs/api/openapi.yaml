@@ -6743,7 +6743,7 @@ components:
           required: [versions, fix_ids]
           properties:
             versions: { type: array, items: { type: integer, minimum: 1 }, description: 'The claim''s demoted versions below this one, ascending.' }
-            fix_ids: { type: array, items: { type: string, format: uuid }, description: 'Every admin fix on the claim in its workspace, whichever version it names, oldest first.' }
+            fix_ids: { type: array, items: { type: string, format: uuid }, description: 'Every admin fix on the claim in its workspace, whichever version it names, and an import rollback by its own id when one of its members is a version of the claim, oldest first.' }
         principal: { type: [string, 'null'], description: "The authoring principal; null on a version in universe served to a key outside its authoring key set, which is served with derives_from empty and workspace_path universe, so no field names its source (ADR-0044 d9)." }
         author_key_id: { type: [string, 'null'], description: "The authoring key's id; null wherever principal is (ADR-0044 d9). The web console names the kind of its person's own keys by it and narrows a search to one of them (ADR-0070 d5). Since v0.7.0." }
         scan_finding: { type: [string, 'null'], description: "Admission's scan finding on the version, class: rule at place, never the matched text; null when the scan found nothing, and null wherever principal is (ADR-0065 d8; ADR-0044 d9; ADR-0070 d5). Since v0.7.0." }

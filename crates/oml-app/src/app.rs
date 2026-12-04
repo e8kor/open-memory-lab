@@ -9813,7 +9813,8 @@ where
 
     /// Sets `continues_demoted` on each served held version that replaces
     /// nothing yet is not its claim's first: the claim's demoted versions
-    /// below it and every admin fix on the claim, so the reviewer is told
+    /// below it and every admin fix on the claim, an import rollback by its
+    /// own id, so the reviewer is told
     /// the claim was taken out of service before (ADR-0089 O8; #503). Reads
     /// the claim's versions per such row, and the tenant's fixes once when
     /// any row continues a demoted claim.
@@ -9828,10 +9829,12 @@ where
             if m.status != MemoryStatus::Held || m.replaces.is_some() || m.version <= 1 {
                 continue;
             }
-            let demoted: Vec<MemoryRecord> = self
+            let versions = self
                 .journal
                 .claim_versions(tenant_id, m.workspace_id, &m.claim_key)
-                .await?
+                .await?;
+            let on_claim: BTreeSet<Uuid> = versions.iter().map(|v| v.memory_id).collect();
+            let demoted: Vec<MemoryRecord> = versions
                 .into_iter()
                 .filter(|v| v.status == MemoryStatus::Demoted && v.version < m.version)
                 .collect();
@@ -9845,9 +9848,14 @@ where
                 .as_deref()
                 .unwrap_or_default()
                 .iter()
-                // Every admin fix on the claim, whichever version it names
-                // (the operator, 2026-12-03).
-                .filter(|f| f.workspace_id == m.workspace_id && f.claim_key == m.claim_key)
+                // Every admin fix on the claim, whichever version it names;
+                // an import rollback, which names no claim and lists its
+                // members in itself, by its own id when one of its members
+                // is a version of the claim (the operator, 2026-12-03).
+                .filter(|f| {
+                    (f.workspace_id == m.workspace_id && f.claim_key == m.claim_key)
+                        || f.members.iter().any(|x| on_claim.contains(&x.memory_id))
+                })
                 .map(|f| f.fix_id)
                 .collect();
             s.continues_demoted = Some(Box::new(crate::types::ContinuesDemoted {
@@ -10588,11 +10596,24 @@ where
         let steering_requested = req.kinds.is_empty() || req.kinds.contains(&MemoryKind::Steering);
         let hits_requested =
             req.kinds.is_empty() || req.kinds.iter().any(|k| *k != MemoryKind::Steering);
+        // The steering list's nodes: the applicable chain and, read live,
+        // the nodes below the scope inside an in-progress subtree, a union
+        // (ADR-0080 d16, the note of 2026-12-03; #458).
+        let steering_below: Vec<Uuid> = if steering_requested && req.as_of.is_none() {
+            self.in_progress_below(caller, scope)
+                .await?
+                .into_iter()
+                .map(|(_, a)| a[0].workspace_id)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let steering_nodes: Vec<Uuid> = applicable.iter().chain(&steering_below).copied().collect();
         let steering_rows = match &req.as_of {
             _ if !steering_requested => Vec::new(),
             None => {
                 self.journal
-                    .steering_in_force(key.tenant_id, &applicable)
+                    .steering_in_force(key.tenant_id, &steering_nodes)
                     .await?
             }
             Some(at) => {
@@ -10623,7 +10644,7 @@ where
                         m.is_tip
                     })
                     && !m.retirement
-                    && applicable.contains(&m.workspace_id)
+                    && steering_nodes.contains(&m.workspace_id)
             })
             .collect();
 
@@ -10640,15 +10661,16 @@ where
             inside,
         } = self.served_nodes(caller, scope).await?;
         let include_unreviewed = req.include_unreviewed.unwrap_or(!inside.is_empty());
-        if steering_requested {
+        // Never at an instant (ADR-0059 d18).
+        if steering_requested && req.as_of.is_none() {
             steering.extend(
                 self.held_steering(
                     caller,
                     &scope_ancestry,
                     &applicable,
+                    &steering_below,
                     include_unreviewed,
                     own_everywhere,
-                    req,
                 )
                 .await?,
             );
@@ -11401,6 +11423,16 @@ where
                 nodes.insert(ids[i], (depth, reads, served_path(caller, &chain[i..])));
             }
         }
+        // Below the scope node inside an in-progress subtree, a union with
+        // the chain's rules (ADR-0080 d16, the note of 2026-12-03; #458).
+        let below = self.in_progress_below(caller, scope_node).await?;
+        for (_, ancestry) in &below {
+            let depth = u32::try_from(ancestry.len() - 1).unwrap_or(u32::MAX);
+            nodes.insert(
+                ancestry[0].workspace_id,
+                (depth, true, served_path(caller, ancestry)),
+            );
+        }
         let listed: Vec<Uuid> = nodes.keys().copied().collect();
         // The set under the key's binding: exempt from D2's refusal, a
         // workspace with no published release serves its promoted
@@ -11415,6 +11447,7 @@ where
             .filter(|&i| nodes.get(&ids[i]).is_some_and(|n| n.1))
             .filter(|&i| caller.serves_others_held() && in_progress_root_in(&chain[i..]).is_some())
             .map(|i| ids[i])
+            .chain(below.iter().map(|(_, a)| a[0].workspace_id))
             .collect();
         let rows = self
             .journal
@@ -11640,9 +11673,21 @@ where
             GuardrailScope::Workspace => ids.len().min(1),
             GuardrailScope::Ancestors => ids.len(),
         };
+        // Below the scope node inside an in-progress subtree, a union with
+        // the chain's (ADR-0080 d16, the note of 2026-12-03; #458).
+        let below: Vec<Uuid> = match chain.first() {
+            Some(scope) => self
+                .in_progress_below(caller, scope.workspace_id)
+                .await?
+                .into_iter()
+                .map(|(_, a)| a[0].workspace_id)
+                .collect(),
+            None => Vec::new(),
+        };
         let listed: Vec<Uuid> = (0..bound)
             .filter(|&i| caller.effective(&ids[i..]).contains(&Role::Reader))
             .map(|i| ids[i])
+            .chain(below.iter().copied())
             .collect();
         found.guardrail_nodes.clone_from(&listed);
         if listed.is_empty() {
@@ -11652,6 +11697,7 @@ where
             .filter(|&i| listed.contains(&ids[i]))
             .filter(|&i| caller.serves_others_held() && in_progress_root_in(&chain[i..]).is_some())
             .map(|i| ids[i])
+            .chain(below.iter().copied())
             .collect();
         let rows = self
             .journal
@@ -11685,6 +11731,44 @@ where
             if served {
                 found.ids.push((m.memory_id, MemoryKind::Guardrail));
             }
+        }
+        Ok(found)
+    }
+
+    /// The nodes below `scope_node` that lie inside an in-progress subtree
+    /// and that the caller reads, each with its distance below the scope
+    /// node and its ancestry, node to root: the downward reach of a `tip`
+    /// key whose `guardrail_scope` is `ancestors` (ADR-0080 d4, d16). A
+    /// `latest` or pinned key reads the release and never another key's
+    /// held item, and a `workspace` key keeps its own node alone, so both
+    /// reach nothing below (ADR-0085 d6). Skills, guardrails and steering
+    /// take it alike, a union with what the scope offers upward (ADR-0080
+    /// d16, the operator's note of 2026-12-03; #458).
+    async fn in_progress_below(
+        &self,
+        caller: &Caller,
+        scope_node: Uuid,
+    ) -> Result<Vec<(u32, Vec<WorkspaceRecord>)>, AppError> {
+        if caller.key.guardrail_scope != GuardrailScope::Ancestors || !caller.serves_others_held() {
+            return Ok(Vec::new());
+        }
+        let mut walked = BTreeMap::new();
+        let below = self
+            .nodes_walked(caller, scope_node, Role::Reader, Some(&mut walked))
+            .await?;
+        let roots = self.subtree_roots(caller.key.tenant_id, scope_node).await?;
+        let mut found = Vec::new();
+        for node in below {
+            if node == scope_node || roots.get(&node).copied().flatten().is_none() {
+                continue;
+            }
+            let Some(ancestry) = ancestry_of(&walked, node) else {
+                continue;
+            };
+            let Some(distance) = ancestry.iter().position(|w| w.workspace_id == scope_node) else {
+                continue;
+            };
+            found.push((u32::try_from(distance).unwrap_or(u32::MAX), ancestry));
         }
         Ok(found)
     }
@@ -11757,34 +11841,18 @@ where
         // Reach below the scope node is the in-progress view, a `tip` key's
         // alone: a `latest` or pinned key reads the release and never
         // another key's held item (ADR-0085 d6).
-        if guardrail_scope == GuardrailScope::Ancestors && caller.serves_others_held() {
-            let mut walked = BTreeMap::new();
-            let below = self
-                .nodes_walked(caller, scope_node, Role::Reader, Some(&mut walked))
-                .await?;
-            let roots = self.subtree_roots(tenant_id, scope_node).await?;
-            for node in below {
-                if node == scope_node || roots.get(&node).copied().flatten().is_none() {
-                    continue;
-                }
-                let Some(ancestry) = ancestry_of(&walked, node) else {
-                    continue;
-                };
-                let Some(distance) = ancestry.iter().position(|w| w.workspace_id == scope_node)
-                else {
-                    continue;
-                };
-                nodes.insert(
-                    node,
-                    (
-                        u32::try_from(distance).unwrap_or(u32::MAX),
-                        false,
-                        ancestry[0].name.as_str().to_owned(),
-                        served_path(caller, &ancestry),
-                    ),
-                );
-                inside.push(node);
-            }
+        for (distance, ancestry) in self.in_progress_below(caller, scope_node).await? {
+            let node = ancestry[0].workspace_id;
+            nodes.insert(
+                node,
+                (
+                    distance,
+                    false,
+                    ancestry[0].name.as_str().to_owned(),
+                    served_path(caller, &ancestry),
+                ),
+            );
+            inside.push(node);
         }
         let listed: Vec<Uuid> = nodes.keys().copied().collect();
         let rows = self
@@ -12036,9 +12104,10 @@ where
     /// The held steering a recall's steering list carries after the
     /// promoted rows, marked held (ADR-0080 d10, d14, d16): the key's own on
     /// the applicable nodes under `include_unreviewed`, and every author's
-    /// on an applicable node inside an in-progress subtree; never a
-    /// retirement, never one the scan held or has not scanned, and never at
-    /// an instant. Nearest the root first, then oldest first, as the
+    /// on an applicable node inside an in-progress subtree, and on `below`,
+    /// the nodes below the scope inside one; never a retirement, never one
+    /// the scan held or has not scanned; never called at an instant. Nearest
+    /// the root first, then oldest first, as the
     /// promoted rows. At most two listing reads, each only when it can
     /// serve a row.
     async fn held_steering(
@@ -12046,13 +12115,10 @@ where
         caller: &Caller,
         scope_ancestry: &[WorkspaceRecord],
         applicable: &[Uuid],
+        below: &[Uuid],
         include_unreviewed: bool,
         own_everywhere: bool,
-        req: &RecallRequest,
     ) -> Result<Vec<MemoryRecord>, AppError> {
-        if req.as_of.is_some() {
-            return Ok(Vec::new());
-        }
         let tenant_id = caller.key.tenant_id;
         let inside: Vec<Uuid> = (0..scope_ancestry.len())
             .filter(|&i| applicable.contains(&scope_ancestry[i].workspace_id))
@@ -12060,10 +12126,12 @@ where
                 caller.serves_others_held() && in_progress_root_in(&scope_ancestry[i..]).is_some()
             })
             .map(|i| scope_ancestry[i].workspace_id)
+            .chain(below.iter().copied())
             .collect();
+        let nodes: Vec<Uuid> = applicable.iter().chain(below).copied().collect();
         let filter = |scope: ListingScope| ListingFilter {
             scope,
-            subtree: Some(applicable.to_vec()),
+            subtree: Some(nodes.clone()),
             states: vec![StateClause::status(MemoryStatus::Held)],
             kinds: vec![MemoryKind::Steering],
             claim_key: None,
@@ -12119,12 +12187,12 @@ where
             .filter(|m| {
                 m.kind == MemoryKind::Steering
                     && served_unreviewed(m, self.scanner.version())
-                    && applicable.contains(&m.workspace_id)
+                    && nodes.contains(&m.workspace_id)
                     && seen.insert(m.memory_id)
             })
             .collect();
         held.sort_by(|a, b| {
-            let depth = |m: &MemoryRecord| applicable.iter().position(|n| *n == m.workspace_id);
+            let depth = |m: &MemoryRecord| nodes.iter().position(|n| *n == m.workspace_id);
             depth(a)
                 .cmp(&depth(b))
                 .then_with(|| a.created_at.as_str().cmp(b.created_at.as_str()))

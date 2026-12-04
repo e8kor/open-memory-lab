@@ -2348,7 +2348,9 @@ pub struct ContinuesDemoted {
     /// The claim's demoted versions below this one, ascending.
     pub versions: Vec<u32>,
     /// Every admin fix on the claim in its workspace, whichever version
-    /// it names, oldest first (the operator, 2026-12-03).
+    /// it names, and an import rollback by its own id when one of its
+    /// members is a version of the claim, oldest first (the operator,
+    /// 2026-12-03).
     pub fix_ids: Vec<Uuid>,
 }
 
