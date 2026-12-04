@@ -50,13 +50,10 @@ async fn insert(
     .map(|_| ())
 }
 
-#[tokio::test]
-async fn recall_events_recorded_before_the_kind_stay_recalls_and_a_resource_read_keeps_no_text() {
-    let db = db_name("upgrade");
-    if !mint_database(&db).await {
-        return;
-    }
-    let mut conn = PgConnection::connect(&owner_url(&db))
+/// An owner connection to `db` migrated up to 0092, holding `tenant` and
+/// its recall_events partition, bound to that tenant.
+async fn before_0092(db: &str, tenant: Uuid) -> PgConnection {
+    let mut conn = PgConnection::connect(&owner_url(db))
         .await
         .expect("connect");
     sqlx::query("SELECT set_config('oml.serving_role', $1, false)")
@@ -70,7 +67,6 @@ async fn recall_events_recorded_before_the_kind_stay_recalls_and_a_resource_read
     for migration in MIGRATOR.iter().filter(|m| m.version < RECALL_EVENTS_KIND) {
         conn.apply(migration).await.expect("the migrations apply");
     }
-    let tenant = Uuid::from_u128(0xA092);
     sqlx::query("SELECT set_config('oml.tenant_id', $1::text, false)")
         .bind(tenant)
         .execute(&mut conn)
@@ -88,6 +84,17 @@ async fn recall_events_recorded_before_the_kind_stay_recalls_and_a_resource_read
     .execute(&mut conn)
     .await
     .expect("the tenant's partition");
+    conn
+}
+
+#[tokio::test]
+async fn recall_events_recorded_before_the_kind_stay_recalls_and_a_resource_read_keeps_no_text() {
+    let db = db_name("upgrade");
+    if !mint_database(&db).await {
+        return;
+    }
+    let tenant = Uuid::from_u128(0xA092);
+    let mut conn = before_0092(&db, tenant).await;
     for _ in 0..2 {
         insert(&mut conn, tenant, None, None)
             .await
@@ -136,6 +143,57 @@ async fn recall_events_recorded_before_the_kind_stay_recalls_and_a_resource_read
             .is_err(),
         "the kind is recall or resource_read"
     );
+    drop(conn);
+    drop_db(&db).await;
+}
+
+/// data-1: sqlx sends a no-transaction file as one query, which PostgreSQL
+/// runs as one implicit transaction, so 0092 commits inside its one DO
+/// statement: the column and the NOT VALID checks first, then each
+/// VALIDATE alone, so no scan runs under the ADD COLUMN's ACCESS EXCLUSIVE
+/// lock. The catalog rows each step wrote carry its transaction's id.
+#[tokio::test]
+async fn migration_0092_validates_each_check_in_a_transaction_of_its_own_after_the_column_commits()
+{
+    let db = db_name("commits");
+    if !mint_database(&db).await {
+        return;
+    }
+    let tenant = Uuid::from_u128(0xA093);
+    let mut conn = before_0092(&db, tenant).await;
+    insert(&mut conn, tenant, None, None)
+        .await
+        .expect("an event recorded before 0092");
+    let migration = MIGRATOR
+        .iter()
+        .find(|m| m.version == RECALL_EVENTS_KIND)
+        .expect("0092");
+    conn.apply(migration).await.expect("0092 applies");
+    let column: String = sqlx::query_scalar(
+        "SELECT xmin::text FROM pg_attribute \
+          WHERE attrelid = 'recall_events'::regclass AND attname = 'kind'",
+    )
+    .fetch_one(&mut conn)
+    .await
+    .expect("the column");
+    let checks: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT conname::text, xmin::text, convalidated FROM pg_constraint \
+          WHERE conrelid = 'recall_events'::regclass \
+            AND conname IN ('recall_events_kind', 'recall_events_resource_read_text') \
+          ORDER BY conname",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .expect("the checks");
+    assert_eq!(checks.len(), 2, "{checks:?}");
+    for (name, xmin, validated) in &checks {
+        assert!(validated, "{name} is validated");
+        assert_ne!(
+            xmin, &column,
+            "{name} is validated after the column commits"
+        );
+    }
+    assert_ne!(checks[0].1, checks[1].1, "each check is validated alone");
     drop(conn);
     drop_db(&db).await;
 }
