@@ -4,6 +4,8 @@
 //! act; loosening and any allowance wait on a second admin person outside
 //! `sole_admin` (ADR-0097 d5). Nothing here reads content.
 
+use std::sync::Arc;
+
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -13,13 +15,14 @@ use serde_json::{Value, json};
 
 use oml_app::domain::export::ExportPolicy;
 use oml_app::ports::{Clock, ConnectionStore, IdGen, JournalStore, Scanner, Signer, WebStore};
-use oml_app::types::{ExportActTaken, ExportSettings};
+use oml_app::types::{Bearer, ExportActTaken, ExportSettings};
 
 use crate::error::{ApiError, ErrorContext, map_app_error};
 use crate::time::parse_date_time;
 use crate::traffic::Rid;
 use crate::{
-    ApiState, bearer, finish, idempotency_key, json_response, parse_json, reference, retry_chain,
+    ApiState, bearer, console, finish, idempotency_key, json_response, parse_json, reference,
+    retry_chain,
 };
 
 /// openapi.yaml `ExportPolicyRequest`, closed.
@@ -55,14 +58,17 @@ fn settings_json(settings: &ExportSettings) -> Value {
 }
 
 /// 202 with the pending act, or 200 with the settings as they now stand.
-fn taken_response(taken: &ExportActTaken) -> Response {
+fn taken_answer(taken: &ExportActTaken) -> (StatusCode, Value) {
     match &taken.pending {
-        Some(act) => json_response(
-            StatusCode::ACCEPTED,
-            &crate::admin_acts::admin_act_json(act),
-        ),
-        None => json_response(StatusCode::OK, &settings_json(&taken.now)),
+        Some(act) => (StatusCode::ACCEPTED, crate::admin_acts::admin_act_json(act)),
+        None => (StatusCode::OK, settings_json(&taken.now)),
     }
+}
+
+/// [`taken_answer`] as a response.
+fn taken_response(taken: &ExportActTaken) -> Response {
+    let (status, body) = taken_answer(taken);
+    json_response(status, &body)
 }
 
 impl<J, S, C, I, Sc> ApiState<J, S, C, I, Sc>
@@ -137,8 +143,7 @@ where
     ) -> Response {
         let result: Result<Response, ApiError> = async {
             st.require_writes_open()?;
-            let token = bearer(&headers)?;
-            let _idem = idempotency_key(&headers)?;
+            let idem = idempotency_key(&headers)?;
             let workspace = reference("workspace", &workspace_id)?;
             let req: AllowanceBody = parse_json(&headers, &body)?;
             let until = req
@@ -153,17 +158,38 @@ where
                     })
                 })
                 .transpose()?;
-            let taken = retry_chain(|| {
-                st.app.set_export_allowance(
-                    &token,
-                    workspace.clone(),
-                    until.clone(),
-                    req.reason.as_deref(),
-                )
-            })
-            .await
-            .map_err(|e| map_app_error(e, ErrorContext::Write))?;
-            Ok(taken_response(&taken))
+            // The key is claimed before the act, so a resubmission after a
+            // lost answer replays the first act's answer rather than opening
+            // a second pending act (http-api.md idempotency; review finding
+            // admin-9).
+            let caller = Arc::new(st.console_caller(&headers).await?);
+            let digest = console::act_digest(&workspace_id, &body);
+            let claim = match st
+                .claim(&caller, "export.allowance_set", &idem, &digest)
+                .await?
+            {
+                console::Claimed::Replayed(replayed) => return Ok(replayed),
+                console::Claimed::Act(claim) => claim,
+            };
+            let st = st.clone();
+            claim
+                .run(async move {
+                    let taken = retry_chain(|| {
+                        st.app.set_export_allowance(
+                            Bearer::Session(&caller),
+                            workspace.clone(),
+                            until.clone(),
+                            req.reason.as_deref(),
+                        )
+                    })
+                    .await
+                    .map_err(|e| {
+                        console::ActFailure::first(map_app_error(e, ErrorContext::Write))
+                    })?;
+                    let (status, answer) = taken_answer(&taken);
+                    Ok(console::Acted::new(status, answer))
+                })
+                .await
         }
         .await;
         finish(&rid, result)
