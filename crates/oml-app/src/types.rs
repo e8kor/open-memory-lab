@@ -4194,11 +4194,17 @@ pub struct BriefEdgeListed {
 
 /// A workspace's brief as the workspace read and the session-start hook
 /// serve it: the ratified members the key reads that are still served
-/// tips, in ratification order, cut by `brief.max_tokens` (ADR-0046 d8, d9).
+/// tips, in ratification order, cut by `brief.max_tokens` (ADR-0046 d8, d9);
+/// for a `latest` or pinned key each member as its binding serves it
+/// (ADR-0085 d6, D2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Brief {
     pub items: Vec<ServedMemory>,
     pub budget: oml_domain::budget::Budget,
+    /// The workspaces whose members a `latest` or pinned key was not served,
+    /// a public node outside its scope with no published release, each
+    /// named `none_published` (decision 2 of 2026-11-29); empty otherwise.
+    pub skipped: Vec<crate::federation::SkippedSource>,
 }
 
 /// The stored idempotent response of a claim-edge proposal, the committed

@@ -239,6 +239,28 @@ class Actions(unittest.TestCase):
         self.assertEqual([], L.lint_actions(Path(__file__).resolve().parents[2], False))
 
 
+class ClientTier(unittest.TestCase):
+    def lint(self, files):
+        return L.lint_client(tree(files), True)
+
+    def test_an_adr_handle_a_route_and_a_link_into_the_records_on_the_client_tier_are_flagged(self):
+        for text in ("Erasure is ADR-0005 d2.\n", "Read `GET /v2/web/export`.\n", "See /v2/review/held.\n",
+                     "A [record](https://github.com/x/y/blob/main/docs/adr/ADR-0001-a.md).\n", "Tracked as FR-12.\n"):
+            for path in ("README.md", "docs/index.md", "docs/product/compliance.md", "docs/product/sub/page.md"):
+                self.assertEqual(1, len(self.lint({path: text})), (path, text))
+
+    def test_the_engineering_tier_a_plain_page_and_an_issue_number_are_not_flagged(self):
+        self.assertEqual([], self.lint({"docs/architecture/x.md": "ADR-0005 and GET /v2/events.\n"}))
+        self.assertEqual([], self.lint({"docs/product/x.md": "Erasure is an admin fix, tracked in #534.\n"}))
+
+    def test_a_reasoned_escape_clears_a_line_and_an_empty_one_does_not(self):
+        self.assertEqual([], self.lint({"docs/product/x.md": "ADR-0005 <!-- lint:allow-client quoted title -->\n"}))
+        self.assertEqual(1, len(self.lint({"docs/product/x.md": "ADR-0005 <!-- lint:allow-client -->\n"})))
+
+    def test_the_repository_s_client_tier_is_clean(self):
+        self.assertEqual([], L.lint_client(Path(__file__).resolve().parents[2], True))
+
+
 class Voice(unittest.TestCase):
     def lint(self, text, path="docs/page.md", **extra):
         return L.lint_voice(tree({path: text, **extra}), True)
@@ -261,6 +283,16 @@ class Voice(unittest.TestCase):
         self.assertEqual([], self.lint("| **I — Exact match** | none |\n"))
         self.assertEqual([], self.lint("It scored 2.73 I against 3.0 I.\n"))
         self.assertEqual([], self.lint("Set i to one.\n"))
+
+    def test_a_line_that_opens_with_a_long_comment_is_still_prose(self):
+        self.assertEqual(1, len(self.lint("<!-- a long comment here -->We agree.\n")))
+        self.assertEqual(1, len(self.lint("<!--\na two-line comment\n-->We agree.\n")))
+        self.assertEqual([], self.lint("<!-- a long comment here -->The key reads it.\n"))
+        self.assertEqual([], self.lint("<!-- lint:allow-voice a quotation -->We agree.\n"))
+
+    def test_a_label_numbered_by_option_is_not_the_pronoun(self):
+        self.assertEqual([], self.lint("Option I stays and option I is cheaper.\n"))
+        self.assertEqual(1, len(self.lint("Then I wrote it.\n")))
 
     def test_a_word_that_only_contains_one_is_not_flagged(self):
         self.assertEqual([], self.lint("Youth, myself-made, usage, bus, meet and Mycelium.\n"))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Six repository lints (docs/contributing/review-checklist.md).
+"""Seven repository lints (docs/contributing/review-checklist.md).
 
-    python scripts/lint_practices.py migrations|ports|like|actions|voice|vocabulary [--root DIR] [--no-allowlist]
+    python scripts/lint_practices.py migrations|ports|like|actions|voice|vocabulary|client [--root DIR] [--no-allowlist]
 
 migrations  every migration not in lint_allow/migrations.txt sets lock_timeout, adds CHECK and
             FOREIGN KEY constraints NOT VALID (an inline CHECK on an added column too) and validates them (in that or a later
@@ -26,6 +26,10 @@ vocabulary  no former name of ADR-0091 in a tracked file: the words workarea and
             flags the role writer that ADR-0093 retired (Role::Writer, a "writer" literal,
             <workspace>:writer, --role writer, --write-only), allowed only where
             lint_allow/roles.txt says why (ADR-0093 d7).
+
+client      no engineering handle on the client tier (README.md, docs/index.md, docs/product/**):
+            no ADR-n, FR-n, API route (GET /v2/..., /v2/...) or link to docs/adr/ (ADR-0018 d2).
+            A line may carry `<!-- lint:allow-client <why> -->`.
 
 An escape is a reasoned line comment: `-- lint:allow <rule> <why>` in SQL,
 `// lint:allow-like <why>` in Rust, `lint:allow-5432 <why>` anywhere on the line,
@@ -260,7 +264,7 @@ VOICE = re.compile(
 )
 # "I" counts only as the capital pronoun: a lower-case i, and an I after a word that numbers
 # (Phase I, Type I) or inside a Roman numeral (II, IV), are not it.
-NUMBERING = re.compile(r"(?:phase|type|part|tier|class|level|stage|appendix|chapter|volume|annex|article)\s*$", re.I)
+NUMBERING = re.compile(r"(?:phase|type|part|tier|class|level|stage|appendix|chapter|volume|annex|article|option)\s*$", re.I)
 ESCAPE = re.compile(r"<!--\s*lint:allow-voice\s+\S[^>]*-->")
 FENCE = re.compile(r"^\s*(```|~~~)")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
@@ -357,7 +361,8 @@ def markdown_voice(rel: str, text: str) -> list[str]:
     problems = []
     raw = text.split("\n")
     # Multi-line comments are blanked over the whole page first, keeping the line count.
-    text = re.sub(r"<!--.*?-->", lambda m: m.group(0) if ESCAPE.fullmatch(m.group(0)) else blank(m), text, flags=re.S)
+    # The filler is no space, so a paragraph that opens with a comment is not taken for indented code.
+    text = re.sub(r"<!--.*?-->", lambda m: m.group(0) if ESCAPE.fullmatch(m.group(0)) else fill(m), text, flags=re.S)
     for start, para in paragraphs(text):
         for k, line in enumerate(prose_of(para).split("\n")):
             n = start + k
@@ -538,8 +543,35 @@ def lint_former_role(root: Path, use_allow: bool = True) -> list[str]:
     return problems
 
 
+# ---- client tier ------------------------------------------------------------------------
+
+# ADR-0018 d2: README.md, docs/index.md and docs/product/ carry no engineering vocabulary. The
+# lint names the leaks that are mechanical: a decision or requirement handle, an API route and a
+# link into docs/adr/. Issue numbers are public roadmap handles and stay allowed.
+CLIENT_HANDLE = re.compile(
+    r"\bADR-\d+\b|\bFR-\d+\b|\b(?:GET|POST|PUT|PATCH|DELETE|HEAD) +/\S+|(?<![\w.])/v\d/[\w/{}.-]*|docs/adr/"
+)
+CLIENT_ESCAPE = re.compile(r"<!--\s*lint:allow-client\s+\S[^>]*-->")
+
+
+def lint_client(root: Path, use_allow: bool = True) -> list[str]:
+    pages = [root / "README.md", root / "docs" / "index.md"] + sorted((root / "docs" / "product").rglob("*.md"))
+    problems = []
+    for f in pages:
+        if not f.is_file():
+            continue
+        rel = f.relative_to(root).as_posix()
+        for n, line in enumerate(f.read_text().split("\n"), 1):
+            if CLIENT_ESCAPE.search(line):
+                continue
+            m = CLIENT_HANDLE.search(line)
+            if m:
+                problems.append(f"{rel}:{n}: engineering vocabulary {m.group(0)!r} on the client tier (ADR-0018 d2)")
+    return problems
+
+
 LINTS = {"migrations": lint_migrations, "ports": lint_ports, "like": lint_like, "actions": lint_actions,
-         "voice": lint_voice, "vocabulary": lint_vocabulary}
+         "voice": lint_voice, "vocabulary": lint_vocabulary, "client": lint_client}
 
 
 def main(argv: list[str] | None = None) -> int:
