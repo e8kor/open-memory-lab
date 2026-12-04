@@ -1204,7 +1204,9 @@ where
     /// `import.copy_target_protected`, frozen `import.target_frozen`; a
     /// source the key cannot read is `access.not_found`, a node below it
     /// `export.not_readable`; a label in a user root is
-    /// `request.validation`, `user_root`; an unknown label is
+    /// `request.validation`, `user_root`; a `history` copy by a key linked
+    /// to a disabled person `request.validation`, `person_disabled` (ADR-0085
+    /// N14); an unknown label is
     /// `access.not_found` and no published release
     /// `release.none_published`.
     pub async fn import_copy_start(
@@ -1237,6 +1239,7 @@ where
             since: None,
         };
         let mode = super::exports::export_mode(&export, ancestry.iter().any(|w| w.user_root))?;
+        super::exports::refuse_disabled_history(&caller.key, mode)?;
         let built = self
             .export_bundle(&caller, source, &ancestry, mode, &export, true)
             .await?;

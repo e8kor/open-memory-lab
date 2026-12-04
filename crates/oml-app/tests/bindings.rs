@@ -2847,6 +2847,155 @@ async fn a_disabled_persons_linked_tenant_keys_read_as_latest_and_run_no_test_ag
     assert!(result.hits.iter().all(|h| h.served.reviewer_tip_lapsed));
 }
 
+/// N14 of 2026-12-04: a tenant key linked to a disabled person reads
+/// published releases only. Its `history` export is refused naming
+/// `person_disabled`, as are a candidate's read, its impact report and a
+/// test run against it, and the release listing leaves the candidate out,
+/// while a published release is still read (ADR-0085 R7, N14; review
+/// findings read-1, read-2).
+#[tokio::test]
+async fn a_disabled_persons_linked_tenant_key_exports_no_history_and_reads_no_candidate() {
+    let r = rig().await;
+    r.store.set_export_policy(
+        r.boot.tenant_id,
+        oml_app::domain::export::ExportPolicy::Allowed,
+    );
+    let pat = bound_key(
+        &r,
+        "pat",
+        UsedBy::Person,
+        vec![grant("shared", Role::Reader)],
+        Some(Binding::Tip),
+    )
+    .await
+    .expect("pat's key at tip");
+    counted::link_to(&r.app, r.admin(), pat.key_id, "pat").await;
+    let candidate = r
+        .app
+        .propose_release(r.reviewer.value.as_str(), by_name("shared"))
+        .await
+        .expect("a candidate")
+        .record
+        .release_id;
+    let against = format!("candidate:{candidate}");
+    let history = || oml_app::app::ExportRequest {
+        mode: Some("history".to_owned()),
+        recipients: vec![
+            std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../shared/oml-bundle/tests/vectors/test-recipient.txt"),
+            )
+            .expect("the test recipient")
+            .trim()
+            .to_owned(),
+        ],
+        release: None,
+        since: None,
+    };
+    let listed = |key: &str| {
+        let app = &r.app;
+        let key = key.to_owned();
+        async move {
+            app.list_releases(key.as_str(), by_name("shared"), None)
+                .await
+                .expect("the listing")
+                .into_iter()
+                .map(|r| r.release_id)
+                .collect::<Vec<_>>()
+        }
+    };
+    // While pat is enabled, each read is served.
+    r.app
+        .export_workspace(pat.value.as_str(), by_name("shared"), &history())
+        .await
+        .expect("a history export while pat is enabled");
+    r.app
+        .read_release(
+            pat.value.as_str(),
+            by_name("shared"),
+            &candidate.to_string(),
+        )
+        .await
+        .expect("the candidate while pat is enabled");
+    assert_eq!(listed(&pat.value).await, vec![candidate]);
+    r.app
+        .run_tests(pat.value.as_str(), by_name("shared"), &against)
+        .await
+        .expect("a candidate run while pat is enabled");
+    let alice = r.admin_session("alice").await;
+    r.app
+        .disable_web_user_with_reason(&alice, &name("pat"), Some("pat left"))
+        .await
+        .expect("pat is disabled");
+    let err = r
+        .app
+        .export_workspace(pat.value.as_str(), by_name("shared"), &history())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            AppError::ExportModeRefused {
+                field: "mode",
+                reason: "person_disabled"
+            }
+        ),
+        "{err:?}"
+    );
+    let err = r
+        .app
+        .read_release(
+            pat.value.as_str(),
+            by_name("shared"),
+            &candidate.to_string(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, AppError::AdminField { field: "release", message } if message.starts_with("person_disabled")),
+        "{err:?}"
+    );
+    let err = r
+        .app
+        .impact_report(pat.value.as_str(), by_name("shared"), candidate)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, AppError::AdminField { field: "candidate", message } if message.starts_with("person_disabled")),
+        "{err:?}"
+    );
+    let err = r
+        .app
+        .run_tests(pat.value.as_str(), by_name("shared"), &against)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, AppError::AdminField { field: "against", message } if message.starts_with("person_disabled")),
+        "{err:?}"
+    );
+    assert!(listed(&pat.value).await.is_empty(), "no candidate listed");
+    // Published, the same release is read, by its label.
+    let pia = r
+        .key(
+            Role::Reviewer,
+            "pia",
+            vec![
+                grant("shared", Role::Reviewer),
+                grant("shared", Role::Reader),
+            ],
+        )
+        .await;
+    r.app
+        .publish_release(pia.value.as_str(), by_name("shared"), candidate, "1.0.0")
+        .await
+        .expect("published");
+    r.app
+        .read_release(pat.value.as_str(), by_name("shared"), "1.0.0")
+        .await
+        .expect("a published release");
+    assert_eq!(listed(&pat.value).await, vec![candidate]);
+}
+
 /// `member` proposed for `node`'s brief by `proposer` and ratified by
 /// `ratifier`.
 async fn briefed_by(r: &Rig, proposer: &str, ratifier: &str, member: Uuid, node: &str) {
