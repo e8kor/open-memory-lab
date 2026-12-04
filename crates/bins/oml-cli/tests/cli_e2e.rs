@@ -3047,9 +3047,13 @@ async fn the_session_start_hook_injects_the_steering_and_the_agents_own_recent_w
     );
 
     let context = context_of(&stdout);
+    // The agent's key reads at `latest` in an open workspace with no
+    // release, so its steering is the tip, marked (ADR-0085 D2).
     assert_eq!(
         section(&context, "Steering in force:"),
-        ["- metals-crew-sourcing: Quote every supplier price with its source and its date."]
+        [
+            "- [tip, not a release] metals-crew-sourcing: Quote every supplier price with its source and its date."
+        ]
     );
     assert_eq!(
         section(&context, SUBMISSIONS),
@@ -3068,7 +3072,9 @@ async fn the_session_start_hook_injects_the_steering_and_the_agents_own_recent_w
         hits,
         [
             "- [held] accra-metals-price-anchor: Accra Metals anchors the Q1-2027 price at 412 USD/t.",
-            "- [promoted] supplier-quote-am-7741: Supplier Accra Metals quoted 412 USD/t for Q1-2027 delivery.",
+            // The promoted hit is the tip a `latest` key reads with no
+            // release, marked (ADR-0085 D2).
+            "- [promoted] [tip, not a release] supplier-quote-am-7741: Supplier Accra Metals quoted 412 USD/t for Q1-2027 delivery.",
         ],
         "each entry is one line, its whitespace collapsed"
     );
@@ -3077,7 +3083,7 @@ async fn the_session_start_hook_injects_the_steering_and_the_agents_own_recent_w
         format!(
             "OML memory for this session, from {}, workspace {}.\n{REMEMBER}\n{RECALL}\n{FRAMING}\n\n\
              Steering in force:\n\
-             - metals-crew-sourcing: Quote every supplier price with its source and its date.\n\n\
+             - [tip, not a release] metals-crew-sourcing: Quote every supplier price with its source and its date.\n\n\
              {SUBMISSIONS}\n\
              - [held] accra-metals-price-anchor v1\n\
              - [promoted] supplier-quote-am-7741 v1\n\n\
@@ -6758,6 +6764,75 @@ async fn workspaces_status_propose_pending_and_ratify_drive_the_transition_route
     crew.lab.stop().await;
 }
 
+/// `oml workspaces status withdraw|reject` and `oml workspaces gates
+/// withdraw|reject` send the four routes that end a pending proposal
+/// (ADR-0086 F1-1 of 2026-12-01; ADR-0009 d3).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workspaces_status_and_gates_withdraw_and_reject_end_a_pending_proposal() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let dora = crew.curator("dora");
+    let dan = crew.curator("dan");
+    crew.lab.counts_as(&dora, "dora-person").await;
+    crew.lab.counts_as(&dan, "dan-person").await;
+    let propose = |args: &[&str]| {
+        let (code, out, log) = crew.lab.json(Some(&dora), args);
+        assert_eq!(code, 0, "propose: {log}");
+        out
+    };
+    let status = [
+        "workspaces",
+        "status",
+        "propose",
+        "metals",
+        "--to",
+        "protected",
+    ];
+    for (verb, key, state) in [
+        ("withdraw", &dora, "withdrawn"),
+        ("reject", &dan, "rejected"),
+    ] {
+        let id = propose(&status)["transition_id"]
+            .as_str()
+            .expect("id")
+            .to_owned();
+        crew.lab.take_requests();
+        let (code, out, log) = crew
+            .lab
+            .json(Some(key), &["workspaces", "status", verb, "metals", &id]);
+        assert_eq!(code, 0, "{verb}: {log}");
+        assert_eq!(
+            routes(&crew.lab.take_requests()),
+            [format!(
+                "POST /v2/workspaces/metals/transitions/{id}/{verb}"
+            )]
+        );
+        assert_eq!(out["state"], state, "{log}");
+    }
+    let gates = ["workspaces", "gates", "propose", "metals", "--gate", "scan"];
+    for (verb, key, state) in [
+        ("withdraw", &dora, "withdrawn"),
+        ("reject", &dan, "rejected"),
+    ] {
+        let id = propose(&gates)["proposal_id"]
+            .as_str()
+            .expect("id")
+            .to_owned();
+        crew.lab.take_requests();
+        let (code, out, log) = crew
+            .lab
+            .json(Some(key), &["workspaces", "gates", verb, "metals", &id]);
+        assert_eq!(code, 0, "{verb}: {log}");
+        assert_eq!(
+            routes(&crew.lab.take_requests()),
+            [format!("POST /v2/workspaces/metals/gates/{id}/{verb}")]
+        );
+        assert_eq!(out["state"], state, "{log}");
+    }
+    crew.lab.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn edges_propose_list_and_ratify_send_the_v2_edges_family_for_kind_claim_and_kind_brief() {
     let Some(crew) = Crew::start().await else {
@@ -6862,9 +6937,11 @@ async fn the_session_start_hook_prints_the_default_workspaces_brief_before_the_s
         &context,
         "Brief of this workspace, agreed by its reviewers:",
     );
+    // The key is an agent's at `latest` in an open workspace with no
+    // release, so the member is the tip, marked (ADR-0085 D2).
     assert_eq!(
         brief,
-        ["- sourcing-rule: Quote every supplier price with its source."]
+        ["- [tip, not a release] sourcing-rule: Quote every supplier price with its source."]
     );
     let (at_brief, at_steering) = (
         context.find("Brief of this workspace").expect("the brief"),
@@ -7980,5 +8057,62 @@ async fn issue_agent_accepts_reader_and_grants_reader_alone() {
     assert_eq!(routes(&seen), ["POST /v2/keys"]);
     assert_eq!(seen[0].body["role"], "reader");
     assert_eq!(seen[0].body["grants"], json!([grant(&wa, "reader")]));
+    lab.stop().await;
+}
+
+/// `oml review approve --attest-not-source-author` sends the attestation
+/// an approval of an imported version requires, on one item and on each
+/// `--ids` chunk (ADR-0084 d4; decision 9 of 2026-11-29; review finding
+/// docs-2).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_approve_sends_the_attestation_when_asked() {
+    let Some(lab) = Lab::start().await else {
+        return;
+    };
+    let wa = lab.workspace("imports");
+    let reviewer = lab.issue(
+        "imports-reviewer-1",
+        &[
+            "--role",
+            "reviewer",
+            "--used-by",
+            "person",
+            "--principal",
+            "imports/reviewer-1",
+            "--grant",
+            &format!("{wa}:reviewer"),
+        ],
+    )["value"]
+        .as_str()
+        .expect("reviewer value")
+        .to_owned();
+    lab.take_requests();
+    let _ = lab.json(
+        Some(&reviewer),
+        &["review", "approve", "--attest-not-source-author"],
+    );
+    let sent = lab.take_requests();
+    assert_eq!(
+        sent[0].body,
+        json!({ "verdict": "approve", "attests_not_source_author": true }),
+        "{sent:?}"
+    );
+    let id = "00000000-0000-4000-8000-000000000001";
+    let _ = lab.json(
+        Some(&reviewer),
+        &[
+            "review",
+            "approve",
+            "--ids",
+            id,
+            "--attest-not-source-author",
+        ],
+    );
+    let sent = lab.take_requests();
+    assert_eq!(
+        sent[0].body,
+        json!({ "verdict": "approve", "artifact_ids": [id], "attests_not_source_author": true }),
+        "{sent:?}"
+    );
     lab.stop().await;
 }

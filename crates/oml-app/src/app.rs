@@ -8,6 +8,7 @@
 mod admin_acts;
 mod against_admin;
 mod auth;
+mod bindings;
 pub mod busy;
 pub use against_admin::{Freeze, OPERATOR_PRINCIPAL, OPERATOR_SETTLE_AFTER_US, UpgradeSweep};
 mod emails;
@@ -23,16 +24,28 @@ mod metering;
 mod notices;
 mod pages;
 mod public;
+mod release_fixes;
+mod release_notes;
+mod release_todo;
+mod releases;
+pub use release_fixes::RELEASE_READ_REASON_MAX_BYTES;
+pub use release_notes::{BindingCounts, ConsumerKey, Consumers, NotedItem, ReleaseNotes, Restored};
+pub use releases::ReleaseView;
+mod gates;
+mod impact;
 mod rescan;
 mod revocation;
 mod rotation;
 mod search;
 mod signup;
 mod sparse;
+mod test_runs;
+pub use gates::{BlockingGate, GateListView, ReviewGates};
 mod uploads;
 mod usage;
 mod widen;
 pub use auth::{Callback, CallbackRefusal, ContestGrant, WEB_SESSION_TTL_SECS};
+pub use bindings::BindingNames;
 pub use exports::{ExportCounts, ExportRequest, Exported};
 pub use federation::WideKey;
 pub use fixes::{
@@ -40,7 +53,8 @@ pub use fixes::{
     SERVER_KEY_PRINCIPAL, server_issuer_id,
 };
 pub use imports::{
-    ImportAnswer, ImportFinished, ImportJob, ImportPlan, ImportRequest, ImportStart,
+    ComparedVersion, CopyRequest, CopySource, ImportAnswer, ImportFinished, ImportJob, ImportPlan,
+    ImportRequest, ImportStart, equivalent_versions,
 };
 pub use investigations::{INVESTIGATION_OPEN_LONG_SECONDS, INVESTIGATION_REASON_MAX_BYTES};
 pub use metering::{AccountLimits, UsageDriftReport};
@@ -50,6 +64,7 @@ pub use pages::{
     WorkspaceOffer, WorkspaceOffers,
 };
 pub use public::{PublicNodeStats, PublicStats};
+pub use release_todo::{RELEASE_TODO_MAX, ReleaseTodo, UnreleasedRow};
 pub use rescan::{RESCAN_MAX_EVENTS, RescanHit, RescanReport};
 pub use search::SearchSettings;
 pub use signup::{
@@ -80,6 +95,7 @@ use oml_domain::access::{
     recall_ancestries_needed, resolve, resolve_verb, tail_visible,
 };
 use oml_domain::anchor::{self as anchor_grammar, Anchor, SourceCheckBody};
+use oml_domain::binding::ReadKind;
 use oml_domain::brief::{brief_cut, brief_order};
 use oml_domain::budget::{budget_tokens, cut};
 use oml_domain::claim_edges::{
@@ -165,7 +181,7 @@ use crate::types::{
     VerdictRequest, VersionRef, WebEntry, Whoami, WithdrawReceipt, WithdrawRequest, WorkspaceInfo,
     WorkspaceRecord, WorkspaceStatusView,
 };
-use crate::types::{CatalogMark, KindCount, TimeboxRefusal};
+use crate::types::{CatalogMark, KindCount, ProposalEnd, TimeboxRefusal};
 use crate::types::{Preview, PreviewFacts, PreviewRequest, SkillShadow};
 use crate::types::{ServedSkill, SkillBody, SkillRead, SkillRequest, SkillSet};
 use oml_domain::skills::{SKILL_PAGE, SkillCandidate, offer, skill_uri};
@@ -198,6 +214,9 @@ struct PipelineRun {
 struct RecallInstructions {
     ids: Vec<(Uuid, MemoryKind)>,
     skills: BTreeMap<Uuid, SkillHit>,
+    /// The chain nodes whose guardrails apply at the scope, which a
+    /// released node's member guardrails are ranked from (ADR-0037 d4).
+    guardrail_nodes: Vec<Uuid>,
 }
 
 const EVENTS_PAGE: usize = 512;
@@ -357,6 +376,14 @@ pub struct App<J, S, C, I, Sc> {
     imports_busy: busy::BusyGate,
     /// One export per tenant and two in the process (ADR-0084 I13).
     exports_busy: busy::BusyGate,
+    /// Per tenant, the reads this process served a release-bound key in
+    /// fallback and refused `release.none_published`, by workspace: the
+    /// doctor's binding lines (ADR-0085 d12, D2; decision 3).
+    binding_reads: std::sync::Mutex<BTreeMap<Uuid, bindings::BindingReads>>,
+    /// Per tenant, the test runs this process refused before any case ran:
+    /// `(scope, rate, cap)`, the doctor's `gate.run_scope_insufficient` and
+    /// `test_run.refused` lines (ADR-0086 d2; decision 15).
+    run_refusals: std::sync::Mutex<BTreeMap<Uuid, (u64, u64, u64)>>,
 }
 
 /// The authenticated key and what its effective access is computed from,
@@ -397,6 +424,25 @@ pub struct Caller {
     /// email digest: an acceptance records the provider subject and the
     /// session's age from them (ADR-0097 d7).
     session: Option<(EventTime, Sha256Hash)>,
+    /// A test run's read (ADR-0086 d2, d5): the release node and the
+    /// release or candidate the run reads there, in place of the key's
+    /// binding; `None` on every other caller.
+    run_release: Option<(Uuid, Uuid)>,
+    /// The key is marked `reviewer_tip` and its issuer's person no longer
+    /// qualifies, so this caller reads through `latest` in place of its
+    /// stored `tip`, every item it is served marked (ADR-0085 R4 of
+    /// 2026-12-01).
+    binding_lapsed: bool,
+    /// Whether this caller reads through the tip whatever the key's
+    /// binding: a test run's (ADR-0086 d2). `key` keeps the stored binding
+    /// and its marks, and [`Self::binding`] reads through `latest` where
+    /// [`Self::binding_lapsed`] holds, so a second resolution of the same
+    /// key reads the lapse again rather than losing it (finding r3-new-1).
+    run_at_tip: bool,
+    /// Whether this request's R1(a) tip read is counted already: a recall
+    /// resolves its hits and its skill offer apart, and counts one read
+    /// (ADR-0085 R4 reading (4); finding r3-new-3).
+    reviewer_tip_counted: std::sync::atomic::AtomicBool,
 }
 
 impl Caller {
@@ -407,6 +453,8 @@ impl Caller {
     fn of(key: KeyRecord, access: Option<KeyAccess>) -> Self {
         let Some(access) = access else {
             return Caller {
+                run_at_tip: false,
+                reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
                 key,
                 grants: Vec::new(),
                 denials: Vec::new(),
@@ -417,6 +465,8 @@ impl Caller {
                 gate_read: std::sync::Mutex::new(None),
                 previous_value: false,
                 session: None,
+                run_release: None,
+                binding_lapsed: false,
             };
         };
         let permission_epoch = access.permission_epoch();
@@ -441,12 +491,40 @@ impl Caller {
             grants,
             reach,
             public,
+            run_at_tip: false,
+            reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
             key,
             denials: access.denials.into_iter().map(|d| d.denial).collect(),
             own_keys: Vec::new(),
             gate_read: std::sync::Mutex::new(None),
             previous_value: false,
             session: None,
+            run_release: None,
+            binding_lapsed: false,
+        }
+    }
+
+    /// This caller as a test run reads (ADR-0086 d2): `against` in place of
+    /// the key's binding, under the same grants, denials and public reach,
+    /// so access still bounds it. `release` is the release node and the
+    /// release or candidate a release or candidate run reads; `None` reads
+    /// the tip.
+    pub(crate) fn for_run(&self, release: Option<(Uuid, Uuid)>) -> Caller {
+        Caller {
+            key: self.key.clone(),
+            run_at_tip: true,
+            reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+            grants: self.grants.clone(),
+            denials: self.denials.clone(),
+            reach: self.reach.clone(),
+            public: self.public.clone(),
+            permission_epoch: self.permission_epoch,
+            own_keys: self.own_keys.clone(),
+            gate_read: std::sync::Mutex::new(None),
+            previous_value: self.previous_value,
+            session: None,
+            run_release: release,
+            binding_lapsed: false,
         }
     }
 
@@ -460,6 +538,47 @@ impl Caller {
     #[must_use]
     pub fn key(&self) -> &KeyRecord {
         &self.key
+    }
+
+    /// Whether the key reads through `latest` because it is marked
+    /// `reviewer_tip` and its issuer's person no longer qualifies: every
+    /// item it is served is marked `reviewer_tip_lapsed` (ADR-0085 R4).
+    #[must_use]
+    pub fn binding_lapsed(&self) -> bool {
+        self.binding_lapsed
+    }
+
+    /// The binding this caller reads through: the key's stored binding,
+    /// `latest` for a lapsed `reviewer_tip` key (ADR-0085 R4), or the tip
+    /// for a test run (ADR-0086 d2).
+    #[must_use]
+    pub fn binding(&self) -> &oml_domain::binding::Binding {
+        static TIP: oml_domain::binding::Binding = oml_domain::binding::Binding::Tip;
+        static LATEST: oml_domain::binding::Binding = oml_domain::binding::Binding::Latest;
+        if self.run_at_tip {
+            &TIP
+        } else if self.binding_lapsed {
+            &LATEST
+        } else {
+            &self.key.binding.binding
+        }
+    }
+
+    /// Whether this is the request's first R1(a) tip read, which alone is
+    /// counted (ADR-0085 R4 reading (4)).
+    pub(crate) fn first_reviewer_tip_read(&self) -> bool {
+        !self
+            .reviewer_tip_counted
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether the key is served other keys' held items where ADR-0030 d3
+    /// and ADR-0080 d10, d16 serve them: a `tip` key only. A `latest` or
+    /// pinned key reads the release, or the promoted tip in fallback, and
+    /// never another key's held item (ADR-0085 d6).
+    #[must_use]
+    pub fn serves_others_held(&self) -> bool {
+        !self.binding().release_bound() && self.run_release.is_none()
     }
 
     /// Refuses an act that is not a memory read or write to a caller that
@@ -545,6 +664,11 @@ struct SkillScope {
     scope_path: String,
     guardrail_scope: GuardrailScope,
     names: BTreeMap<Uuid, String>,
+    /// The offered set's nodes under the key's binding (ADR-0085 d6, D2).
+    binding: bindings::ServedBinding,
+    /// The member skills of the released nodes, which stand in for their
+    /// tips (ADR-0085 d5, d6).
+    released: bindings::ReleaseRows,
 }
 
 /// An offered command as the read serves it, without its body (ADR-0080
@@ -584,6 +708,9 @@ fn served_skill(
         },
         unreviewed: held,
         body_bytes: row.body_bytes,
+        binding_fallback: false,
+        release_withdrawn: false,
+        reviewer_tip_lapsed: false,
     })
 }
 
@@ -1374,10 +1501,13 @@ fn kind_fields(
             Ok((Some(KindFields::Document { title: Some(title) }), Some(key)))
         }
         MemoryKind::Test => {
-            let Some(KindFields::Test { .. }) = sent else {
+            let Some(KindFields::Test { shape }) = sent else {
                 return Err(refuse("/test", "a test case carries test {shape}"));
             };
             ck::check_test_key(claim_key.unwrap_or_default()).map_err(field)?;
+            // The body is the shape's JSON object (ADR-0086 d1; lane D's
+            // reading of 2026-11-30).
+            oml_domain::test_case::parse_case(*shape, body).map_err(field)?;
             Ok((sent.cloned(), claim_key.map(str::to_owned)))
         }
         _ => Ok((None, None)),
@@ -1482,7 +1612,7 @@ fn supersede_request_digest(req: &SupersedeRequest) -> Result<String, AppError> 
 /// serve and the same verdict by default are two requests (http-api.md
 /// idempotency; ADR-0039 d10).
 fn verdict_request_digest(req: &VerdictRequest) -> Result<String, AppError> {
-    let doc = json!({
+    let mut doc = json!({
         "method": "POST",
         "route": "/v2/review/verdicts",
         "path_params": {},
@@ -1492,6 +1622,10 @@ fn verdict_request_digest(req: &VerdictRequest) -> Result<String, AppError> {
             "reason": req.reason,
         },
     });
+    // Named only when sent, so a verdict without it digests as before.
+    if req.attests_not_source_author {
+        doc["body"]["attests_not_source_author"] = json!(true);
+    }
     Ok(sha256_digest_string(&canonical_bytes(&doc)?))
 }
 
@@ -1726,6 +1860,38 @@ fn term_curie(kind: MemoryKind, claim_key: &str) -> Result<Curie, AppError> {
     Curie::parse(claim_key).map_err(|_| refused())
 }
 
+/// `nodes`, each the key's own scope, for [`App::served_binding`].
+fn scope_reach(nodes: &[Uuid]) -> Vec<(Uuid, oml_domain::binding::Reach)> {
+    nodes
+        .iter()
+        .map(|n| (*n, oml_domain::binding::Reach::Scope))
+        .collect()
+}
+
+/// The workspaces a read resolves under a binding (ADR-0085 d6): the
+/// applicable ancestors and the hit nodes, each by how it entered the read,
+/// a public node outside the scope by its flag (ADR-0098 d3).
+fn binding_reach(
+    applicable: &[Uuid],
+    hit_nodes: &[Uuid],
+    public: &BTreeSet<Uuid>,
+) -> Vec<(Uuid, oml_domain::binding::Reach)> {
+    let mut out: Vec<(Uuid, oml_domain::binding::Reach)> = Vec::new();
+    for node in applicable.iter().chain(hit_nodes) {
+        if out.iter().all(|(w, _)| w != node) {
+            out.push((
+                *node,
+                if public.contains(node) {
+                    oml_domain::binding::Reach::Public
+                } else {
+                    oml_domain::binding::Reach::Scope
+                },
+            ));
+        }
+    }
+    out
+}
+
 /// The nodes a recall at a scope searches for hits: the readable ones and,
 /// inside a user root, `universe` where the key reads it (ADR-0044 d10).
 fn with_universe(
@@ -1855,6 +2021,15 @@ pub(crate) fn read_as_current(envelope: &Envelope) -> Result<Envelope, StoreErro
 }
 
 /// One event's commit request, with its outbox row.
+/// Writes sealed one after another and committed as one transaction by
+/// [`App::commit_staged`]: `head` is the last link, or the head read before
+/// the first (ADR-0001 d2).
+#[derive(Debug, Default)]
+pub(crate) struct StagedChain {
+    pub(crate) head: Option<SignedEnvelope>,
+    pub(crate) requests: Vec<CommitRequest>,
+}
+
 fn commit_request(
     event: SignedEnvelope,
     fold: MetadataFold,
@@ -2108,6 +2283,8 @@ where
             uploads: uploads::UploadConfig::default(),
             imports_busy: busy::BusyGate::new(busy::IMPORTS_AT_ONCE),
             exports_busy: busy::BusyGate::new(busy::EXPORTS_AT_ONCE),
+            binding_reads: std::sync::Mutex::new(BTreeMap::new()),
+            run_refusals: std::sync::Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -2354,7 +2531,11 @@ where
                 // request: its first resolution decides on those rows, and
                 // any later one reads them now (ADR-0070 d8, #297).
                 let mut fresh = match caller.take_gate_read() {
-                    Some(access) => Caller::of(caller.key.clone(), Some(access)),
+                    Some(access) => {
+                        let mut fresh = Caller::of(caller.key.clone(), Some(access));
+                        self.read_lapse(&mut fresh).await?;
+                        fresh
+                    }
                     None => self.caller_of(caller.key.clone()).await?,
                 };
                 fresh.own_keys.clone_from(&caller.own_keys);
@@ -2373,10 +2554,27 @@ where
         self.authenticate_bearer(bearer).await
     }
 
-    /// The caller `key` acts as: its grants and denials, read now.
+    /// The caller `key` acts as: its grants and denials, read now; a
+    /// `reviewer_tip` key whose issuer's person no longer qualifies reads
+    /// through `latest`, its standing read now on every request (ADR-0085
+    /// R4 of 2026-12-01).
     async fn caller_of(&self, key: KeyRecord) -> Result<Caller, AppError> {
         let access = self.access_of(&key).await?;
-        Ok(Caller::of(key, access))
+        let mut caller = Caller::of(key, access);
+        self.read_lapse(&mut caller).await?;
+        Ok(caller)
+    }
+
+    /// Reads `caller`'s key's R4 lapse now and sets the binding it reads
+    /// through beside the key, whose stored binding stays as it is: a key
+    /// resolved twice in one request, as a connection's or a session's
+    /// caller is, reads the lapse from its stored `tip` each time and
+    /// never loses it (ADR-0085 R4 of 2026-12-01; finding r3-new-1).
+    async fn read_lapse(&self, caller: &mut Caller) -> Result<(), AppError> {
+        // Boxed: every verb's future holds the caller's resolution, and
+        // the standing read inline overflowed a test thread's stack.
+        caller.binding_lapsed = Box::pin(self.reviewer_tip_lapsed(&caller.key)).await?;
+        Ok(())
     }
 
     /// The live key the value names and its access as stored, `None` for a
@@ -2805,7 +3003,7 @@ where
             return Ok(false);
         }
         let reader = caller.effective(&ancestry).contains(&Role::Reader);
-        if memory.status == MemoryStatus::Held && reader {
+        if memory.status == MemoryStatus::Held && reader && caller.serves_others_held() {
             // Inside an in-progress subtree a reader reads another author's
             // held version of any kind, never a retirement version (ADR-0030
             // d3; ADR-0080 d16).
@@ -2952,6 +3150,10 @@ where
             anonymous,
             load_warning,
             scan_findings: None,
+            binding_fallback: false,
+            release_withdrawn: false,
+            reviewer_tip_lapsed: false,
+            import_provenance: None,
         })
     }
 
@@ -3351,6 +3553,15 @@ where
             .await?)
     }
 
+    /// Commits a [`StagedChain`] as one transaction; an empty chain commits
+    /// nothing.
+    pub(crate) async fn commit_staged(&self, chain: StagedChain) -> Result<(), AppError> {
+        if !chain.requests.is_empty() {
+            self.commit_requests(chain.requests).await?;
+        }
+        Ok(())
+    }
+
     /// The one path every use case commits through: one request alone, or
     /// several as one transaction. An erasure, a demotion, or a change to
     /// what is trusted or federated drops its tenant's widen signals once
@@ -3423,6 +3634,7 @@ where
             pending_act: None,
             suspended: None,
             issuer_person: None,
+            binding: oml_domain::binding::KeyBinding::default(),
         };
         (record, value)
     }
@@ -3463,6 +3675,13 @@ where
         // as no person (ADR-0097, amendment of 2026-11-27, answer 17).
         if let (Some(person), Some(obj)) = (&record.issuer_person, payload.as_object_mut()) {
             obj.insert("issuer_person".to_owned(), json!(person.as_str()));
+        }
+        // The key's binding, absent for `tip` unmarked, which every key
+        // issued before bindings reads (ADR-0085 d7).
+        if record.binding != oml_domain::binding::KeyBinding::default()
+            && let Some(obj) = payload.as_object_mut()
+        {
+            obj.insert("binding".to_owned(), record.binding.to_json());
         }
         payload
     }
@@ -4226,6 +4445,7 @@ where
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         };
         let (record, value) =
             self.mint_key(tenant_id, &issue, Some(root_workspace_id), None, None, None);
@@ -4815,6 +5035,20 @@ where
         // Every admin key belongs to a person, after the issuance's own
         // refusals (ADR-0097 d21).
         let admin_person = self.admin_key_person(&issuer, req, &how).await?;
+        // The chain head before the binding's classification, which reads
+        // the tenant's persons and reviewers, so a commit between the two
+        // fails the chain check (ADR-0097 d2; R1(b) of 2026-12-01).
+        let mut prev = match how {
+            Issuance::PersonsOwn(head) => head.clone(),
+            Issuance::Plain(..) | Issuance::Session(_) | Issuance::AdminSession(..) => {
+                self.head_event(tenant_id).await?
+            }
+        };
+        // The key's binding, sent or by default, before anything commits
+        // (ADR-0085 d7; decision 4 of 2026-11-29; R1(b) of 2026-12-01).
+        let binding = self
+            .issued_binding(tenant_id, &issuer, req, user.is_some(), default_workspace)
+            .await?;
 
         // Step 7: with `connect_code`, the key can hold a connection — a
         // role other than admin or operator, `used_by` other than service,
@@ -4842,6 +5076,10 @@ where
             && u.created
         {
             self.create_user_root(&issuer, u).await?;
+            // The root's own commit moved the head this issuance chains on.
+            if !matches!(how, Issuance::PersonsOwn(_)) {
+                prev = self.head_event(tenant_id).await?;
+            }
         }
         let user_ref = user.as_ref().map(|u| NamedRef {
             id: u.id,
@@ -4862,6 +5100,7 @@ where
         // relink of the issuer later moves nothing a fix's settlement reads
         // (ADR-0097, amendment of 2026-11-27, answer 17; #508 N1).
         record.issuer_person = self.counted_person_of(&issuer).await?;
+        record.binding = binding;
         // A maintenance key carries a request rate, its role's when the
         // issuance sends none (ADR-0097 d18).
         if record.role == Role::Maintenance && record.requests_per_minute.is_none() {
@@ -4877,12 +5116,6 @@ where
         }
         let key_id = record.key_id;
         let guardrail_scope = record.guardrail_scope;
-        let prev = match how {
-            Issuance::PersonsOwn(head) => head.clone(),
-            Issuance::Plain(..) | Issuance::Session(_) | Issuance::AdminSession(..) => {
-                self.head_event(tenant_id).await?
-            }
-        };
         // A key that could read, write, approve or ratify, by an admin key:
         // a widening act (ADR-0097 d5).
         let admin_act = match how {
@@ -5637,6 +5870,7 @@ where
             Brief {
                 items: Vec::new(),
                 budget: brief_cut(&[], self.brief_max_tokens),
+                skipped: Vec::new(),
             }
         } else {
             self.brief(&caller, node).await?
@@ -5677,7 +5911,7 @@ where
             stale_versions,
             approved_by_kind,
             path: served_path(&caller, &ancestry),
-            policy: review_policy(),
+            policy: self.review_policy_of(tenant_id, node).await?,
             federation,
             pending_transitions,
             brief,
@@ -6675,6 +6909,45 @@ where
     /// `same_user` mark nor R2 by person (ADR-0085 d16, amended 2026-11-18;
     /// #448). The reviewer is read as it stands, as [`Self::same_person`]
     /// reads it.
+    /// ADR-0084 D4: in a `protected` workspace, or one a published or
+    /// withdrawn release covers, an approval of `memory`, a version an
+    /// import wrote,
+    /// counts only from a person's reviewer key that counts as a person
+    /// other than the importer's (`same_user` names the importer's, since
+    /// the importer is the version's author). Anything else is
+    /// [`AppError::ImportedNeedsPerson`] and the version stays held. Read
+    /// after the chain head, as every state the verdict decides from.
+    async fn refuse_imported_without_person(
+        &self,
+        key: &KeyRecord,
+        memory: &MemoryRecord,
+        same_user: bool,
+    ) -> Result<(), AppError> {
+        let protected = self
+            .journal
+            .workspace(key.tenant_id, memory.workspace_id)
+            .await?
+            .is_some_and(|w| w.status == WorkspaceStatus::Protected);
+        if !protected
+            && !self
+                .journal
+                .has_release(key.tenant_id, memory.workspace_id)
+                .await?
+        {
+            return Ok(());
+        }
+        let person_reviewer = oml_domain::is_person_reviewer(
+            key.role,
+            key.used_by,
+            key.crew_id.is_some(),
+            key.profile.is_some(),
+        );
+        if !person_reviewer || same_user || self.counted_person_of(key).await?.is_none() {
+            return Err(AppError::ImportedNeedsPerson);
+        }
+        Ok(())
+    }
+
     async fn same_person_as_author(
         &self,
         memory: &MemoryRecord,
@@ -6795,10 +7068,21 @@ where
     /// claim is a promoted served tip the caller reads, and cut by
     /// `brief.max_tokens` under recall's prefix rule (ADR-0046 d8, d9). A
     /// superseded or retired member drops out by itself.
+    ///
+    /// A `latest` or pinned key reads each member through its binding, as
+    /// recall, the listing and get do (ADR-0085 d6, D2, O2): a released
+    /// workspace serves the version of the member's claim its release
+    /// serves, an admin fix overlaid, and nothing where the release holds
+    /// none; a `protected` or `frozen` workspace of the key's scope with
+    /// approved content and no published release refuses the read
+    /// `release.none_published`; a public node outside the scope with none
+    /// is skipped and named; an open one with none serves the tip, each
+    /// item marked `binding_fallback: tip`.
     async fn brief(&self, caller: &Caller, workspace: Uuid) -> Result<Brief, AppError> {
+        let tenant_id = caller.key.tenant_id;
         let mut ratified: Vec<(u64, Uuid)> = self
             .journal
-            .brief_edges(caller.key.tenant_id, workspace)
+            .brief_edges(tenant_id, workspace)
             .await?
             .into_iter()
             .filter(|e| e.state == EdgeState::Ratified)
@@ -6806,29 +7090,85 @@ where
             .collect();
         brief_order(&mut ratified, |r| *r);
         let mut seen = BTreeSet::new();
-        let mut members = Vec::new();
+        let mut edged = Vec::new();
         for (_, artifact_id) in ratified {
             if !seen.insert(artifact_id) {
                 continue;
             }
-            let Some(memory) = self
-                .journal
-                .memory(caller.key.tenant_id, artifact_id)
-                .await?
-            else {
+            if let Some(memory) = self.journal.memory(tenant_id, artifact_id).await? {
+                edged.push(memory);
+            }
+        }
+        // Each workspace a member lives in that the key reads, by how it
+        // reaches it: a public node it reads by its flag alone is `public`,
+        // as recall reaches one (ADR-0098 d3; decision 2 of 2026-11-29).
+        // A `tip` key reads the tip brief as before, at no added store call.
+        let bound_read = caller.binding().release_bound() || caller.run_release.is_some();
+        let mut reach: Vec<(Uuid, oml_domain::binding::Reach)> = Vec::new();
+        let resolved: &[MemoryRecord] = if bound_read { &edged } else { &[] };
+        for memory in resolved {
+            if reach.iter().any(|(w, _)| *w == memory.workspace_id) {
                 continue;
-            };
+            }
+            let ids = self.ancestry(tenant_id, memory.workspace_id).await?;
+            let by_grant =
+                effective_roles(&caller.grants, &caller.denials, &ids).contains(&Role::Reader);
+            // Authorship does not widen the scope: a key's own member in a
+            // node it reads only by the node's flag is public there, as
+            // recall's reach reads it (finding r578-5).
+            if by_grant {
+                reach.push((memory.workspace_id, oml_domain::binding::Reach::Scope));
+            } else if caller.effective(&ids).contains(&Role::Reader) {
+                reach.push((memory.workspace_id, oml_domain::binding::Reach::Public));
+            } else if caller.owns(memory.author_key_id) {
+                reach.push((memory.workspace_id, oml_domain::binding::Reach::Scope));
+            }
+        }
+        let bound = if reach.is_empty() {
+            bindings::ServedBinding::default()
+        } else {
+            self.served_binding(caller, &reach, ReadKind::Ordinary)
+                .await?
+        };
+        let released = self.release_rows(caller, &bound, &[]).await?;
+        // Read once, and only when there is a member to judge, so an empty
+        // brief costs no store call.
+        let scope_root = if edged.is_empty() {
+            None
+        } else {
+            self.in_progress_root(tenant_id, workspace).await?
+        };
+        let mut served_ids = BTreeSet::new();
+        let mut members = Vec::new();
+        for memory in edged {
+            if bound.skipped.contains(&memory.workspace_id) {
+                continue;
+            }
+            if released.workspaces.contains(&memory.workspace_id) {
+                // The version of the member's claim the release serves, an
+                // admin fix overlaid; the boundary does not hide a member
+                // (ADR-0085 d6, "Marks do not apply").
+                let Some(member) = released.rows.iter().find(|m| {
+                    m.workspace_id == memory.workspace_id && m.claim_key == memory.claim_key
+                }) else {
+                    continue;
+                };
+                if self.readable(caller, member).await? && served_ids.insert(member.memory_id) {
+                    members.push(member.clone());
+                }
+                continue;
+            }
             // A claim inside an in-progress subtree the brief's node is not
             // inside is left out, whenever its edge was made (ADR-0030 d2).
             if memory.status == MemoryStatus::Promoted
                 && memory.is_tip
                 && self.readable(caller, &memory).await?
                 && !crosses_into(
-                    self.in_progress_root(caller.key.tenant_id, workspace)
-                        .await?,
-                    self.in_progress_root(caller.key.tenant_id, memory.workspace_id)
+                    scope_root,
+                    self.in_progress_root(tenant_id, memory.workspace_id)
                         .await?,
                 )
+                && served_ids.insert(memory.memory_id)
             {
                 members.push(memory);
             }
@@ -6840,9 +7180,30 @@ where
         let budget = brief_cut(&tokens, self.brief_max_tokens);
         let mut items = Vec::with_capacity(budget.hits_served);
         for memory in members.into_iter().take(budget.hits_served) {
-            items.push(self.served(caller, memory).await?);
+            let mut served = self.served(caller, memory).await?;
+            served.binding_fallback = bound.falls_back(served.memory.workspace_id);
+            served.release_withdrawn = bound.withdrawn(served.memory.workspace_id);
+            served.reviewer_tip_lapsed = bound.lapsed;
+            items.push(served);
         }
-        Ok(Brief { items, budget })
+        let mut skipped = Vec::new();
+        for skip in &bound.skipped {
+            let ancestry = self
+                .journal
+                .workspace_ancestry(tenant_id, *skip)
+                .await?
+                .unwrap_or_default();
+            skipped.push(crate::federation::SkippedSource {
+                workspace_id: *skip,
+                workspace_path: served_path(caller, &ancestry),
+                reason: "none_published",
+            });
+        }
+        Ok(Brief {
+            items,
+            budget,
+            skipped,
+        })
     }
 
     /// The status read of the node, by id or name: its stored rung, the
@@ -6883,7 +7244,7 @@ where
         Ok(WorkspaceStatusView {
             workspace_id,
             status: node.status,
-            policy: review_policy(),
+            policy: self.review_policy_of(key.tenant_id, workspace_id).await?,
             pending,
         })
     }
@@ -7127,6 +7488,200 @@ where
         })
     }
 
+    /// Withdraws the pending ladder move `transition_id` on the node, by id
+    /// or name (ADR-0009 d3 as ADR-0086 F1-1 of 2026-12-01 amends it): the
+    /// proposing key, or any key that counts as the proposer's person, ends
+    /// it `withdrawn`, journalled `workspace.transition_withdrawn`; the node
+    /// keeps its status and the next proposal to the rung is admitted. A
+    /// proposal whose key counts as no person, an agent's, is withdrawn by
+    /// its own key alone. Refused: another key, `access.author_only`; a
+    /// transition the node does not hold, `access.not_found`; one no longer
+    /// pending, `workspace.transition_refused` with reason `stale`. The
+    /// chain head is read first, before the node's access and the proposal
+    /// (ADR-0097 d2).
+    ///
+    /// # Errors
+    /// The refusals above, the caller's key and access, and the store's.
+    pub async fn withdraw_transition(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        workspace: Reference,
+        transition_id: Uuid,
+    ) -> Result<TransitionRecord, AppError> {
+        const VERB: &str = "withdraw_transition";
+        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let key = &caller.key;
+        let prev = self.head_event(key.tenant_id).await?;
+        let workspace_id = self.resolve(key, NamedKind::Workspace, &workspace).await?;
+        if key.role != Role::Admin {
+            self.require_access(&caller, workspace_id, Role::Reader, VERB)
+                .await?;
+        }
+        let proposal = self
+            .pending_transition(key.tenant_id, workspace_id, transition_id)
+            .await?;
+        let own = proposal.proposer_key_id == key.key_id || {
+            let person = self.counted_person_of(key).await?;
+            let proposer = match self
+                .journal
+                .key(key.tenant_id, proposal.proposer_key_id)
+                .await?
+            {
+                Some(p) => self.counted_person_of(&p).await?,
+                None => None,
+            };
+            person.is_some() && person == proposer
+        };
+        if !own {
+            return Err(AppError::ProposerOnly { act: "ladder move" });
+        }
+        self.end_transition(key, prev.as_ref(), proposal, ProposalEnd::Withdrawn)
+            .await
+    }
+
+    /// Rejects the pending ladder move `transition_id` on the node, by id or
+    /// name (ADR-0009 d3 as ADR-0086 F1-1 of 2026-12-01 amends it): a
+    /// person's reviewer key with reviewer effective access on the node that
+    /// counts as a person other than the proposer's, and other than the
+    /// issuing admin's where the proposing key counts as no person, ends it
+    /// `rejected`, journalled `workspace.transition_rejected`; the node keeps
+    /// its status. Refused, in order: an admin, agent or service key, or a
+    /// key without reviewer, `access.verb_ceiling` before any lookup; the
+    /// node's access; a transition the node does not hold,
+    /// `access.not_found`; one no longer pending,
+    /// `workspace.transition_refused` `stale`; the proposer's own person,
+    /// `review.ratifier_is_proposer`, under `sole_admin` too, since that
+    /// person withdraws instead, and a key of the proposing principal, as
+    /// ratification refuses it. The chain head is read first (ADR-0097 d2).
+    ///
+    /// # Errors
+    /// The refusals above, the caller's key and access, and the store's.
+    pub async fn reject_transition(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        workspace: Reference,
+        transition_id: Uuid,
+    ) -> Result<TransitionRecord, AppError> {
+        const VERB: &str = "reject_transition";
+        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let key = &caller.key;
+        if key.role == Role::Admin || key.used_by != UsedBy::Person {
+            return Err(AppError::VerbCeiling {
+                role: key.role,
+                verb: VERB,
+            });
+        }
+        require_admissible(key, Role::Reviewer, VERB)?;
+        let prev = self.head_event(key.tenant_id).await?;
+        let workspace_id = self.resolve(key, NamedKind::Workspace, &workspace).await?;
+        self.require_access(&caller, workspace_id, Role::Reviewer, VERB)
+            .await?;
+        let proposal = self
+            .pending_transition(key.tenant_id, workspace_id, transition_id)
+            .await?;
+        // R2, as ratification reads it: a key of the proposing principal is
+        // the same identity, whichever person it counts as (ADR-0009 d3;
+        // ADR-0010 R2).
+        if ratifier_is_proposer(
+            proposal.proposer_key_id,
+            &proposal.proposer_principal,
+            key.key_id,
+            &key.principal,
+        ) {
+            return Err(AppError::RatifierIsProposer);
+        }
+        if self.counted_person_of(key).await?.is_none() {
+            return Err(AppError::CountsAsNoPerson {
+                act: "ladder rejection",
+            });
+        }
+        // The proposer's own person, or the issuing admin's: refused, and
+        // under `sole_admin` too, where ratification alone is admitted.
+        if proposal.proposer_key_id == key.key_id
+            || self.ratifier_person_rule(key, &proposal).await?
+        {
+            return Err(AppError::RatifierSamePerson {
+                issued_the_proposer: false,
+            });
+        }
+        self.end_transition(key, prev.as_ref(), proposal, ProposalEnd::Rejected)
+            .await
+    }
+
+    /// The node's ladder move `transition_id` while pending: absent when the
+    /// node does not hold it, `stale` when it is no longer pending.
+    async fn pending_transition(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        transition_id: Uuid,
+    ) -> Result<TransitionRecord, AppError> {
+        let proposal = self
+            .journal
+            .transition(tenant_id, transition_id)
+            .await?
+            .filter(|t| t.workspace_id == workspace_id)
+            .ok_or(AppError::NotFound)?;
+        if proposal.state != TransitionState::Pending {
+            return Err(AppError::TransitionRefused {
+                workspace_id,
+                from: proposal.from,
+                to: proposal.to,
+                reason: LadderRefusal::Stale,
+            });
+        }
+        Ok(proposal)
+    }
+
+    /// Journals a pending ladder move's end after `prev` (F1-1).
+    async fn end_transition(
+        &self,
+        key: &KeyRecord,
+        prev: Option<&SignedEnvelope>,
+        mut proposal: TransitionRecord,
+        end: ProposalEnd,
+    ) -> Result<TransitionRecord, AppError> {
+        let (event_type, by, state) = match end {
+            ProposalEnd::Withdrawn => (
+                event_types::WORKSPACE_TRANSITION_WITHDRAWN,
+                "withdrawn_by_key_id",
+                TransitionState::Withdrawn,
+            ),
+            ProposalEnd::Rejected => (
+                event_types::WORKSPACE_TRANSITION_REJECTED,
+                "rejected_by_key_id",
+                TransitionState::Rejected,
+            ),
+        };
+        let event = self.seal(
+            prev,
+            key.tenant_id,
+            event_type,
+            &key.principal,
+            Some(key.key_id),
+            json!({
+                "workspace_id": proposal.workspace_id.to_string(),
+                "from": proposal.from.as_str(),
+                "to": proposal.to.as_str(),
+                "transition_id": proposal.transition_id.to_string(),
+                "proposed_by_key_id": proposal.proposer_key_id.to_string(),
+                by: key.key_id.to_string(),
+            }),
+        )?;
+        self.commit(
+            event,
+            MetadataFold::TransitionEnded {
+                transition_id: proposal.transition_id,
+                end,
+                key_id: key.key_id,
+            },
+            None,
+        )
+        .await?;
+        proposal.state = state;
+        Ok(proposal)
+    }
+
     /// Whether `ratify_transition` admits the proposal on the node for the
     /// caller now, every check after the name resolves and before the
     /// commit, in its order; R2 among them, so a proposing key or
@@ -7183,7 +7738,7 @@ where
             to: proposal.to,
             reason,
         };
-        if proposal.state == TransitionState::Ratified {
+        if proposal.state != TransitionState::Pending {
             return Err(refused(LadderRefusal::Stale));
         }
         // ADR-0030 d12 (proposed) joins its held_remaining test, no
@@ -7413,6 +7968,7 @@ where
                     .collect(),
             )
         };
+        let mut listing_bound = bindings::ServedBinding::default();
         let (scope, subtree) = if req.own {
             // The operator never reads content (roles-and-keys.md#own).
             if key.role == Role::Operator {
@@ -7456,11 +8012,35 @@ where
             // The served node set, and inside an in-progress scope every
             // author's held rows on it (ADR-0030 d2, d3).
             let served = self.served_nodes(&caller, scope).await?;
+            // The listing's nodes under the key's binding: every one is the
+            // key's own scope (ADR-0085 d6, D2; decision 2 of 2026-11-29).
+            listing_bound = self
+                .served_binding(&caller, &scope_reach(&served.nodes), ReadKind::Ordinary)
+                .await?;
+            let listing_released = self.release_rows(&caller, &listing_bound, &[]).await?;
             (
                 ListingScope::Tips {
-                    nodes: served.nodes,
-                    held: served.inside,
+                    nodes: served
+                        .nodes
+                        .into_iter()
+                        .filter(|n| !listing_released.workspaces.contains(n))
+                        .collect(),
+                    // Every author's held rows for a `tip` key alone (d6).
+                    held: if caller.serves_others_held() {
+                        served.inside
+                    } else {
+                        Vec::new()
+                    },
                     current_scanner: self.scanner.version().map(str::to_owned),
+                    // A released workspace's members, read by id on the
+                    // store's side before the page's LIMIT and under its
+                    // cursor (ADR-0085 d6; B2 of 2026-11-30). At an instant
+                    // a released workspace serves nothing.
+                    members: if req.as_of.is_none() {
+                        listing_released.ids.iter().copied().collect()
+                    } else {
+                        Vec::new()
+                    },
                 },
                 None,
             )
@@ -7529,24 +8109,33 @@ where
             // R3 defense in depth: nothing outside the scope's predicate
             // leaves the application layer, whatever the store returned.
             let admitted = match &filter.scope {
-                ListingScope::Own { key_ids, masked } => {
-                    key_ids.contains(&m.author_key_id) && !masked.contains(&m.workspace_id)
+                ListingScope::Tips { members, .. }
+                    if members.contains(&m.memory_id)
+                        && m.status == MemoryStatus::Promoted
+                        && !m.retirement =>
+                {
+                    true
                 }
-                ListingScope::Tips { nodes, held, .. } => {
-                    nodes.contains(&m.workspace_id)
-                        && (match &filter.as_of {
-                            None => m.status == MemoryStatus::Promoted && m.is_tip,
-                            Some(_) => {
-                                m.status == MemoryStatus::Promoted
-                                    && tips_then.contains(&m.memory_id)
-                            }
-                        } || (held.contains(&m.workspace_id)
-                            && filter
-                                .as_of
-                                .as_ref()
-                                .is_none_or(|at| m.created_at.as_str() <= at.as_str())
-                            && served_unreviewed(&m, self.scanner.version())))
-                }
+                _ => match &filter.scope {
+                    ListingScope::Own { key_ids, masked } => {
+                        key_ids.contains(&m.author_key_id) && !masked.contains(&m.workspace_id)
+                    }
+                    ListingScope::Tips { nodes, held, .. } => {
+                        nodes.contains(&m.workspace_id)
+                            && (match &filter.as_of {
+                                None => m.status == MemoryStatus::Promoted && m.is_tip,
+                                Some(_) => {
+                                    m.status == MemoryStatus::Promoted
+                                        && tips_then.contains(&m.memory_id)
+                                }
+                            } || (held.contains(&m.workspace_id)
+                                && filter
+                                    .as_of
+                                    .as_ref()
+                                    .is_none_or(|at| m.created_at.as_str() <= at.as_str())
+                                && served_unreviewed(&m, self.scanner.version())))
+                    }
+                },
             };
             // The kinds and the prefix re-checked, as the scope is (R3).
             let filtered = (filter.kinds.is_empty() || filter.kinds.contains(&m.kind))
@@ -7555,7 +8144,11 @@ where
                     .as_ref()
                     .is_none_or(|p| m.claim_key.as_bytes().starts_with(p.as_bytes()));
             if admitted && filtered {
-                items.push(self.served(&caller, m).await?);
+                let mut item = self.served(&caller, m).await?;
+                item.binding_fallback = listing_bound.falls_back(item.memory.workspace_id);
+                item.release_withdrawn = listing_bound.withdrawn(item.memory.workspace_id);
+                item.reviewer_tip_lapsed = listing_bound.lapsed;
+                items.push(item);
             }
         }
         // The catalog's counts, on a scoped read's first page only, capped;
@@ -8409,8 +9002,33 @@ where
         let caller = self.authenticate_bearer(bearer.into()).await?;
         require_admissible(&caller.key, Role::Reviewer, "verdict")?;
         refuse_service(&caller.key, "verdict")?;
-        self.verdict_on(&caller, memory_id, verdict, reason, None)
+        self.verdict_on(&caller, memory_id, verdict, reason, false, None)
             .await
+    }
+
+    /// [`Self::post_verdict`] carrying the reviewer's
+    /// `attests_not_source_author`, which an approval of an imported version
+    /// requires (ADR-0084 d4).
+    pub async fn post_verdict_attested(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        memory_id: Uuid,
+        verdict: Verdict,
+        reason: Option<&str>,
+        attests_not_source_author: bool,
+    ) -> Result<VerdictOutcome, AppError> {
+        let caller = self.authenticate_bearer(bearer.into()).await?;
+        require_admissible(&caller.key, Role::Reviewer, "verdict")?;
+        refuse_service(&caller.key, "verdict")?;
+        self.verdict_on(
+            &caller,
+            memory_id,
+            verdict,
+            reason,
+            attests_not_source_author,
+            None,
+        )
+        .await
     }
 
     /// Record a verdict as `POST /v2/review/verdicts` received it, under
@@ -8474,6 +9092,7 @@ where
             memory_id,
             req.verdict,
             req.reason.as_deref(),
+            req.attests_not_source_author,
             Some(recording),
         )
         .await
@@ -8593,6 +9212,7 @@ where
         }
         let mut served: Vec<&mut ServedMemory> = items.iter_mut().map(|i| &mut i.served).collect();
         self.with_findings(tenant_id, &mut served).await?;
+        self.with_import_provenance(tenant_id, &mut served).await?;
         // The lane's count per author key, beside its page (ADR-0074 d19).
         let lane_authors = if lane == ReviewLane::Person {
             Some(
@@ -8830,8 +9450,10 @@ where
         let reviewer_person = self.person_of(key).await?;
         let mut after: Option<ListingPosition> = None;
         let mut review = 0u64;
+        let mut imports = 0u64;
         let mut scanned = 0usize;
-        loop {
+        let mut truncated = briefs_truncated;
+        'pages: loop {
             let rows = self
                 .journal
                 .review_held(
@@ -8843,18 +9465,17 @@ where
                     HELD_PAGE_MAX,
                 )
                 .await?;
+            let mut admitted = Vec::new();
+            let mut stop = false;
             for row in &rows {
                 // The scan is bounded as the count is: rows the person may
                 // not judge are read and never counted, so past
                 // `TODO_SCAN_ROWS_MAX` read the count stops and says so
                 // (ADR-0083 d11; the review of PR #494, L4).
                 if scanned == TODO_SCAN_ROWS_MAX {
-                    return Ok(TodoCounts {
-                        review,
-                        briefs,
-                        notices: 0,
-                        truncated: true,
-                    });
+                    truncated = true;
+                    stop = true;
+                    break;
                 }
                 scanned += 1;
                 if self
@@ -8870,15 +9491,25 @@ where
                     .is_some()
                 {
                     review += 1;
+                    admitted.push(row.memory.memory_id);
                     if review > TODO_COUNT_CAP {
-                        return Ok(TodoCounts {
-                            review: TODO_COUNT_CAP,
-                            briefs,
-                            notices: 0,
-                            truncated: true,
-                        });
+                        review = TODO_COUNT_CAP;
+                        truncated = true;
+                        stop = true;
+                        break;
                     }
                 }
+            }
+            // The Imported versions to review group: the admitted rows an
+            // import wrote, read in one statement a page (ADR-0083 d11;
+            // ADR-0084 d4).
+            imports += self
+                .journal
+                .import_provenances(tenant_id, &admitted)
+                .await?
+                .len() as u64;
+            if stop {
+                break 'pages;
             }
             match rows.last() {
                 Some(last) if rows.len() == HELD_PAGE_MAX => {
@@ -8890,11 +9521,29 @@ where
                 _ => break,
             }
         }
+        // The release groups, under the same reviewer key and workspace
+        // (ADR-0083 d11; A4 of 2026-11-30).
+        let releases = self.release_todo_of(&reviewer, workspace).await?;
+        let unreleased: u64 = releases
+            .unreleased
+            .iter()
+            .map(|r| r.approved_not_released)
+            .sum();
+        let ratify = releases.ratify.len() as u64;
+        let withdrawals = releases.withdrawals.len() as u64;
+        truncated |= releases.truncated
+            || ratify > TODO_COUNT_CAP
+            || withdrawals > TODO_COUNT_CAP
+            || unreleased > TODO_COUNT_CAP;
         Ok(TodoCounts {
             review,
             briefs,
-            notices: 0,
-            truncated: briefs_truncated,
+            imports: imports.min(TODO_COUNT_CAP),
+            ratify: ratify.min(TODO_COUNT_CAP),
+            withdrawals: withdrawals.min(TODO_COUNT_CAP),
+            unreleased: unreleased.min(TODO_COUNT_CAP),
+            truncated,
+            ..TodoCounts::default()
         })
     }
 
@@ -9119,7 +9768,32 @@ where
         let mut served: Vec<&mut ServedMemory> =
             named.iter_mut().filter_map(|(_, s)| s.as_mut()).collect();
         self.with_findings(key.tenant_id, &mut served).await?;
+        self.with_import_provenance(key.tenant_id, &mut served)
+            .await?;
         Ok(named)
+    }
+
+    /// Sets each served held version's `import_provenance`, read in one
+    /// statement (ADR-0083 d11; ADR-0084 d4).
+    async fn with_import_provenance(
+        &self,
+        tenant_id: Uuid,
+        served: &mut [&mut ServedMemory],
+    ) -> Result<(), AppError> {
+        let ids: Vec<Uuid> = served.iter().map(|s| s.memory.memory_id).collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut by_id: BTreeMap<Uuid, serde_json::Value> = self
+            .journal
+            .import_provenances(tenant_id, &ids)
+            .await?
+            .into_iter()
+            .collect();
+        for s in served.iter_mut() {
+            s.import_provenance = by_id.remove(&s.memory.memory_id).map(Box::new);
+        }
+        Ok(())
     }
 
     /// A bulk verdict (ADR-0055 d3, d4): each named id judged in turn by
@@ -9183,7 +9857,7 @@ where
         memory_id: Uuid,
     ) -> Result<VerdictOutcome, AppError> {
         let key = &caller.key;
-        let doc = json!({
+        let mut doc = json!({
             "method": "POST",
             "route": "/v2/review/verdicts/bulk",
             "item": {
@@ -9192,6 +9866,9 @@ where
                 "reason": req.reason,
             },
         });
+        if req.attests_not_source_author {
+            doc["item"]["attests_not_source_author"] = json!(true);
+        }
         let recording = || -> Result<VerdictRecording, AppError> {
             Ok(VerdictRecording {
                 scope: IdempotencyScope {
@@ -9218,6 +9895,7 @@ where
                     memory_id,
                     req.verdict,
                     req.reason.as_deref(),
+                    req.attests_not_source_author,
                     Some(recording()?),
                 )
                 .await
@@ -9239,6 +9917,7 @@ where
         memory_id: Uuid,
         verdict: Verdict,
         reason: Option<&str>,
+        attests: bool,
         recording: Option<VerdictRecording>,
     ) -> Result<VerdictOutcome, AppError> {
         let curator = caller.key.profile == Some(KeyProfile::Curator);
@@ -9251,7 +9930,7 @@ where
             });
         }
         let outcome = self
-            .verdict_judged(caller, memory_id, verdict, reason, recording)
+            .verdict_judged(caller, memory_id, verdict, reason, attests, recording)
             .await?;
         if curator {
             self.observer.curation(CuratorAct::Reject.as_str());
@@ -9265,6 +9944,7 @@ where
         memory_id: Uuid,
         verdict: Verdict,
         reason: Option<&str>,
+        attests: bool,
         recording: Option<VerdictRecording>,
     ) -> Result<VerdictOutcome, AppError> {
         let key = &caller.key;
@@ -9323,6 +10003,29 @@ where
         // for that person counts no verdict, approve or reject (ADR-0001 d5;
         // ADR-0082 d7). Inside the root the verdict stands, marked
         // `same_user`.
+        // D4: an imported version in a protected or released workspace is
+        // approved only by a person other than the importer, judged by where
+        // the version is at this verdict (ADR-0084 D4). Before R2 by person,
+        // so the importer's own person reads D4's reason.
+        // An approval of an imported version carries the reviewer's
+        // `attests_not_source_author`, required (ADR-0084 d4; ADR-0083 d11;
+        // decision 9 of 2026-11-29), and is recorded with its `used_by`.
+        let imported = verdict == Verdict::Approve
+            && self
+                .journal
+                .import_provenance(key.tenant_id, memory.memory_id)
+                .await?
+                .is_some();
+        if imported {
+            if !attests {
+                return Err(AppError::BulkShape {
+                    field: "attests_not_source_author",
+                    reason: "an approval of an imported version attests that the reviewer is not its source author: send attests_not_source_author: true (ADR-0084 d4)".to_owned(),
+                });
+            }
+            self.refuse_imported_without_person(key, &memory, same_user)
+                .await?;
+        }
         if same_user && !self.in_own_root(key, memory.workspace_id).await? {
             return Err(AppError::SamePerson);
         }
@@ -9394,19 +10097,26 @@ where
             });
         }
 
+        let mut payload = json!({
+            "artifact_id": memory_id.to_string(),
+            "verdict": match verdict { Verdict::Approve => "approve", Verdict::Reject => "reject" },
+            "reason": reason,
+            "served_body_digest": memory.body_digest,
+            "format": memory.format.media_type,
+        });
+        if imported && let Some(obj) = payload.as_object_mut() {
+            obj.insert(
+                "attestation".to_owned(),
+                json!({ "attests_not_source_author": true, "used_by": key.used_by.as_str() }),
+            );
+        }
         let verdict_event = self.seal(
             prev.as_ref(),
             key.tenant_id,
             verdict_type,
             &key.principal,
             Some(key.key_id),
-            json!({
-                "artifact_id": memory_id.to_string(),
-                "verdict": match verdict { Verdict::Approve => "approve", Verdict::Reject => "reject" },
-                "reason": reason,
-                "served_body_digest": memory.body_digest,
-                "format": memory.format.media_type,
-            }),
+            payload,
         )?;
         let verdict_event_id = verdict_event.envelope.event_id;
 
@@ -9692,6 +10402,7 @@ where
         if let Some(telemetry) = &self.telemetry {
             telemetry.offer(TelemetryItem::Recall(Box::new(RecallEvent {
                 federation: result.federation.clone(),
+                release_id: result.release_id,
                 tenant_id: caller.key.tenant_id,
                 recall_id: result.recall_id,
                 created_at: self.clock.now(),
@@ -9857,6 +10568,62 @@ where
         // order, counted once (ADR-0098 d3).
         let mut hit_nodes = with_universe(caller, &readable, &scope_ancestry);
         let public = self.public_hit_nodes(caller, &mut hit_nodes).await?;
+        // Each workspace the recall reads, resolved under the key's binding:
+        // a `protected` or `frozen` one of the key's own scope with approved
+        // content and no published release refuses the whole read; a public
+        // node outside the scope with none is skipped and named; an open
+        // one with none falls back to the tip, marked (ADR-0085 d6, D2, O2;
+        // decision 2 of 2026-11-29).
+        let mut bound = self
+            .served_binding(
+                caller,
+                &binding_reach(&applicable, &hit_nodes, &public),
+                ReadKind::Ordinary,
+            )
+            .await?;
+        hit_nodes.retain(|n| !bound.skipped.contains(n));
+        // The release the recall event records (ADR-0085 d12): the scope
+        // node's, else the one release that served the key's own scope.
+        let scope_release = bound
+            .released
+            .iter()
+            .find(|(w, _)| *w == scope)
+            .map(|(_, r)| r.release_id)
+            .or_else(|| {
+                let ids: BTreeSet<Uuid> =
+                    bound.released.iter().map(|(_, r)| r.release_id).collect();
+                (ids.len() == 1).then(|| ids.into_iter().next()).flatten()
+            });
+        // A released workspace is searched through its members alone: its
+        // tips leave the hit nodes, its members join the candidates by id,
+        // and its steering is the manifest's (ADR-0085 d5, d6).
+        let mut released = self.release_rows(caller, &bound, &[]).await?;
+        // At an instant a released workspace serves nothing, as the
+        // listing's does: today's members are not what the key was served
+        // then (ADR-0059 d15, d18; ADR-0085 d6).
+        if req.as_of.is_some() {
+            released.rows.clear();
+            released.ids.clear();
+        }
+        hit_nodes.retain(|n| !released.workspaces.contains(n));
+        steering.retain(|m| {
+            !released.workspaces.contains(&m.workspace_id) || m.status == MemoryStatus::Held
+        });
+        if steering_requested {
+            steering.extend(
+                released
+                    .rows
+                    .iter()
+                    .filter(|m| {
+                        m.kind == MemoryKind::Steering && applicable.contains(&m.workspace_id)
+                    })
+                    .cloned(),
+            );
+        }
+        let public: BTreeSet<Uuid> = public
+            .into_iter()
+            .filter(|n| !bound.skipped.contains(n))
+            .collect();
         // The hit kinds: those named, or with none named every hit kind but
         // the vocabulary kinds, which join only by a workspace's opt-in,
         // unbuilt (ADR-0092 d1, d12 reading 2). The statistics count the
@@ -9918,7 +10685,7 @@ where
         // and the reference set every BM25 statistic is taken over, fixed
         // before any selection (ADR-0072 d4, d5, d7).
         let expired_at = (!req.include_expired).then_some(now_us);
-        let plan = self
+        let mut plan = self
             .plan_sources(
                 caller,
                 req,
@@ -9932,6 +10699,49 @@ where
                 expired_at,
             )
             .await?;
+        // A federated source is read at its latest published release, for
+        // every key whatever its binding; one with none is skipped and
+        // named, `universe` read at its promoted rows (ADR-0085 d15, O3).
+        if !plan.federated.is_empty() {
+            let sources: Vec<(Uuid, oml_domain::binding::Reach)> = plan
+                .federated
+                .iter()
+                .map(|n| (*n, oml_domain::binding::Reach::Federated))
+                .collect();
+            let at_release = self
+                .served_binding(caller, &sources, ReadKind::Ordinary)
+                .await?;
+            let members = self.release_rows(caller, &at_release, &[]).await?;
+            plan.promoted
+                .retain(|n| !at_release.skipped.contains(n) && !members.workspaces.contains(n));
+            plan.federated.retain(|n| !at_release.skipped.contains(n));
+            bound.skipped.extend(at_release.skipped);
+            released.workspaces.extend(members.workspaces);
+            if req.as_of.is_none() {
+                released.ids.extend(members.ids);
+                released.rows.extend(members.rows);
+            }
+        }
+        // The instructions a recall ranks: the offered skills, resolved over
+        // the members of released nodes, and the applicable guardrails, a
+        // released node's members in place of its tips; never a released
+        // descendant's skill or guardrail that is neither offered nor
+        // applicable at the scope (ADR-0092 d3; ADR-0080 d11 answer 5).
+        let instructions: Vec<(Uuid, MemoryKind)> = offered
+            .ids
+            .iter()
+            .copied()
+            .chain(
+                released
+                    .rows
+                    .iter()
+                    .filter(|m| {
+                        m.kind == MemoryKind::Guardrail
+                            && offered.guardrail_nodes.contains(&m.workspace_id)
+                    })
+                    .map(|m| (m.memory_id, m.kind)),
+            )
+            .collect();
         let promoted: BTreeSet<Uuid> = plan.promoted.iter().copied().collect();
         // Under a list, own held rows come from a listed node alone.
         let within = |nodes: &[Uuid]| -> Vec<Uuid> {
@@ -9962,14 +10772,32 @@ where
             reference: plan.reference.clone(),
             promoted_nodes: plan.promoted.clone(),
             kinds: kinds.clone(),
-            instructions: offered.ids.clone(),
+            instructions: instructions
+                .iter()
+                .copied()
+                .chain(
+                    released
+                        .rows
+                        .iter()
+                        .filter(|m| {
+                            kinds.contains(&m.kind) && !INSTRUCTION_HIT_KINDS.contains(&m.kind)
+                        })
+                        .map(|m| (m.memory_id, m.kind)),
+                )
+                .collect(),
             counted_kinds: counted_kinds.clone(),
             own_held: include_unreviewed.then(|| OwnHeldScope {
                 author_key_ids: caller.own_key_ids(),
                 // The key's own held rows on every served node, and every
                 // author's on the nodes inside (ADR-0030 d3; ADR-0080 d16).
                 nodes: own_nodes.clone(),
-                any_author_nodes: inside.clone(),
+                // A release-bound key is never served another key's held
+                // item, whatever the marks (ADR-0085 d6).
+                any_author_nodes: if caller.serves_others_held() {
+                    inside.clone()
+                } else {
+                    Vec::new()
+                },
                 current_scanner: self.scanner.version().map(str::to_owned),
             }),
             // An ended version is outside the scope unless asked for: a
@@ -10041,8 +10869,19 @@ where
         // hit; a retirement version is never in force (ADR-0025 d4, d8).
         // The reranker is handed only rows this admits (ADR-0053 d2).
         let own = caller.own_key_ids();
-        let instruction_ids: BTreeSet<Uuid> = offered.ids.iter().map(|(id, _)| *id).collect();
+        let instruction_ids: BTreeSet<Uuid> = instructions.iter().map(|(id, _)| *id).collect();
         let admits = |m: &MemoryRecord| {
+            // A released workspace's rows are its members, promoted still,
+            // an instruction among them only as one the scope offers or
+            // applies (ADR-0085 d6; ADR-0092 d3).
+            if released.workspaces.contains(&m.workspace_id) && m.status == MemoryStatus::Promoted {
+                return released.ids.contains(&m.memory_id)
+                    && (!INSTRUCTION_HIT_KINDS.contains(&m.kind)
+                        || instruction_ids.contains(&m.memory_id))
+                    && !m.retirement
+                    && kinds.contains(&m.kind)
+                    && (req.include_expired || !m.valid.expired_at(now_us));
+            }
             // An instruction is a hit only as one of the offered set, which
             // `recall_instructions` admitted by state; a verdict landing
             // before the pipeline hydrates the row is read again here
@@ -10066,7 +10905,8 @@ where
                     include_unreviewed
                         && recorded(m)
                         && ((own.contains(&m.author_key_id) && own_nodes.contains(&m.workspace_id))
-                            || (served_unreviewed(m, self.scanner.version())
+                            || (caller.serves_others_held()
+                                && served_unreviewed(m, self.scanner.version())
                                 && inside.contains(&m.workspace_id)))
                 }
                 _ => false,
@@ -10394,10 +11234,12 @@ where
             pruned: ran.pruned,
             timings,
             window,
-            sources: plan.report,
+            sources: self.name_skipped(caller, &bound, plan.report).await?,
             widen,
             federation: plan.record,
-        })
+            release_id: scope_release,
+        }
+        .mark_fallback(&bound))
     }
 
     /// The guardrail read (proposed ADR-0037 d3, d4, d5, d7): reader on the
@@ -10427,10 +11269,20 @@ where
         req: &GuardrailRequest,
     ) -> Result<GuardrailSet, AppError> {
         let caller = self.authenticate_bearer(bearer.into()).await?;
+        self.guardrails_as(&caller, req).await
+    }
+
+    /// [`Self::guardrails`] for a caller already resolved: a test run's
+    /// guardrail case reads the set through it (ADR-0086 d2, d4).
+    pub(crate) async fn guardrails_as(
+        &self,
+        caller: &Caller,
+        req: &GuardrailRequest,
+    ) -> Result<GuardrailSet, AppError> {
         let key = &caller.key;
         require_admissible(key, Role::Reader, "guardrails")?;
         let scope_node = self.target_workspace(key, req.workspace.as_ref()).await?;
-        self.require_access(&caller, scope_node, Role::Reader, "guardrails")
+        self.require_access(caller, scope_node, Role::Reader, "guardrails")
             .await?;
         let tenant_id = key.tenant_id;
         let guardrail_scope = key.guardrail_scope;
@@ -10444,7 +11296,7 @@ where
             .await?
             .unwrap_or_default();
         let ids: Vec<Uuid> = chain.iter().map(|w| w.workspace_id).collect();
-        let scope_path = served_path(&caller, &chain);
+        let scope_path = served_path(caller, &chain);
         let bound = match guardrail_scope {
             GuardrailScope::Workspace => ids.len().min(1),
             GuardrailScope::Ancestors => ids.len(),
@@ -10454,16 +11306,22 @@ where
             let depth = u32::try_from(ids.len() - 1 - i).unwrap_or(u32::MAX);
             let reads = caller.effective(&ids[i..]).contains(&Role::Reader);
             if reads || !caller.denied(&ids[i..]) {
-                nodes.insert(ids[i], (depth, reads, served_path(&caller, &chain[i..])));
+                nodes.insert(ids[i], (depth, reads, served_path(caller, &chain[i..])));
             }
         }
         let listed: Vec<Uuid> = nodes.keys().copied().collect();
+        // The set under the key's binding: exempt from D2's refusal, a
+        // workspace with no published release serves its promoted
+        // guardrails marked (decision 3 of 2026-11-29).
+        let binding = self
+            .served_binding(caller, &scope_reach(&listed), ReadKind::GuardrailSet)
+            .await?;
         // The chain's nodes inside an in-progress subtree, where every
         // reader is served every author's held guardrail (ADR-0080 d10,
         // d16).
         let inside: Vec<Uuid> = (0..bound)
             .filter(|&i| nodes.get(&ids[i]).is_some_and(|n| n.1))
-            .filter(|&i| in_progress_root_in(&chain[i..]).is_some())
+            .filter(|&i| caller.serves_others_held() && in_progress_root_in(&chain[i..]).is_some())
             .map(|i| ids[i])
             .collect();
         let rows = self
@@ -10477,6 +11335,19 @@ where
                 true,
             )
             .await?;
+        // A released workspace serves its members, not its tips (ADR-0085
+        // d6; amends ADR-0037 d5).
+        let released = self
+            .release_rows(caller, &binding, &[MemoryKind::Guardrail])
+            .await?;
+        let rows: Vec<MemoryRecord> = rows
+            .into_iter()
+            .filter(|m| {
+                !released.workspaces.contains(&m.workspace_id)
+                    || (m.status == MemoryStatus::Held && m.author_key_id == key.key_id)
+            })
+            .chain(released.rows.iter().cloned())
+            .collect();
 
         // R3 defense in depth: a served rule is a readable promoted tip in
         // force with its fields. A held version is listed to its author by
@@ -10495,7 +11366,11 @@ where
                 continue;
             };
             match m.status {
-                MemoryStatus::Promoted if m.is_tip && !m.retirement && reads => {
+                MemoryStatus::Promoted
+                    if (m.is_tip || released.ids.contains(&m.memory_id))
+                        && !m.retirement
+                        && reads =>
+                {
                     if let Some(fields) = m.guardrail.clone()
                         && m.promoted_at.is_some()
                     {
@@ -10605,6 +11480,9 @@ where
                 unreviewed: m.status == MemoryStatus::Held,
                 effect_inside: (m.status == MemoryStatus::Held).then_some(Effect::Ask),
                 fix: m.approval.as_ref().and_then(|a| a.fix),
+                binding_fallback: binding.falls_back(m.workspace_id),
+                release_withdrawn: binding.withdrawn(m.workspace_id),
+                reviewer_tip_lapsed: binding.lapsed,
                 promoted_at: m.promoted_at,
                 conflict,
             })
@@ -10674,12 +11552,13 @@ where
             .filter(|&i| caller.effective(&ids[i..]).contains(&Role::Reader))
             .map(|i| ids[i])
             .collect();
+        found.guardrail_nodes.clone_from(&listed);
         if listed.is_empty() {
             return Ok(found);
         }
         let inside: Vec<Uuid> = (0..bound)
             .filter(|&i| listed.contains(&ids[i]))
-            .filter(|&i| in_progress_root_in(&chain[i..]).is_some())
+            .filter(|&i| caller.serves_others_held() && in_progress_root_in(&chain[i..]).is_some())
             .map(|i| ids[i])
             .collect();
         let rows = self
@@ -10779,11 +11658,14 @@ where
                     served_path(caller, &chain[i..]),
                 ),
             );
-            if in_progress_root_in(&chain[i..]).is_some() {
+            if caller.serves_others_held() && in_progress_root_in(&chain[i..]).is_some() {
                 inside.push(ids[i]);
             }
         }
-        if guardrail_scope == GuardrailScope::Ancestors {
+        // Reach below the scope node is the in-progress view, a `tip` key's
+        // alone: a `latest` or pinned key reads the release and never
+        // another key's held item (ADR-0085 d6).
+        if guardrail_scope == GuardrailScope::Ancestors && caller.serves_others_held() {
             let mut walked = BTreeMap::new();
             let below = self
                 .nodes_walked(caller, scope_node, Role::Reader, Some(&mut walked))
@@ -10824,6 +11706,39 @@ where
                 false,
             )
             .await?;
+        // Every node of the set under the key's binding: a released node
+        // offers its member skills, an admin fix overlaid, in place of its
+        // tips, and the key's own held skills beside them; shadowing is
+        // computed over what is offered (ADR-0085 d5, d6; D2's refusal kept,
+        // decision 3 of 2026-11-29).
+        let binding = self
+            .served_binding(
+                caller,
+                &listed
+                    .iter()
+                    .map(|n| (*n, oml_domain::binding::Reach::Scope))
+                    .collect::<Vec<_>>(),
+                ReadKind::Ordinary,
+            )
+            .await?;
+        let released = self
+            .release_rows(caller, &binding, &[MemoryKind::Skill])
+            .await?;
+        let own = caller.own_key_ids();
+        let rows: Vec<MemoryRecord> = rows
+            .into_iter()
+            .filter(|m| {
+                !released.workspaces.contains(&m.workspace_id)
+                    || (m.status == MemoryStatus::Held && own.contains(&m.author_key_id))
+            })
+            .chain(
+                released
+                    .rows
+                    .iter()
+                    .filter(|m| m.kind == MemoryKind::Skill && nodes.contains_key(&m.workspace_id))
+                    .cloned(),
+            )
+            .collect();
         let mut candidates = Vec::new();
         let mut kept = BTreeMap::new();
         let mut names = BTreeMap::new();
@@ -10838,7 +11753,11 @@ where
                 continue;
             };
             let held = match m.status {
-                MemoryStatus::Promoted if m.is_tip && !m.retirement => false,
+                MemoryStatus::Promoted
+                    if (m.is_tip || released.ids.contains(&m.memory_id)) && !m.retirement =>
+                {
+                    false
+                }
                 MemoryStatus::Held
                     if served_unreviewed(&m, self.scanner.version())
                         && ((m.author_key_id == key.key_id && include_own_held)
@@ -10868,6 +11787,8 @@ where
                 scope_path,
                 guardrail_scope,
                 names,
+                binding,
+                released,
             },
             offer(candidates),
             kept,
@@ -10894,6 +11815,7 @@ where
         let (scope, offer, rows) = self
             .offered_skills(&caller, req.workspace.as_ref(), req.include_own_held)
             .await?;
+        let own = caller.own_key_ids();
         let versions: Vec<(Uuid, u32)> = offer
             .offered
             .iter()
@@ -10907,7 +11829,21 @@ where
                     .as_ref()
                     .is_none_or(|a| (o.candidate.distance, o.command.clone()) > *a)
             })
-            .filter_map(|o| served_skill(&scope, o, rows.get(&o.candidate.artifact_id)?))
+            .filter_map(|o| {
+                let row = rows.get(&o.candidate.artifact_id)?;
+                let own_held = o.candidate.held && own.contains(&row.author_key_id);
+                scope
+                    .released
+                    .admits(row.workspace_id, row.memory_id, own_held)
+                    .then(|| served_skill(&scope, o, row))
+                    .flatten()
+            })
+            .map(|mut s| {
+                s.binding_fallback = scope.binding.falls_back(s.workspace_id);
+                s.release_withdrawn = scope.binding.withdrawn(s.workspace_id);
+                s.reviewer_tip_lapsed = scope.binding.lapsed;
+                s
+            })
             .take(SKILL_PAGE.saturating_add(1))
             .collect();
         let more = page.len() > SKILL_PAGE;
@@ -10972,9 +11908,19 @@ where
         let Some(row) = rows.remove(&found.candidate.artifact_id) else {
             return Ok(None);
         };
-        let Some(skill) = served_skill(&scope, offered, &row) else {
+        let Some(mut skill) = served_skill(&scope, offered, &row) else {
             return Ok(None);
         };
+        let own_held = skill.unreviewed && caller.own_key_ids().contains(&row.author_key_id);
+        if !scope
+            .released
+            .admits(skill.workspace_id, skill.artifact_id, own_held)
+        {
+            return Ok(None);
+        }
+        skill.binding_fallback = scope.binding.falls_back(skill.workspace_id);
+        skill.release_withdrawn = scope.binding.withdrawn(skill.workspace_id);
+        skill.reviewer_tip_lapsed = scope.binding.lapsed;
         // The set was read without bodies; the one served is read here
         // (ADR-0080 d11). A row gone since, or one whose state, tip or
         // version moved between the two reads, is not served: the header
@@ -11018,7 +11964,9 @@ where
         let tenant_id = caller.key.tenant_id;
         let inside: Vec<Uuid> = (0..scope_ancestry.len())
             .filter(|&i| applicable.contains(&scope_ancestry[i].workspace_id))
-            .filter(|&i| in_progress_root_in(&scope_ancestry[i..]).is_some())
+            .filter(|&i| {
+                caller.serves_others_held() && in_progress_root_in(&scope_ancestry[i..]).is_some()
+            })
             .map(|i| scope_ancestry[i].workspace_id)
             .collect();
         let filter = |scope: ListingScope| ListingFilter {
@@ -11046,6 +11994,7 @@ where
                             nodes: inside.clone(),
                             held: inside,
                             current_scanner: current,
+                            members: Vec::new(),
                         }),
                         None,
                         HELD_STEERING_MAX,
@@ -11389,7 +12338,35 @@ where
                 memory_id,
                 Label::Get,
             );
-            self.served(&caller, memory).await
+            // Another key's version is read through the binding: refused
+            // where D2 refuses, marked where it falls back (ADR-0085 d6).
+            let (fallback, withdrawn) = if caller.owns(memory.author_key_id) {
+                (false, false)
+            } else {
+                let bound = self
+                    .served_binding(
+                        &caller,
+                        &scope_reach(&[memory.workspace_id]),
+                        ReadKind::Ordinary,
+                    )
+                    .await?;
+                // A released workspace serves its members alone (d6).
+                let released = self.release_rows(&caller, &bound, &[]).await?;
+                if released.workspaces.contains(&memory.workspace_id)
+                    && !released.ids.contains(&memory.memory_id)
+                {
+                    return Err(AppError::NotFound);
+                }
+                (
+                    bound.falls_back(memory.workspace_id),
+                    bound.withdrawn(memory.workspace_id),
+                )
+            };
+            let mut served = self.served(&caller, memory).await?;
+            served.binding_fallback = fallback;
+            served.release_withdrawn = withdrawn;
+            served.reviewer_tip_lapsed = caller.binding_lapsed();
+            Ok(served)
         } else {
             Err(AppError::NotFound)
         }
@@ -11937,7 +12914,7 @@ where
                 r.kind_fields.as_ref(),
             ),
             PreviewRequest::Supersede(r) => (
-                self.supersede_pipeline(Bearer::Session(&caller), r, None, Some(&mut facts))
+                self.supersede_pipeline(Bearer::Session(&caller), r, None, Some(&mut facts), None)
                     .await
                     .map(|_| ()),
                 &r.body,
@@ -12136,7 +13113,7 @@ where
         req: &SupersedeRequest,
         imported: Option<&crate::types::ImportedWrite>,
     ) -> Result<SupersedeOutcome, AppError> {
-        self.supersede_pipeline(bearer, req, imported, None)
+        self.supersede_pipeline(bearer, req, imported, None, None)
             .await?
             .ok_or_else(|| {
                 StoreError::Backend("a capture stopped at its decision".to_owned()).into()
@@ -12147,13 +13124,18 @@ where
     /// capture. With `preview` it takes no idempotency record and replays
     /// none, sets what it decides on `preview` as it goes, and stops before
     /// anything is sealed, committed or metered, answering `None` (ADR-0082
-    /// d5, d10).
-    async fn supersede_pipeline(
+    /// d5, d10). With `stage` it seals the successor after the chain's last
+    /// staged event, or the head the caller read first, and adds its commit
+    /// to the chain instead of committing it, so several supersessions
+    /// commit as one transaction or not at all (ADR-0085 d11, the reading
+    /// of 2026-12-01).
+    pub(crate) async fn supersede_pipeline(
         &self,
         bearer: Bearer<'_>,
         req: &SupersedeRequest,
         imported: Option<&crate::types::ImportedWrite>,
         mut preview: Option<&mut PreviewFacts>,
+        stage: Option<&mut StagedChain>,
     ) -> Result<Option<SupersedeOutcome>, AppError> {
         let caller = self.authenticate_bearer(bearer).await?;
         let key = &caller.key;
@@ -12202,8 +13184,12 @@ where
         // The head first, then the target, whose closure a claim edge's
         // proposal widens, the ancestors and the ordinal: a commit landing in
         // between moves the head, and the retry reads them all again
-        // (ADR-0001 d2; ADR-0025 d10, ordinals).
-        let prev = self.head_event(key.tenant_id).await?;
+        // (ADR-0001 d2; ADR-0025 d10, ordinals). A staged write extends
+        // the chain it joins, whose first link the caller's head read began.
+        let prev = match stage.as_deref() {
+            Some(chain) => chain.head.clone(),
+            None => self.head_event(key.tenant_id).await?,
+        };
 
         // Step 2: an unreadable target is indistinguishable from none.
         let target = self
@@ -12601,20 +13587,28 @@ where
                     .map_err(|e| AppError::StoredResponse(e.to_string()))?,
             },
         });
+        let fold = MetadataFold::MemoryHeld {
+            imported: imported.cloned().map(Box::new),
+            memory: successor,
+            enqueue: true,
+            findings: findings.into(),
+        };
+        if let Some(chain) = stage {
+            let mut request = commit_request(event.clone(), fold, idempotency);
+            request.ceiling = ceiling;
+            request.written = Some(crate::ports::Written {
+                author_account: self.limits_root_of(key).await?,
+                starts_chain: false,
+            });
+            chain.head = Some(event);
+            chain.requests.push(request);
+            return Ok(Some(SupersedeOutcome {
+                receipt,
+                replayed: false,
+            }));
+        }
         let committed = self
-            .commit_written(
-                event,
-                MetadataFold::MemoryHeld {
-                    imported: imported.cloned().map(Box::new),
-                    memory: successor,
-                    enqueue: true,
-                    findings: findings.into(),
-                },
-                idempotency,
-                key,
-                false,
-                ceiling,
-            )
+            .commit_written(event, fold, idempotency, key, false, ceiling)
             .await;
         if let Err(AppError::Store(StoreError::IdempotencyRecorded)) = committed {
             // An attempt under the same key committed between this one's
@@ -12631,14 +13625,20 @@ where
             }));
         }
         committed?;
-        // A supersession labels the key's recall that served the target,
-        // and a citation labels the version it cites (ADR-0054 d5).
-        self.offer_act(
-            key.tenant_id,
-            key.key_id,
-            receipt.replaces.artifact_id,
-            Label::Superseded,
-        );
+        self.superseded(key, receipt.replaces.artifact_id, req);
+        Ok(Some(SupersedeOutcome {
+            receipt,
+            replayed: false,
+        }))
+    }
+
+    /// What a committed supersession of `replaced` by `key` reports: the
+    /// label on the key's recall that served the target, a citation's on
+    /// the version it cites (ADR-0054 d5), and a curator's act (ADR-0030
+    /// d5, d9). A supersession sent alone reports it at its commit; one
+    /// staged on a chain, once the chain commits.
+    pub(crate) fn superseded(&self, key: &KeyRecord, replaced: Uuid, req: &SupersedeRequest) {
+        self.offer_act(key.tenant_id, key.key_id, replaced, Label::Superseded);
         for cited in &req.derives_from {
             self.offer_act(key.tenant_id, key.key_id, *cited, Label::Derived);
         }
@@ -12649,10 +13649,6 @@ where
                 CuratorAct::Write.as_str()
             });
         }
-        Ok(Some(SupersedeOutcome {
-            receipt,
-            replayed: false,
-        }))
     }
 
     /// Propose a claim edge `from_artifact_id -> to_artifact_id` carrying
@@ -15120,9 +16116,9 @@ fn judged_subject(envelope: &Envelope, subject: Option<&SubjectRow>) -> Option<J
 /// The payload as the tail serves it (http-api.md#events-tail, what a
 /// served event names): to a key outside the actor's own key set every
 /// field naming a key — `proposer_key_id`, `ratifier_key_id` and each
-/// `*_by_key_id` — is null, and a claim subject's `workspace_id` on a node
-/// where the key holds no role is null (roles-and-keys.md#own, naming a
-/// node).
+/// `*_by_key_id` — is null, a release event's `*_person` is null to every
+/// key, and a claim subject's `workspace_id` on a node where the key holds
+/// no role is null (roles-and-keys.md#own, naming a node).
 fn served_payload(envelope: &Envelope, claim: bool, names_actor: bool, names_node: bool) -> Value {
     let mut payload = envelope.payload.clone();
     if let Some(fields) = payload.as_object_mut() {
@@ -15130,9 +16126,13 @@ fn served_payload(envelope: &Envelope, claim: bool, names_actor: bool, names_nod
             let names_key = field == "proposer_key_id"
                 || field == "ratifier_key_id"
                 || field.ends_with("_by_key_id");
+            // A release's events name no person to any reader (A5 of
+            // 2026-11-30; ADR-0085 d12).
+            let names_person =
+                envelope.event_type.starts_with("workspace.release_") && field.ends_with("_person");
             let withheld_node =
                 claim && oml_domain::former_names::read_key(field) == "workspace_id" && !names_node;
-            if (names_key && !names_actor) || withheld_node {
+            if (names_key && !names_actor) || names_person || withheld_node {
                 *value = Value::Null;
             }
         }

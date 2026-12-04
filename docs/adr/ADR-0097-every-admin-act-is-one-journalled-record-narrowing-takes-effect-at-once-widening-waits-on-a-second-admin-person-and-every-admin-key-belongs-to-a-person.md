@@ -13,7 +13,7 @@ brief's recommendations, and this record re-derives every rule that rested on th
 recommendations (marked **re-derived** where it appears). The operator answered the five tensions
 those answers created, and three readings, the same day; each answer is recorded where it applies
 and marked **decided by the operator, 2026-11-25**. Readings this record takes beyond the answers
-were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator).
+were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator). Amended 2026-11-29 by the operator (the order of #539 and v0.9.0's two rollbacks; the amendment of 2026-11-29 at the end of this record).
 
 **Release:** built in v0.8.6; four pieces were built in v0.8.5 (d27). Not built in v0.8.6: the
 production migration's root-reach rows (keys, grants and connections in another person's root made
@@ -1371,3 +1371,20 @@ Decided by the operator on 2026-11-26; recorded in [ADR-0098](ADR-0098-a-protect
   under `sole_admin` (ADR-0098 d6).
 - **d3.** Clearing the flag (`workspace_public_clear`) is narrowing: at once, never reverting by
   itself, and it declines a pending set.
+
+## Amendment of 2026-11-29: #539 lands before the release and import rollbacks (decided by the operator)
+
+The v0.9.0 build plan left twenty decisions for the operator, who accepted every recommendation on
+2026-11-29; [ADR-0085](ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)'s
+section of that date lists where each is recorded. This record holds
+decision 19, **decided by the operator, 2026-11-29**.
+
+- **Decision 19 — The two new admin acts of v0.9.0 are built on the corrected envelope.** v0.9.0
+  adds two narrowing admin acts under d2's `admin.act` envelope and d3's class: the release
+  rollback (ADR-0085 d13, #414) and the import rollback (ADR-0089 d2, #472). #539 corrects admin
+  acts that read their state before the chain head, and #537 is the production migration's
+  root-reach rows; both touch the code those acts extend.
+  - #539 lands before either rollback is built. The rest of v0.8.7 runs after v0.9.0, or in the
+    light lane beside it.
+  - *Rejected:* adding two admin acts on the pattern #539 fixes, which would copy its fault into
+    both.

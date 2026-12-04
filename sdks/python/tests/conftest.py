@@ -64,6 +64,8 @@ class OmlServer:
     progress_workspace: str
     other_agent_key: str
     progress_reviewer_key: str
+    # The agent's key in the in-progress workspace alone, at `tip` (B7).
+    progress_agent_key: str
 
     def __repr__(self) -> str:  # never the key values
         return f"OmlServer(url={self.url!r})"
@@ -216,16 +218,18 @@ def oml_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[OmlServer]:
         workspace = oml("workspaces", "create", root, "sdk")["id"]
         review_workspace = oml("workspaces", "create", root, "sdk-review")["id"]
         progress = oml("workspaces", "create", root, "sdk-progress")["id"]
+        # An agent key outside every in-progress workspace binds `latest`, the
+        # agent default, and reads an open workspace with no release at its
+        # tip, marked (ADR-0085 d7, D2; B7 of 2026-11-30).
         agent = oml(
             "keys", "issue", "sdk-agent", "--role", "contributor", "--used-by", "agent",
-            "--principal", "sdk/agent", "--default-workspace", workspace,
+            "--principal", "sdk/agent", "--default-workspace", workspace, "--binding", "latest",
             "--grant", f"{workspace}:submitter", "--grant", f"{workspace}:reader",
             "--grant", f"{review_workspace}:submitter", "--grant", f"{review_workspace}:reader",
-            "--grant", f"{progress}:submitter", "--grant", f"{progress}:reader",
         )["value"]  # fmt: skip
         other_agent = oml(
             "keys", "issue", "sdk-other-agent", "--role", "contributor", "--used-by", "agent",
-            "--principal", "sdk/other-agent", "--default-workspace", progress,
+            "--principal", "sdk/other-agent", "--default-workspace", progress, "--binding", "tip",
             "--grant", f"{progress}:submitter", "--grant", f"{progress}:reader",
         )["value"]  # fmt: skip
         progress_reviewer = oml(
@@ -245,6 +249,14 @@ def oml_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[OmlServer]:
         )
         if marked.status_code != 200:  # the envelope names the refusal; it holds no key
             pytest.fail(f"sdk-progress was not put in progress:\n{marked.text}")
+        # An agent key at `tip` holds grants inside the in-progress workspace
+        # alone, issued once it is in progress (ADR-0085 d7; B7 of 2026-11-30).
+        progress_agent = oml(
+            "keys", "issue", "sdk-progress-agent", "--role", "contributor", "--used-by", "agent",
+            "--principal", "sdk/progress-agent", "--default-workspace", progress,
+            "--binding", "tip",
+            "--grant", f"{progress}:submitter", "--grant", f"{progress}:reader",
+        )["value"]  # fmt: skip
         reviewer = oml(
             "keys", "issue", "sdk-reviewer", "--role", "reviewer", "--used-by", "person",
             "--principal", "sdk/reviewer", "--default-workspace", review_workspace,
@@ -252,7 +264,7 @@ def oml_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[OmlServer]:
         )["value"]  # fmt: skip
         yield OmlServer(
             url, agent, reviewer, workspace, review_workspace, progress, other_agent,
-            progress_reviewer,
+            progress_reviewer, progress_agent,
         )  # fmt: skip
     finally:
         if server is not None and server.poll() is None:
@@ -288,6 +300,14 @@ def reviewer(oml_server: OmlServer):
     from oml_sdk import OmlClient
 
     with OmlClient(url=oml_server.url, api_key=oml_server.reviewer_key) as client:
+        yield client
+
+
+@pytest.fixture
+def progress_agent(oml_server: OmlServer):
+    from oml_sdk import OmlClient
+
+    with OmlClient(url=oml_server.url, api_key=oml_server.progress_agent_key) as client:
         yield client
 
 

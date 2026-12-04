@@ -11,7 +11,9 @@ answers: what a person's web session may send when it issues a key from v0.8.5, 
 (D1 to D13 of the round's decisions, each recorded below with its handle); the details the
 coordinator drafted beyond those answers, and the admin's deny on any workspace, were decided by
 the operator on 2026-11-24 as written, each marked **decided by the operator, 2026-11-24**; the
-mockups are approved for the build
+mockups are approved for the build · amended 2026-11-29 by the operator (d11's deferral lifted: the
+import-review items are built in v0.9.0 with a required attestation; the amendment of 2026-11-29
+at the end of this record)
 
 **Release:** built in v0.8.5, except the frames its build notes below name ([releases](../changelog.md))
 
@@ -342,7 +344,9 @@ Decided; built in v0.8.5, with the frames the build notes list left out.
   API serves. **Decided by the operator, 2026-11-24:** the audit lists them as gaps and the round's
   questions named none of them, so the round does not build the group or the Judge page with the
   attestation; an imported version stays in To review as the held row it is today. They wait
-  for a record of their own, with the attestation.
+  for a record of their own, with the attestation. *(Lifted 2026-11-29 by the operator, decision 9
+  at the end of this record: no new record; v0.9.0 builds the group and the attestation, which is
+  required.)*
 
 - **d12 — Deferred.** Recording a key's last use (#131), which waits for a measured per-request
   cost and its own record (D10); the admin key builder (D1); an issuance dry run, whose two
@@ -548,3 +552,24 @@ version's Judge (P15, deferred by d11). *Superseded at integration (2026-11-25):
 section, **Propose for brief**, the P9 status proposal and `/web/todo/fix` (P14) are built on the
 bulk branch, and `POST /v2/edges` resolves a session caller; P10 and P15 stay unbuilt.
 
+## Amendment of 2026-11-29: the import-review items are built in v0.9.0, with a required attestation (amends d11; ADR-0083 d11, ADR-0084 d4)
+
+The v0.9.0 build plan left twenty decisions for the operator, who accepted every recommendation on
+2026-11-29; [ADR-0085](ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)'s
+section of that date lists where each is recorded. This record holds
+decision 9, **decided by the operator, 2026-11-29**. Not built; #469 builds it.
+
+- **Decision 9 — d11's deferral is lifted, with no record of its own.** d11 deferred ADR-0083 d11's
+  "Imported versions to review" group and ADR-0084 d4's attestation "for a record of their own".
+  Both are already decided there, so no new record is written: v0.9.0 builds ADR-0083 d11's group
+  with ADR-0084 d4's attestation, as those records say.
+  - `GET /v2/review/held` serves `import_provenance` (the source verdict and the author's
+    pseudonym) on each imported row; `/v2/todo/counts` gains `imports`; the To do group and the
+    Judge page show the source verdict as evidence (ADR-0055 d2).
+  - The attestation is **required** on every approval of an imported version: an approval without
+    `attests_not_source_author: true` is refused `request.validation`, `details.field:
+    attests_not_source_author`. It is journalled with the verdict, and an agent key's attestation
+    is recorded with its `used_by`, so a reader of the journal sees whose word it is.
+  - *Rejected:* a new record, whose content ADR-0083 d11 and ADR-0084 d4 already decide; an
+    optional attestation, which ADR-0084 d4's honest limit makes meaningless, since the one check
+    between a source author and their own work would be skippable.

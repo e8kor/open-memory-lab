@@ -42,6 +42,39 @@ this account's own root. Each row names what it tells about, the act, the admin 
 it and when. **Dismiss** removes it from To do; the journal keeps the notice and the act
 ([ADR-0097](../adr/ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) d20, d24).
 
+## Imported versions and erased sources
+
+A held version an import wrote waits in To do's **Imported versions to review**, beside To review,
+with its source's verdict and its source author's pseudonym. **Judge** shows the same evidence and
+a checkbox: approving it attests that the reviewer is not its source author, and the approval is
+refused without it. In a protected workspace, or one with a published release, only a person other
+than the importer approves it.
+
+When a later import carries the source's erasure of a version already imported, every person who
+reviews the target workspace reads it in **Notices**: "An imported version's source was erased",
+linking the version. Erasing it with an admin fix clears the notice; **Keep**, with a reason,
+keeps it on purpose and clears it for every reviewer. A dismissal does not clear it.
+
+## Releases
+
+A workspace page's **Releases** view (`/web/workspace?workspace=<w>&kind=releases`) has three
+tabs: **Drafts**, **Candidate** and **Published**, captioned Development, Staging and Production
+in an open workspace, and Production, Staging and Production in a protected one. Each tab counts
+the keys that read it: Drafts the keys bound to `tip`, Published those bound to `latest` or a pin.
+
+1. **Cut a candidate** under Drafts. It lists the approved tips of the workspace's subtree.
+2. A person other than the one who cut it opens **Candidate** and **Publishes** it under a label;
+   keys bound to `latest` read it from then on.
+3. Under **Published**, **Withdraw** takes a release back with a reason; a withdrawal that loosened
+   a guardrail waits for another person's **Acknowledge**.
+4. **Restore** under Drafts writes held versions that return the workspace to a published label.
+
+No release is cut in a user root, so the view acts as a key an admin linked to the person, named
+in the page's address (`as`). To do lists **Releases to ratify** (never the person's own cut),
+**Withdrawal alerts**, and **Approved, not in a release · N**: each workspace whose approved items
+no published release or candidate carries, and each protected workspace with approved items and no
+release, whose `latest` readers are refused until one is published. Each row's act opens its tab.
+
 ## Brief proposals to ratify
 
 A memory another key proposed for a workspace's brief waits in To do's **Brief proposals to

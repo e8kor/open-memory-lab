@@ -24,7 +24,7 @@ import httpx
 
 from .errors import ApiError, ConfigError, TransportError, error_from_response, refused_locally
 from .generated.api.events import tail_events
-from .generated.api.keys import whoami
+from .generated.api.keys import set_key_binding, whoami
 from .generated.api.memories import (
     get_memory,
     get_skills,
@@ -34,24 +34,67 @@ from .generated.api.memories import (
     supersede_memory,
     withdraw_memory,
 )
-from .generated.api.review import post_verdict, review_next
-from .generated.api.workspaces import get_workspace
+from .generated.api.review import post_verdict, review_gates, review_next
+from .generated.api.workspaces import (
+    acknowledge_release_withdrawal,
+    get_consumers,
+    get_gate_list,
+    get_impact_report,
+    get_release,
+    get_test_run,
+    get_workspace,
+    list_releases,
+    override_release_gate,
+    propose_gates,
+    propose_release,
+    ratify_gates,
+    ratify_release,
+    reject_gates,
+    restore_release,
+    run_tests,
+    withdraw_gates,
+    withdraw_release,
+)
 from .generated.client import Client
 from .generated.models import (
     Anchor,
     ClaimKind,
+    Consumers,
     DocumentFields,
     EventsPage,
+    GateList,
+    GateListProposal,
+    GateOverrideResult,
+    GetImpactReportBaseline,
+    ImpactReport,
+    KeyBinding,
+    KeyBindingAnswer,
+    KeyBindingKind,
+    KeyBindingPins,
+    KeyBindingRequest,
+    ListReleasesResponse200,
+    ListReleasesState,
     Memory,
     MemoryPage,
     MemorySummary,
     Origin,
     OriginKind,
+    OverrideReleaseGateBody,
+    OverrideReleaseGateGate,
+    ProposeGatesBody,
+    ProposeGatesBodyGatesItem,
+    RatifyReleaseBody,
     RecallRequest,
     RecallRequestMatch,
     RecallRequestSearch,
     RecallRequestSourcesType0,
     RecallResponse,
+    Release,
+    ReleaseView,
+    RestoreReleaseBody,
+    RestoreReleaseResponse200,
+    ReviewGates,
+    RunTestsBody,
     Serve,
     ServedSkill,
     SkillFields,
@@ -61,9 +104,11 @@ from .generated.models import (
     SubmitRequestKind,
     SupersedeRequest,
     SupersedeRequestKind,
+    TestRun,
     VerdictRequest,
     VerdictRequestVerdict,
     VerdictResult,
+    WithdrawReleaseBody,
     WithdrawRequest,
     WithdrawResult,
     WorkspaceView,
@@ -684,6 +729,215 @@ class OmlClient:
             )
         ).parsed
 
+    # -- releases and bindings (/v2; ADR-0085) --------------------------------
+
+    def releases(self, workspace: str, *, state: str | None = None) -> ListReleasesResponse200:
+        """The workspace's releases, newest first, `state` one of `proposed`,
+        `published` or `withdrawn` to narrow them; a candidate has no label
+        until it is published (ADR-0085 D3)."""
+        return self._send(
+            lambda: list_releases.sync_detailed(
+                workspace,
+                client=self._api,
+                state=ListReleasesState(state) if state is not None else UNSET,
+            )
+        ).parsed
+
+    def release(self, workspace: str, release: str) -> ReleaseView:
+        """One release of the workspace, by its id or its published label,
+        with its manifest, its degraded members and its gate records."""
+        return self._send(
+            lambda: get_release.sync_detailed(workspace, release, client=self._api)
+        ).parsed
+
+    def propose_release(
+        self, workspace: str, *, idempotency_key: str | None = None
+    ) -> Written[ReleaseView]:
+        """Cut a candidate of the workspace's subtree from its promoted tips,
+        named by the id the server assigns and holding no label; a person's
+        reviewer key only (ADR-0085 d1, d4)."""
+        return self._write(
+            idempotency_key,
+            lambda key: propose_release.sync_detailed(
+                workspace, client=self._api, idempotency_key=key
+            ),
+        )
+
+    def publish_release(self, workspace: str, release: str, label: str) -> ReleaseView:
+        """Publish the candidate `release` under `label`, `MAJOR.MINOR.PATCH`
+        above the workspace's latest; a person other than the proposer's
+        (ADR-0085 d4, D3)."""
+        return self._send(
+            lambda: ratify_release.sync_detailed(
+                workspace, release, client=self._api, body=RatifyReleaseBody(label=label)
+            )
+        ).parsed
+
+    def withdraw_release(
+        self, workspace: str, release: str, *, reason: str | None = None
+    ) -> Release:
+        """Withdraw a published release: it keeps its label, and `latest` keys
+        read the previous one from their next request (ADR-0085 d9)."""
+        return self._send(
+            lambda: withdraw_release.sync_detailed(
+                workspace,
+                release,
+                client=self._api,
+                body=WithdrawReleaseBody(reason=_opt(reason)),
+            )
+        ).parsed
+
+    def acknowledge_withdrawal(self, workspace: str, release: str) -> Release:
+        """Acknowledge a withdrawal that loosened a guardrail, as a person
+        other than the withdrawer (ADR-0085 d9)."""
+        return self._send(
+            lambda: acknowledge_release_withdrawal.sync_detailed(
+                workspace, release, client=self._api
+            )
+        ).parsed
+
+    def consumers(self, workspace: str) -> Consumers:
+        """The keys a release of the workspace reaches, counted by binding,
+        with those that read it only through a public flag in `via_public`; a
+        person's reviewer key reads the counts and an admin key the names too
+        (ADR-0085 d8)."""
+        return self._send(lambda: get_consumers.sync_detailed(workspace, client=self._api)).parsed
+
+    def restore(self, workspace: str, to: str) -> RestoreReleaseResponse200:
+        """Write, as this person's own held writes, the supersessions back to
+        release `to`'s text and the retirements of keys it did not have; each
+        is reviewed and cut like any change, and each is idempotent on the
+        release and the version it supersedes (ADR-0085 d11)."""
+        return self._send(
+            lambda: restore_release.sync_detailed(
+                workspace, client=self._api, body=RestoreReleaseBody(to=to)
+            )
+        ).parsed
+
+    # -- tests, impact and the release gates (/v2; ADR-0086, ADR-0087) ---------
+
+    def run_tests(self, workspace: str, *, against: str | None = None) -> TestRun:
+        """Run the workspace's test suite on the server under this key,
+        against `tip` (the default), `release:<label>` or `candidate:<id>`;
+        a candidate run is a gate run (ADR-0086 d2, d5)."""
+        return self._send(
+            lambda: run_tests.sync_detailed(
+                workspace, client=self._api, body=RunTestsBody(against=_opt(against))
+            )
+        ).parsed
+
+    def test_run(self, workspace: str, run: str) -> TestRun:
+        """One test run of the workspace with its full result, within its 90
+        days (ADR-0086 d3)."""
+        return self._send(
+            lambda: get_test_run.sync_detailed(workspace, uuid.UUID(run), client=self._api)
+        ).parsed
+
+    def impact(self, workspace: str, candidate: str) -> ImpactReport:
+        """What candidate `candidate` changes for the workspaces that receive
+        it, over the workspaces this key reads (ADR-0087 d1)."""
+        return self._send(
+            lambda: get_impact_report.sync_detailed(
+                workspace,
+                client=self._api,
+                candidate=uuid.UUID(candidate),
+                baseline=GetImpactReportBaseline.LATEST,
+            )
+        ).parsed
+
+    def gate_list(self, workspace: str) -> GateList:
+        """The gates the workspace's review policy applies, and any pending
+        proposal (ADR-0086 d6)."""
+        return self._send(lambda: get_gate_list.sync_detailed(workspace, client=self._api)).parsed
+
+    def propose_gates(self, workspace: str, gates: Sequence[str]) -> GateListProposal:
+        """Propose which of `scan`, `tests` and `impact` the workspace applies;
+        another person ratifies it (ADR-0086 d6)."""
+        return self._send(
+            lambda: propose_gates.sync_detailed(
+                workspace,
+                client=self._api,
+                body=ProposeGatesBody(gates=[ProposeGatesBodyGatesItem(g) for g in gates]),
+            )
+        ).parsed
+
+    def ratify_gates(self, workspace: str, proposal: str) -> GateListProposal:
+        """Ratify another person's pending gate list (ADR-0086 d6)."""
+        return self._send(
+            lambda: ratify_gates.sync_detailed(workspace, uuid.UUID(proposal), client=self._api)
+        ).parsed
+
+    def withdraw_gates(self, workspace: str, proposal: str) -> GateListProposal:
+        """Withdraw a pending gate list the calling key's person proposed
+        (ADR-0086 F1-1)."""
+        return self._send(
+            lambda: withdraw_gates.sync_detailed(workspace, uuid.UUID(proposal), client=self._api)
+        ).parsed
+
+    def reject_gates(self, workspace: str, proposal: str) -> GateListProposal:
+        """Reject another person's pending gate list (ADR-0086 F1-1)."""
+        return self._send(
+            lambda: reject_gates.sync_detailed(workspace, uuid.UUID(proposal), client=self._api)
+        ).parsed
+
+    def review_gates(self) -> ReviewGates:
+        """The gates waiting on candidates this person's key would publish,
+        and the gate lists it would ratify (ADR-0083 d11)."""
+        return self._send(lambda: review_gates.sync_detailed(client=self._api)).parsed
+
+    def override_gate(
+        self,
+        workspace: str,
+        release: str,
+        gate: str,
+        reason: str,
+        *,
+        case: str | None = None,
+        finding: str | None = None,
+    ) -> GateOverrideResult:
+        """Override one failing case (`tests`) or one blocking finding
+        (`impact`) of a candidate with a reason; a person who may publish
+        it, never the one who cut it (ADR-0086 d6)."""
+        return self._send(
+            lambda: override_release_gate.sync_detailed(
+                workspace,
+                release,
+                OverrideReleaseGateGate(gate),
+                client=self._api,
+                body=OverrideReleaseGateBody(reason=reason, case=_opt(case), finding=_opt(finding)),
+            )
+        ).parsed
+
+    def set_binding(
+        self,
+        key: str,
+        binding: str,
+        *,
+        pins: Mapping[str, str] | None = None,
+        reason: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> Written[KeyBindingAnswer]:
+        """Set what `key` reads through: `tip`, `latest`, or `pin` with
+        `pins`, a published label per workspace id. The key's issuer or its own
+        person widens it, an admin narrows it with a `reason`, and a key never
+        changes its own (ADR-0085 d7)."""
+        if (binding == "pin") != bool(pins):
+            raise _invalid("pins", "pins are sent with binding pin, and only then")
+        sent_pins: KeyBindingPins | Any = UNSET
+        if pins:
+            sent_pins = KeyBindingPins()
+            sent_pins.additional_properties = dict(pins)
+        request = KeyBindingRequest(
+            binding=KeyBinding(kind=KeyBindingKind(binding), pins=sent_pins),
+            reason=_opt(reason),
+        )
+        return self._write(
+            idempotency_key,
+            lambda idem: set_key_binding.sync_detailed(
+                key, client=self._api, body=request, idempotency_key=idem
+            ),
+        )
+
     # -- the review ceremony (/v2), for a reviewer key ------------------------
 
     def review_next(self) -> Serve | None:
@@ -700,11 +954,19 @@ class OmlClient:
         *,
         reason: str | None = None,
         idempotency_key: str | None = None,
+        attests_not_source_author: bool | None = None,
     ) -> Written[VerdictResult]:
         """Approve the `serve_id` that `review_next` returned, or, omitted, the
         one item this key has claimed (ADR-0039 d10); the id is opaque and
-        never built here."""
-        return self._verdict(VerdictRequestVerdict.APPROVE, serve_id, reason, idempotency_key)
+        never built here. An approval of a version an import wrote needs
+        `attests_not_source_author=True` (ADR-0084 d4)."""
+        return self._verdict(
+            VerdictRequestVerdict.APPROVE,
+            serve_id,
+            reason,
+            idempotency_key,
+            attests_not_source_author,
+        )
 
     def reject(
         self,
@@ -723,8 +985,14 @@ class OmlClient:
         serve_id: str | None,
         reason: str | None,
         idempotency_key: str | None,
+        attests_not_source_author: bool | None = None,
     ) -> Written[VerdictResult]:
-        request = VerdictRequest(verdict=verdict, serve_id=_opt(serve_id), reason=_opt(reason))
+        request = VerdictRequest(
+            verdict=verdict,
+            serve_id=_opt(serve_id),
+            reason=_opt(reason),
+            attests_not_source_author=_opt(attests_not_source_author),
+        )
         return self._write(
             idempotency_key,
             lambda key: post_verdict.sync_detailed(

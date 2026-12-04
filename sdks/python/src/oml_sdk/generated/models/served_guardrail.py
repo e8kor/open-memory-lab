@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 
 from attrs import define as _attrs_define
 
+from ..models.served_guardrail_binding_fallback import ServedGuardrailBindingFallback
 from ..models.served_guardrail_effect_inside_type_1 import (
     ServedGuardrailEffectInsideType1,
 )
@@ -52,6 +53,14 @@ class ServedGuardrail:
             reviewer's key (ADR-0025 d15); empty for a held version.
         conflict (list[str]): The artifact_ids of the served rows of this claim_key with another severity; empty when
             none.
+        binding_fallback (ServedGuardrailBindingFallback | Unset): Served to a latest or pinned key from a workspace
+            with no published release, at the promoted tip; absent otherwise (ADR-0085 D2; decision 3 of 2026-11-29). Since
+            v0.9.0.
+        withdrawn (bool | Unset): Served to a pinned key from a release since withdrawn, which keeps being served;
+            absent otherwise (ADR-0085 d6). Since v0.9.0.
+        reviewer_tip_lapsed (bool | Unset): Served to an agent key issued at tip marked reviewer_tip whose issuer's
+            person is no longer an admin person nor a reviewer of its workspace, or is disabled, so it reads as latest;
+            absent otherwise (ADR-0085 R4 of 2026-12-01). Since v0.9.0.
         admin_fix (None | ServedGuardrailAdminFixType0 | Unset): The mark of a guardrail an admin fix serves, whether a
             person confirmed or reverted the fix, never which admin; null for one a verdict promoted (ADR-0089 d7). Since
             v0.8.4.
@@ -77,6 +86,9 @@ class ServedGuardrail:
     )
     verdicts: list[ServedGuardrailVerdictsItem]
     conflict: list[str]
+    binding_fallback: ServedGuardrailBindingFallback | Unset = UNSET
+    withdrawn: bool | Unset = UNSET
+    reviewer_tip_lapsed: bool | Unset = UNSET
     admin_fix: None | ServedGuardrailAdminFixType0 | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
@@ -130,6 +142,14 @@ class ServedGuardrail:
 
         conflict = self.conflict
 
+        binding_fallback: str | Unset = UNSET
+        if not isinstance(self.binding_fallback, Unset):
+            binding_fallback = self.binding_fallback.value
+
+        withdrawn = self.withdrawn
+
+        reviewer_tip_lapsed = self.reviewer_tip_lapsed
+
         admin_fix: dict[str, Any] | None | Unset
         if isinstance(self.admin_fix, Unset):
             admin_fix = UNSET
@@ -159,6 +179,12 @@ class ServedGuardrail:
                 "conflict": conflict,
             }
         )
+        if binding_fallback is not UNSET:
+            field_dict["binding_fallback"] = binding_fallback
+        if withdrawn is not UNSET:
+            field_dict["withdrawn"] = withdrawn
+        if reviewer_tip_lapsed is not UNSET:
+            field_dict["reviewer_tip_lapsed"] = reviewer_tip_lapsed
         if admin_fix is not UNSET:
             field_dict["admin_fix"] = admin_fix
 
@@ -271,6 +297,17 @@ class ServedGuardrail:
 
         conflict = cast(list[str], d.pop("conflict"))
 
+        _binding_fallback = d.pop("binding_fallback", UNSET)
+        binding_fallback: ServedGuardrailBindingFallback | Unset
+        if isinstance(_binding_fallback, Unset):
+            binding_fallback = UNSET
+        else:
+            binding_fallback = ServedGuardrailBindingFallback(_binding_fallback)
+
+        withdrawn = d.pop("withdrawn", UNSET)
+
+        reviewer_tip_lapsed = d.pop("reviewer_tip_lapsed", UNSET)
+
         def _parse_admin_fix(
             data: object,
         ) -> None | ServedGuardrailAdminFixType0 | Unset:
@@ -306,6 +343,9 @@ class ServedGuardrail:
             effect_inside=effect_inside,
             verdicts=verdicts,
             conflict=conflict,
+            binding_fallback=binding_fallback,
+            withdrawn=withdrawn,
+            reviewer_tip_lapsed=reviewer_tip_lapsed,
             admin_fix=admin_fix,
         )
 

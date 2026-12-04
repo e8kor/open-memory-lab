@@ -10,9 +10,9 @@ answers: which acts an admin key may take on a workspace's content, on which tar
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its five questions decided at their
 recommendations and every other default as drafted, and its amendment of ADR-0001 d5 accepted with
 it · proposed the same day · amended 2026-11-17 by the operator (d16: demote's targets, the
-fix route as the one surface for demote and erase, erase's claim-wide scope, a fix's events; as-of reads skip a demoted version) · readings of 2026-11-18 recorded for the operator's batch (d17) · amendments of d8 of 2026-11-18, from the operator's batch (strict confirmation wherever the fixed version is served to production and for any target outside the admin's own root; a cut refuses a `same_user`-only member; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator (d16, O8: a claim whose approved versions are all demoted is written again, continuing its numbers; #474) · amended 2026-11-19 by the operator after the review of #498 (an admin key is linked to its person; the settlement fails closed; a revert checks R2 by person; proposed for the record, see the decision at the end) · amended 2026-11-19 by the operator after the second review of #498 (a link of an admin or reviewer key takes effect only once its person accepts it; each fix records its admin's person, which the settlement compares; see the second decision at the end) · reading of 2026-11-19 in d17 (a fix whose mark a later fix takes over is settled `superseded`) · amended 2026-11-19 by the operator after the third review of #498 (a sign-in email an admin adds for an existing person waits on that person; a key's link set only through an acceptance; see the third decision at the end) · amended 2026-11-20 by the operator after the fourth review of #498 (a user key counts as its issuer's person; what one admin can still do is recorded in the third decision; see the decision of 2026-11-20 at the end) · reading of 2026-11-20 after the fifth review of #498, for the operator (a settler counts as the fix's admin on either reading; in the third decision) · reading of 2026-11-20 after the sixth review of #498, for the operator (a key whose counting walk passes through the fix's admin key settles as that admin's person; the doctor count reads the settlement's predicate; R2 by person over a lineage reads the settler on both readings; in the third decision) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d2, d14, d16, and the decisions of 2026-11-19 and 2026-11-20, 2026-11-25, decided by the operator)
+fix route as the one surface for demote and erase, erase's claim-wide scope, a fix's events; as-of reads skip a demoted version) · readings of 2026-11-18 recorded for the operator's batch (d17) · amendments of d8 of 2026-11-18, from the operator's batch (strict confirmation wherever the fixed version is served to production and for any target outside the admin's own root; a cut refuses a `same_user`-only member; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator (d16, O8: a claim whose approved versions are all demoted is written again, continuing its numbers; #474) · amended 2026-11-19 by the operator after the review of #498 (an admin key is linked to its person; the settlement fails closed; a revert checks R2 by person; proposed for the record, see the decision at the end) · amended 2026-11-19 by the operator after the second review of #498 (a link of an admin or reviewer key takes effect only once its person accepts it; each fix records its admin's person, which the settlement compares; see the second decision at the end) · reading of 2026-11-19 in d17 (a fix whose mark a later fix takes over is settled `superseded`) · amended 2026-11-19 by the operator after the third review of #498 (a sign-in email an admin adds for an existing person waits on that person; a key's link set only through an acceptance; see the third decision at the end) · amended 2026-11-20 by the operator after the fourth review of #498 (a user key counts as its issuer's person; what one admin can still do is recorded in the third decision; see the decision of 2026-11-20 at the end) · reading of 2026-11-20 after the fifth review of #498, for the operator (a settler counts as the fix's admin on either reading; in the third decision) · reading of 2026-11-20 after the sixth review of #498, for the operator (a key whose counting walk passes through the fix's admin key settles as that admin's person; the doctor count reads the settlement's predicate; R2 by person over a lineage reads the settler on both readings; in the third decision) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d2, d14, d16, and the decisions of 2026-11-19 and 2026-11-20, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (a loosening release rollback stays narrowing with d6's alert; an import rollback skips and names a member that moved on; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator (A3: a release rollback is two fix kinds; A6: lane A's readings for A3 accepted; the decision of 2026-11-30 at the end of this record) · amended 2026-12-01 by the operator (E1: lane E's readings for the import rollback accepted, at the end of this record) · amended 2026-12-01 by the operator (H1: the v0.9.0 review's fix-round reading decided; at the end of this record)
 
-**Release:** built in v0.8.4, except the release overlays (d5), which wait for ADR-0085
+**Release:** built in v0.8.4; the release overlays (d5) and the release fixes of d13 of ADR-0085 are built in v0.9.0 (#414, #415), and so is the import rollback of d2 (#472, with decision 7 and lane E's readings at the end of this record); not built: those acts on the console's Fix form (#555)
 
 **Twin parts** (ADR-0090 d18, PR #388): an `admin.fix` and its reason, its confirmation or
 revert, and an investigation's reason are journal or part, never excluded. A release's overlay
@@ -85,7 +85,7 @@ Decided, not built.
   | **edit** | A supersession written by the admin key becomes the tip at once, under d4. |
   | **retire** | A retirement by the admin key takes effect at once. |
   | **roll back a release** | Withdraw the release, or re-point a workspace's `latest` to an earlier published release until a person publishes again (ADR-0085 d13). |
-  | **roll back an import** | For one `workspace.imported` event ([ADR-0084](ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md) d11), each promoted version it brought in is demoted, restoring the tip it replaced, and each claim key it created is retired. Its held versions are marked `import_rolled_back`. |
+  | **roll back an import** | For one `workspace.imported` event ([ADR-0084](ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md) d11), each promoted version it brought in is demoted, restoring the tip it replaced, and each claim key it created is retired. Its held versions are marked `import_rolled_back`. A member whose claim has since moved to a later promoted version is skipped and named `superseded` (decision 7 of 2026-11-29, at the end of this record). |
   | **erase** | A crypto-shred, as a legal act ([ADR-0005](ADR-0005-erasure-by-crypto-shredding.md) d2). |
 
 - **d3 — Every fix is break-glass.**
@@ -122,6 +122,8 @@ Decided, not built.
   - holds a doctor alert open until a person confirms or reverts the fix.
 
   This amends ADR-0037 d10 and ADR-0080 d3, which made every change to what binds a ratified act.
+  *(Made precise 2026-11-29 by the operator, decision 6 at the end of this record: a release
+  rollback that loosens a guardrail stays narrowing and raises this alert.)*
 
 - **d7 — Readers see the mark.**
   - ADR-0077 d2's `approver` gains `act`: `verdict` for a version promoted by review, `admin_fix`
@@ -730,3 +732,141 @@ Decided by the operator on 2026-11-25 (the break-glass and key-access questions)
   the reviewer grant such a person needs on a production workspace is widening.
 - **The decisions of 2026-11-20** stand; their counting is what ADR-0097 d12 requires of
   instruction verdicts, fix settlements and ladder ratifications.
+
+## The operator's decisions of 2026-11-29 (the v0.9.0 build plan)
+
+The v0.9.0 build plan left twenty decisions for the operator, who accepted every recommendation on
+2026-11-29; [ADR-0085](ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)'s
+section of that date lists where each is recorded. This record holds decisions 6 and 7, each
+**decided by the operator, 2026-11-29**. Nothing here is built; the release and import rollbacks
+are built in v0.9.0 (#414, #472).
+
+- **Decision 6 — An admin's release rollback that loosens a guardrail stays narrowing, with d6's
+  alert (amends d6; ADR-0097 d3; decided by the operator, 2026-11-29).**
+  - ADR-0097 d3 classes a release rollback as narrowing, so it takes effect at once. Withdrawing a
+    release, or re-pointing `latest` to an earlier one, can still serve an older guardrail set: one
+    that lacks a guardrail, holds it at a lower severity or lacks a skill.
+  - The rollback keeps its class. Its `admin.act` carries `loosens_guardrail: true` when the
+    served set loosens, computed as ADR-0085 d9 computes it for a person's withdrawal, and d6's
+    alert is raised: `oml_admin_fixes_total{act, loosens_guardrail="true"}` and a doctor alert that
+    stays open until a person confirms or reverts the rollback.
+  - *Rejected:* classing a loosening rollback as widening, which makes the containment of a bad
+    publish wait for a second admin person, the opposite of what this record was decided for.
+
+- **Decision 7 — An import rollback is built as d2 says, and a member whose claim has moved on is
+  skipped and named (a reading of d2; ADR-0084 d11; decided by the operator, 2026-11-29).**
+  - The rollback demotes each promoted version the import brought in, restoring the tip it
+    replaced; retires each claim key the import created; and marks the import's held versions
+    `import_rolled_back`, as d2's table says.
+  - A member whose claim has since moved to a later promoted version, by any write after the
+    import, is left alone and named in the outcome as `superseded`, for the reason a revert of a
+    fix whose claim moved on is refused `admin.fix_superseded` (d8): a person fixes that claim
+    forward. The rest of the rollback still takes effect.
+  - #472's wording (a rollback that retires or withdraws what is still held and untouched, and
+    refuses where a later write depends on it) is not built: ADR-0084 d11 makes the developer's
+    rollback a manual review of the held versions, and the admin's rollback is this fix.
+  - *Rejected:* #472's person-run rollback, which ADR-0084 d11 already gives to review; refusing
+    the whole rollback when one member moved, which blocks containment for the members that did
+    not.
+
+## The operator's decision of 2026-11-30, and the readings lane A takes to build it (v0.9.0)
+
+- **A3 — A release rollback is two admin fix kinds, `release_withdraw` and `release_repoint`
+  (amends d2, d15; ADR-0085 d13; decided by the operator, 2026-11-30).** d2's "roll back a release"
+  is built as two fix acts under `POST /v2/admin/fixes {act, target, reason}`, each riding an
+  `admin.act` of kind `fix`, classed narrowing, with decision 6's `loosens_guardrail` and alert:
+  - `release_withdraw`: the target is a published release; it is withdrawn at once, journalled as
+    `workspace.release_withdrawn` naming the fix, and `latest` readers read the previous release.
+  - `release_repoint`: the target is an earlier published release of a workspace; that
+    workspace's `latest` resolves to it at once, read `latest_by: "admin_fix"`, until a person's
+    next publish there.
+  - Both reuse a fix's confirmation, revert and settlement (d8, d15). `admin_fixes.act` is widened
+    in migration 0080, which no release has shipped. The CLI is `oml admin fix release-withdraw`
+    and `oml admin fix release-repoint`, in place of d15's `release-rollback`.
+  - *Rejected:* one `release_rollback` act with a mode field, which gives one act two effects and
+    two inverses.
+- **A6 — Lane A's readings for A3 are accepted (decided by the operator, 2026-11-30).** Lane A took
+  each reading below from d5, d8 and ADR-0085 D1 to build A3, and the operator accepted all seven on
+  2026-11-30.
+  - **A release fix is settled under the strict rule.** A published release is production wherever
+    its workspace sits (ADR-0085 D1), so only a person other than the admin's own confirms or
+    reverts a release fix, never `same_user`.
+  - **A fix's row names the release.** Its target is the release's id, its workspace the release's
+    node, and its claim key is empty: a release fix replaces and serves no version.
+  - **Revert.** Reverting a `release_repoint` ends the re-point, and `latest` resolves as it did
+    before the fix. Reverting a `release_withdraw` returns the release to `published`, which is d8's
+    "undone by re-pointing" for a withdrawal: `latest` resolves to it again. Either revert is
+    refused `admin.fix_superseded` once the workspace's `latest` has moved on since the fix (a
+    person's publish there, or another re-point), so a person fixes forward.
+  - **Confirming a loosening withdrawal acknowledges it.** The confirming person is another person
+    than the admin's, as ADR-0085 d9's acknowledgement needs, so the confirmation's commit also
+    journals `workspace.release_withdrawal_acknowledged`, and one alert ends, not two.
+  - **A person's next publish settles an open re-point.** The publish that ends a re-point
+    (ADR-0085 d13) settles that re-point's unconfirmed fix `superseded`, naming the published
+    release, in the publish's own commit, so no fix stays queued for an effect that has ended.
+  - **Two effect events.** ADR-0085 d12 lists no event for a re-point. The re-point and its end
+    are journalled `workspace.release_repointed` (`release_id` null when a revert ends it), and a
+    withdrawal's revert `workspace.release_reinstated`, each naming the fix, as ADR-0097 d2 has
+    every effect's own event name its act.
+
+## Readings lane E takes to build the import rollback (2026-11-30; decided by the operator, 2026-12-01)
+
+The v0.9.0 lane E builds d2's "roll back an import" with decision 7 (#472). Each reading below is
+where the text above is silent. The operator accepted all of them on 2026-12-01 (E1), with the two
+below from lane E's report:
+
+- **One shared rollback mark.** A held member carries one `rolled_back` mark in its
+  `import_provenance`, not one per rollback, and a revert clears it; two rollbacks of one import
+  cannot both be live.
+- **The console's Fix form** for release fixes and the import rollback is follow-up #555; the API
+  and `oml admin fix import-rollback` are the surfaces until then.
+
+- **The act.** `POST /v2/admin/fixes {act: import_rollback, target: <import id>, reason}`, and
+  `oml admin fix import-rollback <import> --reason`. The target is an import of the admin key's
+  tenant that has ended; a running one is `request.validation`, `details.field: /target`,
+  `details.reason: import_running`. It rides one `admin.act` of kind `fix`, narrowing (ADR-0097
+  d3), and reads the chain head before it classifies a member.
+- **Each member, as the head reads it.** The members are the versions the import recorded
+  (ADR-0084 d11, I14):
+  - a promoted version that is its claim's tip and whose key the import created (outcome `new`)
+    is **retired**, as a retire fix retires it;
+  - a promoted version that is its claim's tip and replaced one (`changed`, `conflict`,
+    `removed`) is **demoted**, restoring the tip it replaced, as a demote fix does;
+  - a held version is **marked** `import_rolled_back`: it stays held, and the held listing's
+    `import_provenance` reads `rolled_back: true`, so its reviewer rejects it;
+  - a promoted version that is no longer its claim's tip is **superseded** (decision 7) and left
+    alone;
+  - a version already rejected, demoted, withdrawn or erased is **skipped**, named with its state.
+  The fix's answer and `admin.fix` name every member with its outcome. A rollback whose members
+  are all superseded or skipped still records the act, so the import's roll back is journalled.
+- **A member's demotion or retirement is a fix of its own under the rollback.** Each is an
+  `admin_fixes` row with the rollback as its parent and its own `admin.fix` event, so the mark
+  on the version it serves, a release's overlay (d5) and d17's superseding of an earlier mark work
+  as for a single fix. The rollback's own row names the import as its target, no claim key, and its
+  members; the fix lists and the doctor count the rollback once, never its members.
+- **Settlement is the rollback's.** A person confirms or reverts the rollback, never one member,
+  under the settlement rule of the import's target workspace. Confirming settles every member fix
+  still unconfirmed, after R2 by key and by person over each retirement the admin wrote, as
+  confirming a retire fix does. Reverting undoes the rollback member by member (d8): each member
+  whose claim still serves what the rollback made it serve is restored as a revert restores a
+  demote or retire fix, each journalled `admin.fix_reverted` naming the member's fix; a member
+  whose claim has moved since is left, its fix settled `superseded` naming the rollback, and named
+  `superseded` in the answer; every `import_rolled_back` mark is cleared. A member the reverting
+  person may not restore under R2 refuses the whole revert, so another person reverts it.
+- **`loosens_guardrail`** is set when a demoted or retired member was an instruction-class tip
+  (d6), as for a single fix.
+
+## Readings of the v0.9.0 review's fix round (2026-12-01), decided by the operator, 2026-12-01
+
+The independent review of PR #557 found places where the text above is silent. Each reading below
+was taken to fix a finding and marked for the operator on PR #559; the operator accepted every one
+on 2026-12-01 (F2-1): each is **decided by the operator, 2026-12-01**.
+
+- **H1 — A rollback member the act cannot take is skipped and named (d2, decision 7; finding
+  imports-2).** Lane E's reading demotes a `removed` member to restore the tip it replaced, but no
+  demotion takes a retirement (d16), a vocabulary claim is neither demoted nor retired, and a
+  frozen workspace refuses both. Such a member is named `skipped` with its `state`: `retirement`,
+  `vocabulary`, `frozen`, or `refused` for any other refusal of that member alone, and the rest of
+  the import is still rolled back. A store failure or a moved head still refuses the act.
+  *Rejected:* refusing the whole rollback, which decision 7 rejects because it blocks containment;
+  building a retirement's demotion, which d16 does not have.

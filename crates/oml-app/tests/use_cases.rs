@@ -182,6 +182,7 @@ fn issue_req(role: Role, principal: &str, grants: Vec<GrantRequest>) -> IssueKey
         requests_per_minute: None,
         person: None,
         create_workspaces: Vec::new(),
+        binding: None,
     }
 }
 
@@ -2583,6 +2584,8 @@ async fn issuance_journals_the_key_then_each_grant_with_its_own_seq_as_its_epoch
             "user": null,
             // Sent none, the issuance default (ADR-0037 d4).
             "guardrail_scope": "ancestors",
+            // An agent key's default binding (ADR-0085 d7).
+            "binding": {"kind": "latest"},
         })
     );
     for record in &issued.access.grants {
@@ -6454,6 +6457,7 @@ fn default_verdict(verdict: Verdict, reason: Option<&str>, idem: &str) -> Verdic
         verdict,
         reason: reason.map(str::to_owned),
         idempotency_key: idem.to_owned(),
+        attests_not_source_author: false,
     }
 }
 
@@ -6648,6 +6652,7 @@ async fn operator_key(store: &MemStore, tenant: Uuid) -> String {
         pending_act: None,
         suspended: None,
         issuer_person: None,
+        binding: oml_domain::binding::KeyBinding::default(),
     };
     seal_onto(
         store,
@@ -10939,6 +10944,7 @@ async fn a_person_key_with_a_crew_bulk_approves_a_memory_and_is_refused_a_guardr
                 artifact_ids: vec![memory, rule],
                 reason: None,
                 idempotency_key: "bulk-1".to_owned(),
+                attests_not_source_author: false,
             },
         )
         .await
@@ -12478,8 +12484,11 @@ async fn a_validated_workspaces_crew_record_can_still_be_updated() {
 /// frozen is not read-only-dead).
 #[tokio::test]
 async fn a_validated_workspace_still_serves_recall_and_get_of_its_promoted_claims() {
-    let app = app();
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    let store = MemStore::new();
+    let app = app_over(store.clone());
     let (boot, crew) = tenant(&app).await;
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = &boot.admin_key.value;
     let writer = agent(&app, admin, "crew/agent-7", crew).await;
     let rhea = issue(&app, admin, Role::Reader, "rhea", crew).await;
@@ -12600,7 +12609,12 @@ async fn the_status_read_lists_the_live_transition_and_the_policy_in_force() {
     assert_eq!(view.status, WorkspaceStatus::Development);
     assert_eq!(
         view.policy,
-        json!({ "k": 1, "required_roles": ["reviewer"] })
+        json!({
+            "k": 1,
+            "required_roles": ["reviewer"],
+            "gates": ["scan", "tests", "impact"],
+            "gates_default": true,
+        })
     );
     assert_eq!(view.pending, vec![seen_by_another(&first)]);
 
@@ -14696,7 +14710,12 @@ async fn the_workspace_read_serves_the_policy_in_force_and_the_nodes_live_propos
         .expect("the status read");
     assert_eq!(
         info.policy,
-        json!({ "k": 1, "required_roles": ["reviewer"] })
+        json!({
+            "k": 1,
+            "required_roles": ["reviewer"],
+            "gates": ["scan", "tests", "impact"],
+            "gates_default": true,
+        })
     );
     assert_eq!(info.policy, status.policy);
     assert_eq!(info.pending_transitions, vec![seen_by_another(&proposal)]);
@@ -16843,7 +16862,14 @@ async fn a_test_case_needs_its_shape_and_a_test_key() {
     let shape = Some(oml_app::types::KindFields::Test {
         shape: oml_app::domain::claim_kinds::TestShape::Recall,
     });
-    let case = |idem: &str| kind_req(idem, MemoryKind::Test, "query: runbook", crew);
+    let case = |idem: &str| {
+        kind_req(
+            idem,
+            MemoryKind::Test,
+            r#"{"query":"runbook","expected":["doc/runbook"],"within":3}"#,
+            crew,
+        )
+    };
     let err = app
         .submit_memory(
             &writer.value,
@@ -16920,7 +16946,12 @@ async fn an_agent_reviewer_key_is_refused_on_a_skill_and_approves_a_document_and
             shape: oml_app::domain::claim_kinds::TestShape::Document,
         }),
         claim_key: Some("test/runbook-parses".to_owned()),
-        ..kind_req("a3", MemoryKind::Test, "key: doc/runbook", crew)
+        ..kind_req(
+            "a3",
+            MemoryKind::Test,
+            r#"{"document":"doc/runbook"}"#,
+            crew,
+        )
     })
     .await;
     for id in [document, case] {
@@ -17284,6 +17315,7 @@ async fn a_lane_claim_a_crew_key_holds_is_not_counted_for_its_verdict_without_a_
                 verdict: Verdict::Approve,
                 reason: None,
                 idempotency_key: "v-no-serve".to_owned(),
+                attests_not_source_author: false,
             },
         )
         .await
@@ -18006,8 +18038,11 @@ async fn the_author_key_reads_its_own_held_guardrail_with_include_own_held() {
 /// keeps its own effect (ADR-0080 d10, d16).
 #[tokio::test]
 async fn a_held_guardrail_inside_an_in_progress_root_is_served_marked_and_asks() {
-    let app = app();
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    let store = MemStore::new();
+    let app = app_over(store.clone());
     let (boot, crew, _team, writer, reviewer) = guardrail_tenant(&app).await;
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = &boot.admin_key.value;
     put_in_progress(&app, &reviewer.value, crew).await;
     let rail = promoted(
@@ -18050,8 +18085,11 @@ async fn a_held_guardrail_inside_an_in_progress_root_is_served_marked_and_asks()
 /// not served, so the promoted rule stays in force (ADR-0080 d10).
 #[tokio::test]
 async fn a_held_edit_never_loosens_the_promoted_rule() {
-    let app = app();
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    let store = MemStore::new();
+    let app = app_over(store.clone());
     let (boot, crew, _team, writer, reviewer) = guardrail_tenant(&app).await;
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = &boot.admin_key.value;
     put_in_progress(&app, &reviewer.value, crew).await;
     let strict = promoted(
@@ -18110,8 +18148,11 @@ async fn a_held_edit_never_loosens_the_promoted_rule() {
 /// (ADR-0080 d10, d16).
 #[tokio::test]
 async fn held_steering_follows_the_promoted_rows_prefixed_unreviewed() {
-    let app = app();
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    let store = MemStore::new();
+    let app = app_over(store.clone());
     let (boot, crew, _team, writer, reviewer) = guardrail_tenant(&app).await;
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = &boot.admin_key.value;
     let approved = promoted(
         &app,
@@ -18684,8 +18725,11 @@ async fn an_admin_key_is_not_offered_another_keys_held_skill() {
 /// dropped first, and the approved rule keeps its line (ADR-0080 d10).
 #[tokio::test]
 async fn held_guardrails_never_hide_an_approved_rule_over_the_cap() {
-    let app = app();
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    let store = MemStore::new();
+    let app = app_over(store.clone());
     let (boot, crew, _team, writer, reviewer) = guardrail_tenant(&app).await;
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = &boot.admin_key.value;
     put_in_progress(&app, &reviewer.value, crew).await;
     let rail = promoted(
@@ -18723,8 +18767,11 @@ async fn held_guardrails_never_hide_an_approved_rule_over_the_cap() {
 /// inside an in-progress root too (ADR-0030 d4).
 #[tokio::test]
 async fn include_unreviewed_false_leaves_held_steering_out_inside_an_in_progress_root() {
-    let app = app();
+    // The suite reads as `tip` keys do (ADR-0085 d7).
+    let store = MemStore::new();
+    let app = app_over(store.clone());
     let (boot, crew, _team, writer, reviewer) = guardrail_tenant(&app).await;
+    store.keep_keys_at_tip(boot.tenant_id);
     let admin = &boot.admin_key.value;
     put_in_progress(&app, &reviewer.value, crew).await;
     let held = app

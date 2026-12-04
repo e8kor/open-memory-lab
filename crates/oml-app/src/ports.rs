@@ -67,6 +67,10 @@ pub enum StoreError {
     /// committing transaction; the commit wrote nothing (ADR-0089 d8).
     #[error("fix {fix_id} is no longer unconfirmed")]
     FixSettled { fix_id: Uuid },
+    /// A Keep found the import erasure notice no longer open inside the
+    /// committing transaction; the commit wrote nothing (ADR-0084 d13).
+    #[error("notice {notice_id} is not an open import erasure notice")]
+    NoticeNotOpen { notice_id: Uuid },
     /// A fix's mark found no version to mark where the fix names one; the
     /// commit wrote nothing (ADR-0089 d7).
     #[error("fix {fix_id} names a served version the store does not hold")]
@@ -325,6 +329,13 @@ pub enum MetadataFold {
         expiry: Option<EventTime>,
         requests_per_minute: Option<u32>,
     },
+    /// `key.binding_set`: the live key's binding becomes `binding` from this
+    /// commit on. The store refuses a key it does not hold and a revoked
+    /// key (event-catalog.md `key.binding_set`; ADR-0085 d7).
+    KeyBindingSet {
+        key_id: Uuid,
+        binding: oml_domain::binding::KeyBinding,
+    },
     /// `key.converted`: the live admin bearer key becomes a `maintenance`
     /// key from this commit on, keeping its id and hash. The store refuses
     /// any other key (ADR-0097 d18).
@@ -510,6 +521,9 @@ pub enum MetadataFold {
     /// they do not name; a lost one writes nothing and refuses with
     /// [`StoreError::TipMoved`] naming the first id (ADR-0089 d16; ADR-0005
     /// d2, amended 2026-11-17).
+    /// `lifecycle.erase`: the claim's versions are erased, and every
+    /// undismissed `import_erasure` notice naming one of them is cleared,
+    /// since the erasure is the act it asked for (ADR-0084 d13).
     ClaimErased {
         memory_ids: Vec<Uuid>,
     },
@@ -605,6 +619,13 @@ pub enum MetadataFold {
     NoticeDismissed {
         notice_id: Uuid,
         recipient: oml_domain::name::Name,
+    },
+    /// `import.erasure_notice_kept`: every recipient's row of the import
+    /// erasure notice is dismissed (ADR-0084 d13; decision 8 of
+    /// 2026-11-29); a notice with no undismissed row is refused with
+    /// [`StoreError::Backend`], which the use case's own check rules out.
+    ImportErasureNoticeKept {
+        notice_id: Uuid,
     },
     /// `operator.recovery_requested`: the recovery's row, `requested`
     /// (ADR-0097 d19). A tenant holds one requested recovery at a time; a
@@ -743,6 +764,138 @@ pub enum MetadataFold {
         workspace_id: Uuid,
         to: WorkspaceStatus,
         ratifier_key_id: Uuid,
+    },
+    /// `workspace.release_proposed`: the candidate's row, `proposed` with no
+    /// label, its `proposed_seq` and `proposed_at` this commit's, and its
+    /// manifest's members. The store refuses a node its tenant does not
+    /// hold, a release id it holds already, a record that is not
+    /// `proposed` or that carries a label, and members whose count is not
+    /// the record's `member_count` (ADR-0085 d1, D3; migration 0080).
+    ///
+    /// The third part is the gate records the proposal writes against the
+    /// digest: gate 1 (`passed`, or `off` where the node's gate list leaves
+    /// it out) and gate 2 (ADR-0086 d6).
+    ReleaseProposed(
+        Box<(
+            oml_domain::release::ReleaseRecord,
+            Vec<oml_domain::release::ReleaseMember>,
+            Vec<oml_domain::release::GateRecord>,
+        )>,
+    ),
+    /// `workspace.release_ratified`: the `proposed` row becomes `published`
+    /// with `label`, its publisher, `published_seq` and `published_at` this
+    /// commit's; an admin's re-point of the release's workspace ends (d13).
+    /// The store refuses a row that is not `proposed` and a label the
+    /// workspace already holds, writing nothing (D3; ADR-0026 d10).
+    ReleaseRatified {
+        release_id: Uuid,
+        label: String,
+        publisher_key_id: Uuid,
+        publisher_person: Option<oml_domain::name::Name>,
+        /// The unconfirmed `release_repoint` fix whose re-point this publish
+        /// ends: settled `superseded`, naming this release, in the same
+        /// transaction (ADR-0089, lane A's reading of 2026-11-30).
+        ends_repoint: Option<Uuid>,
+        /// The gate records the publish writes for the candidate's digest:
+        /// gate 5, and gates 3 and 4 where the publish settles them (an
+        /// `off` gate, or gate 4 computed under the publisher's key), each
+        /// upserted (ADR-0086 d6; lane D's readings of 2026-11-30).
+        gates: Vec<oml_domain::release::GateRecord>,
+    },
+    /// `workspace.release_withdrawn`: the `published` row becomes
+    /// `withdrawn`, keeping its label, with who withdrew it, why, and
+    /// whether it loosened a guardrail (d9). A row that is not `published`
+    /// is refused.
+    ReleaseWithdrawn {
+        release_id: Uuid,
+        by_key_id: Uuid,
+        by_person: Option<oml_domain::name::Name>,
+        reason: Option<String>,
+        loosens_guardrail: bool,
+    },
+    /// `workspace.release_withdrawal_acknowledged`: a loosening withdrawal
+    /// is acknowledged by `by_person` (d9). A row that is not a withdrawn,
+    /// loosening, unacknowledged one is refused.
+    ReleaseAcknowledged {
+        release_id: Uuid,
+        by_key_id: Uuid,
+        by_person: Option<oml_domain::name::Name>,
+    },
+    /// An admin's release rollback re-points `pointer.workspace_id`'s
+    /// `latest` to `pointer.release_id`, a published release of that
+    /// workspace (d13). The store refuses any other release.
+    ReleasePointerSet(oml_domain::release::LatestPointer),
+    /// The revert of a `release_repoint` fix (`admin.fix_reverted`): the
+    /// workspace's re-point ends, compare-and-delete on `fix_id`; a pointer
+    /// another act set, or none, is refused (ADR-0089 d8; lane A's reading
+    /// of 2026-11-30).
+    ReleasePointerCleared {
+        workspace_id: Uuid,
+        fix_id: Uuid,
+    },
+    /// `workspace.test_run`: the run's row with its full result, the
+    /// caller's account's `test_runs` meter counted once, the tenant's
+    /// runs older than 90 days dropped, and, for a gate run, gate 3's
+    /// record of the release upserted (ADR-0086 d2, d3, d5; decision 15 of
+    /// 2026-11-29; migration 0082).
+    TestRunRecorded(
+        Box<(
+            crate::types::TestRunRecord,
+            Option<(Uuid, oml_domain::release::GateRecord)>,
+        )>,
+    ),
+    /// `workspace.impact_report`: the report cached for its candidate
+    /// digest and read scope, replacing an older one of the same pair,
+    /// and, computed under a ratifier's key, gate 4's record upserted
+    /// (ADR-0087 d3, d7; ADR-0086 d6; migration 0084).
+    ImpactReported(
+        Box<(
+            crate::types::ImpactRecord,
+            Option<oml_domain::release::GateRecord>,
+        )>,
+    ),
+    /// `workspace.gate_override`: the release's gate record replaced by
+    /// `record`, which carries the new override and the outcome it gives
+    /// (ADR-0086 d6). A gate with no record is refused.
+    GateOverridden {
+        release_id: Uuid,
+        record: oml_domain::release::GateRecord,
+    },
+    /// `workspace.gates_proposed`: a pending gate-list proposal (d6;
+    /// decision 15). The store refuses an id it holds already.
+    GatesProposed(crate::types::GateListProposal),
+    /// `workspace.gates_set`: the pending proposal is ratified by
+    /// `ratifier_key_id` and its list is in force. A proposal already
+    /// ratified is refused.
+    GatesSet {
+        proposal_id: Uuid,
+        ratifier_key_id: Uuid,
+    },
+    /// `workspace.gates_withdrawn` or `workspace.gates_rejected`: the
+    /// pending proposal ends `end` by `key_id`, the list in force
+    /// unchanged. A proposal no longer pending is refused (ADR-0086 F1-1).
+    GatesEnded {
+        proposal_id: Uuid,
+        end: crate::types::ProposalEnd,
+        key_id: Uuid,
+    },
+    /// `workspace.transition_withdrawn` or `workspace.transition_rejected`:
+    /// the pending row `transition_id` becomes `withdrawn` or `rejected` by
+    /// `key_id`, the node's status unchanged. A row no longer pending is
+    /// [`StoreError::TransitionStale`] (ADR-0009 d3 as ADR-0086 F1-1
+    /// amends it).
+    TransitionEnded {
+        transition_id: Uuid,
+        end: crate::types::ProposalEnd,
+        key_id: Uuid,
+    },
+    /// The revert of a `release_withdraw` fix (`admin.fix_reverted`): the
+    /// `withdrawn` row returns to `published`, its withdrawal and
+    /// acknowledgement cleared; the journal keeps both events. A row that
+    /// is not `withdrawn` is refused (ADR-0089 d8; lane A's reading of
+    /// 2026-11-30).
+    ReleaseReinstated {
+        release_id: Uuid,
     },
     /// `claim_edge.proposed`: the edge row, pending with no ratifier. The
     /// store refuses an endpoint or a proposer key its tenant does not hold,
@@ -1265,15 +1418,22 @@ pub trait JournalStore: Retriever + Send + Sync {
     ) -> impl Future<Output = Result<crate::types::UploadStats, StoreError>> + Send;
 
     /// The target workspace as an import from the source
-    /// (`source_server_id`, `source_tenant_id`) sees it: each claim key's
-    /// latest held or promoted version, what imports from that source
-    /// wrote, and the ledger (ADR-0084 R10, R11).
+    /// (`source_server_id`, `source_tenant_id`, `source_workspace`) sees
+    /// it: each claim key's latest held or promoted version, what imports
+    /// from that source workspace wrote, and its ledger (ADR-0084 R10, R11,
+    /// the fix-round reading of 2026-12-01). An import recorded before
+    /// v0.9.0, whose source workspace is `""`, counts as any workspace's
+    /// last write of a key but never as a workspace's own imported key;
+    /// with no ledger row for the workspace the view takes the pre-v0.9.0
+    /// row, else another workspace's pin alone, with no export instant and
+    /// no release.
     fn import_target_view(
         &self,
         tenant_id: Uuid,
         target_workspace_id: Uuid,
         source_server_id: &str,
         source_tenant_id: &str,
+        source_workspace: &str,
     ) -> impl Future<Output = Result<crate::types::ImportTargetView, StoreError>> + Send;
 
     /// Binds the import's upload, pins the source's key and inserts the
@@ -1330,6 +1490,16 @@ pub trait JournalStore: Retriever + Send + Sync {
         version: &crate::types::ImportedVersion,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
+    /// Every version the import `import_id` recorded, in the order it
+    /// wrote them, with each one's outcome (ADR-0084 d11, I14): the members
+    /// an import rollback reads (ADR-0089 d2; #472). `provenance` is not
+    /// read and answers null.
+    fn import_members(
+        &self,
+        tenant_id: Uuid,
+        import_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<crate::types::ImportedVersion>, StoreError>> + Send;
+
     /// The version's `import_provenance`, or `None` for a version no
     /// import wrote (ADR-0084 d4).
     fn import_provenance(
@@ -1337,6 +1507,24 @@ pub trait JournalStore: Retriever + Send + Sync {
         tenant_id: Uuid,
         memory_id: Uuid,
     ) -> impl Future<Output = Result<Option<Value>, StoreError>> + Send;
+
+    /// The ids of the promoted, non-retirement tips on `nodes`, read in one
+    /// statement: the "approved, not in a release" count (ADR-0083 d11;
+    /// decision 14 of 2026-11-29).
+    fn promoted_tip_ids(
+        &self,
+        tenant_id: Uuid,
+        nodes: &[Uuid],
+    ) -> impl Future<Output = Result<Vec<Uuid>, StoreError>> + Send;
+
+    /// The `import_provenance` of each of `memory_ids` an import wrote,
+    /// read in one statement; a version no import wrote is absent (ADR-0084
+    /// d4; ADR-0083 d11, the held listing's evidence).
+    fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> impl Future<Output = Result<Vec<(Uuid, Value)>, StoreError>> + Send;
 
     /// Ends a `running` import `failed` with its counts and refusals so
     /// far; nothing is journalled for a failure (ADR-0084 d11).
@@ -1858,6 +2046,16 @@ pub trait JournalStore: Retriever + Send + Sync {
         }
     }
 
+    /// Whether an allowlist entry naming `user` is disabled (ADR-0068 d8):
+    /// a disabled person stands as neither an admin person nor a reviewer
+    /// where ADR-0085 R1 and R4 read a person. `false` for a name no entry
+    /// holds.
+    fn person_disabled(
+        &self,
+        tenant_id: Uuid,
+        user: &Name,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
     /// Whether the tenant never had two live admin persons, and its admin
     /// persons with the acceptance of each flag, in one read (ADR-0097 d10,
     /// d11).
@@ -2215,6 +2413,15 @@ pub trait JournalStore: Retriever + Send + Sync {
         workspace_id: Uuid,
     ) -> impl Future<Output = Result<Vec<WorkspaceRecord>, StoreError>> + Send;
 
+    /// Whether the workspace's own promoted tips, of any kind, hold at least
+    /// one claim: what ADR-0085 O2 reads before D2 refuses a release-bound
+    /// read there. One indexed existence check.
+    fn workspace_holds_promoted(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
     /// The node's immediate children, ordered by name in byte order: the
     /// order the workspace read serves them in (ADR-0025 d14). Names are
     /// unique in the tenant, so no two children tie (ADR-0026 d1).
@@ -2231,6 +2438,100 @@ pub trait JournalStore: Retriever + Send + Sync {
         tenant_id: Uuid,
         transition_id: Uuid,
     ) -> impl Future<Output = Result<Option<TransitionRecord>, StoreError>> + Send;
+
+    /// The release `release_id`, in any state; `None` for one this tenant
+    /// does not hold (ADR-0085 d1, D3).
+    fn release(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> impl Future<Output = Result<Option<oml_domain::release::ReleaseRecord>, StoreError>> + Send;
+
+    /// The releases of `workspace_id`, or of the whole tenant for `None`,
+    /// in `state` when given, oldest proposal first (ADR-0085 d12, d13).
+    fn releases(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+        state: Option<oml_domain::release::ReleaseState>,
+    ) -> impl Future<Output = Result<Vec<oml_domain::release::ReleaseRecord>, StoreError>> + Send;
+
+    /// The manifest of `release_id`, in [`oml_domain::release::sort_members`]
+    /// order; empty for a release this tenant does not hold (d1).
+    fn release_members(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<oml_domain::release::ReleaseMember>, StoreError>> + Send;
+
+    /// The release a `latest` binding reads for `workspace_id` (ADR-0085 d6,
+    /// d13): over the node and its ancestors, each node's live admin
+    /// re-point or else its newest published release, and the newest of
+    /// those; `None` when none is published.
+    fn latest_published(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<Option<oml_domain::release::ReleaseRecord>, StoreError>> + Send;
+
+    /// Whether a published or withdrawn release covers `workspace_id`, one
+    /// on the node or an ancestor (ADR-0084 D4, as decided 2026-11-29).
+    fn has_release(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// The gate records of `release_id`, in gate order: scan, review,
+    /// tests, impact, publish (ADR-0086 d6; migrations 0083, 0084).
+    fn release_gates(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<oml_domain::release::GateRecord>, StoreError>> + Send;
+
+    /// The test run `run_id` of this tenant, `None` for one it does not
+    /// hold or one past its 90 days (ADR-0086 d3; decision 15).
+    fn test_run(
+        &self,
+        tenant_id: Uuid,
+        run_id: Uuid,
+    ) -> impl Future<Output = Result<Option<crate::types::TestRunRecord>, StoreError>> + Send;
+
+    /// How many gate runs, or advisory runs when `gate` is false,
+    /// `workspace_id` recorded at or after `since` (decision 15's hourly
+    /// caps, counted apart since F1-2 of 2026-12-01).
+    fn test_runs_since(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        since: &EventTime,
+        gate: bool,
+    ) -> impl Future<Output = Result<u32, StoreError>> + Send;
+
+    /// The cached impact report of `release_id` for `scope_digest`, if any
+    /// (ADR-0087 d3).
+    fn impact_report(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        scope_digest: &str,
+    ) -> impl Future<Output = Result<Option<crate::types::ImpactRecord>, StoreError>> + Send;
+
+    /// The gate-list proposals of `workspace_id`, or of the whole tenant
+    /// for `None`, oldest first (ADR-0086 d6; decision 15).
+    fn gate_lists(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+    ) -> impl Future<Output = Result<Vec<crate::types::GateListProposal>, StoreError>> + Send;
+
+    /// The live admin re-point of `workspace_id`'s `latest`, if any (d13).
+    fn release_pointer(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> impl Future<Output = Result<Option<oml_domain::release::LatestPointer>, StoreError>> + Send;
 
     /// Every `pending` proposal on the node, in the order they were
     /// proposed (`proposed_seq`); empty for a node this tenant does not
@@ -2504,6 +2805,24 @@ pub trait WebStore: JournalStore {
     /// reads (ADR-0097 d19, d27; D27 of 2026-11-28). Reserved keys hold no
     /// admin role and are not among them.
     fn live_admin_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
+
+    /// Every live bearer key of the tenant used by an agent or a service,
+    /// outside a user root, that reads at `tip`, in name order: doctor's
+    /// `binding.tip_agent_key` reads which of them lie outside every
+    /// in-progress audience (ADR-0085 d7, d12; decision 4 of 2026-11-29).
+    fn live_tip_agent_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
+
+    /// Every live bearer key of the tenant whose role is not `admin`, in
+    /// name order: the keys a release's consumers read counts by binding
+    /// (ADR-0085 d8). Reserved keys are revoked at issuance and not among
+    /// them.
+    fn live_reading_keys(
         &self,
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
@@ -3309,6 +3628,26 @@ pub trait RequestObserver: Send + Sync {
         let _ = n;
     }
 
+    /// A release-bound read served the promoted tip, marked
+    /// `binding_fallback: tip` (`oml_binding_fallback_total`; ADR-0085
+    /// d12).
+    fn binding_fallback(&self) {}
+
+    /// A release-bound read refused `release.none_published`
+    /// (`oml_binding_refused_total`; ADR-0085 D2).
+    fn binding_refused(&self) {}
+
+    /// A person's key served a workspace's tip under R1(a) of 2026-12-01,
+    /// marked `binding_fallback: tip`, which is no D2 fallback
+    /// (`oml_binding_reviewer_tip_total`; finding r2-new-5).
+    fn binding_reviewer_tip(&self) {}
+
+    /// A release-bound read's members and admin-fix overlay were read in
+    /// `seconds` (`oml_release_read_join_seconds`; ADR-0085 d12).
+    fn release_read_join(&self, seconds: f64) {
+        let _ = seconds;
+    }
+
     /// A curator key committed an act: `reject`, `retire`, `flag` or
     /// `write` (ADR-0030 d5, d9).
     fn curation(&self, act: &'static str) {
@@ -3319,6 +3658,31 @@ pub trait RequestObserver: Send + Sync {
     /// (ADR-0089 d6, d15).
     fn admin_fix(&self, act: &'static str, loosens_guardrail: bool) {
         let _ = (act, loosens_guardrail);
+    }
+
+    /// A person withdrew a published release, and whether it loosened a
+    /// guardrail (ADR-0085 d9, d12: `oml_release_withdrawals_total`).
+    fn release_withdrawn(&self, loosens_guardrail: bool) {
+        let _ = loosens_guardrail;
+    }
+
+    /// A test run finished, its seconds and its failing cases (ADR-0086
+    /// Consequences: `oml_test_run_seconds`, `oml_test_cases_failed_total`).
+    fn test_run_finished(&self, seconds: f64, failed: u64) {
+        let _ = (seconds, failed);
+    }
+
+    /// A ratifier overrode a gate's case or finding (ADR-0086
+    /// Consequences: `oml_gate_overrides_total{gate}`).
+    fn gate_overridden(&self, gate: &'static str) {
+        let _ = gate;
+    }
+
+    /// An impact report was computed, its seconds and blocking findings
+    /// (ADR-0087 Consequences: `oml_impact_report_seconds`,
+    /// `oml_impact_blocking_findings_total`).
+    fn impact_report_computed(&self, seconds: f64, blocking: u64) {
+        let _ = (seconds, blocking);
     }
 }
 

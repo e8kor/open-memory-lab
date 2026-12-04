@@ -10,7 +10,9 @@ answers: how a workspace is shared with every key of its tenant without a grant 
 **Status:** accepted design · 2026-11-26, decided by the operator, who answered the record's three
 readings the same day. The answer on default recall (d3) differs from the draft's recommendation,
 and every rule that rested on that recommendation is re-derived here (marked **re-derived**).
-Each answer is marked **decided by the operator, 2026-11-26** where it applies.
+Each answer is marked **decided by the operator, 2026-11-26** where it applies. Amended
+2026-11-29 by the operator (a public node with no published release is skipped and named for a
+`latest` key; the amendment of 2026-11-29 at the end of this record).
 
 **Release:** v0.8.6, built. It builds on [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md)'s
 admin-act envelope and lands after it in the same release.
@@ -138,7 +140,9 @@ Decided, and built in v0.8.6.
   covers the node alone (d5), so ADR-0080 d16's sharing of an in-progress subtree with its
   ancestors never passes through it. Retired versions are served as to any reader; an admin fix's
   marked overlay is served marked, as ADR-0089 serves it to any reader; release bindings, once
-  built, apply to the public reach as to any grant (ADR-0085). Each row keeps its `principal`, its
+  built, apply to the public reach as to any grant (ADR-0085). *(Made precise 2026-11-29 by the
+  operator, decision 2 at the end of this record: a public node with no published release is
+  skipped and named for a `latest` key, never refusing the read.)* Each row keeps its `principal`, its
   `promoted_at` and its lineage fields under ADR-0025 d3's readability rule, so `derives_from`
   names only versions the key reads. A public `universe` node keeps ADR-0044 d9's serving: origin
   `universe`, no author, no lineage below it.
@@ -419,3 +423,28 @@ left; each is the lane's recommendation and is recorded here before the code tha
 | **Serving public rows without author and source** | Hides the evidence that makes a governed workspace worth sharing; the operator kept authorship (2026-11-26). |
 | **Set by a workspace reviewer, like `accept_federated`** | `accept_federated` grants nothing; `public` grants a read to keys that had none, which is widening, an admin act (ADR-0097 d5). |
 | **Anonymous or cross-tenant reads** | Each needs its own record on the boundary it crosses; the operator asked for every key of the tenant. |
+
+## Amendment of 2026-11-29: a public node with no published release is skipped for a `latest` key (amends d4; ADR-0085 D2)
+
+The v0.9.0 build plan left twenty decisions for the operator, who accepted every recommendation on
+2026-11-29; [ADR-0085](ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)'s
+section of that date lists where each is recorded. This record holds
+decision 2, **decided by the operator, 2026-11-29**. Not built; #415 builds it with the bindings.
+
+- **Decision 2 — A public node reached `via: public` is read as ADR-0085 O3 reads a federated
+  source.**
+  - d3 makes every default recall search every public node the key reads. Under ADR-0085's D2, a
+    public `protected` node with approved content and no published release would refuse every
+    `latest` key's default recall in the tenant, `release.none_published`, so one admin's flag
+    would stop every agent of the tenant.
+  - For a `latest` or pinned key, a public node reached only through its flag, outside the key's
+    own scope, is read at its latest published, not withdrawn release. One with none is skipped
+    and named in `search.sources` with `none_published`, and the read is served from the scope and
+    the other nodes.
+  - D2's whole-read refusal stays for the workspaces the key's own scope serves, a public node
+    among them when the key's scope is that node or reaches it through a grant.
+  - d4's "release bindings, once built, apply to the public reach as to any grant" holds with this
+    reading.
+  - *Rejected:* refusing the whole read, under which one admin's flag stops every agent of the
+    tenant; ADR-0085 O2's `universe` exemption, serving the node's promoted rows, because a public
+    node is production content that no second person published.

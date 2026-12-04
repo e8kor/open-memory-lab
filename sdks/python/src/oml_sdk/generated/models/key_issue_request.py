@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.grant_request import GrantRequest
+    from ..models.key_binding import KeyBinding
     from ..models.new_workspace_request import NewWorkspaceRequest
 
 
@@ -30,6 +31,12 @@ class KeyIssueRequest:
             names hold; a creation that sends that form is request.validation. Unique in its namespace, immutable, never
             released; compared byte for byte, never lowercased (docs/api/http-api.md, Names and ids; ADR-0026 d1, d2).
             References use NameRef.
+        binding (KeyBinding | Unset): What a key reads through (ADR-0085 d6): tip, the promoted tip as before releases;
+            latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published
+            label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a
+            key an admin issued at tip while its tenant had one person (decision 4 of 2026-11-29), and reviewer_tip a key an
+            admin or a reviewer of its workspace issued at tip (R1 of 2026-12-01): the server's marks and never a caller's.
+            Since v0.9.0.
         grants (list[GrantRequest] | Unset): Taken exactly as sent, except that a user key other than a submitter key
             also gets a reader grant on the universe node alone (ADR-0025 d2; ADR-0044 d3; a submitter recalls nothing,
             ADR-0093 d2). The CLI's reader grant beside a contributor key's submitter grant is sent here like any other
@@ -96,6 +103,7 @@ class KeyIssueRequest:
 
     role: Role
     name: str
+    binding: KeyBinding | Unset = UNSET
     grants: list[GrantRequest] | Unset = UNSET
     user: str | Unset = UNSET
     default_workspace: str | Unset = UNSET
@@ -116,6 +124,10 @@ class KeyIssueRequest:
         role = self.role.value
 
         name = self.name
+
+        binding: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.binding, Unset):
+            binding = self.binding.to_dict()
 
         grants: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.grants, Unset):
@@ -181,6 +193,8 @@ class KeyIssueRequest:
                 "name": name,
             }
         )
+        if binding is not UNSET:
+            field_dict["binding"] = binding
         if grants is not UNSET:
             field_dict["grants"] = grants
         if user is not UNSET:
@@ -217,12 +231,20 @@ class KeyIssueRequest:
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.grant_request import GrantRequest
+        from ..models.key_binding import KeyBinding
         from ..models.new_workspace_request import NewWorkspaceRequest
 
         d = dict(src_dict)
         role = Role(d.pop("role"))
 
         name = d.pop("name")
+
+        _binding = d.pop("binding", UNSET)
+        binding: KeyBinding | Unset
+        if isinstance(_binding, Unset):
+            binding = UNSET
+        else:
+            binding = KeyBinding.from_dict(_binding)
 
         _grants = d.pop("grants", UNSET)
         grants: list[GrantRequest] | Unset = UNSET
@@ -303,6 +325,7 @@ class KeyIssueRequest:
         key_issue_request = cls(
             role=role,
             name=name,
+            binding=binding,
             grants=grants,
             user=user,
             default_workspace=default_workspace,

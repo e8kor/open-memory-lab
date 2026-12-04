@@ -9,6 +9,12 @@ from attrs import define as _attrs_define
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.rescan_report_binding_guardrail_fallbacks_item import (
+        RescanReportBindingGuardrailFallbacksItem,
+    )
+    from ..models.rescan_report_binding_withdrawn_pins_item import (
+        RescanReportBindingWithdrawnPinsItem,
+    )
     from ..models.rescan_report_by_rule_item import RescanReportByRuleItem
     from ..models.rescan_report_findings_item import RescanReportFindingsItem
     from ..models.rescan_report_flagged_creates_item import (
@@ -80,6 +86,46 @@ class RescanReport:
         fixes_reverted (int | Unset): Fixes a person reverted.
         key_links_pending (int | Unset): Live keys whose link to a person waits on that person's acceptance (ADR-0085
             d16).
+        binding_fallback_keys (int | Unset): Latest or pinned keys this process served the promoted tip, marked
+            binding_fallback, because a workspace they read has no published release, since it started: doctor's
+            binding.fallback (ADR-0085 d12). A read R1 grants counts in binding_reviewer_tip_read_keys instead. Since
+            v0.9.0.
+        gate_impact_stale (int | Unset): Candidates the impact gate applies to whose report is missing for their digest
+            or older than the newest approval in the node's subtree: doctor's gate.impact_stale (ADR-0087 Consequences).
+            Since v0.9.0.
+        binding_withdrawn_pin_keys (int | Unset): Live keys pinned to a release since withdrawn: doctor's
+            binding.pin_withdrawn (ADR-0085 d6, d12). Since v0.9.0.
+        binding_withdrawn_pins (list[RescanReportBindingWithdrawnPinsItem] | Unset): Each live key pinned to a withdrawn
+            release, with the workspace and label; empty to a maintenance key (ADR-0085 d12; ADR-0097 d18). Since v0.9.0.
+        binding_guardrail_fallback_count (int | Unset): Key and workspace pairs this process served a guardrail set at
+            the promoted tip from a protected or frozen workspace with no published release, since it started: doctor's
+            binding.guardrail_fallback (decision 3 of 2026-11-29). Since v0.9.0.
+        binding_guardrail_fallbacks (list[RescanReportBindingGuardrailFallbacksItem] | Unset): Each such key and
+            workspace; empty to a maintenance key (decision 3 of 2026-11-29). Since v0.9.0.
+        binding_one_person_key_count (int | Unset): Live keys an admin issued at tip marked one_person and still at tip:
+            doctor's binding.one_person_key (decision 4 of 2026-11-29). Since v0.9.0.
+        binding_one_person_keys (list[UUID] | Unset): Each such key; empty to a maintenance key (decision 4 of
+            2026-11-29). Since v0.9.0.
+        binding_reviewer_tip_key_count (int | Unset): Live keys an admin or a reviewer of their workspace issued at tip,
+            marked reviewer_tip and still at tip: doctor's binding.reviewer_tip_key (ADR-0085 R1 of 2026-12-01). Since
+            v0.9.0.
+        binding_reviewer_tip_keys (list[UUID] | Unset): Each such key; empty to a maintenance key (ADR-0085 R1 of
+            2026-12-01). Since v0.9.0.
+        binding_reviewer_tip_lapsed_key_count (int | Unset): Live keys marked reviewer_tip and still at tip whose
+            issuer's person no longer qualifies, so they read as latest: doctor's binding.reviewer_tip_lapsed (ADR-0085 R4
+            of 2026-12-01). Since v0.9.0.
+        binding_reviewer_tip_lapsed_keys (list[UUID] | Unset): Each such key; empty to a maintenance key (ADR-0085 R4 of
+            2026-12-01). Since v0.9.0.
+        binding_reviewer_tip_read_keys (int | Unset): Person's keys this process served a workspace's tip because their
+            person is an admin person or reviews it, marked binding_fallback, since it started; counted apart from
+            binding_fallback_keys: doctor's binding.reviewer_tip_reads (ADR-0085 R1 of 2026-12-01). Since v0.9.0.
+        tenant_persons (int | Unset): The tenant's persons, its user roots (B4 of 2026-11-30): a one_person key is one
+            to narrow once it passes one. Since v0.9.0.
+        binding_tip_agent_keys (int | Unset): Live agent and service keys at tip outside a user root whose scope lies
+            outside every in-progress workspace: doctor's binding.tip_agent_key (ADR-0085 d7, d12; decision 4 of
+            2026-11-29). Since v0.9.0.
+        release_none_published_refusals (int | Unset): Reads this process refused release.none_published since it
+            started: doctor's release.none_published (ADR-0085 D2). Since v0.9.0.
         web_emails_pending (int | Unset): Allowlist entries that wait on their person's acceptance.
         admin_acts_pending (int | Unset): Admin acts that wait on a second admin person: doctor's
             admin.act_pending_confirmation (ADR-0097 d5).
@@ -113,6 +159,12 @@ class RescanReport:
             settles: doctor's admin.dispute_open, critical (ADR-0097 d8). Since v0.8.6.
         operator_settlements_due (int | Unset): Freezes open at least 24 hours, a placeholder, which the operator may
             settle from the host with oml operator settle: doctor's operator.settlement_due (ADR-0097 d19). Since v0.8.6.
+        releases_degraded (int | Unset): Published releases a member dropped out of since the cut, by a demotion, an
+            erasure or an admin retire fix: doctor's release.degraded (ADR-0085 d1, d12, O4). Since v0.9.0.
+        release_withdrawals_unacknowledged (int | Unset): Withdrawals that loosened a guardrail and no other person has
+            acknowledged: doctor's release.withdrawal_unacknowledged (ADR-0085 d9, d12). Since v0.9.0.
+        releases_repointed (int | Unset): Workspaces whose latest an admin's release_repoint fix serves until a person's
+            next publish there: doctor's release.repointed (ADR-0085 d13; A3 of 2026-11-30). Since v0.9.0.
         key_issuer_unexpected_shape (int | Unset): Keys the tenant's server issuer issued that are not one of the four
             session-key shapes (<user>-web, <user>-review, <user>-curate, <user>-admin): doctor's
             key.issuer_unexpected_shape, critical (ADR-0097 d18). Since v0.8.6.
@@ -152,6 +204,24 @@ class RescanReport:
     fixes_admin_person_only: int | Unset = UNSET
     fixes_reverted: int | Unset = UNSET
     key_links_pending: int | Unset = UNSET
+    binding_fallback_keys: int | Unset = UNSET
+    gate_impact_stale: int | Unset = UNSET
+    binding_withdrawn_pin_keys: int | Unset = UNSET
+    binding_withdrawn_pins: list[RescanReportBindingWithdrawnPinsItem] | Unset = UNSET
+    binding_guardrail_fallback_count: int | Unset = UNSET
+    binding_guardrail_fallbacks: (
+        list[RescanReportBindingGuardrailFallbacksItem] | Unset
+    ) = UNSET
+    binding_one_person_key_count: int | Unset = UNSET
+    binding_one_person_keys: list[UUID] | Unset = UNSET
+    binding_reviewer_tip_key_count: int | Unset = UNSET
+    binding_reviewer_tip_keys: list[UUID] | Unset = UNSET
+    binding_reviewer_tip_lapsed_key_count: int | Unset = UNSET
+    binding_reviewer_tip_lapsed_keys: list[UUID] | Unset = UNSET
+    binding_reviewer_tip_read_keys: int | Unset = UNSET
+    tenant_persons: int | Unset = UNSET
+    binding_tip_agent_keys: int | Unset = UNSET
+    release_none_published_refusals: int | Unset = UNSET
     web_emails_pending: int | Unset = UNSET
     admin_acts_pending: int | Unset = UNSET
     admin_act_oldest_pending_seconds: int | Unset = UNSET
@@ -169,6 +239,9 @@ class RescanReport:
     admin_unlinked_days_left: int | Unset = UNSET
     admin_disputes_open: int | Unset = UNSET
     operator_settlements_due: int | Unset = UNSET
+    releases_degraded: int | Unset = UNSET
+    release_withdrawals_unacknowledged: int | Unset = UNSET
+    releases_repointed: int | Unset = UNSET
     key_issuer_unexpected_shape: int | Unset = UNSET
     mail_unconfigured: int | Unset = UNSET
     mail_delivery_failures: int | Unset = UNSET
@@ -254,6 +327,77 @@ class RescanReport:
 
         key_links_pending = self.key_links_pending
 
+        binding_fallback_keys = self.binding_fallback_keys
+
+        gate_impact_stale = self.gate_impact_stale
+
+        binding_withdrawn_pin_keys = self.binding_withdrawn_pin_keys
+
+        binding_withdrawn_pins: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.binding_withdrawn_pins, Unset):
+            binding_withdrawn_pins = []
+            for binding_withdrawn_pins_item_data in self.binding_withdrawn_pins:
+                binding_withdrawn_pins_item = binding_withdrawn_pins_item_data.to_dict()
+                binding_withdrawn_pins.append(binding_withdrawn_pins_item)
+
+        binding_guardrail_fallback_count = self.binding_guardrail_fallback_count
+
+        binding_guardrail_fallbacks: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.binding_guardrail_fallbacks, Unset):
+            binding_guardrail_fallbacks = []
+            for (
+                binding_guardrail_fallbacks_item_data
+            ) in self.binding_guardrail_fallbacks:
+                binding_guardrail_fallbacks_item = (
+                    binding_guardrail_fallbacks_item_data.to_dict()
+                )
+                binding_guardrail_fallbacks.append(binding_guardrail_fallbacks_item)
+
+        binding_one_person_key_count = self.binding_one_person_key_count
+
+        binding_one_person_keys: list[str] | Unset = UNSET
+        if not isinstance(self.binding_one_person_keys, Unset):
+            binding_one_person_keys = []
+            for binding_one_person_keys_item_data in self.binding_one_person_keys:
+                binding_one_person_keys_item = str(binding_one_person_keys_item_data)
+                binding_one_person_keys.append(binding_one_person_keys_item)
+
+        binding_reviewer_tip_key_count = self.binding_reviewer_tip_key_count
+
+        binding_reviewer_tip_keys: list[str] | Unset = UNSET
+        if not isinstance(self.binding_reviewer_tip_keys, Unset):
+            binding_reviewer_tip_keys = []
+            for binding_reviewer_tip_keys_item_data in self.binding_reviewer_tip_keys:
+                binding_reviewer_tip_keys_item = str(
+                    binding_reviewer_tip_keys_item_data
+                )
+                binding_reviewer_tip_keys.append(binding_reviewer_tip_keys_item)
+
+        binding_reviewer_tip_lapsed_key_count = (
+            self.binding_reviewer_tip_lapsed_key_count
+        )
+
+        binding_reviewer_tip_lapsed_keys: list[str] | Unset = UNSET
+        if not isinstance(self.binding_reviewer_tip_lapsed_keys, Unset):
+            binding_reviewer_tip_lapsed_keys = []
+            for (
+                binding_reviewer_tip_lapsed_keys_item_data
+            ) in self.binding_reviewer_tip_lapsed_keys:
+                binding_reviewer_tip_lapsed_keys_item = str(
+                    binding_reviewer_tip_lapsed_keys_item_data
+                )
+                binding_reviewer_tip_lapsed_keys.append(
+                    binding_reviewer_tip_lapsed_keys_item
+                )
+
+        binding_reviewer_tip_read_keys = self.binding_reviewer_tip_read_keys
+
+        tenant_persons = self.tenant_persons
+
+        binding_tip_agent_keys = self.binding_tip_agent_keys
+
+        release_none_published_refusals = self.release_none_published_refusals
+
         web_emails_pending = self.web_emails_pending
 
         admin_acts_pending = self.admin_acts_pending
@@ -287,6 +431,12 @@ class RescanReport:
         admin_disputes_open = self.admin_disputes_open
 
         operator_settlements_due = self.operator_settlements_due
+
+        releases_degraded = self.releases_degraded
+
+        release_withdrawals_unacknowledged = self.release_withdrawals_unacknowledged
+
+        releases_repointed = self.releases_repointed
 
         key_issuer_unexpected_shape = self.key_issuer_unexpected_shape
 
@@ -356,6 +506,50 @@ class RescanReport:
             field_dict["fixes_reverted"] = fixes_reverted
         if key_links_pending is not UNSET:
             field_dict["key_links_pending"] = key_links_pending
+        if binding_fallback_keys is not UNSET:
+            field_dict["binding_fallback_keys"] = binding_fallback_keys
+        if gate_impact_stale is not UNSET:
+            field_dict["gate_impact_stale"] = gate_impact_stale
+        if binding_withdrawn_pin_keys is not UNSET:
+            field_dict["binding_withdrawn_pin_keys"] = binding_withdrawn_pin_keys
+        if binding_withdrawn_pins is not UNSET:
+            field_dict["binding_withdrawn_pins"] = binding_withdrawn_pins
+        if binding_guardrail_fallback_count is not UNSET:
+            field_dict["binding_guardrail_fallback_count"] = (
+                binding_guardrail_fallback_count
+            )
+        if binding_guardrail_fallbacks is not UNSET:
+            field_dict["binding_guardrail_fallbacks"] = binding_guardrail_fallbacks
+        if binding_one_person_key_count is not UNSET:
+            field_dict["binding_one_person_key_count"] = binding_one_person_key_count
+        if binding_one_person_keys is not UNSET:
+            field_dict["binding_one_person_keys"] = binding_one_person_keys
+        if binding_reviewer_tip_key_count is not UNSET:
+            field_dict["binding_reviewer_tip_key_count"] = (
+                binding_reviewer_tip_key_count
+            )
+        if binding_reviewer_tip_keys is not UNSET:
+            field_dict["binding_reviewer_tip_keys"] = binding_reviewer_tip_keys
+        if binding_reviewer_tip_lapsed_key_count is not UNSET:
+            field_dict["binding_reviewer_tip_lapsed_key_count"] = (
+                binding_reviewer_tip_lapsed_key_count
+            )
+        if binding_reviewer_tip_lapsed_keys is not UNSET:
+            field_dict["binding_reviewer_tip_lapsed_keys"] = (
+                binding_reviewer_tip_lapsed_keys
+            )
+        if binding_reviewer_tip_read_keys is not UNSET:
+            field_dict["binding_reviewer_tip_read_keys"] = (
+                binding_reviewer_tip_read_keys
+            )
+        if tenant_persons is not UNSET:
+            field_dict["tenant_persons"] = tenant_persons
+        if binding_tip_agent_keys is not UNSET:
+            field_dict["binding_tip_agent_keys"] = binding_tip_agent_keys
+        if release_none_published_refusals is not UNSET:
+            field_dict["release_none_published_refusals"] = (
+                release_none_published_refusals
+            )
         if web_emails_pending is not UNSET:
             field_dict["web_emails_pending"] = web_emails_pending
         if admin_acts_pending is not UNSET:
@@ -394,6 +588,14 @@ class RescanReport:
             field_dict["admin_disputes_open"] = admin_disputes_open
         if operator_settlements_due is not UNSET:
             field_dict["operator_settlements_due"] = operator_settlements_due
+        if releases_degraded is not UNSET:
+            field_dict["releases_degraded"] = releases_degraded
+        if release_withdrawals_unacknowledged is not UNSET:
+            field_dict["release_withdrawals_unacknowledged"] = (
+                release_withdrawals_unacknowledged
+            )
+        if releases_repointed is not UNSET:
+            field_dict["releases_repointed"] = releases_repointed
         if key_issuer_unexpected_shape is not UNSET:
             field_dict["key_issuer_unexpected_shape"] = key_issuer_unexpected_shape
         if mail_unconfigured is not UNSET:
@@ -407,6 +609,12 @@ class RescanReport:
 
     @classmethod
     def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        from ..models.rescan_report_binding_guardrail_fallbacks_item import (
+            RescanReportBindingGuardrailFallbacksItem,
+        )
+        from ..models.rescan_report_binding_withdrawn_pins_item import (
+            RescanReportBindingWithdrawnPinsItem,
+        )
         from ..models.rescan_report_by_rule_item import RescanReportByRuleItem
         from ..models.rescan_report_findings_item import RescanReportFindingsItem
         from ..models.rescan_report_flagged_creates_item import (
@@ -527,6 +735,101 @@ class RescanReport:
 
         key_links_pending = d.pop("key_links_pending", UNSET)
 
+        binding_fallback_keys = d.pop("binding_fallback_keys", UNSET)
+
+        gate_impact_stale = d.pop("gate_impact_stale", UNSET)
+
+        binding_withdrawn_pin_keys = d.pop("binding_withdrawn_pin_keys", UNSET)
+
+        _binding_withdrawn_pins = d.pop("binding_withdrawn_pins", UNSET)
+        binding_withdrawn_pins: list[RescanReportBindingWithdrawnPinsItem] | Unset = (
+            UNSET
+        )
+        if _binding_withdrawn_pins is not UNSET:
+            binding_withdrawn_pins = []
+            for binding_withdrawn_pins_item_data in _binding_withdrawn_pins:
+                binding_withdrawn_pins_item = (
+                    RescanReportBindingWithdrawnPinsItem.from_dict(
+                        binding_withdrawn_pins_item_data
+                    )
+                )
+
+                binding_withdrawn_pins.append(binding_withdrawn_pins_item)
+
+        binding_guardrail_fallback_count = d.pop(
+            "binding_guardrail_fallback_count", UNSET
+        )
+
+        _binding_guardrail_fallbacks = d.pop("binding_guardrail_fallbacks", UNSET)
+        binding_guardrail_fallbacks: (
+            list[RescanReportBindingGuardrailFallbacksItem] | Unset
+        ) = UNSET
+        if _binding_guardrail_fallbacks is not UNSET:
+            binding_guardrail_fallbacks = []
+            for binding_guardrail_fallbacks_item_data in _binding_guardrail_fallbacks:
+                binding_guardrail_fallbacks_item = (
+                    RescanReportBindingGuardrailFallbacksItem.from_dict(
+                        binding_guardrail_fallbacks_item_data
+                    )
+                )
+
+                binding_guardrail_fallbacks.append(binding_guardrail_fallbacks_item)
+
+        binding_one_person_key_count = d.pop("binding_one_person_key_count", UNSET)
+
+        _binding_one_person_keys = d.pop("binding_one_person_keys", UNSET)
+        binding_one_person_keys: list[UUID] | Unset = UNSET
+        if _binding_one_person_keys is not UNSET:
+            binding_one_person_keys = []
+            for binding_one_person_keys_item_data in _binding_one_person_keys:
+                binding_one_person_keys_item = UUID(binding_one_person_keys_item_data)
+
+                binding_one_person_keys.append(binding_one_person_keys_item)
+
+        binding_reviewer_tip_key_count = d.pop("binding_reviewer_tip_key_count", UNSET)
+
+        _binding_reviewer_tip_keys = d.pop("binding_reviewer_tip_keys", UNSET)
+        binding_reviewer_tip_keys: list[UUID] | Unset = UNSET
+        if _binding_reviewer_tip_keys is not UNSET:
+            binding_reviewer_tip_keys = []
+            for binding_reviewer_tip_keys_item_data in _binding_reviewer_tip_keys:
+                binding_reviewer_tip_keys_item = UUID(
+                    binding_reviewer_tip_keys_item_data
+                )
+
+                binding_reviewer_tip_keys.append(binding_reviewer_tip_keys_item)
+
+        binding_reviewer_tip_lapsed_key_count = d.pop(
+            "binding_reviewer_tip_lapsed_key_count", UNSET
+        )
+
+        _binding_reviewer_tip_lapsed_keys = d.pop(
+            "binding_reviewer_tip_lapsed_keys", UNSET
+        )
+        binding_reviewer_tip_lapsed_keys: list[UUID] | Unset = UNSET
+        if _binding_reviewer_tip_lapsed_keys is not UNSET:
+            binding_reviewer_tip_lapsed_keys = []
+            for (
+                binding_reviewer_tip_lapsed_keys_item_data
+            ) in _binding_reviewer_tip_lapsed_keys:
+                binding_reviewer_tip_lapsed_keys_item = UUID(
+                    binding_reviewer_tip_lapsed_keys_item_data
+                )
+
+                binding_reviewer_tip_lapsed_keys.append(
+                    binding_reviewer_tip_lapsed_keys_item
+                )
+
+        binding_reviewer_tip_read_keys = d.pop("binding_reviewer_tip_read_keys", UNSET)
+
+        tenant_persons = d.pop("tenant_persons", UNSET)
+
+        binding_tip_agent_keys = d.pop("binding_tip_agent_keys", UNSET)
+
+        release_none_published_refusals = d.pop(
+            "release_none_published_refusals", UNSET
+        )
+
         web_emails_pending = d.pop("web_emails_pending", UNSET)
 
         admin_acts_pending = d.pop("admin_acts_pending", UNSET)
@@ -564,6 +867,14 @@ class RescanReport:
         admin_disputes_open = d.pop("admin_disputes_open", UNSET)
 
         operator_settlements_due = d.pop("operator_settlements_due", UNSET)
+
+        releases_degraded = d.pop("releases_degraded", UNSET)
+
+        release_withdrawals_unacknowledged = d.pop(
+            "release_withdrawals_unacknowledged", UNSET
+        )
+
+        releases_repointed = d.pop("releases_repointed", UNSET)
 
         key_issuer_unexpected_shape = d.pop("key_issuer_unexpected_shape", UNSET)
 
@@ -608,6 +919,22 @@ class RescanReport:
             fixes_admin_person_only=fixes_admin_person_only,
             fixes_reverted=fixes_reverted,
             key_links_pending=key_links_pending,
+            binding_fallback_keys=binding_fallback_keys,
+            gate_impact_stale=gate_impact_stale,
+            binding_withdrawn_pin_keys=binding_withdrawn_pin_keys,
+            binding_withdrawn_pins=binding_withdrawn_pins,
+            binding_guardrail_fallback_count=binding_guardrail_fallback_count,
+            binding_guardrail_fallbacks=binding_guardrail_fallbacks,
+            binding_one_person_key_count=binding_one_person_key_count,
+            binding_one_person_keys=binding_one_person_keys,
+            binding_reviewer_tip_key_count=binding_reviewer_tip_key_count,
+            binding_reviewer_tip_keys=binding_reviewer_tip_keys,
+            binding_reviewer_tip_lapsed_key_count=binding_reviewer_tip_lapsed_key_count,
+            binding_reviewer_tip_lapsed_keys=binding_reviewer_tip_lapsed_keys,
+            binding_reviewer_tip_read_keys=binding_reviewer_tip_read_keys,
+            tenant_persons=tenant_persons,
+            binding_tip_agent_keys=binding_tip_agent_keys,
+            release_none_published_refusals=release_none_published_refusals,
             web_emails_pending=web_emails_pending,
             admin_acts_pending=admin_acts_pending,
             admin_act_oldest_pending_seconds=admin_act_oldest_pending_seconds,
@@ -625,6 +952,9 @@ class RescanReport:
             admin_unlinked_days_left=admin_unlinked_days_left,
             admin_disputes_open=admin_disputes_open,
             operator_settlements_due=operator_settlements_due,
+            releases_degraded=releases_degraded,
+            release_withdrawals_unacknowledged=release_withdrawals_unacknowledged,
+            releases_repointed=releases_repointed,
             key_issuer_unexpected_shape=key_issuer_unexpected_shape,
             mail_unconfigured=mail_unconfigured,
             mail_delivery_failures=mail_delivery_failures,

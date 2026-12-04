@@ -20,6 +20,8 @@ from .admin_list_fixes_response_200 import AdminListFixesResponse200
 from .admin_list_fixes_state import AdminListFixesState
 from .admin_list_investigations_response_200 import AdminListInvestigationsResponse200
 from .admin_list_investigations_state import AdminListInvestigationsState
+from .admin_list_releases_response_200 import AdminListReleasesResponse200
+from .admin_list_releases_state import AdminListReleasesState
 from .admin_memory import AdminMemory
 from .admin_memory_kind import AdminMemoryKind
 from .admin_memory_state import AdminMemoryState
@@ -63,6 +65,7 @@ from .authorize_scope import AuthorizeScope
 from .authorize_submit_body_type_0 import AuthorizeSubmitBodyType0
 from .authorize_submit_body_type_1 import AuthorizeSubmitBodyType1
 from .authorize_submit_body_type_1_action import AuthorizeSubmitBodyType1Action
+from .binding_counts import BindingCounts
 from .bootstrap_claim_body import BootstrapClaimBody
 from .brief import Brief
 from .brief_edge import BriefEdge
@@ -71,6 +74,8 @@ from .brief_edge_state import BriefEdgeState
 from .brief_proposal import BriefProposal
 from .brief_proposal_proposed_by import BriefProposalProposedBy
 from .brief_proposal_workspace import BriefProposalWorkspace
+from .brief_skipped_item import BriefSkippedItem
+from .brief_skipped_item_reason import BriefSkippedItemReason
 from .build import Build
 from .build_profile import BuildProfile
 from .bulk_verdict_request import BulkVerdictRequest
@@ -110,6 +115,10 @@ from .connection_revoked_cause_type_1 import ConnectionRevokedCauseType1
 from .connection_revoked_cause_type_2_type_1 import ConnectionRevokedCauseType2Type1
 from .connection_revoked_cause_type_3_type_1 import ConnectionRevokedCauseType3Type1
 from .connection_state import ConnectionState
+from .consumers import Consumers
+from .consumers_keys_item import ConsumersKeysItem
+from .consumers_keys_item_binding import ConsumersKeysItemBinding
+from .consumers_scopes_item import ConsumersScopesItem
 from .convert_self_body import ConvertSelfBody
 from .convert_self_body_to import ConvertSelfBodyTo
 from .convert_self_response_200 import ConvertSelfResponse200
@@ -145,7 +154,22 @@ from .feedback import Feedback
 from .fix import Fix
 from .fix_act import FixAct
 from .fix_acts_item import FixActsItem
+from .fix_members_item import FixMembersItem
+from .fix_members_item_outcome import FixMembersItemOutcome
 from .fix_state import FixState
+from .gate_list import GateList
+from .gate_list_gates_item import GateListGatesItem
+from .gate_list_proposal import GateListProposal
+from .gate_list_proposal_gates_item import GateListProposalGatesItem
+from .gate_list_proposal_state import GateListProposalState
+from .gate_override import GateOverride
+from .gate_override_result import GateOverrideResult
+from .gate_override_result_gate import GateOverrideResultGate
+from .gate_override_result_outcome import GateOverrideResultOutcome
+from .gate_record import GateRecord
+from .gate_record_gate import GateRecordGate
+from .gate_record_outcome import GateRecordOutcome
+from .get_impact_report_baseline import GetImpactReportBaseline
 from .grant import Grant
 from .grant_covers import GrantCovers
 from .grant_deny_item import GrantDenyItem
@@ -171,6 +195,14 @@ from .held_named_items_item import HeldNamedItemsItem
 from .held_page import HeldPage
 from .held_page_items_item import HeldPageItemsItem
 from .held_page_lane_authors_type_0_item import HeldPageLaneAuthorsType0Item
+from .impact_report import ImpactReport
+from .impact_report_baseline_type_0 import ImpactReportBaselineType0
+from .impact_report_consumers import ImpactReportConsumers
+from .impact_report_findings_item import ImpactReportFindingsItem
+from .impact_report_findings_item_kind import ImpactReportFindingsItemKind
+from .impact_report_header import ImpactReportHeader
+from .impact_report_receiving_item import ImpactReportReceivingItem
+from .impact_report_tests_type_0 import ImpactReportTestsType0
 from .import_ import Import
 from .import_answer import ImportAnswer
 from .import_counts import ImportCounts
@@ -181,6 +213,8 @@ from .import_plan_keys_item import ImportPlanKeysItem
 from .import_plan_keys_item_outcome import ImportPlanKeysItemOutcome
 from .import_plan_keys_item_source_type_0 import ImportPlanKeysItemSourceType0
 from .import_plan_source import ImportPlanSource
+from .import_provenance import ImportProvenance
+from .import_provenance_author_type_0 import ImportProvenanceAuthorType0
 from .import_refusals_item import ImportRefusalsItem
 from .import_refusals_item_source import ImportRefusalsItemSource
 from .import_request import ImportRequest
@@ -191,7 +225,13 @@ from .investigation import Investigation
 from .investigation_state import InvestigationState
 from .journal_event import JournalEvent
 from .journal_event_payload import JournalEventPayload
+from .keep_erasure_notice_body import KeepErasureNoticeBody
 from .key import Key
+from .key_binding import KeyBinding
+from .key_binding_answer import KeyBindingAnswer
+from .key_binding_kind import KeyBindingKind
+from .key_binding_pins import KeyBindingPins
+from .key_binding_request import KeyBindingRequest
 from .key_credential import KeyCredential
 from .key_issue_request import KeyIssueRequest
 from .key_issue_request_profile import KeyIssueRequestProfile
@@ -224,6 +264,8 @@ from .list_imports_response_200_items_item_key import ListImportsResponse200Item
 from .list_imports_state import ListImportsState
 from .list_keys_response_200 import ListKeysResponse200
 from .list_notices_response_200 import ListNoticesResponse200
+from .list_releases_response_200 import ListReleasesResponse200
+from .list_releases_state import ListReleasesState
 from .list_web_emails_response_200 import ListWebEmailsResponse200
 from .list_web_users_response_200 import ListWebUsersResponse200
 from .list_web_users_response_200_deletions_item import (
@@ -236,6 +278,7 @@ from .listed_key_grants_item import ListedKeyGrantsItem
 from .listed_key_grants_item_covers import ListedKeyGrantsItemCovers
 from .listed_key_used_by import ListedKeyUsedBy
 from .memory import Memory
+from .memory_binding_fallback import MemoryBindingFallback
 from .memory_page import MemoryPage
 from .memory_page_counts import MemoryPageCounts
 from .memory_preview import MemoryPreview
@@ -272,10 +315,14 @@ from .operator_settle_response_200 import OperatorSettleResponse200
 from .operator_settle_response_200_mail import OperatorSettleResponse200Mail
 from .origin import Origin
 from .origin_kind import OriginKind
+from .override_release_gate_body import OverrideReleaseGateBody
+from .override_release_gate_gate import OverrideReleaseGateGate
 from .own_admin_reads_response_200 import OwnAdminReadsResponse200
 from .own_admin_reads_response_200_months_item import OwnAdminReadsResponse200MonthsItem
 from .postings_health import PostingsHealth
 from .preview_supersede_request import PreviewSupersedeRequest
+from .propose_gates_body import ProposeGatesBody
+from .propose_gates_body_gates_item import ProposeGatesBodyGatesItem
 from .proposed_by_type_0 import ProposedByType0
 from .protected_resource_metadata import ProtectedResourceMetadata
 from .protected_resource_metadata_bearer_methods_supported_item import (
@@ -285,6 +332,7 @@ from .protected_resource_metadata_scopes_supported_item import (
     ProtectedResourceMetadataScopesSupportedItem,
 )
 from .public_flag import PublicFlag
+from .ratify_release_body import RatifyReleaseBody
 from .ready import Ready
 from .ready_checks import ReadyChecks
 from .ready_operator_tokens import ReadyOperatorTokens
@@ -326,8 +374,24 @@ from .recall_sources_mode import RecallSourcesMode
 from .recall_sources_searched_item import RecallSourcesSearchedItem
 from .recall_sources_searched_item_matched import RecallSourcesSearchedItemMatched
 from .recall_sources_searched_item_via import RecallSourcesSearchedItemVia
+from .recall_sources_skipped_item import RecallSourcesSkippedItem
+from .recall_sources_skipped_item_reason import RecallSourcesSkippedItemReason
 from .recall_timings import RecallTimings
 from .recall_timings_stages_ms import RecallTimingsStagesMs
+from .release import Release
+from .release_breaking_item import ReleaseBreakingItem
+from .release_breaking_item_change import ReleaseBreakingItemChange
+from .release_notes import ReleaseNotes
+from .release_notes_baseline_type_0 import ReleaseNotesBaselineType0
+from .release_notes_items_item import ReleaseNotesItemsItem
+from .release_notes_items_item_change import ReleaseNotesItemsItemChange
+from .release_state import ReleaseState
+from .release_view import ReleaseView
+from .release_view_gates import ReleaseViewGates
+from .release_view_latest_by_type_1 import ReleaseViewLatestByType1
+from .release_view_latest_by_type_2_type_1 import ReleaseViewLatestByType2Type1
+from .release_view_latest_by_type_3_type_1 import ReleaseViewLatestByType3Type1
+from .release_view_members_item import ReleaseViewMembersItem
 from .remove_web_email_body import RemoveWebEmailBody
 from .remove_web_email_response_200 import RemoveWebEmailResponse200
 from .replay_report import ReplayReport
@@ -336,6 +400,12 @@ from .request_web_deletion_response_200 import RequestWebDeletionResponse200
 from .rerank_outcome import RerankOutcome
 from .rerank_reason import RerankReason
 from .rescan_report import RescanReport
+from .rescan_report_binding_guardrail_fallbacks_item import (
+    RescanReportBindingGuardrailFallbacksItem,
+)
+from .rescan_report_binding_withdrawn_pins_item import (
+    RescanReportBindingWithdrawnPinsItem,
+)
 from .rescan_report_by_rule_item import RescanReportByRuleItem
 from .rescan_report_by_rule_item_action import RescanReportByRuleItemAction
 from .rescan_report_findings_item import RescanReportFindingsItem
@@ -343,11 +413,27 @@ from .rescan_report_findings_item_action import RescanReportFindingsItemAction
 from .rescan_report_flagged_creates_item import RescanReportFlaggedCreatesItem
 from .rescan_report_public_workspaces_item import RescanReportPublicWorkspacesItem
 from .rescan_report_scanned_by_origin import RescanReportScannedByOrigin
+from .restore_release_body import RestoreReleaseBody
+from .restore_release_response_200 import RestoreReleaseResponse200
+from .restore_release_response_200_items_item import RestoreReleaseResponse200ItemsItem
+from .restore_release_response_200_items_item_action import (
+    RestoreReleaseResponse200ItemsItemAction,
+)
+from .review_gates import ReviewGates
+from .review_gates_items_item import ReviewGatesItemsItem
+from .review_gates_items_item_gate import ReviewGatesItemsItemGate
+from .review_gates_items_item_state import ReviewGatesItemsItemState
 from .review_held_needs import ReviewHeldNeeds
 from .review_list_fixes_response_200 import ReviewListFixesResponse200
+from .review_list_releases_response_200 import ReviewListReleasesResponse200
+from .review_list_releases_response_200_unreleased_item import (
+    ReviewListReleasesResponse200UnreleasedItem,
+)
+from .review_list_withdrawals_response_200 import ReviewListWithdrawalsResponse200
 from .review_next_body import ReviewNextBody
 from .review_next_body_needs import ReviewNextBodyNeeds
 from .review_policy import ReviewPolicy
+from .review_policy_gates_item import ReviewPolicyGatesItem
 from .review_queue_response_200 import ReviewQueueResponse200
 from .review_queue_response_200_items_item import ReviewQueueResponse200ItemsItem
 from .revoke_connection_body import RevokeConnectionBody
@@ -356,6 +442,7 @@ from .revoke_key_response_200 import RevokeKeyResponse200
 from .role import Role
 from .rotate_key_body import RotateKeyBody
 from .rotate_key_response_200 import RotateKeyResponse200
+from .run_tests_body import RunTestsBody
 from .scan_finding import ScanFinding
 from .scan_finding_found_by import ScanFindingFoundBy
 from .scan_finding_verdict import ScanFindingVerdict
@@ -365,6 +452,7 @@ from .serve import Serve
 from .served_digests import ServedDigests
 from .served_guardrail import ServedGuardrail
 from .served_guardrail_admin_fix_type_0 import ServedGuardrailAdminFixType0
+from .served_guardrail_binding_fallback import ServedGuardrailBindingFallback
 from .served_guardrail_effect_inside_type_1 import ServedGuardrailEffectInsideType1
 from .served_guardrail_effect_inside_type_2_type_1 import (
     ServedGuardrailEffectInsideType2Type1,
@@ -375,6 +463,7 @@ from .served_guardrail_effect_inside_type_3_type_1 import (
 from .served_guardrail_verdicts_item import ServedGuardrailVerdictsItem
 from .served_guardrail_verdicts_item_used_by import ServedGuardrailVerdictsItemUsedBy
 from .served_skill import ServedSkill
+from .served_skill_binding_fallback import ServedSkillBindingFallback
 from .set_federation_policy_body import SetFederationPolicyBody
 from .set_federation_policy_body_default_sources import (
     SetFederationPolicyBodyDefaultSources,
@@ -417,6 +506,12 @@ from .supersede_request_kind import SupersedeRequestKind
 from .supersede_request_on_similar import SupersedeRequestOnSimilar
 from .test_fields import TestFields
 from .test_fields_shape import TestFieldsShape
+from .test_run import TestRun
+from .test_run_cases_item import TestRunCasesItem
+from .test_run_cases_item_outcome import TestRunCasesItemOutcome
+from .test_run_cases_item_shape_type_1 import TestRunCasesItemShapeType1
+from .test_run_cases_item_shape_type_2_type_1 import TestRunCasesItemShapeType2Type1
+from .test_run_cases_item_shape_type_3_type_1 import TestRunCasesItemShapeType3Type1
 from .todo_counts_response_200 import TodoCountsResponse200
 from .token_request import TokenRequest
 from .token_request_grant_type import TokenRequestGrantType
@@ -491,6 +586,7 @@ from .whoami_profile_type_3_type_1 import WhoamiProfileType3Type1
 from .whoami_ref import WhoamiRef
 from .whoami_used_by import WhoamiUsedBy
 from .whoami_workspace import WhoamiWorkspace
+from .withdraw_release_body import WithdrawReleaseBody
 from .withdraw_request import WithdrawRequest
 from .withdraw_result import WithdrawResult
 from .withdraw_result_state import WithdrawResultState
@@ -547,6 +643,8 @@ __all__ = (
     "AdminListFixesState",
     "AdminListInvestigationsResponse200",
     "AdminListInvestigationsState",
+    "AdminListReleasesResponse200",
+    "AdminListReleasesState",
     "AdminMemory",
     "AdminMemoryKind",
     "AdminMemoryState",
@@ -578,6 +676,7 @@ __all__ = (
     "AuthorizeSubmitBodyType0",
     "AuthorizeSubmitBodyType1",
     "AuthorizeSubmitBodyType1Action",
+    "BindingCounts",
     "BootstrapClaimBody",
     "Brief",
     "BriefEdge",
@@ -586,6 +685,8 @@ __all__ = (
     "BriefProposal",
     "BriefProposalProposedBy",
     "BriefProposalWorkspace",
+    "BriefSkippedItem",
+    "BriefSkippedItemReason",
     "Build",
     "BuildProfile",
     "BulkVerdictRequest",
@@ -617,6 +718,10 @@ __all__ = (
     "ConnectionRevokedCauseType2Type1",
     "ConnectionRevokedCauseType3Type1",
     "ConnectionState",
+    "Consumers",
+    "ConsumersKeysItem",
+    "ConsumersKeysItemBinding",
+    "ConsumersScopesItem",
     "ConvertSelfBody",
     "ConvertSelfBodyTo",
     "ConvertSelfResponse200",
@@ -650,7 +755,22 @@ __all__ = (
     "Fix",
     "FixAct",
     "FixActsItem",
+    "FixMembersItem",
+    "FixMembersItemOutcome",
     "FixState",
+    "GateList",
+    "GateListGatesItem",
+    "GateListProposal",
+    "GateListProposalGatesItem",
+    "GateListProposalState",
+    "GateOverride",
+    "GateOverrideResult",
+    "GateOverrideResultGate",
+    "GateOverrideResultOutcome",
+    "GateRecord",
+    "GateRecordGate",
+    "GateRecordOutcome",
+    "GetImpactReportBaseline",
     "Grant",
     "GrantCovers",
     "GrantDenyItem",
@@ -676,6 +796,14 @@ __all__ = (
     "HeldPage",
     "HeldPageItemsItem",
     "HeldPageLaneAuthorsType0Item",
+    "ImpactReport",
+    "ImpactReportBaselineType0",
+    "ImpactReportConsumers",
+    "ImpactReportFindingsItem",
+    "ImpactReportFindingsItemKind",
+    "ImpactReportHeader",
+    "ImpactReportReceivingItem",
+    "ImpactReportTestsType0",
     "Import",
     "ImportAnswer",
     "ImportCounts",
@@ -686,6 +814,8 @@ __all__ = (
     "ImportPlanKeysItemOutcome",
     "ImportPlanKeysItemSourceType0",
     "ImportPlanSource",
+    "ImportProvenance",
+    "ImportProvenanceAuthorType0",
     "ImportRefusalsItem",
     "ImportRefusalsItemSource",
     "ImportRequest",
@@ -696,7 +826,13 @@ __all__ = (
     "InvestigationState",
     "JournalEvent",
     "JournalEventPayload",
+    "KeepErasureNoticeBody",
     "Key",
+    "KeyBinding",
+    "KeyBindingAnswer",
+    "KeyBindingKind",
+    "KeyBindingPins",
+    "KeyBindingRequest",
     "KeyCredential",
     "KeyIssueRequest",
     "KeyIssueRequestProfile",
@@ -729,6 +865,8 @@ __all__ = (
     "ListImportsState",
     "ListKeysResponse200",
     "ListNoticesResponse200",
+    "ListReleasesResponse200",
+    "ListReleasesState",
     "ListWebEmailsResponse200",
     "ListWebUsersResponse200",
     "ListWebUsersResponse200DeletionsItem",
@@ -739,6 +877,7 @@ __all__ = (
     "ListedKeyGrantsItemCovers",
     "ListedKeyUsedBy",
     "Memory",
+    "MemoryBindingFallback",
     "MemoryPage",
     "MemoryPageCounts",
     "MemoryPreview",
@@ -773,15 +912,20 @@ __all__ = (
     "OperatorSettleResponse200Mail",
     "Origin",
     "OriginKind",
+    "OverrideReleaseGateBody",
+    "OverrideReleaseGateGate",
     "OwnAdminReadsResponse200",
     "OwnAdminReadsResponse200MonthsItem",
     "PostingsHealth",
     "PreviewSupersedeRequest",
+    "ProposeGatesBody",
+    "ProposeGatesBodyGatesItem",
     "ProposedByType0",
     "ProtectedResourceMetadata",
     "ProtectedResourceMetadataBearerMethodsSupportedItem",
     "ProtectedResourceMetadataScopesSupportedItem",
     "PublicFlag",
+    "RatifyReleaseBody",
     "Ready",
     "ReadyChecks",
     "ReadyOperatorTokens",
@@ -823,8 +967,24 @@ __all__ = (
     "RecallSourcesSearchedItem",
     "RecallSourcesSearchedItemMatched",
     "RecallSourcesSearchedItemVia",
+    "RecallSourcesSkippedItem",
+    "RecallSourcesSkippedItemReason",
     "RecallTimings",
     "RecallTimingsStagesMs",
+    "Release",
+    "ReleaseBreakingItem",
+    "ReleaseBreakingItemChange",
+    "ReleaseNotes",
+    "ReleaseNotesBaselineType0",
+    "ReleaseNotesItemsItem",
+    "ReleaseNotesItemsItemChange",
+    "ReleaseState",
+    "ReleaseView",
+    "ReleaseViewGates",
+    "ReleaseViewLatestByType1",
+    "ReleaseViewLatestByType2Type1",
+    "ReleaseViewLatestByType3Type1",
+    "ReleaseViewMembersItem",
     "RemoveWebEmailBody",
     "RemoveWebEmailResponse200",
     "ReplayReport",
@@ -833,6 +993,8 @@ __all__ = (
     "RerankOutcome",
     "RerankReason",
     "RescanReport",
+    "RescanReportBindingGuardrailFallbacksItem",
+    "RescanReportBindingWithdrawnPinsItem",
     "RescanReportByRuleItem",
     "RescanReportByRuleItemAction",
     "RescanReportFindingsItem",
@@ -840,11 +1002,23 @@ __all__ = (
     "RescanReportFlaggedCreatesItem",
     "RescanReportPublicWorkspacesItem",
     "RescanReportScannedByOrigin",
+    "RestoreReleaseBody",
+    "RestoreReleaseResponse200",
+    "RestoreReleaseResponse200ItemsItem",
+    "RestoreReleaseResponse200ItemsItemAction",
+    "ReviewGates",
+    "ReviewGatesItemsItem",
+    "ReviewGatesItemsItemGate",
+    "ReviewGatesItemsItemState",
     "ReviewHeldNeeds",
     "ReviewListFixesResponse200",
+    "ReviewListReleasesResponse200",
+    "ReviewListReleasesResponse200UnreleasedItem",
+    "ReviewListWithdrawalsResponse200",
     "ReviewNextBody",
     "ReviewNextBodyNeeds",
     "ReviewPolicy",
+    "ReviewPolicyGatesItem",
     "ReviewQueueResponse200",
     "ReviewQueueResponse200ItemsItem",
     "RevokeConnectionBody",
@@ -853,6 +1027,7 @@ __all__ = (
     "Role",
     "RotateKeyBody",
     "RotateKeyResponse200",
+    "RunTestsBody",
     "ScanFinding",
     "ScanFindingFoundBy",
     "ScanFindingVerdict",
@@ -862,12 +1037,14 @@ __all__ = (
     "ServedDigests",
     "ServedGuardrail",
     "ServedGuardrailAdminFixType0",
+    "ServedGuardrailBindingFallback",
     "ServedGuardrailEffectInsideType1",
     "ServedGuardrailEffectInsideType2Type1",
     "ServedGuardrailEffectInsideType3Type1",
     "ServedGuardrailVerdictsItem",
     "ServedGuardrailVerdictsItemUsedBy",
     "ServedSkill",
+    "ServedSkillBindingFallback",
     "SetFederationPolicyBody",
     "SetFederationPolicyBodyDefaultSources",
     "SetSearchDefaultBody",
@@ -908,6 +1085,12 @@ __all__ = (
     "SupersedeRequestOnSimilar",
     "TestFields",
     "TestFieldsShape",
+    "TestRun",
+    "TestRunCasesItem",
+    "TestRunCasesItemOutcome",
+    "TestRunCasesItemShapeType1",
+    "TestRunCasesItemShapeType2Type1",
+    "TestRunCasesItemShapeType3Type1",
     "TodoCountsResponse200",
     "TokenRequest",
     "TokenRequestGrantType",
@@ -974,6 +1157,7 @@ __all__ = (
     "WhoamiRef",
     "WhoamiUsedBy",
     "WhoamiWorkspace",
+    "WithdrawReleaseBody",
     "WithdrawRequest",
     "WithdrawResult",
     "WithdrawResultState",

@@ -300,6 +300,16 @@ test("approve without serve_id sends none", async () => {
   assert.equal(written.value.state, "promoted");
 });
 
+test("approve sends the attestation an imported version needs when asked", async () => {
+  const result = { artifact_id: "art_1", version: 1, verdict: "approve", state: "promoted" };
+  const { requests, fetcher } = recorder(200, result);
+  await client(fetcher).approve({ attests_not_source_author: true });
+  assert.deepEqual(await requests[0]?.json(), {
+    verdict: "approve",
+    attests_not_source_author: true,
+  });
+});
+
 test("reject sends its reason and serve_id", async () => {
   const result = { artifact_id: "art_1", version: 1, verdict: "reject", state: "rejected" };
   const { requests, fetcher } = recorder(200, result);
@@ -322,6 +332,60 @@ test("withdraw posts the reason under an idempotency key", async () => {
   assert.deepEqual(await requests[0]?.json(), { reason: "written by mistake" });
   assert.equal(requests[0]?.headers.get("idempotency-key"), written.idempotencyKey);
   assert.equal(written.value.state, "withdrawn");
+});
+
+test("setBinding posts the binding and reason under an idempotency key, and refuses pins without pin", async () => {
+  const answer = { key_id: "k_1", name: "payments-agent", binding: { kind: "latest" } };
+  const { requests, fetcher } = recorder(200, answer);
+  const written = await client(fetcher).setBinding("payments-agent", { kind: "latest" }, { reason: "production" });
+  assert.deepEqual(
+    requests.map((r) => [r.method, new URL(r.url).pathname]),
+    [["POST", "/v2/keys/payments-agent/binding"]],
+  );
+  assert.deepEqual(await requests[0]?.json(), { binding: { kind: "latest" }, reason: "production" });
+  assert.equal(requests[0]?.headers.get("idempotency-key"), written.idempotencyKey);
+  assert.equal(written.value.binding.kind, "latest");
+  await assert.rejects(client(fetcher).setBinding("payments-agent", { kind: "pin" }), /pins are sent/);
+  assert.equal(requests.length, 1, "nothing was sent");
+});
+
+test("the release helpers name the workspace and the release in the path", async () => {
+  const { requests, fetcher } = recorder(200, {});
+  const oml = client(fetcher);
+  await oml.releases("payments", { state: "published" });
+  await oml.release("payments", "1.2.0");
+  await oml.proposeRelease("payments");
+  await oml.publishRelease("payments", "rel_1", "1.3.0");
+  await oml.withdrawRelease("payments", "rel_1", "a bad member");
+  await oml.acknowledgeWithdrawal("payments", "rel_1");
+  assert.deepEqual(
+    requests.map((r) => [r.method, new URL(r.url).pathname + new URL(r.url).search]),
+    [
+      ["GET", "/v2/workspaces/payments/releases?state=published"],
+      ["GET", "/v2/workspaces/payments/releases/1.2.0"],
+      ["POST", "/v2/workspaces/payments/releases"],
+      ["POST", "/v2/workspaces/payments/releases/rel_1/ratify"],
+      ["POST", "/v2/workspaces/payments/releases/rel_1/withdraw"],
+      ["POST", "/v2/workspaces/payments/releases/rel_1/acknowledge"],
+    ],
+  );
+  assert.ok(requests[2]?.headers.get("idempotency-key"));
+});
+
+test("the gate list helpers ratify, withdraw and reject the proposal named in the path", async () => {
+  const { requests, fetcher } = recorder(200, {});
+  const oml = client(fetcher);
+  await oml.ratifyGates("payments", "p_1");
+  await oml.withdrawGates("payments", "p_1");
+  await oml.rejectGates("payments", "p_1");
+  assert.deepEqual(
+    requests.map((r) => [r.method, new URL(r.url).pathname]),
+    [
+      ["POST", "/v2/workspaces/payments/gates/p_1/ratify"],
+      ["POST", "/v2/workspaces/payments/gates/p_1/withdraw"],
+      ["POST", "/v2/workspaces/payments/gates/p_1/reject"],
+    ],
+  );
 });
 
 /** One offered skill as `GET /v1/skills` serves it (openapi.yaml `ServedSkill`). */
@@ -525,7 +589,7 @@ test("the generated SDK carries no operation the server does not route", () => {
     readFileSync(new URL("../../../docs/api/openapi.yaml", import.meta.url), "utf8"),
   );
   assert.ok(declared.has("GET /v2/whoami"));
-  assert.equal(declared.size, 125);
+  assert.equal(declared.size, 151);
   const generated = generatedOperations(
     readFileSync(new URL("../src/generated/schema.ts", import.meta.url), "utf8"),
   );

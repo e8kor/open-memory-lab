@@ -10,19 +10,19 @@ from oml_sdk.langchain import OmlRetriever, OmlStore, StoreRefused
 
 
 def test_a_put_is_read_back_at_once_by_the_writer_and_by_another_agent_in_the_workspace(
-    oml_server, agent, other_agent, marker
+    oml_server, progress_agent, other_agent, marker
 ):
     namespace = ("memories", marker)
-    OmlStore(agent, oml_server.progress_workspace).put(namespace, "a", {"content": "tea"})
-    for client in (agent, other_agent):
+    OmlStore(progress_agent, oml_server.progress_workspace).put(namespace, "a", {"content": "tea"})
+    for client in (progress_agent, other_agent):
         item = OmlStore(client, oml_server.progress_workspace).get(namespace, "a")
         assert (item.namespace, item.key, item.value) == (namespace, "a", {"content": "tea"})
 
 
 def test_a_second_put_of_a_held_key_replaces_it_and_search_finds_the_newest_value(
-    oml_server, agent, marker
+    oml_server, progress_agent, marker
 ):
-    store = OmlStore(agent, oml_server.progress_workspace)
+    store = OmlStore(progress_agent, oml_server.progress_workspace)
     namespace = ("memories", marker)
     store.put(namespace, "a", {"content": f"tea {marker}"})
     store.put(namespace, "a", {"content": f"green tea {marker}"})
@@ -31,7 +31,7 @@ def test_a_second_put_of_a_held_key_replaces_it_and_search_finds_the_newest_valu
     found = store.search(("memories",), query=marker)
     assert [(i.namespace, i.key) for i in found] == [(namespace, "a")]
     assert found[0].score is not None
-    states = sorted(str(r.state) for r in agent.iter_memories(own=True, prefix="store/"))
+    states = sorted(str(r.state) for r in progress_agent.iter_memories(own=True, prefix="store/"))
     assert states.count("withdrawn") >= 1
 
 
@@ -41,23 +41,23 @@ def test_the_store_refuses_a_standard_workspace_by_name(oml_server, agent):
     assert refused.value.reason == "not_in_progress"
 
 
-def test_a_delete_withdraws_the_keys_own_held_write(oml_server, agent, marker):
-    store = OmlStore(agent, oml_server.progress_workspace)
+def test_a_delete_withdraws_the_keys_own_held_write(oml_server, progress_agent, marker):
+    store = OmlStore(progress_agent, oml_server.progress_workspace)
     namespace = ("memories", marker)
     store.put(namespace, "a", {"content": "mistaken"})
     store.delete(namespace, "a")
     assert store.get(namespace, "a") is None
-    (row,) = [r for r in agent.iter_memories(own=True) if marker in r.claim_key]
+    (row,) = [r for r in progress_agent.iter_memories(own=True) if marker in r.claim_key]
     assert str(row.state) == "withdrawn"
 
 
 def test_a_delete_of_another_keys_write_is_refused_not_author(
-    oml_server, agent, other_agent, marker
+    oml_server, progress_agent, other_agent, marker
 ):
     namespace = ("memories", marker)
     OmlStore(other_agent, oml_server.progress_workspace).put(namespace, "a", {"content": "theirs"})
     with pytest.raises(StoreRefused) as refused:
-        OmlStore(agent, oml_server.progress_workspace).delete(namespace, "a")
+        OmlStore(progress_agent, oml_server.progress_workspace).delete(namespace, "a")
     assert refused.value.reason == "not_author"
     item = OmlStore(other_agent, oml_server.progress_workspace).get(namespace, "a")
     assert item.value == {"content": "theirs"}
@@ -100,19 +100,21 @@ def _approve(oml_server, artifact_id: str) -> None:
 
 
 def test_a_put_over_an_approved_value_supersedes_it_and_a_delete_of_it_is_refused_approved(
-    oml_server, agent, marker
+    oml_server, progress_agent, marker
 ):
-    store = OmlStore(agent, oml_server.progress_workspace)
+    store = OmlStore(progress_agent, oml_server.progress_workspace)
     namespace = ("memories", marker)
     store.put(namespace, "a", {"content": "approved"})
-    (first,) = [r for r in agent.iter_memories(own=True) if marker in r.claim_key]
+    (first,) = [r for r in progress_agent.iter_memories(own=True) if marker in r.claim_key]
     _approve(oml_server, first.artifact_id)
 
     store.put(namespace, "a", {"content": "proposed"})
     store.put(namespace, "a", {"content": "proposed again"})
     assert store.get(namespace, "a").value == {"content": "proposed again"}
     rows = sorted(
-        (r.version, str(r.state)) for r in agent.iter_memories(own=True) if marker in r.claim_key
+        (r.version, str(r.state))
+        for r in progress_agent.iter_memories(own=True)
+        if marker in r.claim_key
     )
     assert rows == [(1, "promoted"), (2, "withdrawn"), (3, "held")]
 
@@ -129,15 +131,15 @@ def _own_row(client, marker: str, version: int):
 
 
 def test_a_key_whose_approved_tip_is_a_retirement_reads_as_absent_and_a_put_returns_it_to_service(
-    oml_server, agent, marker
+    oml_server, progress_agent, marker
 ):
-    store = OmlStore(agent, oml_server.progress_workspace)
+    store = OmlStore(progress_agent, oml_server.progress_workspace)
     namespace = ("memories", marker)
     store.put(namespace, "a", {"content": "approved"})
-    _approve(oml_server, _own_row(agent, marker, 1).artifact_id)
-    retirement = agent.write(
+    _approve(oml_server, _own_row(progress_agent, marker, 1).artifact_id)
+    retirement = progress_agent.write(
         "no longer true",
-        replaces=_own_row(agent, marker, 1).artifact_id,
+        replaces=_own_row(progress_agent, marker, 1).artifact_id,
         retirement=True,
         expected_version=1,
         workspace=oml_server.progress_workspace,
@@ -157,12 +159,12 @@ def test_a_key_whose_approved_tip_is_a_retirement_reads_as_absent_and_a_put_retu
 
 
 def test_a_search_with_a_query_serves_the_newest_value_never_a_superseded_one(
-    oml_server, agent, marker
+    oml_server, progress_agent, marker
 ):
-    store = OmlStore(agent, oml_server.progress_workspace)
+    store = OmlStore(progress_agent, oml_server.progress_workspace)
     namespace = ("memories", marker)
     store.put(namespace, "a", {"content": f"oolongzz {marker}"})
-    _approve(oml_server, _own_row(agent, marker, 1).artifact_id)
+    _approve(oml_server, _own_row(progress_agent, marker, 1).artifact_id)
     store.put(namespace, "a", {"content": f"espressozz {marker}"})
 
     assert store.search(namespace, query="oolongzz") == []
@@ -172,23 +174,27 @@ def test_a_search_with_a_query_serves_the_newest_value_never_a_superseded_one(
 
 
 def test_a_put_over_another_keys_held_write_is_refused_not_author(
-    oml_server, agent, other_agent, marker
+    oml_server, progress_agent, other_agent, marker
 ):
     namespace = ("memories", marker)
     OmlStore(other_agent, oml_server.progress_workspace).put(namespace, "a", {"content": "theirs"})
     with pytest.raises(StoreRefused) as refused:
-        OmlStore(agent, oml_server.progress_workspace).put(namespace, "a", {"content": "mine"})
+        OmlStore(progress_agent, oml_server.progress_workspace).put(
+            namespace, "a", {"content": "mine"}
+        )
     assert refused.value.reason == "not_author"
-    item = OmlStore(agent, oml_server.progress_workspace).get(namespace, "a")
+    item = OmlStore(progress_agent, oml_server.progress_workspace).get(namespace, "a")
     assert item.value == {"content": "theirs"}
 
 
 def test_a_put_over_another_keys_approved_value_is_refused_not_author(
-    oml_server, agent, other_agent, marker
+    oml_server, progress_agent, other_agent, marker
 ):
     namespace = ("memories", marker)
     OmlStore(other_agent, oml_server.progress_workspace).put(namespace, "a", {"content": "v1"})
     _approve(oml_server, _own_row(other_agent, marker, 1).artifact_id)
     with pytest.raises(StoreRefused) as refused:
-        OmlStore(agent, oml_server.progress_workspace).put(namespace, "a", {"content": "mine"})
+        OmlStore(progress_agent, oml_server.progress_workspace).put(
+            namespace, "a", {"content": "mine"}
+        )
     assert refused.value.reason == "not_author"

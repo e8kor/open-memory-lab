@@ -2186,28 +2186,77 @@ pub async fn import_totals(app: &LeadApp, store: &PgStore) -> oml_app::types::Im
             totals.allow_older += stats.allow_older;
             totals.stopped += stats.stopped;
             totals.unprovenanced += stats.unprovenanced;
+            totals.erasure_notices += stats.erasure_notices;
         }
     }
     totals
 }
 
-/// The deployment's unconfirmed admin fixes and the oldest one's age,
-/// for the fix gauges (ADR-0089 d15). A tenant that fails to read is left
-/// out of the totals.
-pub async fn fix_totals(app: &LeadApp, store: &PgStore) -> oml_app::app::FixStats {
+/// The `event` field of the log line a tenant whose fix and binding
+/// gauges failed to read writes at a sweep (finding server-new-2).
+pub const EVENT_FIX_SWEEP_FAILED: &str = "fix_sweep_failed";
+
+/// The deployment's unconfirmed admin fixes and the oldest one's age, and
+/// its live reading keys by binding, for the gauges (ADR-0089 d15; ADR-0085
+/// d12), from [`oml_app::App::fix_gauges`]'s two reads per tenant, with the
+/// number of tenants that failed to read. A tenant that fails is left out
+/// of the totals and logged under [`EVENT_FIX_SWEEP_FAILED`] with its
+/// reason; a failed tenant enumeration is logged the same way, counts one
+/// and answers no totals, so [`record_fix_sweep`] keeps the gauges' last
+/// values (finding r2-new-4).
+pub async fn fix_totals(app: &LeadApp, store: &PgStore) -> (Option<oml_app::app::FixStats>, u64) {
     let mut totals = oml_app::app::FixStats::default();
-    let Ok(tenants) = enumerate_tenants(store.pool()).await else {
-        return totals;
+    let tenants = match enumerate_tenants(store.pool()).await {
+        Ok(tenants) => tenants,
+        Err(e) => {
+            tracing::error!(
+                event = EVENT_FIX_SWEEP_FAILED,
+                reason = %format!("tenant enumeration: {e}"),
+                "FIX GAUGES NOT READ — the fix and binding gauges keep their last values; the next sweep retries"
+            );
+            return (None, 1);
+        }
     };
+    let mut failed = 0;
     for tenant_id in tenants {
-        if let Ok(stats) = app.fix_stats(tenant_id).await {
-            totals.unconfirmed += stats.unconfirmed;
-            totals.oldest_unconfirmed_seconds = totals
-                .oldest_unconfirmed_seconds
-                .max(stats.oldest_unconfirmed_seconds);
+        match app.fix_gauges(tenant_id).await {
+            Ok(stats) => {
+                totals.unconfirmed += stats.unconfirmed;
+                totals.oldest_unconfirmed_seconds = totals
+                    .oldest_unconfirmed_seconds
+                    .max(stats.oldest_unconfirmed_seconds);
+                totals.keys_tip += stats.keys_tip;
+                totals.keys_latest += stats.keys_latest;
+                totals.keys_pin += stats.keys_pin;
+            }
+            Err(e) => {
+                failed += 1;
+                tracing::error!(
+                    event = EVENT_FIX_SWEEP_FAILED,
+                    tenant_id = %tenant_id,
+                    reason = %e,
+                    "FIX GAUGES NOT READ for a tenant — this sweep's fix and binding gauges leave it out; the next sweep retries"
+                );
+            }
         }
     }
-    totals
+    (Some(totals), failed)
+}
+
+/// Sets the fix and binding gauges from one sweep's totals, and counts
+/// the tenants that failed to read (ADR-0089 d15; ADR-0085 d12). A sweep
+/// with no totals, whose tenant list could not be read, leaves every gauge
+/// at its last value, as its log line says (finding r2-new-4).
+pub fn record_fix_sweep(
+    metrics: &oml_transport_http::traffic::Metrics,
+    fixes: Option<&oml_app::app::FixStats>,
+    failed: u64,
+) {
+    metrics.fix_sweep_failed(failed);
+    if let Some(fixes) = fixes {
+        metrics.fix_sweep(fixes.unconfirmed, fixes.oldest_unconfirmed_seconds);
+        metrics.binding_sweep(fixes.keys_tip, fixes.keys_latest, fixes.keys_pin);
+    }
 }
 
 /// Runs [`sweep_uploads`] at the lead's start and every
@@ -2245,9 +2294,10 @@ pub fn spawn_upload_sweep(
                 imports.allow_older,
                 imports.stopped,
                 imports.unprovenanced,
+                imports.erasure_notices,
             );
-            let fixes = fix_totals(&app, &store).await;
-            metrics.fix_sweep(fixes.unconfirmed, fixes.oldest_unconfirmed_seconds);
+            let (fixes, fixes_failed) = fix_totals(&app, &store).await;
+            record_fix_sweep(&metrics, fixes.as_ref(), fixes_failed);
             match swept {
                 Ok((totals, changed, failures, reasons)) => {
                     metrics.upload_sweep(&totals, failures);
@@ -2926,6 +2976,39 @@ pub fn build_info() -> BuildInfo {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    /// A sweep whose tenant list could not be read leaves the fix and
+    /// binding gauges at their last values, as its log line says, and
+    /// counts the failure (ADR-0089 d15; finding r2-new-4).
+    #[test]
+    fn a_sweep_that_cannot_list_tenants_keeps_the_fix_and_binding_gauges() {
+        let metrics = oml_transport_http::traffic::Metrics::default();
+        let read = oml_app::app::FixStats {
+            unconfirmed: 3,
+            oldest_unconfirmed_seconds: 120,
+            keys_tip: 4,
+            keys_latest: 5,
+            keys_pin: 6,
+            ..Default::default()
+        };
+        record_fix_sweep(&metrics, Some(&read), 0);
+        let before = metrics.encode();
+        record_fix_sweep(&metrics, None, 1);
+        let after = metrics.encode();
+        for line in [
+            "oml_admin_fixes_unconfirmed 3",
+            "oml_key_bindings{binding=\"tip\"} 4",
+            "oml_key_bindings{binding=\"latest\"} 5",
+            "oml_key_bindings{binding=\"pin\"} 6",
+        ] {
+            assert!(before.contains(line), "{line} before: {before}");
+            assert!(after.contains(line), "{line} kept: {after}");
+        }
+        assert!(
+            after.contains("oml_fix_sweep_failures_total 1"),
+            "the failure is counted: {after}"
+        );
+    }
 
     fn env_of(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs

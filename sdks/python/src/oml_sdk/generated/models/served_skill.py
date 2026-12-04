@@ -6,6 +6,9 @@ from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 
 from attrs import define as _attrs_define
 
+from ..models.served_skill_binding_fallback import ServedSkillBindingFallback
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.approver import Approver
 
@@ -31,6 +34,13 @@ class ServedSkill:
         uri (str): The skill's MCP resource, oml://workspace/<workspace>/skill/<name> (ADR-0080 d7).
         unreviewed (bool): A held version, offered to its author key or inside an in-progress workspace (ADR-0080 d10,
             d14).
+        binding_fallback (ServedSkillBindingFallback | Unset): Served to a latest or pinned key from a workspace with no
+            published release, at the promoted tip; absent otherwise (ADR-0085 D2; decision 3 of 2026-11-29). Since v0.9.0.
+        withdrawn (bool | Unset): Served to a pinned key from a release since withdrawn, which keeps being served;
+            absent otherwise (ADR-0085 d6). Since v0.9.0.
+        reviewer_tip_lapsed (bool | Unset): Served to an agent key issued at tip marked reviewer_tip whose issuer's
+            person is no longer an admin person nor a reviewer of its workspace, or is disabled, so it reads as latest;
+            absent otherwise (ADR-0085 R4 of 2026-12-01). Since v0.9.0.
     """
 
     artifact_id: str
@@ -45,6 +55,9 @@ class ServedSkill:
     approver: Approver | None
     uri: str
     unreviewed: bool
+    binding_fallback: ServedSkillBindingFallback | Unset = UNSET
+    withdrawn: bool | Unset = UNSET
+    reviewer_tip_lapsed: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.approver import Approver
@@ -81,6 +94,14 @@ class ServedSkill:
 
         unreviewed = self.unreviewed
 
+        binding_fallback: str | Unset = UNSET
+        if not isinstance(self.binding_fallback, Unset):
+            binding_fallback = self.binding_fallback.value
+
+        withdrawn = self.withdrawn
+
+        reviewer_tip_lapsed = self.reviewer_tip_lapsed
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -99,6 +120,12 @@ class ServedSkill:
                 "unreviewed": unreviewed,
             }
         )
+        if binding_fallback is not UNSET:
+            field_dict["binding_fallback"] = binding_fallback
+        if withdrawn is not UNSET:
+            field_dict["withdrawn"] = withdrawn
+        if reviewer_tip_lapsed is not UNSET:
+            field_dict["reviewer_tip_lapsed"] = reviewer_tip_lapsed
 
         return field_dict
 
@@ -157,6 +184,17 @@ class ServedSkill:
 
         unreviewed = d.pop("unreviewed")
 
+        _binding_fallback = d.pop("binding_fallback", UNSET)
+        binding_fallback: ServedSkillBindingFallback | Unset
+        if isinstance(_binding_fallback, Unset):
+            binding_fallback = UNSET
+        else:
+            binding_fallback = ServedSkillBindingFallback(_binding_fallback)
+
+        withdrawn = d.pop("withdrawn", UNSET)
+
+        reviewer_tip_lapsed = d.pop("reviewer_tip_lapsed", UNSET)
+
         served_skill = cls(
             artifact_id=artifact_id,
             claim_key=claim_key,
@@ -170,6 +208,9 @@ class ServedSkill:
             approver=approver,
             uri=uri,
             unreviewed=unreviewed,
+            binding_fallback=binding_fallback,
+            withdrawn=withdrawn,
+            reviewer_tip_lapsed=reviewer_tip_lapsed,
         )
 
         return served_skill

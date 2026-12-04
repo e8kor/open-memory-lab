@@ -24,12 +24,14 @@ pub mod error;
 mod exports;
 mod federation;
 mod fixes;
+mod gates;
 mod imports;
 pub mod mcp;
 mod metering;
 pub mod oauth;
 pub mod operator;
 mod public;
+mod releases;
 mod rescan;
 mod search;
 pub mod session;
@@ -131,6 +133,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/v2/keys/{key}"),
     ("POST", "/v2/keys/{key}/denials"),
     ("POST", "/v2/keys/{key}/limits"),
+    ("POST", "/v2/keys/{key}/binding"),
     ("POST", "/v2/keys/{key}/rotate"),
     ("POST", "/v2/keys/{key}/revoke"),
     ("POST", "/v2/keys/self/link"),
@@ -154,10 +157,51 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/workspaces/{workspace}/federation"),
     ("POST", "/v2/workspaces/{workspace}/public"),
     ("POST", "/v2/workspaces/{workspace}/exports"),
+    ("POST", "/v2/workspaces/{workspace}/releases"),
+    ("GET", "/v2/workspaces/{workspace}/releases"),
+    ("GET", "/v2/workspaces/{workspace}/releases/{release}"),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/releases/{release}/ratify",
+    ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/releases/{release}/withdraw",
+    ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/releases/{release}/acknowledge",
+    ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/releases/{release}/gates/{gate}/override",
+    ),
+    ("GET", "/v2/workspaces/{workspace}/consumers"),
+    ("POST", "/v2/workspaces/{workspace}/restore"),
+    ("POST", "/v2/workspaces/{workspace}/test-runs"),
+    ("GET", "/v2/workspaces/{workspace}/test-runs/{run}"),
+    ("GET", "/v2/workspaces/{workspace}/impact"),
+    ("GET", "/v2/workspaces/{workspace}/gates"),
+    ("POST", "/v2/workspaces/{workspace}/gates"),
+    ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/ratify"),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/gates/{proposal}/withdraw",
+    ),
+    ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/reject"),
+    ("GET", "/v2/review/gates"),
     ("POST", "/v2/workspaces/{workspace}/transitions"),
     (
         "POST",
         "/v2/workspaces/{workspace}/transitions/{transition_id}/ratify",
+    ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/transitions/{transition_id}/withdraw",
+    ),
+    (
+        "POST",
+        "/v2/workspaces/{workspace}/transitions/{transition_id}/reject",
     ),
     ("GET", "/v2/edges"),
     ("POST", "/v2/edges"),
@@ -179,6 +223,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/v2/web/admin-reads"),
     ("GET", "/v2/web/notices"),
     ("POST", "/v2/web/notices/{notice}/dismiss"),
+    ("POST", "/v2/web/notices/{notice}/keep"),
     ("POST", "/v2/web/deletion-requests"),
     ("POST", "/v2/admin/memories/search"),
     ("GET", "/v2/admin/memories/{artifact_id}"),
@@ -187,6 +232,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/admin/investigations/{investigation_id}/close"),
     ("POST", "/v2/admin/fixes"),
     ("GET", "/v2/admin/fixes"),
+    ("GET", "/v2/admin/releases"),
+    ("GET", "/v2/admin/releases/{release}"),
     ("GET", "/v2/admin/acts"),
     ("POST", "/v2/admin/acts/{act}/confirm"),
     ("POST", "/v2/admin/acts/{act}/decline"),
@@ -195,6 +242,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/operator/tenants/{tenant}/acts/{act}/settle"),
     ("POST", "/v2/operator/tenants/{tenant}/recover"),
     ("GET", "/v2/review/fixes"),
+    ("GET", "/v2/review/releases"),
+    ("GET", "/v2/review/withdrawals"),
     ("POST", "/v2/review/fixes/{fix_id}/confirm"),
     ("POST", "/v2/review/fixes/{fix_id}/revert"),
     ("GET", "/v2/admin/rescan"),
@@ -428,6 +477,7 @@ where
             ("GET", "/v2/keys/{key}") => get(Self::get_key),
             ("POST", "/v2/keys/{key}/denials") => post(Self::deny_key),
             ("POST", "/v2/keys/{key}/limits") => post(Self::set_key_limits),
+            ("POST", "/v2/keys/{key}/binding") => post(Self::set_key_binding),
             ("POST", "/v2/keys/{key}/rotate") => post(Self::rotate_key),
             ("POST", "/v2/keys/{key}/revoke") => post(Self::revoke_key_route),
             ("POST", "/v2/keys/self/link") => post(Self::link_self_route),
@@ -455,9 +505,49 @@ where
             }
             ("POST", "/v2/workspaces/{workspace}/public") => post(Self::set_workspace_public),
             ("POST", "/v2/workspaces/{workspace}/exports") => post(Self::export_workspace_route),
+            ("POST", "/v2/workspaces/{workspace}/releases") => post(Self::propose_release_route),
+            ("GET", "/v2/workspaces/{workspace}/releases") => get(Self::list_releases_route),
+            ("GET", "/v2/workspaces/{workspace}/releases/{release}") => {
+                get(Self::get_release_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/releases/{release}/ratify") => {
+                post(Self::ratify_release_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/releases/{release}/withdraw") => {
+                post(Self::withdraw_release_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/releases/{release}/acknowledge") => {
+                post(Self::acknowledge_release_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/releases/{release}/gates/{gate}/override") => {
+                post(Self::override_gate_route)
+            }
+            ("GET", "/v2/workspaces/{workspace}/consumers") => get(Self::consumers_route),
+            ("POST", "/v2/workspaces/{workspace}/restore") => post(Self::restore_release_route),
+            ("POST", "/v2/workspaces/{workspace}/test-runs") => post(Self::run_tests_route),
+            ("GET", "/v2/workspaces/{workspace}/test-runs/{run}") => get(Self::get_test_run_route),
+            ("GET", "/v2/workspaces/{workspace}/impact") => get(Self::impact_route),
+            ("GET", "/v2/workspaces/{workspace}/gates") => get(Self::gate_list_route),
+            ("POST", "/v2/workspaces/{workspace}/gates") => post(Self::propose_gates_route),
+            ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/ratify") => {
+                post(Self::ratify_gates_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/withdraw") => {
+                post(Self::withdraw_gates_route)
+            }
+            ("POST", "/v2/workspaces/{workspace}/gates/{proposal}/reject") => {
+                post(Self::reject_gates_route)
+            }
+            ("GET", "/v2/review/gates") => get(Self::review_gates_route),
             ("POST", "/v2/workspaces/{workspace}/transitions") => post(Self::propose_transition),
             ("POST", "/v2/workspaces/{workspace}/transitions/{transition_id}/ratify") => {
                 post(Self::ratify_transition)
+            }
+            ("POST", "/v2/workspaces/{workspace}/transitions/{transition_id}/withdraw") => {
+                post(Self::withdraw_transition)
+            }
+            ("POST", "/v2/workspaces/{workspace}/transitions/{transition_id}/reject") => {
+                post(Self::reject_transition)
             }
             ("GET", "/v2/edges") => get(Self::list_edges),
             ("POST", "/v2/edges") => post(Self::propose_edge),
@@ -479,6 +569,7 @@ where
             ("GET", "/v2/web/admin-reads") => get(Self::own_admin_reads_route),
             ("GET", "/v2/web/notices") => get(Self::notices_route),
             ("POST", "/v2/web/notices/{notice}/dismiss") => post(Self::notice_dismiss_route),
+            ("POST", "/v2/web/notices/{notice}/keep") => post(Self::notice_keep_route),
             ("POST", "/v2/web/deletion-requests") => post(Self::request_deletion),
             ("POST", "/v2/admin/memories/search") => post(Self::admin_search_route),
             ("GET", "/v2/admin/memories/{artifact_id}") => get(Self::admin_read_route),
@@ -489,6 +580,8 @@ where
             }
             ("POST", "/v2/admin/fixes") => post(Self::fix_route),
             ("GET", "/v2/admin/fixes") => get(Self::admin_fixes_route),
+            ("GET", "/v2/admin/releases") => get(Self::admin_releases_route),
+            ("GET", "/v2/admin/releases/{release}") => get(Self::admin_release_route),
             ("GET", "/v2/admin/acts") => get(Self::admin_acts_route),
             ("POST", "/v2/admin/acts/{act}/confirm") => post(Self::admin_act_confirm_route),
             ("POST", "/v2/admin/acts/{act}/decline") => post(Self::admin_act_decline_route),
@@ -499,6 +592,8 @@ where
             }
             ("POST", "/v2/operator/tenants/{tenant}/recover") => post(Self::operator_recover_route),
             ("GET", "/v2/review/fixes") => get(Self::review_fixes_route),
+            ("GET", "/v2/review/releases") => get(Self::review_releases_route),
+            ("GET", "/v2/review/withdrawals") => get(Self::review_withdrawals_route),
             ("POST", "/v2/review/fixes/{fix_id}/confirm") => post(Self::fix_confirm_route),
             ("POST", "/v2/review/fixes/{fix_id}/revert") => post(Self::fix_revert_route),
             ("GET", "/v2/admin/rescan") => get(Self::rescan_route),
@@ -1936,6 +2031,7 @@ where
             verdict,
             reason: req.reason.clone(),
             idempotency_key: idem_key,
+            attests_not_source_author: req.attests_not_source_author,
         };
         let outcome = retry_chain(|| st.app.review_verdict(acting.bearer(), &request))
             .await
@@ -2114,6 +2210,7 @@ where
             artifact_ids,
             reason: req.reason.clone(),
             idempotency_key: idem_key,
+            attests_not_source_author: req.attests_not_source_author,
         };
         let items = st
             .app
@@ -2216,6 +2313,7 @@ where
                 .map(|p| creation_name("/person", p))
                 .transpose()?,
             create_workspaces: new_workspaces(&req.create_workspaces)?,
+            binding: req.binding.as_ref().map(parse_binding).transpose()?,
         };
         // A resubmission under the same key and body replays the answer
         // without the value or the connect code, which are shown once, and
@@ -2371,6 +2469,55 @@ where
                 })
             })
             .await
+    }
+
+    async fn set_key_binding(
+        State(st): State<Self>,
+        rid: Rid,
+        Path(key_id): Path<String>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        finish(
+            &rid,
+            Self::set_key_binding_inner(&st, &key_id, &headers, &body).await,
+        )
+    }
+
+    /// `POST /v2/keys/{key}/binding` (ADR-0085 d7, d12): the key's binding
+    /// becomes the one sent, widened by its issuer or its own person,
+    /// narrowed by an admin, never by the key itself; one journalled
+    /// `key.binding_set`, and the key's binding answered.
+    async fn set_key_binding_inner(
+        st: &Self,
+        key_id: &str,
+        headers: &HeaderMap,
+        body: &Bytes,
+    ) -> Result<Response, ApiError> {
+        st.require_writes_open()?;
+        let acting = acting(headers, None)?;
+        let _idem = idempotency_key(headers)?;
+        let key = reference("key", key_id)?;
+        let req: KeyBindingBody = parse_json(headers, body)?;
+        let binding = parse_binding(&req.binding)?;
+        let set = retry_chain(|| {
+            st.app.set_key_binding(
+                acting.bearer(),
+                key.clone(),
+                binding.clone(),
+                req.reason.as_deref(),
+            )
+        })
+        .await
+        .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+        Ok(json_response(
+            StatusCode::OK,
+            &json!({
+                "key_id": set.key_id,
+                "name": set.name.as_ref().map(Name::as_str),
+                "binding": set.binding.to_json(),
+            }),
+        ))
     }
 
     async fn set_key_limits(
@@ -2851,6 +2998,102 @@ where
                         "state": "ratified",
                         "proposed_by_key_id": Value::Null,
                         "ratified_by_key_id": Value::Null,
+                    }),
+                ))
+            })
+            .await
+    }
+
+    /// `POST /v2/workspaces/{workspace}/transitions/{transition_id}/withdraw`,
+    /// operation `withdrawTransition` (ADR-0009 d3 as ADR-0086 F1-1 amends
+    /// it): the proposer's person ends a pending move.
+    async fn withdraw_transition(
+        State(st): State<Self>,
+        rid: Rid,
+        Path((workspace, transition_id)): Path<(String, String)>,
+        headers: HeaderMap,
+    ) -> Response {
+        finish(
+            &rid,
+            Self::end_transition_inner(&st, &workspace, &transition_id, &headers, false).await,
+        )
+    }
+
+    /// `POST /v2/workspaces/{workspace}/transitions/{transition_id}/reject`,
+    /// operation `rejectTransition` (ADR-0086 F1-1): another person's
+    /// reviewer key ends a pending move.
+    async fn reject_transition(
+        State(st): State<Self>,
+        rid: Rid,
+        Path((workspace, transition_id)): Path<(String, String)>,
+        headers: HeaderMap,
+    ) -> Response {
+        finish(
+            &rid,
+            Self::end_transition_inner(&st, &workspace, &transition_id, &headers, true).await,
+        )
+    }
+
+    /// A withdrawal or a rejection: one act per `Idempotency-Key`, as the
+    /// ratification is, so a resubmission answers the recorded end (ADR-0070
+    /// d3 layer 4).
+    async fn end_transition_inner(
+        st: &Self,
+        workspace: &str,
+        transition_id: &str,
+        headers: &HeaderMap,
+        reject: bool,
+    ) -> Result<Response, ApiError> {
+        st.require_writes_open()?;
+        acting(headers, None)?;
+        let idem = idempotency_key(headers)?;
+        let node = reference("workspace", workspace)?;
+        let transition_id = Uuid::parse_str(transition_id).map_err(|_| {
+            ApiError::validation(format!("transition_id {transition_id:?} is not an id"))
+                .with_details(json!({ "field": "transition_id" }))
+        })?;
+        let caller = Arc::new(st.console_caller(headers).await?);
+        let acting: Acting<'static> = Acting::Session(caller.clone());
+        let (act, route) = if reject {
+            ("workspace.transition_reject", "reject")
+        } else {
+            ("workspace.transition_withdraw", "withdraw")
+        };
+        let digest = console::act_digest(
+            &format!("{workspace}/{route}"),
+            &Bytes::from(transition_id.to_string()),
+        );
+        let claim = match st.claim(&caller, act, &idem, &digest).await? {
+            console::Claimed::Replayed(replayed) => return Ok(replayed),
+            console::Claimed::Act(claim) => claim,
+        };
+        let st = st.clone();
+        claim
+            .run(async move {
+                let ended = retry_chain(|| async {
+                    if reject {
+                        st.app
+                            .reject_transition(acting.bearer(), node.clone(), transition_id)
+                            .await
+                    } else {
+                        st.app
+                            .withdraw_transition(acting.bearer(), node.clone(), transition_id)
+                            .await
+                    }
+                })
+                .await
+                .map_err(|e| console::ActFailure::first(map_app_error(e, ErrorContext::Review)))?;
+                Ok(console::Acted::new(
+                    StatusCode::OK,
+                    json!({
+                        "transition_id": ended.transition_id,
+                        "workspace_id": ended.workspace_id,
+                        "from": ended.from.as_str(),
+                        "to": ended.to.as_str(),
+                        "state": ended.state.as_str(),
+                        "proposed_by_key_id": Value::Null,
+                        "ratified_by_key_id": Value::Null,
+                        "proposed_at": ended.proposed_at.as_str(),
                     }),
                 ))
             })
@@ -4141,6 +4384,13 @@ fn sources_json(report: &oml_app::federation::SourcesReport) -> Value {
             "count": report.cut.count,
             "matches_at_least": report.cut.matches_at_least,
         },
+        // Each workspace left out of the read and why (ADR-0085 O3;
+        // decision 2 of 2026-11-29).
+        "skipped": report.skipped.iter().map(|s| json!({
+            "workspace_id": s.workspace_id,
+            "workspace_path": s.workspace_path,
+            "reason": s.reason,
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -4292,6 +4542,10 @@ struct BulkBody {
     verdict: String,
     artifact_ids: Vec<String>,
     reason: Option<String>,
+    /// Required `true` on an approval that names an imported version
+    /// (ADR-0084 d4).
+    #[serde(default)]
+    attests_not_source_author: bool,
 }
 
 /// One bulk item's outcome label: `approved`, `rejected` or `skipped`
@@ -4401,6 +4655,9 @@ struct VerdictBody {
     serve_id: Option<String>,
     verdict: String,
     reason: Option<String>,
+    /// Required `true` on an approval of an imported version (ADR-0084 d4).
+    #[serde(default)]
+    attests_not_source_author: bool,
 }
 
 /// A workspace or crew reference is a string, classified after the body
@@ -4502,6 +4759,31 @@ struct KeyIssueBody {
     /// default grants on each (ADR-0097 d30).
     #[serde(default)]
     create_workspaces: Vec<NewWorkspaceBody>,
+    /// The key's binding, `{"kind":"tip"}`, `{"kind":"latest"}` or
+    /// `{"kind":"pin","pins":{...}}`; absent takes d7's default (ADR-0085).
+    #[serde(default)]
+    binding: Option<Value>,
+}
+
+/// openapi.yaml `KeyBindingRequest`, closed (ADR-0085 d7).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeyBindingBody {
+    binding: Value,
+    /// The admin's reason, journalled in a narrowing's `admin.act`.
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// A binding as a request sends it; `one_person` and `reviewer_tip` are the
+/// server's marks and never a caller's (decision 4 of 2026-11-29; R1(b) of
+/// 2026-12-01).
+fn parse_binding(sent: &Value) -> Result<oml_app::domain::binding::Binding, ApiError> {
+    let parsed = oml_app::domain::binding::KeyBinding::from_json(sent).map_err(|e| {
+        ApiError::validation(e.to_string())
+            .with_details(json!({ "field": "binding", "reason": e.reason() }))
+    })?;
+    Ok(parsed.binding)
 }
 
 /// The most workspaces one issuance creates (ADR-0097 d30): the session
@@ -5231,6 +5513,7 @@ fn key_json(detail: &KeyDetail, connections: &[ConnectionRecord], expired: bool)
         "expiry": key.expiry.as_ref().map(|at| at.as_str()),
         "expired": expired,
         "requests_per_minute": key.requests_per_minute,
+        "binding": key.binding.to_json(),
         "revoked_at": key.revoked_at.as_ref().map(|at| at.as_str()),
         "rotated_from": Value::Null,
         "grants": detail.access.grants.iter().map(grant_json).collect::<Vec<_>>(),
@@ -6364,6 +6647,25 @@ pub fn memory_json(served: &ServedMemory, include_text: bool) -> Value {
     if let (Some(warning), Some(obj)) = (served.load_warning, value.as_object_mut()) {
         obj.insert("load_warning".to_owned(), json!(warning));
     }
+    // A release-bound key's fallback item, marked on the item (ADR-0085 D2).
+    if served.binding_fallback
+        && let Some(obj) = value.as_object_mut()
+    {
+        obj.insert("binding_fallback".to_owned(), json!("tip"));
+    }
+    // A `reviewer_tip` key read as latest once its issuer lapsed, marked on
+    // the item (ADR-0085 R4 of 2026-12-01).
+    if served.reviewer_tip_lapsed
+        && let Some(obj) = value.as_object_mut()
+    {
+        obj.insert("reviewer_tip_lapsed".to_owned(), json!(true));
+    }
+    // A pinned release since withdrawn, marked on the item (ADR-0085 d6).
+    if served.release_withdrawn
+        && let Some(obj) = value.as_object_mut()
+    {
+        obj.insert("withdrawn".to_owned(), json!(true));
+    }
     // Every finding stored on the version, on the surfaces a reviewer
     // judges from; absent elsewhere (ADR-0074 d17, d23).
     if let (Some(list), Some(obj)) = (&served.scan_findings, value.as_object_mut()) {
@@ -6372,12 +6674,40 @@ pub fn memory_json(served: &ServedMemory, include_text: bool) -> Value {
             Value::Array(list.iter().map(scan_finding_json).collect()),
         );
     }
+    // A held imported version's evidence on the held listing and the named
+    // read: the source's verdict (its state and promotion time) and its
+    // author's pseudonym and attestation, never the source's text (ADR-0083
+    // d11; ADR-0084 d4; ADR-0055 d2).
+    if let (Some(provenance), Some(obj)) = (&served.import_provenance, value.as_object_mut()) {
+        obj.insert(
+            "import_provenance".to_owned(),
+            import_provenance_json(provenance),
+        );
+    }
     // What a derived format's claim will be found by, which a reviewer's
     // card shows before the verdict (ADR-0056 d9; ADR-0070 d5).
     if let (Some(found), Some(obj)) = (&m.format.search_text, value.as_object_mut()) {
         obj.insert("search_text".to_owned(), json!(found));
     }
     value
+}
+
+/// openapi.yaml `ImportProvenance`: the members of a version's stored
+/// `import_provenance` a reviewer reads, each null where the row holds none.
+fn import_provenance_json(p: &Value) -> Value {
+    let member = |name: &str| p.get(name).cloned().unwrap_or(Value::Null);
+    json!({
+        "import_id": member("import_id"),
+        "source_server_id": member("source_server_id"),
+        "source_tenant_id": member("source_tenant_id"),
+        "workspace": member("workspace"),
+        "artifact_id": member("artifact_id"),
+        "version": member("version"),
+        "state": member("state"),
+        "promoted_at": member("promoted_at"),
+        "author": member("author"),
+        "conflict": member("conflict"),
+    })
 }
 
 /// openapi.yaml `GuardrailSet`: the applicable set at the scope node, its
@@ -6393,7 +6723,7 @@ pub(crate) fn guardrail_set_json(set: &GuardrailSet) -> Value {
         "guardrail_scope": set.guardrail_scope.as_str(),
         "set_digest": set.set_digest,
         "over_cap": set.over_cap,
-        "guardrails": set.guardrails.iter().map(|g| json!({
+        "guardrails": set.guardrails.iter().map(|g| marked_fallback(json!({
             "artifact_id": g.artifact_id,
             "claim_key": g.claim_key,
             "version": g.version,
@@ -6417,7 +6747,7 @@ pub(crate) fn guardrail_set_json(set: &GuardrailSet) -> Value {
                 "confirmed": f.confirmed,
                 "reverted": f.reverted,
             })),
-        })).collect::<Vec<_>>(),
+        }), (g.binding_fallback, g.release_withdrawn, g.reviewer_tip_lapsed))).collect::<Vec<_>>(),
         "own_held": set.own_held.iter().map(|h| json!({
             "claim_key": h.claim_key,
             "version": h.version,
@@ -6442,26 +6772,55 @@ pub(crate) fn skill_set_json(set: &SkillSet) -> Value {
 
 /// openapi.yaml `ServedSkill` (ADR-0080 d11; ADR-0077 d1, d5).
 pub(crate) fn served_skill_json(s: &oml_app::types::ServedSkill) -> Value {
-    json!({
-        "artifact_id": s.artifact_id,
-        "claim_key": s.claim_key,
-        "name": s.name,
-        "description": s.description,
-        "version": s.version,
-        "workspace_path": s.workspace_path,
-        "depth": s.depth,
-        "overrides": s.overrides,
-        "approved_at": s.approved_at.as_ref().map(EventTime::as_str),
-        "approver": s.approver.as_ref().map(|a| json!({
-            "used_by": a.used_by.as_str(),
-            "same_user": a.same_user,
-            "act": a.act(),
-            "confirmed": a.confirmed(),
-            "reverted": a.reverted(),
-        })),
-        "uri": s.uri,
-        "unreviewed": s.unreviewed,
-    })
+    marked_fallback(
+        json!({
+            "artifact_id": s.artifact_id,
+            "claim_key": s.claim_key,
+            "name": s.name,
+            "description": s.description,
+            "version": s.version,
+            "workspace_path": s.workspace_path,
+            "depth": s.depth,
+            "overrides": s.overrides,
+            "approved_at": s.approved_at.as_ref().map(EventTime::as_str),
+            "approver": s.approver.as_ref().map(|a| json!({
+                "used_by": a.used_by.as_str(),
+                "same_user": a.same_user,
+                "act": a.act(),
+                "confirmed": a.confirmed(),
+                "reverted": a.reverted(),
+            })),
+            "uri": s.uri,
+            "unreviewed": s.unreviewed,
+        }),
+        (
+            s.binding_fallback,
+            s.release_withdrawn,
+            s.reviewer_tip_lapsed,
+        ),
+    )
+}
+
+/// `binding_fallback: "tip"` on an item a release-bound key is served from a
+/// workspace with no published release, `withdrawn: true` on one served
+/// from a pinned release since withdrawn, and `reviewer_tip_lapsed: true`
+/// on one served to a `reviewer_tip` key read as latest; each absent
+/// otherwise (ADR-0085 d6, D2, R4). `marks` is (fallback, withdrawn,
+/// lapsed).
+fn marked_fallback(mut item: Value, marks: (bool, bool, bool)) -> Value {
+    let (fallback, withdrawn, lapsed) = marks;
+    if let Some(obj) = item.as_object_mut() {
+        if fallback {
+            obj.insert("binding_fallback".to_owned(), json!("tip"));
+        }
+        if withdrawn {
+            obj.insert("withdrawn".to_owned(), json!(true));
+        }
+        if lapsed {
+            obj.insert("reviewer_tip_lapsed".to_owned(), json!(true));
+        }
+    }
+    item
 }
 
 /// openapi.yaml `RecallBudget`: how the `max_tokens` cut was applied
@@ -6646,18 +7005,37 @@ pub fn workspace_view_json(info: &WorkspaceInfo) -> Value {
                 .map(transition_json)
                 .collect(),
         );
-        obj.insert(
-            "brief".to_owned(),
-            json!({
-                "items": info
-                    .brief
-                    .items
+        let mut brief = json!({
+            "items": info
+                .brief
+                .items
+                .iter()
+                .map(|m| memory_json(m, true))
+                .collect::<Vec<_>>(),
+            "budget": budget_json(&info.brief.budget),
+        });
+        // A `latest` or pinned key's members skipped in a public node with
+        // no published release, each named, as recall names them (ADR-0085
+        // d6; decision 2 of 2026-11-29); absent when none is.
+        if !info.brief.skipped.is_empty()
+            && let Some(obj) = brief.as_object_mut()
+        {
+            obj.insert(
+                "skipped".to_owned(),
+                info.brief
+                    .skipped
                     .iter()
-                    .map(|m| memory_json(m, true))
-                    .collect::<Vec<_>>(),
-                "budget": budget_json(&info.brief.budget),
-            }),
-        );
+                    .map(|s| {
+                        json!({
+                            "workspace_id": s.workspace_id,
+                            "workspace_path": s.workspace_path,
+                            "reason": s.reason,
+                        })
+                    })
+                    .collect(),
+            );
+        }
+        obj.insert("brief".to_owned(), brief);
     }
     value
 }
@@ -6741,6 +7119,19 @@ fn relevance(value: f32) -> f64 {
 mod tests {
     use super::*;
     use oml_app::domain::access::Grant;
+
+    /// A `reviewer_tip` key read as latest once its issuer lapsed is served
+    /// each item marked `reviewer_tip_lapsed: true`, beside the other marks,
+    /// and an item served otherwise carries none of them (ADR-0085 R4).
+    #[test]
+    fn a_lapsed_reviewer_tip_keys_items_are_marked_reviewer_tip_lapsed() {
+        let marked = super::marked_fallback(json!({"artifact_id": "a"}), (false, false, true));
+        assert_eq!(marked["reviewer_tip_lapsed"], json!(true));
+        assert!(marked.get("binding_fallback").is_none());
+        let plain = super::marked_fallback(json!({"artifact_id": "a"}), (false, false, false));
+        assert!(plain.get("reviewer_tip_lapsed").is_none());
+        assert!(plain.get("withdrawn").is_none());
+    }
 
     /// openapi.yaml `WhoamiGrant`: a grant as `whoami` serves it carries
     /// its id, node, role and epoch and never its per-grant deny masks,

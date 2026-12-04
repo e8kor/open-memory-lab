@@ -2459,7 +2459,7 @@ async fn oml_workspace_without_an_argument_describes_the_default_workspace() {
                 "remember", "learn", "attach", "supersede", "propose_brief",
             ],
             "permission_epoch": view["permission_epoch"],
-            "policy": {"k": 1, "required_roles": ["reviewer"]},
+            "policy": {"k": 1, "required_roles": ["reviewer"], "gates": ["scan", "tests", "impact"], "gates_default": true},
             "pending_transitions": [],
             "brief": view["brief"],
         })
@@ -3103,11 +3103,14 @@ async fn oml_read_recall_steering_items_carry_text_and_tokens_not_body() {
     // One claim-item shape: the base fields plus text, and a score and the
     // matched words on hits only — never the ring's body (mcp-plugin.md, the
     // claim item; ADR-0025 d12; ADR-0049 d6).
+    // The agent's key reads at `latest` in a workspace with no release, so
+    // every item is the tip marked as HTTP marks it (ADR-0085 D2).
     let base = [
         "anchor",
         "approved_at",
         "approver",
         "artifact_id",
+        "binding_fallback",
         "claim_key",
         "created_at",
         "format",
@@ -3801,9 +3804,12 @@ async fn every_oml_read_mode_returns_claim_items_with_text_under_mode() {
     assert_eq!(fields(&got), ["items", "mode"], "{got}");
     assert_eq!(got["mode"], "get");
     assert_eq!(item_ids(&got), std::slice::from_ref(&stored), "{got}");
+    // The reader is an agent's key at `latest` in a workspace with no
+    // release, so each item is the tip marked as HTTP marks it (ADR-0085
+    // D2).
     assert_eq!(
         fields(&got["items"][0]),
-        with(&["attachments", "derives_from"])
+        with(&["attachments", "binding_fallback", "derives_from"])
     );
     assert_eq!(got["items"][0]["text"], QUOTE);
 
@@ -3821,7 +3827,7 @@ async fn every_oml_read_mode_returns_claim_items_with_text_under_mode() {
     );
     let hit = &recalled["hits"][0];
     assert_eq!(hit["artifact_id"], stored.as_str(), "{recalled}");
-    assert_eq!(fields(hit), with(&["matched", "score"]));
+    assert_eq!(fields(hit), with(&["binding_fallback", "matched", "score"]));
     assert_eq!(hit["text"], QUOTE);
 
     // The own-work list carries text; the catalog, the default, carries
@@ -4010,7 +4016,7 @@ async fn oml_workspace_serves_the_policy_the_live_proposals_and_the_brief_as_cla
     let node = &result["structuredContent"];
     assert_eq!(
         node["policy"],
-        json!({"k": 1, "required_roles": ["reviewer"]}),
+        json!({"k": 1, "required_roles": ["reviewer"], "gates": ["scan", "tests", "impact"], "gates_default": true}),
         "{result}"
     );
     assert_eq!(
@@ -4021,6 +4027,93 @@ async fn oml_workspace_serves_the_policy_the_live_proposals_and_the_brief_as_cla
     assert_eq!(item["artifact_id"], artifact.as_str(), "{result}");
     assert_eq!(item["text"], QUOTE, "{result}");
     assert_eq!(node["brief"]["budget"]["max_tokens"], 400);
+    drop_db(&db).await;
+}
+
+/// A `latest` key's brief over MCP `oml_workspace` agrees with the HTTP
+/// workspace read: in an open workspace with no published release each
+/// member is the promoted tip marked `binding_fallback: tip` on both, with
+/// the same version and text (ADR-0085 d6, D2; ADR-0046 d9; finding
+/// pr572-1).
+#[tokio::test]
+async fn the_brief_over_mcp_oml_workspace_agrees_with_the_http_read() {
+    let Some((router, db)) = fresh_router().await else {
+        return;
+    };
+    let ((writer, reviewer, reader, crew), admin) =
+        crew_and_admin(&router, &["submitter", "reader"]).await;
+    let artifact = ratified(&router, &writer, &reviewer).await;
+    let mut curators = Vec::new();
+    for name in ["dora", "dan"] {
+        let (status, key) = send(
+            &router,
+            "POST",
+            "/v2/keys",
+            Some(&admin),
+            Some(&format!("issue-{name}")),
+            Some(&json!({
+                "role": "reviewer", "name": name, "principal": name,
+                "grants": [{"workspace": crew, "role": "reviewer"}, {"workspace": crew, "role": "reader"}],
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{key}");
+        curators.push(key["value"].as_str().expect("value").to_owned());
+    }
+    let (status, edge) = send(
+        &router,
+        "POST",
+        "/v2/edges",
+        Some(&curators[0]),
+        Some("brief-1"),
+        Some(&json!({"kind": "brief", "from_artifact_id": artifact, "to_workspace_id": crew})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{edge}");
+    let id = edge["edge_id"].as_str().expect("edge id");
+    let (status, ratified_edge) = send(
+        &router,
+        "POST",
+        &format!("/v2/edges/{id}/ratify"),
+        Some(&curators[1]),
+        Some("brief-2"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ratified_edge}");
+
+    // The reader is an agent's key, at `latest` by default (ADR-0085 d7).
+    let (status, http) = send(
+        &router,
+        "GET",
+        &format!("/v2/workspaces/{crew}"),
+        Some(&reader),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{http}");
+    let result = call_tool(
+        &router,
+        &reader,
+        1,
+        "oml_workspace",
+        json!({"workspace": crew.to_string()}),
+    )
+    .await;
+    let mcp = &result["structuredContent"]["brief"];
+    let http_items = http["brief"]["items"].as_array().expect("items");
+    let mcp_items = mcp["items"].as_array().expect("items");
+    assert_eq!(http_items.len(), 1, "{http}");
+    assert_eq!(mcp_items.len(), http_items.len(), "{result}");
+    for (h, m) in http_items.iter().zip(mcp_items) {
+        assert_eq!(h["binding_fallback"], "tip", "{http}");
+        for field in ["artifact_id", "version", "text", "binding_fallback"] {
+            assert_eq!(m[field], h[field], "{field}: {result}");
+        }
+    }
+    assert_eq!(mcp["budget"], http["brief"]["budget"]);
+    assert_eq!(mcp.get("skipped"), http["brief"].get("skipped"));
     drop_db(&db).await;
 }
 

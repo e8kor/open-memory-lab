@@ -104,6 +104,9 @@ where
             .await?;
         let admin = self.public_admin(&caller).await?;
         let tenant_id = admin.tenant_id;
+        // The chain head before the state the act decides from, so a commit
+        // landing between the two fails the chain check (ADR-0097 d2; #539).
+        let prev = self.head_event(tenant_id).await?;
         let workspace_id = self
             .resolve(&admin, NamedKind::Workspace, &workspace)
             .await?;
@@ -122,7 +125,6 @@ where
             })
         };
         let target = json!({ "workspace_id": workspace_id.to_string() });
-        let prev = self.head_event(tenant_id).await?;
         if public {
             // A person's own work never becomes public, and its cap at
             // `development` is why (d5); then the status, the flag and a

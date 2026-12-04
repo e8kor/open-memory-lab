@@ -517,6 +517,42 @@ pub struct Replaced {
     pub version: i64,
 }
 
+/// Where an imported version came from (openapi.yaml `ImportProvenance`):
+/// the source's verdict and its author's pseudonym, never its text.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ImportProvenance {
+    #[serde(default)]
+    pub source_server_id: Option<String>,
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub artifact_id: Option<String>,
+    #[serde(default)]
+    pub version: Option<u64>,
+    /// The source's state of the version, `promoted` where its source
+    /// approved it.
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub promoted_at: Option<String>,
+    #[serde(default)]
+    pub author: Option<ImportedAuthor>,
+    /// The version is d8's `conflict`.
+    #[serde(default)]
+    pub conflict: bool,
+}
+
+/// An imported version's source author, by pseudonym only.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ImportedAuthor {
+    #[serde(default)]
+    pub used_by: Option<String>,
+    #[serde(default)]
+    pub same_user: Option<bool>,
+    #[serde(default)]
+    pub pseudonym: Option<String>,
+}
+
 /// A memory as the listings and recall serve it (openapi.yaml `Memory`),
 /// the fields the Memories list reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -566,6 +602,11 @@ pub struct Memory {
     /// predates the findings list (ADR-0074 d17, d23).
     #[serde(default)]
     pub scan_findings: Option<Vec<ScanFinding>>,
+    /// A held imported version's evidence, on the held listing and the
+    /// named read; `None` elsewhere, on a version no import wrote and from
+    /// an API before v0.9.0 (ADR-0084 d4; ADR-0083 d11).
+    #[serde(default)]
+    pub import_provenance: Option<ImportProvenance>,
     /// When the approving verdict was given; `None` on a version that is
     /// not promoted, on an anonymous `universe` row and from an API before
     /// v0.7.2 (ADR-0077 d1, d4).
@@ -1608,6 +1649,22 @@ pub struct TodoCounts {
     /// d20); 0 from an API before v0.8.6.
     #[serde(default)]
     pub notices: u64,
+    /// The Imported versions to review group, the To review rows an import
+    /// wrote (ADR-0083 d11; ADR-0084 d4); 0 from an API before v0.9.0.
+    #[serde(default)]
+    pub imports: u64,
+    /// The Releases to ratify group (ADR-0085 d4; ADR-0083 d11); 0 from an
+    /// API before v0.9.0.
+    #[serde(default)]
+    pub ratify: u64,
+    /// The Withdrawal alerts group (ADR-0085 d9); 0 from an API before
+    /// v0.9.0.
+    #[serde(default)]
+    pub withdrawals: u64,
+    /// Approved, not in a release (ADR-0083 d11; decision 14 of
+    /// 2026-11-29); 0 from an API before v0.9.0.
+    #[serde(default)]
+    pub unreleased: u64,
     /// Whether a count passed 1,000.
     pub truncated: bool,
 }
@@ -1762,6 +1819,35 @@ pub struct KeyRecord {
     pub denials: Vec<KeyDenial>,
     #[serde(default)]
     pub connections: Vec<KeyConnection>,
+    /// What the key reads through (ADR-0085 d6); `None` from a server
+    /// before bindings, whose every key reads at `tip`.
+    #[serde(default)]
+    pub binding: Option<KeyBinding>,
+}
+
+/// A key's binding (openapi.yaml `KeyBinding`; ADR-0085 d6): `tip`,
+/// `latest` or `pin` with a published label per workspace id.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct KeyBinding {
+    pub kind: String,
+    #[serde(default)]
+    pub pins: std::collections::BTreeMap<String, String>,
+    /// The server's mark on a key issued at `tip` while its tenant had one
+    /// person (decision 4 of 2026-11-29).
+    #[serde(default)]
+    pub one_person: bool,
+    /// The server's mark on a key an admin or a reviewer of its workspace
+    /// issued at `tip` (R1(b) of 2026-12-01).
+    #[serde(default)]
+    pub reviewer_tip: bool,
+}
+
+/// `POST /v2/keys/{key}/binding`: the key's binding as it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct KeyBindingAnswer {
+    pub key_id: String,
+    pub name: Option<String>,
+    pub binding: KeyBinding,
 }
 
 /// `POST /v2/keys/{key}/limits`: the key's limits as they stand.
@@ -2797,7 +2883,9 @@ impl<T: Transport> Client<T> {
     }
 
     /// `POST /v2/review/verdicts/bulk`: one `verdict` on each of
-    /// `artifact_ids`, with `reason`, required to reject.
+    /// `artifact_ids`, with `reason`, required to reject, and
+    /// `attests_not_source_author`, which an approval of an imported version
+    /// requires (sent only when true).
     ///
     /// # Errors
     /// The API's refusal, or no usable answer.
@@ -2808,10 +2896,14 @@ impl<T: Transport> Client<T> {
         verdict: &str,
         artifact_ids: &[&str],
         reason: Option<&str>,
+        attests_not_source_author: bool,
     ) -> Result<BulkVerdictResult, Error> {
         let mut body = serde_json::json!({ "verdict": verdict, "artifact_ids": artifact_ids });
         if let Some(reason) = reason {
             body["reason"] = Value::from(reason);
+        }
+        if attests_not_source_author {
+            body["attests_not_source_author"] = Value::from(true);
         }
         self.post(
             call,
@@ -2874,6 +2966,27 @@ impl<T: Transport> Client<T> {
             format!("/v2/web/notices/{}/dismiss", encode(notice)),
             idempotency_key,
             &serde_json::json!({}),
+        )
+        .await
+    }
+
+    /// `POST /v2/web/notices/{notice}/keep`: the person keeps the imported
+    /// version an erasure notice names, with `reason` (ADR-0084 d13).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn keep_erasure_notice(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        notice: &str,
+        reason: &str,
+    ) -> Result<Notice, Error> {
+        self.post(
+            call,
+            format!("/v2/web/notices/{}/keep", encode(notice)),
+            idempotency_key,
+            &serde_json::json!({ "reason": reason }),
         )
         .await
     }
@@ -3017,6 +3130,190 @@ impl<T: Transport> Client<T> {
             format!("/v2/keys/{}/limits", encode(key)),
             idempotency_key,
             body,
+        )
+        .await
+    }
+
+    /// `POST /v2/keys/{key}/binding`: `body` is `{binding, reason}`; an
+    /// admin narrows only (ADR-0085 d7, d12).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn set_key_binding(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        key: &str,
+        body: &Value,
+    ) -> Result<KeyBindingAnswer, Error> {
+        self.post(
+            call,
+            format!("/v2/keys/{}/binding", encode(key)),
+            idempotency_key,
+            body,
+        )
+        .await
+    }
+
+    /// `GET /v2/workspaces/{workspace}/releases[?state=]`: the node's
+    /// releases as the openapi `Release` objects (ADR-0085 d12, D3).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn releases(
+        &self,
+        call: &Call<'_>,
+        workspace: &str,
+        state: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut path = format!("/v2/workspaces/{}/releases", encode(workspace));
+        if let Some(state) = state {
+            path.push_str(&format!("?state={}", encode(state)));
+        }
+        self.get(Some(call), path).await
+    }
+
+    /// `GET /v2/workspaces/{workspace}/releases/{release}`: one release by
+    /// its candidate id or published label, with its manifest, notes, gate
+    /// records and overlays (ADR-0085 d10, d12).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn release(
+        &self,
+        call: &Call<'_>,
+        workspace: &str,
+        release: &str,
+    ) -> Result<Value, Error> {
+        self.get(
+            Some(call),
+            format!(
+                "/v2/workspaces/{}/releases/{}",
+                encode(workspace),
+                encode(release)
+            ),
+        )
+        .await
+    }
+
+    /// `POST /v2/workspaces/{workspace}/releases`: cuts a candidate named by
+    /// an id, holding no label (ADR-0085 d1, d4, D3).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn propose_release(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        workspace: &str,
+    ) -> Result<Value, Error> {
+        self.post(
+            call,
+            format!("/v2/workspaces/{}/releases", encode(workspace)),
+            idempotency_key,
+            &serde_json::json!({}),
+        )
+        .await
+    }
+
+    /// `POST .../releases/{release}/ratify`, `ratify` (publish), `withdraw`
+    /// or `acknowledge` (ADR-0085 d4, d9, D3): `body` is `{label}` for a
+    /// publish, `{reason}` for a withdrawal and `{}` otherwise. The act is
+    /// claimed under `idempotency_key`, so a form sent twice acts once
+    /// (ADR-0070 d5).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn release_act(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        workspace: &str,
+        release: &str,
+        act: &str,
+        body: &Value,
+    ) -> Result<Value, Error> {
+        self.send(
+            Method::POST,
+            Some(call),
+            format!(
+                "/v2/workspaces/{}/releases/{}/{}",
+                encode(workspace),
+                encode(release),
+                encode(act)
+            ),
+            Some(idempotency_key),
+            Some(body),
+        )
+        .await
+    }
+
+    /// `GET /v2/workspaces/{workspace}/consumers`: the keys a release of the
+    /// node reaches, by binding, with the public reach apart (ADR-0085 d8).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn consumers(&self, call: &Call<'_>, workspace: &str) -> Result<Value, Error> {
+        self.get(
+            Some(call),
+            format!("/v2/workspaces/{}/consumers", encode(workspace)),
+        )
+        .await
+    }
+
+    /// `GET /v2/review/releases[?workspace=]`: the candidates this
+    /// reviewer key may publish and the unreleased workspaces (A4 of
+    /// 2026-11-30).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn review_releases(
+        &self,
+        call: &Call<'_>,
+        workspace: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut path = "/v2/review/releases".to_owned();
+        if let Some(w) = workspace {
+            path.push_str(&format!("?workspace={}", encode(w)));
+        }
+        self.get(Some(call), path).await
+    }
+
+    /// `GET /v2/review/withdrawals[?workspace=]`: the loosening withdrawals
+    /// this reviewer key may acknowledge (A4 of 2026-11-30).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn review_withdrawals(
+        &self,
+        call: &Call<'_>,
+        workspace: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut path = "/v2/review/withdrawals".to_owned();
+        if let Some(w) = workspace {
+            path.push_str(&format!("?workspace={}", encode(w)));
+        }
+        self.get(Some(call), path).await
+    }
+
+    /// `POST /v2/workspaces/{workspace}/restore {to}`: the caller's own held
+    /// writes that return the subtree to release `to` (ADR-0085 d11).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn restore(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        workspace: &str,
+        to: &str,
+    ) -> Result<Value, Error> {
+        self.send(
+            Method::POST,
+            Some(call),
+            format!("/v2/workspaces/{}/restore", encode(workspace)),
+            Some(idempotency_key),
+            Some(&serde_json::json!({ "to": to })),
         )
         .await
     }
@@ -4183,7 +4480,7 @@ mod tests {
             decodes(&client.review_named(&CALL, &["a", "b"]).await),
             decodes(
                 &client
-                    .post_bulk_verdict(&CALL, "idem-6", "approve", &["a"], None)
+                    .post_bulk_verdict(&CALL, "idem-6", "approve", &["a"], None, false)
                     .await,
             ),
             decodes(&client.review_queue(&CALL).await),

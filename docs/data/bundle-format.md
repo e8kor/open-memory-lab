@@ -15,7 +15,7 @@ with [age](https://age-encryption.org) to one or more named recipients.
 |---|---|
 | The format: layout, manifest, signature, encryption, verification, the import plan (crate `oml-bundle`) | built |
 | `POST /v2/workspaces/{workspace}/exports` in `history` mode | built ([#425](https://github.com/e8kor/open-memory-lab/issues/425)) |
-| `release` mode and `since` | designed, not built: refused `request.validation`, `details.reason` `releases_unbuilt`, until releases are built |
+| `release` mode and `since` | built in v0.9.0 (#543): a shared workspace exports its latest published release by default; `--since <label>` carries the signed difference and both manifest digests; a user root refuses both, `user_root` |
 | `oml workspaces export` | built |
 | `POST /v2/imports`, `GET /v2/imports/{id}`, `oml workspaces import` | built, into an in-progress workspace ([#426](https://github.com/e8kor/open-memory-lab/issues/426)) |
 | `GET /v2/imports` and the console's import hand-off and list, `/web/workspaces/import` | built in v0.8.5 ([ADR-0096](../adr/ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md)) |
@@ -137,7 +137,7 @@ names, but not who holds that key. The plan says which applies.
 
 ## Import plan
 
-An import lands every version held, in an in-progress workspace, and plans each claim key against
+An import lands every version held, in an open or protected workspace, and plans each claim key against
 the target before it writes:
 
 | Outcome | When | Write |

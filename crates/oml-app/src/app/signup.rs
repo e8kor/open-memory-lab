@@ -557,6 +557,9 @@ where
     ) -> Result<UserDisabled, AppError> {
         require_role(admin, Role::Admin, "web_users")?;
         let tenant_id = admin.key.tenant_id;
+        // The chain head before the state the act decides from, so a commit
+        // landing between the two fails the chain check (ADR-0097 d2; #539).
+        let prev = self.head_event(tenant_id).await?;
         // Only a person the tenant holds: a name no entry holds journals
         // nothing (ADR-0068 d8). An admin person is disabled only by
         // another admin, as an act against an admin, or by their own
@@ -608,7 +611,6 @@ where
             (Some(_), false) if own => return Err(AppError::NotFound),
             (Some(_), false) => AdminActKind::DisableAdmin,
         };
-        let prev = self.head_event(tenant_id).await?;
         let mut act = self
             .begin_admin_act(
                 &admin.key,

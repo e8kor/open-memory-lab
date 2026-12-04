@@ -1,6 +1,8 @@
-//! Workspace export in `history` mode (ADR-0084 d1-d5, d10, d13; readings
-//! I1-I9; #425), over the in-memory doubles. Each test is named after the
-//! sentence it proves.
+//! Workspace export in `history` and `release` mode (ADR-0084 d1-d5, d8,
+//! d10, d13; readings I1-I9; #425, #543), over the in-memory doubles. Each
+//! test is named after the sentence it proves.
+
+mod counted;
 
 use std::io::Read as _;
 
@@ -131,6 +133,7 @@ async fn issue(
             requests_per_minute: None,
             person: None,
             create_workspaces: Vec::new(),
+            binding: None,
         },
     )
     .await
@@ -304,39 +307,55 @@ async fn an_agent_key_is_refused_export() {
 }
 
 #[tokio::test]
-async fn release_mode_and_since_are_refused_until_releases_are_built() {
+async fn a_user_root_still_refuses_release_mode_and_since() {
     let (app, _) = rig();
     let a = alice(&app).await;
-    for (req, field) in [
+    for (req, field, reason) in [
         (
             ExportRequest {
                 mode: Some("release".to_owned()),
                 ..history()
             },
             "mode",
+            "user_root",
         ),
         (
             ExportRequest {
-                release: Some("v1".to_owned()),
+                mode: None,
+                release: Some("1.0.0".to_owned()),
                 ..history()
             },
             "release",
+            "user_root",
         ),
         (
             ExportRequest {
-                since: Some("v1".to_owned()),
+                mode: None,
+                since: Some("1.0.0".to_owned()),
                 ..history()
             },
             "since",
+            "user_root",
+        ),
+        (
+            ExportRequest {
+                since: Some("1.0.0".to_owned()),
+                ..history()
+            },
+            "since",
+            "history_mode",
         ),
     ] {
         let err = app
             .export_workspace(a.person.value.as_str(), by_name("alice"), &req)
             .await
-            .expect_err("releases are not built");
+            .expect_err("a user root has no release");
         match err {
-            AppError::ExportModeRefused { field: f, reason } => {
-                assert_eq!((f, reason), (field, "releases_unbuilt"));
+            AppError::ExportModeRefused {
+                field: f,
+                reason: r,
+            } => {
+                assert_eq!((f, r), (field, reason));
             }
             other => panic!("{other:?}"),
         }
@@ -408,7 +427,7 @@ async fn under_own_root_a_shared_workspace_exports_only_with_an_allowance_in_for
         ),
         "{err:?}"
     );
-    // A shared workspace's default mode is release, which is not built.
+    // A shared workspace's default mode is release, and crew has none.
     store.allow_export(boot.tenant_id, crew, None);
     let err = app
         .export_workspace(
@@ -421,10 +440,7 @@ async fn under_own_root_a_shared_workspace_exports_only_with_an_allowance_in_for
         )
         .await
         .expect_err("the default mode outside a user root is release");
-    assert!(
-        matches!(err, AppError::ExportModeRefused { field: "mode", .. }),
-        "{err:?}"
-    );
+    assert!(matches!(err, AppError::NonePublished { .. }), "{err:?}");
     let exported = app
         .export_workspace(carol.value.as_str(), by_name("crew"), &history())
         .await
@@ -698,6 +714,7 @@ async fn a_crew_key_is_refused_export_as_person_only() {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -1041,4 +1058,277 @@ async fn a_bundle_whose_bodies_fit_but_whose_lines_do_not_is_still_export_too_la
         store.chain_head(tenant_id).await.unwrap().unwrap().seq,
         head_before
     );
+}
+
+// ---- #543: release mode and since (ADR-0084 d2, d8).
+
+/// A shared `crew` with two published releases: 1.0.0 holds a and b, and
+/// 1.1.0 holds a's second version and b. Answers the exporter, a person's
+/// reviewer key on crew, and the two releases' manifest digests.
+async fn released(app: &TestApp, store: &MemStore) -> (IssuedKey, String, String) {
+    let (alice, first, second, _) = released_by(app, store).await;
+    (alice, first, second)
+}
+
+/// [`released`], with the tenant's bootstrap admin key value.
+async fn released_by(app: &TestApp, store: &MemStore) -> (IssuedKey, String, String, String) {
+    let boot = bootstrap(app).await;
+    let admin = boot.admin_key.value.clone();
+    let crew = app
+        .create_workspace(&admin, &name("crew"), Some(by_name("universe")), None)
+        .await
+        .expect("crew");
+    store.allow_export(boot.tenant_id, crew.workspace.workspace_id, None);
+    let writer = issue(
+        app,
+        &admin,
+        Role::Contributor,
+        UsedBy::Agent,
+        None,
+        "will",
+        vec![grant("crew", Role::Reader), grant("crew", Role::Submitter)],
+    )
+    .await;
+    let reviewer = |principal: &'static str| {
+        let admin = admin.clone();
+        async move {
+            let key = issue(
+                app,
+                &admin,
+                Role::Reviewer,
+                UsedBy::Person,
+                None,
+                principal,
+                vec![grant("crew", Role::Reviewer), grant("crew", Role::Reader)],
+            )
+            .await;
+            counted::link_to(app, &admin, key.key_id, principal).await;
+            key
+        }
+    };
+    let (alice, bob) = (reviewer("alice").await, reviewer("bob").await);
+    let at = |idem: &str, body: &str| SubmitRequest {
+        workspace: Some(by_name("crew")),
+        ..submit(idem, body)
+    };
+    let a = written(app, &writer.value, &at("a", "the crew keeps a")).await;
+    let b = written(app, &writer.value, &at("b", "the crew keeps b")).await;
+    for id in [a, b] {
+        app.post_verdict(alice.value.as_str(), id, Verdict::Approve, None)
+            .await
+            .expect("approve");
+    }
+    let publish = |by: &IssuedKey, other: &IssuedKey, label: &'static str| {
+        let (by, other) = (by.value.clone(), other.value.clone());
+        async move {
+            let cut = app
+                .propose_release(by.as_str(), by_name("crew"))
+                .await
+                .expect("a cut");
+            app.publish_release(
+                other.as_str(),
+                by_name("crew"),
+                cut.record.release_id,
+                label,
+            )
+            .await
+            .expect("published")
+            .record
+            .manifest_digest
+        }
+    };
+    let first = publish(&alice, &bob, "1.0.0").await;
+    let a2 = app
+        .supersede(
+            writer.value.as_str(),
+            &oml_app::types::SupersedeRequest {
+                idempotency_key: "a2".to_owned(),
+                on_similar: Default::default(),
+                target_id: a,
+                body: "the crew keeps a, changed".to_owned(),
+                kind: None,
+                retirement: false,
+                derives_from: Vec::new(),
+                reason: None,
+                workspace: None,
+                refuse_vocabulary_target: false,
+                severity: None,
+                rule: None,
+                kind_fields: None,
+                valid_from: None,
+                valid_until: None,
+                anchor: None,
+                format: None,
+                title: None,
+                origin: None,
+                expected_version: 1,
+            },
+        )
+        .await
+        .expect("a's second version")
+        .receipt
+        .memory_id;
+    app.post_verdict(alice.value.as_str(), a2, Verdict::Approve, None)
+        .await
+        .expect("approve");
+    let second = publish(&bob, &alice, "1.1.0").await;
+    (alice, first, second, admin)
+}
+
+fn opened(exported: &oml_app::app::Exported) -> oml_bundle::BundleContents {
+    let mut tar = Vec::new();
+    crypt::decrypting_reader(exported.file.as_slice(), &identity())
+        .expect("opens")
+        .read_to_end(&mut tar)
+        .expect("plaintext");
+    oml_bundle::read_bundle(tar.as_slice(), &VerifyOptions::default())
+        .expect("verifies")
+        .contents
+}
+
+fn texts(c: &oml_bundle::BundleContents) -> Vec<String> {
+    let mut out: Vec<String> = c
+        .versions
+        .iter()
+        .filter_map(|v| match v {
+            VersionEntry::Version(v) => v.text.clone(),
+            VersionEntry::Erased(_) => None,
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[tokio::test]
+async fn a_shared_workspace_exports_its_latest_published_release_by_default() {
+    let (app, store) = rig();
+    let (alice, _, second) = released(&app, &store).await;
+    let exported = app
+        .export_workspace(
+            alice.value.as_str(),
+            by_name("crew"),
+            &ExportRequest {
+                mode: None,
+                ..history()
+            },
+        )
+        .await
+        .expect("a release export");
+    let c = opened(&exported);
+    assert_eq!(c.manifest.mode, oml_bundle::Mode::Release);
+    let release = c.manifest.release.expect("the release");
+    assert_eq!(release.label, "1.1.0");
+    assert_eq!(release.manifest_digest, second);
+    assert!(c.manifest.since.is_none());
+}
+
+/// With no label, a release export carries what `latest` serves: an
+/// admin's re-point, not the newest published release (ADR-0085 d13;
+/// review finding write-7).
+#[tokio::test]
+async fn a_default_release_export_follows_an_admin_repoint() {
+    let (app, store) = rig();
+    let (alice, first, _, admin) = released_by(&app, &store).await;
+    let entry = counted::entry_of(&app, &admin, "ops", true).await;
+    let ops = counted::session_of(&app, &entry, oml_app::app::Capacity::Admin).await;
+    let one = app
+        .read_release(alice.value.as_str(), by_name("crew"), "1.0.0")
+        .await
+        .expect("1.0.0")
+        .record
+        .release_id;
+    app.admin_fix(
+        oml_app::types::Bearer::Session(&ops),
+        &oml_app::app::FixRequest {
+            act: oml_app::types::FixAct::ReleaseRepoint,
+            target: one,
+            reason: "ticket 92: 1.1.0 serves a bad fact".to_owned(),
+            body: None,
+            title: None,
+        },
+    )
+    .await
+    .expect("re-pointed");
+    let c = opened(
+        &app.export_workspace(
+            alice.value.as_str(),
+            by_name("crew"),
+            &ExportRequest {
+                mode: None,
+                ..history()
+            },
+        )
+        .await
+        .expect("a release export"),
+    );
+    let release = c.manifest.release.expect("the release");
+    assert_eq!(release.label, "1.0.0");
+    assert_eq!(release.manifest_digest, first);
+}
+
+#[tokio::test]
+async fn a_release_export_carries_no_superseded_version() {
+    let (app, store) = rig();
+    let (alice, _, _) = released(&app, &store).await;
+    let c = opened(
+        &app.export_workspace(
+            alice.value.as_str(),
+            by_name("crew"),
+            &ExportRequest {
+                mode: Some("release".to_owned()),
+                release: Some("1.1.0".to_owned()),
+                ..history()
+            },
+        )
+        .await
+        .expect("a release export"),
+    );
+    assert_eq!(
+        texts(&c),
+        vec!["the crew keeps a, changed", "the crew keeps b"],
+        "a's first version is not in 1.1.0"
+    );
+    assert!(c.versions.iter().all(|v| match v {
+        VersionEntry::Version(v) => v.state == State::Promoted,
+        VersionEntry::Erased(_) => true,
+    }));
+}
+
+#[tokio::test]
+async fn a_since_export_carries_only_the_difference_and_both_digests() {
+    let (app, store) = rig();
+    let (alice, first, second) = released(&app, &store).await;
+    let c = opened(
+        &app.export_workspace(
+            alice.value.as_str(),
+            by_name("crew"),
+            &ExportRequest {
+                mode: None,
+                since: Some("1.0.0".to_owned()),
+                ..history()
+            },
+        )
+        .await
+        .expect("a since export"),
+    );
+    assert_eq!(texts(&c), vec!["the crew keeps a, changed"]);
+    assert_eq!(c.manifest.release.expect("release").manifest_digest, second);
+    let since = c.manifest.since.expect("since");
+    assert_eq!(
+        (since.label.as_str(), since.manifest_digest),
+        ("1.0.0", first)
+    );
+    let err = app
+        .export_workspace(
+            alice.value.as_str(),
+            by_name("crew"),
+            &ExportRequest {
+                mode: None,
+                release: Some("9.9.9".to_owned()),
+                ..history()
+            },
+        )
+        .await
+        .expect_err("no such release");
+    assert!(matches!(err, AppError::NotFound), "{err:?}");
 }

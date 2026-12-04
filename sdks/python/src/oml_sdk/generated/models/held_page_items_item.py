@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.memory_binding_fallback import MemoryBindingFallback
 from ..models.memory_summary_kind import MemorySummaryKind
 from ..models.memory_summary_provenance import MemorySummaryProvenance
 from ..models.memory_summary_severity import MemorySummarySeverity
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
     from ..models.approver import Approver
     from ..models.attachment_descriptor import AttachmentDescriptor
     from ..models.document_fields import DocumentFields
+    from ..models.import_provenance import ImportProvenance
     from ..models.memory_summary_replaces_type_0 import MemorySummaryReplacesType0
     from ..models.origin import Origin
     from ..models.scan_finding import ScanFinding
@@ -84,6 +86,8 @@ class HeldPageItemsItem:
         scan_findings (list[ScanFinding] | Unset): Every finding stored on the version, in the order recorded, on the
             review serve, the held listing and the named read alone; absent elsewhere, so an empty list means the scan found
             nothing (ADR-0074 d17, d23).
+        import_provenance (ImportProvenance | Unset): Where an imported version came from, as its row keeps it (ADR-0084
+            d4): never the source's text. Since v0.9.0.
         principal (None | str | Unset): The authoring principal; null on a version in universe served to a key outside
             its authoring key set, which is served with derives_from empty and workspace_path universe, so no field names
             its source (ADR-0044 d9).
@@ -125,6 +129,13 @@ class HeldPageItemsItem:
         replaces_valid_until (str | Unset): On a held successor alone: the instant approving it ends the version it
             replaces at, the successor's declared valid_from, so a reviewer sees it before the verdict; absent when
             approving ends nothing (ADR-0059 d4).
+        binding_fallback (MemoryBindingFallback | Unset): Served to a latest or pinned key from a workspace with no
+            published release, at the promoted tip; absent otherwise (ADR-0085 D2; decision 3 of 2026-11-29). Since v0.9.0.
+        withdrawn (bool | Unset): Served to a pinned key from a release since withdrawn, which keeps being served;
+            absent otherwise (ADR-0085 d6). Since v0.9.0.
+        reviewer_tip_lapsed (bool | Unset): Served to an agent key issued at tip marked reviewer_tip whose issuer's
+            person is no longer an admin person nor a reviewer of its workspace, or is disabled, so it reads as latest;
+            absent otherwise (ADR-0085 R4 of 2026-12-01). Since v0.9.0.
         text (str | Unset): The claim's text, decrypted on the serving path only; v0.3.0 named it body (ADR-0039 d7).
             Absent from a recall item sent with include_text false, and from a listing item unless include_text is true
             (ADR-0070 d5). A skill hit's text is its description, never its body (ADR-0092 d3).
@@ -172,6 +183,7 @@ class HeldPageItemsItem:
     test: TestFields | Unset = UNSET
     load_warning: str | Unset = UNSET
     scan_findings: list[ScanFinding] | Unset = UNSET
+    import_provenance: ImportProvenance | Unset = UNSET
     principal: None | str | Unset = UNSET
     author_key_id: None | str | Unset = UNSET
     scan_finding: None | str | Unset = UNSET
@@ -190,6 +202,9 @@ class HeldPageItemsItem:
     title: None | str | Unset = UNSET
     search_text: str | Unset = UNSET
     replaces_valid_until: str | Unset = UNSET
+    binding_fallback: MemoryBindingFallback | Unset = UNSET
+    withdrawn: bool | Unset = UNSET
+    reviewer_tip_lapsed: bool | Unset = UNSET
     text: str | Unset = UNSET
     name: str | Unset = UNSET
     description: str | Unset = UNSET
@@ -306,6 +321,10 @@ class HeldPageItemsItem:
                 scan_findings_item = scan_findings_item_data.to_dict()
                 scan_findings.append(scan_findings_item)
 
+        import_provenance: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.import_provenance, Unset):
+            import_provenance = self.import_provenance.to_dict()
+
         principal: None | str | Unset
         if isinstance(self.principal, Unset):
             principal = UNSET
@@ -397,6 +416,14 @@ class HeldPageItemsItem:
 
         replaces_valid_until = self.replaces_valid_until
 
+        binding_fallback: str | Unset = UNSET
+        if not isinstance(self.binding_fallback, Unset):
+            binding_fallback = self.binding_fallback.value
+
+        withdrawn = self.withdrawn
+
+        reviewer_tip_lapsed = self.reviewer_tip_lapsed
+
         text = self.text
 
         name = self.name
@@ -461,6 +488,8 @@ class HeldPageItemsItem:
             field_dict["load_warning"] = load_warning
         if scan_findings is not UNSET:
             field_dict["scan_findings"] = scan_findings
+        if import_provenance is not UNSET:
+            field_dict["import_provenance"] = import_provenance
         if principal is not UNSET:
             field_dict["principal"] = principal
         if author_key_id is not UNSET:
@@ -497,6 +526,12 @@ class HeldPageItemsItem:
             field_dict["search_text"] = search_text
         if replaces_valid_until is not UNSET:
             field_dict["replaces_valid_until"] = replaces_valid_until
+        if binding_fallback is not UNSET:
+            field_dict["binding_fallback"] = binding_fallback
+        if withdrawn is not UNSET:
+            field_dict["withdrawn"] = withdrawn
+        if reviewer_tip_lapsed is not UNSET:
+            field_dict["reviewer_tip_lapsed"] = reviewer_tip_lapsed
         if text is not UNSET:
             field_dict["text"] = text
         if name is not UNSET:
@@ -524,6 +559,7 @@ class HeldPageItemsItem:
         from ..models.approver import Approver
         from ..models.attachment_descriptor import AttachmentDescriptor
         from ..models.document_fields import DocumentFields
+        from ..models.import_provenance import ImportProvenance
         from ..models.memory_summary_replaces_type_0 import MemorySummaryReplacesType0
         from ..models.origin import Origin
         from ..models.scan_finding import ScanFinding
@@ -710,6 +746,13 @@ class HeldPageItemsItem:
 
                 scan_findings.append(scan_findings_item)
 
+        _import_provenance = d.pop("import_provenance", UNSET)
+        import_provenance: ImportProvenance | Unset
+        if isinstance(_import_provenance, Unset):
+            import_provenance = UNSET
+        else:
+            import_provenance = ImportProvenance.from_dict(_import_provenance)
+
         def _parse_principal(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -852,6 +895,17 @@ class HeldPageItemsItem:
 
         replaces_valid_until = d.pop("replaces_valid_until", UNSET)
 
+        _binding_fallback = d.pop("binding_fallback", UNSET)
+        binding_fallback: MemoryBindingFallback | Unset
+        if isinstance(_binding_fallback, Unset):
+            binding_fallback = UNSET
+        else:
+            binding_fallback = MemoryBindingFallback(_binding_fallback)
+
+        withdrawn = d.pop("withdrawn", UNSET)
+
+        reviewer_tip_lapsed = d.pop("reviewer_tip_lapsed", UNSET)
+
         text = d.pop("text", UNSET)
 
         name = d.pop("name", UNSET)
@@ -907,6 +961,7 @@ class HeldPageItemsItem:
             test=test,
             load_warning=load_warning,
             scan_findings=scan_findings,
+            import_provenance=import_provenance,
             principal=principal,
             author_key_id=author_key_id,
             scan_finding=scan_finding,
@@ -925,6 +980,9 @@ class HeldPageItemsItem:
             title=title,
             search_text=search_text,
             replaces_valid_until=replaces_valid_until,
+            binding_fallback=binding_fallback,
+            withdrawn=withdrawn,
+            reviewer_tip_lapsed=reviewer_tip_lapsed,
             text=text,
             name=name,
             description=description,

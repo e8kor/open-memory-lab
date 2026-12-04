@@ -825,6 +825,7 @@ async fn held_in_workspaces(rig: &Rig, n: usize) {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -907,8 +908,9 @@ async fn the_held_listings_store_calls_do_not_grow_with_the_workspaces() {
     // listing, which says whether a row in alice's root that a key an admin
     // issued there wrote is marked `same_user`: that key counts as the
     // admin's person, so its recorded author's person is not alice's (the
-    // operator's decision of 2026-11-20, ADR-0089).
-    assert_eq!(calls, [6, 6], "the held listing's store calls at 6 and 48");
+    // operator's decision of 2026-11-20, ADR-0089). The seventh reads the
+    // page's `import_provenance` in one statement (ADR-0083 d11; #469).
+    assert_eq!(calls, [7, 7], "the held listing's store calls at 6 and 48");
 }
 
 // ---------------------------------------------------------------------------
@@ -1143,8 +1145,10 @@ async fn the_workspace_pages_reads_cost_the_same_at_6_and_48_workspaces() {
             tip.store_calls(),
         ));
     }
-    assert_eq!(seen[0], (10, 14, 12, 4), "the reads at 6 workspaces");
-    assert_eq!(seen[1], (10, 14, 54, 4), "the reads at 48 workspaces");
+    // The node read gained one store call on 2026-11-30: the gate list in
+    // the review policy object (ADR-0086 d6; #420).
+    assert_eq!(seen[0], (11, 14, 12, 4), "the reads at 6 workspaces");
+    assert_eq!(seen[1], (11, 14, 54, 4), "the reads at 48 workspaces");
 }
 
 // ---------------------------------------------------------------------------
@@ -1189,6 +1193,7 @@ async fn the_catalog_pages_read_costs_the_gate_the_listing_and_on_the_first_page
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -1223,6 +1228,7 @@ async fn the_catalog_pages_read_costs_the_gate_the_listing_and_on_the_first_page
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -1457,10 +1463,12 @@ async fn the_v085_finished_frames_reads_cost_their_measured_store_calls() {
     // Measured 2026-11-25: the node 10, as before the round; the brief's
     // edges 4; the offers 37, the operation's own cost, which the status
     // section spends only on a shared workspace's page; the review fixes
-    // 2; the investigations 2.
-    assert_eq!(node.store_calls(), 10, "{}", node.line);
+    // 2; the investigations 2. On 2026-11-30 the node and the offers each
+    // gained one, the gate list read for the review policy object
+    // (ADR-0086 d6; #420).
+    assert_eq!(node.store_calls(), 11, "{}", node.line);
     assert_eq!(brief.store_calls(), 4, "{}", brief.line);
-    assert_eq!(offers.store_calls(), 37, "{}", offers.line);
+    assert_eq!(offers.store_calls(), 38, "{}", offers.line);
     assert_eq!(fixes.store_calls(), 2, "{}", fixes.line);
     assert_eq!(investigations.store_calls(), 2, "{}", investigations.line);
 }

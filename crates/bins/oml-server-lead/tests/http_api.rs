@@ -530,6 +530,17 @@ async fn health_readyz_and_fork_refusal() {
         headers.contains_key("retry-after"),
         "retryable refusals carry Retry-After"
     );
+    // The impact read may seal a report and record gate 4, so it waits on
+    // the fork check as a write does (ADR-0087 d7; gates-3).
+    let (status, _, body) = send(
+        &forked_router,
+        "GET",
+        &format!("/v2/workspaces/team/impact?candidate={}", Uuid::nil()),
+        Call::auth("oml_whatever"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_envelope(&body, "system.unavailable");
 
     drop_db(&rig.db_name).await;
 }
@@ -2168,6 +2179,32 @@ async fn agent_on(router: &Router, admin: &str, principal: &str, node: Uuid) -> 
         .to_owned()
 }
 
+/// [`agent_on`] at `tip`, which d7 admits for an agent key inside or above
+/// an in-progress workspace: the reader ADR-0030 d3 serves other authors'
+/// held rows to (ADR-0085 d6, d7).
+async fn agent_at_tip(router: &Router, admin: &str, principal: &str, node: Uuid) -> String {
+    let (status, _, body) = send(
+        router,
+        "POST",
+        "/v2/keys",
+        Call::auth(admin)
+            .idem(&format!("issue-tip-{principal}"))
+            .body(json!({
+                "role": "contributor",
+                "name": key_name("contributor", principal),
+                "principal": principal,
+                "binding": { "kind": "tip" },
+                "grants": [
+                    { "workspace": node, "role": "submitter" },
+                    { "workspace": node, "role": "reader" },
+                ],
+            })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "issue at tip: {body}");
+    body["value"].as_str().expect("show-once value").to_owned()
+}
+
 /// A submit of the claim `claim_key` under `token` into `workspace`.
 fn submit_into(token: &str, idem: &str, workspace: &str, claim_key: &str) -> Call {
     Call::auth(token)
@@ -2645,6 +2682,8 @@ async fn get_v2_keys_by_name_answers_the_key() {
             "role": "contributor",
             "principal": "claude/laptop",
             "crew_id": crew_record["crew_id"],
+            // An agent key's default binding (ADR-0085 d7).
+            "binding": { "kind": "latest" },
             "user": null,
             "default_workspace_id": quarter,
             "used_by": "agent",
@@ -3126,7 +3165,7 @@ async fn an_admin_keys_workspace_read_lists_every_child_with_my_effective_verbs_
                 "stale_versions": 0,
                 "approved_by_kind": {},
                 "in_progress_root": null,
-                "policy": { "k": 1, "required_roles": ["reviewer"] },
+                "policy": {"k": 1, "required_roles": ["reviewer"], "gates": ["scan", "tests", "impact"], "gates_default": true},
                 "federation": { "accept_federated": true },
                 "pending_transitions": [],
                 "brief": empty_brief(),
@@ -4899,7 +4938,6 @@ async fn a_held_row_the_scan_flagged_stays_its_authors_in_an_in_progress_workspa
     let (admin, _tenant, crew) = crew_tenant(router).await;
     let proj = create_workspace(router, &admin, crew, "proj").await;
     let ann = agent_on(router, &admin, "crew/ann", crew).await;
-    let bob = agent_on(router, &admin, "crew/bob", crew).await;
     let (status, _, person) = send(
         router,
         "POST",
@@ -4928,6 +4966,7 @@ async fn a_held_row_the_scan_flagged_stays_its_authors_in_an_in_progress_workspa
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{marked}");
+    let bob = agent_at_tip(router, &admin, "crew/bob", crew).await;
 
     // The scan holds the first: an instruction aimed at the reader.
     let flagged = remember(
@@ -5071,7 +5110,6 @@ async fn a_held_version_scanned_under_an_older_rule_set_is_author_only_in_progre
     let (admin, tenant, crew) = crew_tenant(router).await;
     let proj = create_workspace(router, &admin, crew, "proj").await;
     let ann = agent_on(router, &admin, "crew/ann", crew).await;
-    let bob = agent_on(router, &admin, "crew/bob", crew).await;
     let (status, _, person) = send(
         router,
         "POST",
@@ -5117,6 +5155,7 @@ async fn a_held_version_scanned_under_an_older_rule_set_is_author_only_in_progre
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{marked}");
+    let bob = agent_at_tip(router, &admin, "crew/bob", crew).await;
     let clean = remember(
         router,
         &ann,
@@ -6351,7 +6390,7 @@ async fn crew_given_at_create_is_persisted_and_returned() {
             "stale_versions": 0,
             "approved_by_kind": {},
             "in_progress_root": null,
-            "policy": { "k": 1, "required_roles": ["reviewer"] },
+            "policy": {"k": 1, "required_roles": ["reviewer"], "gates": ["scan", "tests", "impact"], "gates_default": true},
             "federation": { "accept_federated": true },
             "pending_transitions": [],
             "brief": empty_brief(),
@@ -8338,8 +8377,8 @@ async fn the_served_openapi_document_declares_exactly_the_routed_operations_and_
     );
     assert_eq!(
         declared.len(),
-        125,
-        "the source check (ADR-0057 d5), the workspace mode (ADR-0030 d1), the rescan and its recording form (ADR-0065 d13, d15), the 42 routed operations, the bulk review pair among them (ADR-0055), whoami, the guardrail read, the users listing (ADR-0068 d11), the six OAuth operations, the four web routes the lead keeps (ADR-0045 d25; its two JSON routes are oml-web's, ADR-0070 d7 (b), and GET and POST /web/admin are deleted, ADR-0070 \"The old URLs deleted\"), open sign-up's one the lead keeps, POST /web/sign-up (ADR-0068 d10; the onboarding and users pages are oml-web's, ADR-0070 d7 (b)), the web console's ten (ADR-0070 d5), the sign-in page oml-web sends to (ADR-0070 d4) , federation's three (ADR-0072 d5), usage metering's six (ADR-0071 d5, d6), a key's limits (ADR-0079 d5), a key's link, unlink and acceptance (ADR-0085 d16), the withdrawal (ADR-0083 d13), the skill read (ADR-0080 d11), the five upload routes (ADR-0004 d3), the workspace export and the import and its status (ADR-0084 d15), the admin investigation's open, list and close (ADR-0089 d10, d15), the five fix routes, the admin's fix and list and a person's list, confirm and revert (ADR-0089 d15), a pending sign-in email's acceptance and removal by its person (ADR-0045 d2, the operator's decision of 2026-11-19), the imports listing and the brief proposals (ADR-0096 d6, d7), and the admin acts' list, confirm and decline, a key's revocation and an admin key's self-link (ADR-0097 d2, d14, d22), and a workspace's public flag (ADR-0098 d9), and ADR-0097 d8's contest and settle and the contest-only sign-in's POST /web/contest, and a person's admin-read count and notices, listed and dismissed (ADR-0097 d16, d20), and an admin key's conversion into a maintenance key (ADR-0097 d18), and the operator's host settlement and recovery (ADR-0097 d19)"
+        151,
+        "the source check (ADR-0057 d5), the workspace mode (ADR-0030 d1), the rescan and its recording form (ADR-0065 d13, d15), the 42 routed operations, the bulk review pair among them (ADR-0055), whoami, the guardrail read, the users listing (ADR-0068 d11), the six OAuth operations, the four web routes the lead keeps (ADR-0045 d25; its two JSON routes are oml-web's, ADR-0070 d7 (b), and GET and POST /web/admin are deleted, ADR-0070 \"The old URLs deleted\"), open sign-up's one the lead keeps, POST /web/sign-up (ADR-0068 d10; the onboarding and users pages are oml-web's, ADR-0070 d7 (b)), the web console's ten (ADR-0070 d5), the sign-in page oml-web sends to (ADR-0070 d4) , federation's three (ADR-0072 d5), usage metering's six (ADR-0071 d5, d6), a key's limits (ADR-0079 d5), a key's link, unlink and acceptance (ADR-0085 d16), the withdrawal (ADR-0083 d13), the skill read (ADR-0080 d11), the five upload routes (ADR-0004 d3), the workspace export and the import and its status (ADR-0084 d15), the admin investigation's open, list and close (ADR-0089 d10, d15), the five fix routes, the admin's fix and list and a person's list, confirm and revert (ADR-0089 d15), a pending sign-in email's acceptance and removal by its person (ADR-0045 d2, the operator's decision of 2026-11-19), the imports listing and the brief proposals (ADR-0096 d6, d7), and the admin acts' list, confirm and decline, a key's revocation and an admin key's self-link (ADR-0097 d2, d14, d22), and a workspace's public flag (ADR-0098 d9), and ADR-0097 d8's contest and settle and the contest-only sign-in's POST /web/contest, and a person's admin-read count and notices, listed and dismissed (ADR-0097 d16, d20), and an admin key's conversion into a maintenance key (ADR-0097 d18), and the operator's host settlement and recovery (ADR-0097 d19), and a release's proposal, listing, read, ratification, withdrawal and acknowledgement (ADR-0085 d12), and a key's binding (ADR-0085 d7), and the admin release list and read (ADR-0085 d13; A2 of 2026-11-30), and a node's consumers and restore (ADR-0085 d8, d11; decisions 5 and 13 of 2026-11-29), and a release gate's override (ADR-0086 d6), and a test run and its read, the impact report, a gate list's read, proposal and ratification, and the Gate overrides group (ADR-0086 d2, d6; ADR-0087 d1; A7 of 2026-11-30), and the release and withdrawal review lists (A4 of 2026-11-30), and an import erasure notice's Keep (ADR-0084 d13), and a pending gate list's and ladder move's withdrawal and rejection (ADR-0086 F1-1)"
     );
     assert_eq!(oauth.len(), 6, "the six OAuth operations");
 
@@ -9499,7 +9538,12 @@ async fn a_transition_proposed_and_ratified_over_http_moves_the_workspace_and_th
     assert_eq!(status, StatusCode::OK, "{node}");
     assert_eq!(
         node["policy"],
-        json!({ "k": 1, "required_roles": ["reviewer"] })
+        json!({
+            "k": 1,
+            "required_roles": ["reviewer"],
+            "gates": ["scan", "tests", "impact"],
+            "gates_default": true,
+        })
     );
     assert_eq!(
         node["pending_transitions"][0]["transition_id"],
@@ -12448,7 +12492,23 @@ async fn the_widen_hint_is_the_same_over_http_and_mcp_once_the_lead_builds_its_s
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{policy}");
-    let reader = issue_key(router, &admin, "reader", "orchard/reader", root).await;
+    // A person's reader key, at `tip`: the scope reads the protected
+    // workspaces as it did before releases (ADR-0085 d7).
+    let (status, _, issued) = send(
+        router,
+        "POST",
+        "/v2/keys",
+        Call::auth(&admin).idem("issue-orchard-reader").body(json!({
+            "role": "reader",
+            "name": key_name("reader", "orchard/reader"),
+            "principal": "orchard/reader",
+            "used_by": "person",
+            "grants": [{ "workspace": root, "role": "reader" }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    let reader = issued["value"].as_str().expect("value").to_owned();
     let recall = json!({ "query": "kiwi", "workspace": "home", "sources": "scope" });
     let (status, first) = recall_over_http(router, &reader, None, recall.clone()).await;
     assert_eq!(status, StatusCode::OK, "{first}");
@@ -13525,4 +13585,396 @@ async fn the_recover_route_refuses_log_too_short_on_a_table_installed_today() {
         "a refused recovery journals nothing"
     );
     drop_db(&rig.db_name).await;
+}
+
+/// The release routes run as the person's linked key named in
+/// `OML-Acting-Key` beside the review capacity credential, and R2 by person
+/// reads that key's link: a candidate the linked key cut is refused
+/// `review.ratifier_is_proposer` to the same key's bearer value; a key
+/// linked to no one, or to another person, runs nothing on any release
+/// route, `acting_key_not_linked` (ADR-0085 d16, C2, F2; review finding
+/// console-7).
+#[tokio::test]
+async fn the_release_routes_act_as_the_linked_key_and_count_its_person() {
+    let Some(rig) = web_rig().await else {
+        return;
+    };
+    let token = rig.signed_in("alice@example.com", "alice", false).await;
+    let bob_web = credential(&rig.signed_in("bob@example.com", "bob", false).await, "web");
+    let review = credential(&token, "review");
+    let rel = create_workspace(&rig.router, &rig.admin, rig.root, "rel").await;
+    let on_rel = json!([
+        { "workspace": rel, "role": "reviewer" },
+        { "workspace": rel, "role": "reader" },
+    ]);
+    let alices = issue_key_with(&rig.router, &rig.admin, "reviewer", "alice", on_rel.clone()).await;
+    let bobs = issue_key_with(&rig.router, &rig.admin, "reviewer", "bob", on_rel).await;
+    let agent = issue_key_with(
+        &rig.router,
+        &rig.admin,
+        "submitter",
+        "rel-bot",
+        json!([{ "workspace": rel, "role": "submitter" }]),
+    )
+    .await;
+    let id = |key: &Value| key["key_id"].as_str().expect("key id").to_owned();
+    let ops = credential(
+        &rig.signed_in("ops@example.com", "ops", true).await,
+        "admin",
+    );
+    let (status, linked) = link_key(&rig, &ops, "reviewer-alice", Some("alice")).await;
+    assert_eq!(status, StatusCode::OK, "{linked}");
+    let (status, accepted) = accept_link(&rig, &credential(&token, "web"), "reviewer-alice").await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    let (status, linked) = link_key(&rig, &ops, "reviewer-bob", Some("bob")).await;
+    assert_eq!(status, StatusCode::OK, "{linked}");
+    let (status, accepted) = accept_link(&rig, &bob_web, "reviewer-bob").await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+
+    let releases = format!("/v2/workspaces/{rel}/releases");
+    let (status, _, cut) = send(
+        &rig.router,
+        "POST",
+        &releases,
+        web_call(&review)
+            .header("oml-acting-key", &id(&alices))
+            .idem("acting-cut")
+            .body(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{cut}");
+    let release = cut["release_id"].as_str().expect("an id").to_owned();
+    let (status, _, refused) = send(
+        &rig.router,
+        "POST",
+        &format!("{releases}/{release}/ratify"),
+        Call::auth(alices["value"].as_str().expect("value"))
+            .idem("same-person-ratify")
+            .body(json!({ "label": "1.0.0" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_envelope(&refused, "review.ratifier_is_proposer");
+
+    let routes = [
+        ("GET", format!("/v2/workspaces/{rel}")),
+        ("GET", releases.clone()),
+        ("GET", format!("/v2/workspaces/{rel}/consumers")),
+        ("POST", releases.clone()),
+        ("POST", format!("{releases}/{release}/ratify")),
+        ("POST", format!("{releases}/{release}/withdraw")),
+        ("POST", format!("{releases}/{release}/acknowledge")),
+        ("POST", format!("/v2/workspaces/{rel}/restore")),
+    ];
+    for (key, case) in [
+        (id(&agent), "linked to no one"),
+        (id(&bobs), "another person's"),
+    ] {
+        for (method, path) in &routes {
+            let mut call = web_call(&review).header("oml-acting-key", &key);
+            if *method == "POST" {
+                call = call
+                    .idem(&format!("refused-{case}-{path}"))
+                    .body(json!({ "label": "1.0.0", "to": "1.0.0" }));
+            }
+            let (status, _, body) = send(&rig.router, method, path, call).await;
+            assert_eq!(
+                status,
+                StatusCode::UNAUTHORIZED,
+                "{case} {method} {path}: {body}"
+            );
+            assert_eq!(
+                body["error"]["details"]["reason"], "acting_key_not_linked",
+                "{case} {method} {path}: {body}"
+            );
+        }
+    }
+}
+
+/// A pending ladder move and a pending gate list each end over HTTP, on
+/// PostgreSQL: another person's withdrawal is `access.author_only`, the
+/// proposer withdraws, the proposer's rejection is
+/// `review.ratifier_is_proposer`, another person rejects, and the node keeps
+/// its status and list with no proposal pending (ADR-0086 F1-1 of
+/// 2026-12-01; ADR-0009 d3; review finding gates-6).
+#[tokio::test]
+async fn a_pending_ladder_move_and_gate_list_are_withdrawn_or_rejected_over_http() {
+    let Some(rig) = fresh_rig().await else {
+        return;
+    };
+    let router = &rig.router;
+    let (admin, _tenant, root) = bootstrap(router).await;
+    let crew = create_workspace(router, &admin, root, "crew").await;
+    let dora = reviewer_on(router, &admin, "dora", crew).await;
+    let dan = reviewer_on(router, &admin, "dan", crew).await;
+    let app = oml_server_lead::lead_app(&rig.store, rig.signing.clone());
+    counted::link_value(&app, &admin, &dora, "dora-person").await;
+    counted::link_value(&app, &admin, &dan, "dan-person").await;
+
+    let propose = |idem: &'static str| {
+        send(
+            router,
+            "POST",
+            "/v2/workspaces/crew/transitions",
+            Call::auth(&dora)
+                .idem(idem)
+                .body(json!({ "to": "protected" })),
+        )
+    };
+    let (status, _, first) = propose("t-1").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+    let first = first["transition_id"].as_str().expect("id").to_owned();
+    let act = |key: &str, id: &str, verb: &str| {
+        let path = format!("/v2/workspaces/crew/transitions/{id}/{verb}");
+        let call = Call::auth(key).idem(&format!("{verb}-{id}-{}", &key[key.len() - 8..]));
+        async move { send(router, "POST", &path, call).await }
+    };
+    let (status, _, body) = act(&dan, &first, "withdraw").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_envelope(&body, "access.author_only");
+    let (status, _, body) = act(&dora, &first, "withdraw").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "withdrawn");
+    let (status, _, body) = act(&dan, &first, "ratify").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_envelope(&body, "workspace.transition_refused");
+
+    let (status, _, second) = propose("t-2").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{second}");
+    let second = second["transition_id"].as_str().expect("id").to_owned();
+    let (status, _, body) = act(&dora, &second, "reject").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_envelope(&body, "review.ratifier_is_proposer");
+    let (status, _, body) = act(&dan, &second, "reject").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "rejected");
+    let (_, _, node) = send(router, "GET", "/v2/workspaces/crew", Call::auth(&dan)).await;
+    assert_eq!(node["status"], "development");
+    assert_eq!(node["pending_transitions"], json!([]));
+
+    let gates = "/v2/workspaces/crew/gates";
+    let (status, _, p) = send(
+        router,
+        "POST",
+        gates,
+        Call::auth(&dora).idem("g-1").body(json!({ "gates": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    let p = p["proposal_id"].as_str().expect("id").to_owned();
+    let (status, _, body) = send(
+        router,
+        "POST",
+        &format!("{gates}/{p}/withdraw"),
+        Call::auth(&dan),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_envelope(&body, "access.author_only");
+    let (status, _, body) = send(
+        router,
+        "POST",
+        &format!("{gates}/{p}/reject"),
+        Call::auth(&dan),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "rejected");
+    let (status, _, list) = send(router, "GET", gates, Call::auth(&dora)).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["pending"], Value::Null);
+    assert_eq!(list["default"], true);
+    let (status, _, again) = send(
+        router,
+        "POST",
+        gates,
+        Call::auth(&dora)
+            .idem("g-2")
+            .body(json!({ "gates": ["scan"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{again}");
+    let again = again["proposal_id"].as_str().expect("id").to_owned();
+    let (status, _, body) = send(
+        router,
+        "POST",
+        &format!("{gates}/{again}/withdraw"),
+        Call::auth(&dora),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "withdrawn");
+}
+
+/// A restore sent through the review session with `OML-Acting-Key` writes
+/// its held rows as that linked key: the key reads the held retirement,
+/// another person's key is told nothing. Refused, it is refused as the same
+/// key's bearer value is, with the same code: a label the workspace does
+/// not hold, and a frozen workspace, which writes nothing (ADR-0085 d11,
+/// d16, C2; review finding console-7 (c)).
+#[tokio::test]
+async fn a_restore_through_the_acting_key_writes_as_that_key_and_is_refused_as_its_bearer_is() {
+    let Some(rig) = web_rig().await else {
+        return;
+    };
+    let router = &rig.router;
+    let token = rig.signed_in("alice@example.com", "alice", false).await;
+    let bob_web = credential(&rig.signed_in("bob@example.com", "bob", false).await, "web");
+    let review = credential(&token, "review");
+    let rel = create_workspace(router, &rig.admin, rig.root, "rel").await;
+    let cold = create_workspace(router, &rig.admin, rig.root, "cold").await;
+    let on_both = json!([
+        { "workspace": rel, "role": "reviewer" },
+        { "workspace": rel, "role": "reader" },
+        { "workspace": cold, "role": "reviewer" },
+        { "workspace": cold, "role": "reader" },
+    ]);
+    let alices = issue_key_with(router, &rig.admin, "reviewer", "alice", on_both.clone()).await;
+    let bobs = issue_key_with(router, &rig.admin, "reviewer", "bob", on_both).await;
+    let writer = issue_key_with(
+        router,
+        &rig.admin,
+        "contributor",
+        "rel-writer",
+        json!([
+            { "workspace": rel, "role": "reader" },
+            { "workspace": rel, "role": "submitter" },
+            { "workspace": cold, "role": "reader" },
+            { "workspace": cold, "role": "submitter" },
+        ]),
+    )
+    .await;
+    let value = |key: &Value| key["value"].as_str().expect("value").to_owned();
+    let (alice_v, bob_v, writer_v) = (value(&alices), value(&bobs), value(&writer));
+    let ops = credential(
+        &rig.signed_in("ops@example.com", "ops", true).await,
+        "admin",
+    );
+    for (key, person, web) in [
+        ("reviewer-alice", "alice", credential(&token, "web")),
+        ("reviewer-bob", "bob", bob_web),
+    ] {
+        let (status, linked) = link_key(&rig, &ops, key, Some(person)).await;
+        assert_eq!(status, StatusCode::OK, "{linked}");
+        let (status, accepted) = accept_link(&rig, &web, key).await;
+        assert_eq!(status, StatusCode::OK, "{accepted}");
+    }
+    // Each workspace: claim a promoted, 1.0.0 cut by alice and published by
+    // bob, then claim b promoted, which a restore to 1.0.0 retires.
+    for (node, name) in [(rel, "rel"), (cold, "cold")] {
+        Box::pin(promoted_artifact_over_http(
+            router,
+            &writer_v,
+            &bob_v,
+            node,
+            &format!("{name}-a"),
+        ))
+        .await;
+        let releases = format!("/v2/workspaces/{node}/releases");
+        let (status, _, cut) = Box::pin(send(
+            router,
+            "POST",
+            &releases,
+            Call::auth(&alice_v)
+                .idem(&format!("cut-{name}"))
+                .body(json!({})),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{cut}");
+        let release = cut["release_id"].as_str().expect("an id");
+        let (status, _, published) = Box::pin(send(
+            router,
+            "POST",
+            &format!("{releases}/{release}/ratify"),
+            Call::auth(&bob_v)
+                .idem(&format!("publish-{name}"))
+                .body(json!({ "label": "1.0.0" })),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::OK, "{published}");
+        Box::pin(promoted_artifact_over_http(
+            router,
+            &writer_v,
+            &bob_v,
+            node,
+            &format!("{name}-b"),
+        ))
+        .await;
+    }
+
+    let restore = |node: Uuid, to: &'static str, acting: bool, idem: String| {
+        let call = if acting {
+            web_call(&review).header("oml-acting-key", alices["key_id"].as_str().expect("id"))
+        } else {
+            Call::auth(&alice_v)
+        };
+        let path = format!("/v2/workspaces/{node}/restore");
+        let call = call.idem(&idem).body(json!({ "to": to }));
+        async move { Box::pin(send(router, "POST", &path, call)).await }
+    };
+    let (status, _, done) = restore(rel, "1.0.0", true, "acting-restore".to_owned()).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let retired = done["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|i| i["claim_key"] == "rel-b")
+        .and_then(|i| i["artifact_id"].as_str())
+        .expect("rel-b is retired")
+        .to_owned();
+    let (status, _, held) = Box::pin(send(
+        router,
+        "GET",
+        &format!("/v1/memories/{retired}"),
+        Call::auth(&alice_v),
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "the linked key authored it: {held}");
+    let (status, _, hidden) = Box::pin(send(
+        router,
+        "GET",
+        &format!("/v1/memories/{retired}"),
+        Call::auth(&bob_v),
+    ))
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "held rows are the author's: {hidden}"
+    );
+
+    // Refusals: a label the workspace does not hold, and a frozen workspace.
+    for (to, rung) in [("protected", "p"), ("frozen", "f")] {
+        let (status, _, t) = Box::pin(send(
+            router,
+            "POST",
+            &format!("/v2/workspaces/{cold}/transitions"),
+            Call::auth(&alice_v)
+                .idem(&format!("cold-{rung}"))
+                .body(json!({ "to": to })),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{t}");
+        let (status, _, body) = Box::pin(send(
+            router,
+            "POST",
+            &format!(
+                "/v2/workspaces/{cold}/transitions/{}/ratify",
+                t["transition_id"].as_str().expect("id")
+            ),
+            Call::auth(&bob_v).idem(&format!("cold-{rung}-ratify")),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    for (node, to, code) in [
+        (rel, "9.9.9", "access.not_found"),
+        (cold, "1.0.0", "workspace.frozen"),
+    ] {
+        let (a_status, _, a_body) = restore(node, to, true, format!("acting-{to}")).await;
+        let (b_status, _, b_body) = restore(node, to, false, format!("bearer-{to}")).await;
+        assert_eq!(a_status, b_status, "{a_body} / {b_body}");
+        assert_envelope(&a_body, code);
+        assert_envelope(&b_body, code);
+    }
 }

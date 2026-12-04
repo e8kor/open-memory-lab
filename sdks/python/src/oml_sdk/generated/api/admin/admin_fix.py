@@ -110,7 +110,24 @@ def sync_detailed(
     then admin.fix naming it. An edit's body is scanned as its kind requires: a veto answers
     submission.scan_veto and a hold admin.fix_held_by_scan. In a frozen workspace an edit or retirement
     answers workspace.frozen. A demotion of a version that is not approved answers
-    admin.fix_target_not_promoted. Not idempotent. Since v0.8.4.
+    admin.fix_target_not_promoted. Since v0.9.0 act may roll a release back (ADR-0085 d13; ADR-0089 A3
+    of 2026-11-30): release_withdraw withdraws a published release at once, journalled
+    workspace.release_withdrawn naming the fix; release_repoint re-points the release's workspace's
+    latest to that earlier published release, journalled workspace.release_repointed and read latest_by
+    admin_fix until a person's next publish there, which settles the fix superseded. Each sets
+    loosens_guardrail when the served set loosens and is confirmed or reverted only by a person other
+    than the admin's own. A release that is not published answers workspace.release_refused,
+    details.reason state; a re-point to a release not earlier than the workspace's newest, or the one
+    latest serves there now, details.reason not_earlier. Since v0.9.0 act may roll an import back
+    (ADR-0089 d2; decision 7 of 2026-11-29; #472): import_rollback names an import of the tenant that
+    has ended (a running one is request.validation, details.field /target); as the head reads them, each
+    version the import recorded that is its claim's approved tip is retired where the import created the
+    key and demoted otherwise, each as a member fix of its own journalled admin.fix with parent_fix_id;
+    each held one is marked import_rolled_back, read as rolled_back in its import_provenance; each
+    approved one that is no longer its claim's tip is left and named superseded, and any other skipped.
+    members names each. The rollback is confirmed or reverted whole, never one member: a revert restores
+    each member whose claim still serves what the rollback made it serve, names the others superseded,
+    and clears the marks. Not idempotent. Since v0.8.4.
 
     Args:
         x_request_id (str | Unset):
@@ -165,7 +182,24 @@ def sync(
     then admin.fix naming it. An edit's body is scanned as its kind requires: a veto answers
     submission.scan_veto and a hold admin.fix_held_by_scan. In a frozen workspace an edit or retirement
     answers workspace.frozen. A demotion of a version that is not approved answers
-    admin.fix_target_not_promoted. Not idempotent. Since v0.8.4.
+    admin.fix_target_not_promoted. Since v0.9.0 act may roll a release back (ADR-0085 d13; ADR-0089 A3
+    of 2026-11-30): release_withdraw withdraws a published release at once, journalled
+    workspace.release_withdrawn naming the fix; release_repoint re-points the release's workspace's
+    latest to that earlier published release, journalled workspace.release_repointed and read latest_by
+    admin_fix until a person's next publish there, which settles the fix superseded. Each sets
+    loosens_guardrail when the served set loosens and is confirmed or reverted only by a person other
+    than the admin's own. A release that is not published answers workspace.release_refused,
+    details.reason state; a re-point to a release not earlier than the workspace's newest, or the one
+    latest serves there now, details.reason not_earlier. Since v0.9.0 act may roll an import back
+    (ADR-0089 d2; decision 7 of 2026-11-29; #472): import_rollback names an import of the tenant that
+    has ended (a running one is request.validation, details.field /target); as the head reads them, each
+    version the import recorded that is its claim's approved tip is retired where the import created the
+    key and demoted otherwise, each as a member fix of its own journalled admin.fix with parent_fix_id;
+    each held one is marked import_rolled_back, read as rolled_back in its import_provenance; each
+    approved one that is no longer its claim's tip is left and named superseded, and any other skipped.
+    members names each. The rollback is confirmed or reverted whole, never one member: a revert restores
+    each member whose claim still serves what the rollback made it serve, names the others superseded,
+    and clears the marks. Not idempotent. Since v0.8.4.
 
     Args:
         x_request_id (str | Unset):
@@ -215,7 +249,24 @@ async def asyncio_detailed(
     then admin.fix naming it. An edit's body is scanned as its kind requires: a veto answers
     submission.scan_veto and a hold admin.fix_held_by_scan. In a frozen workspace an edit or retirement
     answers workspace.frozen. A demotion of a version that is not approved answers
-    admin.fix_target_not_promoted. Not idempotent. Since v0.8.4.
+    admin.fix_target_not_promoted. Since v0.9.0 act may roll a release back (ADR-0085 d13; ADR-0089 A3
+    of 2026-11-30): release_withdraw withdraws a published release at once, journalled
+    workspace.release_withdrawn naming the fix; release_repoint re-points the release's workspace's
+    latest to that earlier published release, journalled workspace.release_repointed and read latest_by
+    admin_fix until a person's next publish there, which settles the fix superseded. Each sets
+    loosens_guardrail when the served set loosens and is confirmed or reverted only by a person other
+    than the admin's own. A release that is not published answers workspace.release_refused,
+    details.reason state; a re-point to a release not earlier than the workspace's newest, or the one
+    latest serves there now, details.reason not_earlier. Since v0.9.0 act may roll an import back
+    (ADR-0089 d2; decision 7 of 2026-11-29; #472): import_rollback names an import of the tenant that
+    has ended (a running one is request.validation, details.field /target); as the head reads them, each
+    version the import recorded that is its claim's approved tip is retired where the import created the
+    key and demoted otherwise, each as a member fix of its own journalled admin.fix with parent_fix_id;
+    each held one is marked import_rolled_back, read as rolled_back in its import_provenance; each
+    approved one that is no longer its claim's tip is left and named superseded, and any other skipped.
+    members names each. The rollback is confirmed or reverted whole, never one member: a revert restores
+    each member whose claim still serves what the rollback made it serve, names the others superseded,
+    and clears the marks. Not idempotent. Since v0.8.4.
 
     Args:
         x_request_id (str | Unset):
@@ -268,7 +319,24 @@ async def asyncio(
     then admin.fix naming it. An edit's body is scanned as its kind requires: a veto answers
     submission.scan_veto and a hold admin.fix_held_by_scan. In a frozen workspace an edit or retirement
     answers workspace.frozen. A demotion of a version that is not approved answers
-    admin.fix_target_not_promoted. Not idempotent. Since v0.8.4.
+    admin.fix_target_not_promoted. Since v0.9.0 act may roll a release back (ADR-0085 d13; ADR-0089 A3
+    of 2026-11-30): release_withdraw withdraws a published release at once, journalled
+    workspace.release_withdrawn naming the fix; release_repoint re-points the release's workspace's
+    latest to that earlier published release, journalled workspace.release_repointed and read latest_by
+    admin_fix until a person's next publish there, which settles the fix superseded. Each sets
+    loosens_guardrail when the served set loosens and is confirmed or reverted only by a person other
+    than the admin's own. A release that is not published answers workspace.release_refused,
+    details.reason state; a re-point to a release not earlier than the workspace's newest, or the one
+    latest serves there now, details.reason not_earlier. Since v0.9.0 act may roll an import back
+    (ADR-0089 d2; decision 7 of 2026-11-29; #472): import_rollback names an import of the tenant that
+    has ended (a running one is request.validation, details.field /target); as the head reads them, each
+    version the import recorded that is its claim's approved tip is retired where the import created the
+    key and demoted otherwise, each as a member fix of its own journalled admin.fix with parent_fix_id;
+    each held one is marked import_rolled_back, read as rolled_back in its import_provenance; each
+    approved one that is no longer its claim's tip is left and named superseded, and any other skipped.
+    members names each. The rollback is confirmed or reverted whole, never one member: a revert restores
+    each member whose claim still serves what the rollback made it serve, names the others superseded,
+    and clears the marks. Not idempotent. Since v0.8.4.
 
     Args:
         x_request_id (str | Unset):

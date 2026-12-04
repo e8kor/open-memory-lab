@@ -696,6 +696,9 @@ pub struct CandidateScope {
     /// version id and kind, in any state the core admits (ADR-0092 d3):
     /// each is a candidate whatever its node when its kind is in `kinds`,
     /// and each counts in BM25's statistics whatever `kinds` says (d4).
+    /// A released workspace's members join them, of any hit kind: the
+    /// store reads them by id before its own `LIMIT`, and the workspace's
+    /// tips are on no node of the scope (ADR-0085 d6; B2 of 2026-11-30).
     pub instructions: Vec<(Uuid, MemoryKind)>,
     /// The kinds BM25's statistics count on the scope's nodes, fixed
     /// before `kinds` narrows the candidates, so a row's score never

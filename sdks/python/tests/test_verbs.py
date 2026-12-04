@@ -184,6 +184,74 @@ def test_withdraw_posts_the_reason_under_an_idempotency_key():
     assert written.value.state == "withdrawn"
 
 
+def test_set_binding_posts_the_binding_and_reason_and_refuses_pins_without_pin():
+    answer = {"key_id": "k_1", "name": "payments-agent", "binding": {"kind": "latest"}}
+    requests, transport = recording(200, answer)
+    with client(transport) as oml:
+        written = oml.set_binding("payments-agent", "latest", reason="production")
+        with pytest.raises(ApiError, match="pins are sent"):
+            oml.set_binding("payments-agent", "pin")
+    assert [(r.method, r.url.path) for r in requests] == [
+        ("POST", "/v2/keys/payments-agent/binding")
+    ]
+    assert json.loads(requests[0].content) == {
+        "binding": {"kind": "latest"},
+        "reason": "production",
+    }
+    assert requests[0].headers["idempotency-key"] == written.idempotency_key
+    assert written.value.binding.kind.value == "latest"
+
+
+def test_the_release_helpers_name_the_workspace_and_the_release_in_the_path():
+    requests, transport = recording(500, None)
+    with client(transport) as oml:
+        for call in (
+            lambda: oml.releases("payments", state="published"),
+            lambda: oml.release("payments", "1.2.0"),
+            lambda: oml.propose_release("payments"),
+            lambda: oml.publish_release("payments", "rel_1", "1.3.0"),
+            lambda: oml.withdraw_release("payments", "rel_1", reason="a bad member"),
+            lambda: oml.acknowledge_withdrawal("payments", "rel_1"),
+        ):
+            with pytest.raises(ApiError):
+                call()
+    sent = []
+    for r in requests:
+        if (r.method, r.url.path) not in sent:
+            sent.append((r.method, r.url.path))
+    assert sent == [
+        ("GET", "/v2/workspaces/payments/releases"),
+        ("GET", "/v2/workspaces/payments/releases/1.2.0"),
+        ("POST", "/v2/workspaces/payments/releases"),
+        ("POST", "/v2/workspaces/payments/releases/rel_1/ratify"),
+        ("POST", "/v2/workspaces/payments/releases/rel_1/withdraw"),
+        ("POST", "/v2/workspaces/payments/releases/rel_1/acknowledge"),
+    ]
+    assert requests[0].url.params["state"] == "published"
+
+
+def test_the_gate_list_helpers_ratify_withdraw_and_reject_the_proposal_named_in_the_path():
+    proposal = "0b3c6f4e-2a51-4d1c-9a57-6b1f0c2d8e90"
+    requests, transport = recording(500, None)
+    with client(transport) as oml:
+        for call in (
+            lambda: oml.ratify_gates("payments", proposal),
+            lambda: oml.withdraw_gates("payments", proposal),
+            lambda: oml.reject_gates("payments", proposal),
+        ):
+            with pytest.raises(ApiError):
+                call()
+    sent = []
+    for r in requests:
+        if (r.method, r.url.path) not in sent:
+            sent.append((r.method, r.url.path))
+    assert sent == [
+        ("POST", f"/v2/workspaces/payments/gates/{proposal}/ratify"),
+        ("POST", f"/v2/workspaces/payments/gates/{proposal}/withdraw"),
+        ("POST", f"/v2/workspaces/payments/gates/{proposal}/reject"),
+    ]
+
+
 def served_skill(name: str, depth: int = 0) -> dict:
     """One offered skill as `GET /v1/skills` serves it (openapi.yaml `ServedSkill`)."""
     return {

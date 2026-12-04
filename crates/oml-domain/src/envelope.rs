@@ -65,6 +65,10 @@ pub mod event_types {
     /// An admin key set another key's expiry and request rate: both values
     /// as they stand after the change (ADR-0079 d5).
     pub const KEY_LIMITS_SET: &str = "key.limits_set";
+    /// A key's binding changed: `{key_id, from, to, by_kind}`, widened by
+    /// its issuer or its own person, narrowed by an admin, never by the key
+    /// itself (ADR-0085 d7).
+    pub const KEY_BINDING_SET: &str = "key.binding_set";
     /// An admin key converted itself into a `maintenance` key in place,
     /// keeping its id and hash: `{key_id, from: admin, to: maintenance}`
     /// (ADR-0097 d18).
@@ -202,6 +206,10 @@ pub mod event_types {
     pub const NOTICE_WRITTEN: &str = "notice.written";
     /// A person dismissed a notice of their own (ADR-0097 d20).
     pub const NOTICE_DISMISSED: &str = "notice.dismissed";
+    /// A person keeps an imported version whose source was erased, on
+    /// purpose, clearing its erasure notice (ADR-0084 d13; decision 8 of
+    /// 2026-11-29).
+    pub const IMPORT_ERASURE_NOTICE_KEPT: &str = "import.erasure_notice_kept";
     /// The operator settled a frozen dispute from the host: the contested
     /// act confirmed or reversed, and nothing else (ADR-0097 d19).
     pub const OPERATOR_SETTLEMENT: &str = "operator.settlement";
@@ -239,6 +247,63 @@ pub mod event_types {
     /// The admin act that sets or clears a workspace's `public` flag took
     /// effect (ADR-0098 d9): `{workspace_id, value, act_id, from}`.
     pub const WORKSPACE_PUBLIC_SET: &str = "workspace.public_set";
+    /// One person's reviewer key cut a release candidate (ADR-0085 d1, D3):
+    /// `{release_id, workspace_id, manifest_digest, members, breaking,
+    /// proposed_by_key_id, proposer_person}`, no label.
+    pub const WORKSPACE_RELEASE_PROPOSED: &str = "workspace.release_proposed";
+    /// Another person published the candidate and bound its label (d4, D3):
+    /// `{release_id, workspace_id, label, manifest_digest, ratified_by_key_id,
+    /// publisher_person, gates}`.
+    pub const WORKSPACE_RELEASE_RATIFIED: &str = "workspace.release_ratified";
+    /// A person withdrew a published release (d9): `{release_id,
+    /// workspace_id, reason, loosens_guardrail}`.
+    pub const WORKSPACE_RELEASE_WITHDRAWN: &str = "workspace.release_withdrawn";
+    /// A person other than the withdrawer acknowledged a loosening
+    /// withdrawal (d9): `{release_id, workspace_id}`.
+    pub const WORKSPACE_RELEASE_WITHDRAWAL_ACKNOWLEDGED: &str =
+        "workspace.release_withdrawal_acknowledged";
+    /// An admin's `release_repoint` fix re-pointed a workspace's `latest`,
+    /// or its revert ended the re-point, `release_id` then null (ADR-0085
+    /// d13; ADR-0089 A3 of 2026-11-30): `{workspace_id, release_id, fix_id,
+    /// act_id, loosens_guardrail}`.
+    pub const WORKSPACE_RELEASE_REPOINTED: &str = "workspace.release_repointed";
+    /// The revert of an admin's `release_withdraw` fix published the
+    /// release again (ADR-0089 d8; lane A's reading of 2026-11-30):
+    /// `{release_id, workspace_id, fix_id}`.
+    pub const WORKSPACE_RELEASE_REINSTATED: &str = "workspace.release_reinstated";
+    /// A key ran a workspace's test suite (ADR-0086 d2, d3): `{run_id,
+    /// workspace_id, against, release_id, target_digest, scope_digest,
+    /// server_version, gate, cases: [{claim_key, version, outcome}]}`, never
+    /// a query, a hit, a tool input or a decision's text.
+    pub const WORKSPACE_TEST_RUN: &str = "workspace.test_run";
+    /// A key computed an impact report on a candidate (ADR-0087 d7):
+    /// `{release_id, workspace_id, manifest_digest, report_digest,
+    /// scope_digest, blocking, gate}`, with no claim text.
+    pub const WORKSPACE_IMPACT_REPORT: &str = "workspace.impact_report";
+    /// A ratifier overrode one failing case of gate 3 or one blocking
+    /// finding of gate 4 (ADR-0086 d6): `{release_id, workspace_id, gate,
+    /// case | finding, reason, manifest_digest}`.
+    pub const WORKSPACE_GATE_OVERRIDE: &str = "workspace.gate_override";
+    /// One person's reviewer key proposed a workspace's gate list (ADR-0086
+    /// d6; decision 15 of 2026-11-29): `{proposal_id, workspace_id, gates,
+    /// proposed_by_key_id}`.
+    pub const WORKSPACE_GATES_PROPOSED: &str = "workspace.gates_proposed";
+    /// Another person's reviewer key ratified it and the list took effect
+    /// (d6): `{proposal_id, workspace_id, gates, proposed_by_key_id,
+    /// ratified_by_key_id}`.
+    pub const WORKSPACE_GATES_SET: &str = "workspace.gates_set";
+    /// A pending gate-list proposal withdrawn by its proposer's person
+    /// (ADR-0086 F1-1 of 2026-12-01).
+    pub const WORKSPACE_GATES_WITHDRAWN: &str = "workspace.gates_withdrawn";
+    /// A pending gate-list proposal rejected by another person's reviewer
+    /// key (ADR-0086 F1-1).
+    pub const WORKSPACE_GATES_REJECTED: &str = "workspace.gates_rejected";
+    /// A pending ladder move withdrawn by its proposer's person (ADR-0009
+    /// d3 as ADR-0086 F1-1 amends it).
+    pub const WORKSPACE_TRANSITION_WITHDRAWN: &str = "workspace.transition_withdrawn";
+    /// A pending ladder move rejected by another person's reviewer key
+    /// (ADR-0009 d3 as ADR-0086 F1-1 amends it).
+    pub const WORKSPACE_TRANSITION_REJECTED: &str = "workspace.transition_rejected";
     /// An admin key read the tenant's recall events: how many, how many
     /// carried query text, and the page's bounds (ADR-0054 d2, as amended).
     pub const TELEMETRY_EVENTS_READ: &str = "telemetry.events_read";

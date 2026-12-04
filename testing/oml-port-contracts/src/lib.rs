@@ -14,6 +14,7 @@ pub mod as_of;
 pub mod exports;
 pub mod federation;
 pub mod imports;
+pub mod releases;
 pub mod uploads;
 pub mod user_roots;
 
@@ -60,7 +61,7 @@ use oml_app::types::{
     RefreshFacts, RefreshOutcome, StateClause, SweepReport, TenantRow, TokenPair, TokenRecord,
     TransitionRecord, TransitionState, UnnamedRows, WorkspaceRecord,
 };
-use oml_app::types::{FindingVerdict, FoundBy, VersionFinding};
+use oml_app::types::{FindingVerdict, FoundBy, ProposalEnd, VersionFinding};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -822,6 +823,7 @@ pub fn key_record(tenant_id: Uuid, key_id: Uuid, role: Role, issued_by: Option<U
         pending_act: None,
         suspended: None,
         issuer_person: None,
+        binding: oml_app::domain::binding::KeyBinding::default(),
     }
 }
 
@@ -3129,6 +3131,7 @@ pub async fn journal_key_lookup_by_hash<S: JournalStore>(store: &S) {
         pending_act: None,
         suspended: None,
         issuer_person: None,
+        binding: oml_app::domain::binding::KeyBinding::default(),
     };
     rig.commit(
         store,
@@ -4856,6 +4859,114 @@ pub async fn a_proposed_transition_is_pending_and_listed_by_its_workspace_in_pro
     );
 }
 
+/// A pending proposal ends `withdrawn` or `rejected` in its event's commit:
+/// it leaves the node's pending list, reads back with its state, keeps the
+/// node's status, and is neither ratified nor ended again
+/// ([`StoreError::TransitionStale`]) (ADR-0009 d3 as ADR-0086 F1-1 amends
+/// it).
+pub async fn an_ended_transition_leaves_the_pending_list_and_is_never_ratified_or_ended_again<
+    S: JournalStore,
+>(
+    store: &S,
+) {
+    let node = Uuid::from_u128(0xB510);
+    let (proposer, ratifier) = (Uuid::from_u128(0xD510), Uuid::from_u128(0xD511));
+    let mut rig = transition_ground(store, 51, node, (proposer, ratifier)).await;
+    let t = rig.tenant_id;
+    let mut withdrawn = pending_transition(
+        t,
+        Uuid::from_u128(0xE510),
+        node,
+        WorkspaceStatus::Development,
+        proposer,
+    );
+    let mut rejected = pending_transition(
+        t,
+        Uuid::from_u128(0xE511),
+        node,
+        WorkspaceStatus::Development,
+        proposer,
+    );
+    for p in [&mut withdrawn, &mut rejected] {
+        rig.propose_transition(store, p).await.expect("proposal");
+    }
+    let end = |transition_id, end, key_id| {
+        (
+            match end {
+                ProposalEnd::Withdrawn => event_types::WORKSPACE_TRANSITION_WITHDRAWN,
+                ProposalEnd::Rejected => event_types::WORKSPACE_TRANSITION_REJECTED,
+            },
+            json!({ "transition_id": Uuid::to_string(&transition_id) }),
+            MetadataFold::TransitionEnded {
+                transition_id,
+                end,
+                key_id,
+            },
+        )
+    };
+    for (p, how, key) in [
+        (&withdrawn, ProposalEnd::Withdrawn, proposer),
+        (&rejected, ProposalEnd::Rejected, ratifier),
+    ] {
+        let (event_type, payload, fold) = end(p.transition_id, how, key);
+        rig.commit(store, event_type, payload, fold, None)
+            .await
+            .expect("a pending proposal ends");
+    }
+    assert_eq!(
+        store.pending_transitions(t, node).await.expect("pending"),
+        Vec::<TransitionRecord>::new(),
+        "an ended proposal is no longer pending"
+    );
+    assert_eq!(
+        store
+            .transition(t, withdrawn.transition_id)
+            .await
+            .expect("read")
+            .map(|r| r.state),
+        Some(TransitionState::Withdrawn)
+    );
+    assert_eq!(
+        store
+            .transition(t, rejected.transition_id)
+            .await
+            .expect("read")
+            .map(|r| r.state),
+        Some(TransitionState::Rejected)
+    );
+    let (event_type, payload, fold) = end(withdrawn.transition_id, ProposalEnd::Rejected, ratifier);
+    assert!(
+        matches!(
+            rig.commit(store, event_type, payload, fold, None).await,
+            Err(StoreError::TransitionStale { .. })
+        ),
+        "an ended proposal ends once"
+    );
+    assert!(
+        matches!(
+            rig.ratify_transition(
+                store,
+                rejected.transition_id,
+                node,
+                WorkspaceStatus::Protected,
+                ratifier
+            )
+            .await,
+            Err(StoreError::TransitionStale { .. })
+        ),
+        "an ended proposal is never ratified"
+    );
+    assert_eq!(
+        store
+            .workspace(t, node)
+            .await
+            .expect("read")
+            .map(|w| w.status),
+        Some(WorkspaceStatus::Development),
+        "the node keeps its status"
+    );
+}
+
 /// A ratification is one commit: the row turns `ratified` with its
 /// ratifier and the node takes the row's `to`, both with the
 /// `workspace.status_transition` event at the head; a chain whose later link
@@ -6055,6 +6166,8 @@ pub async fn a_fix_marks_its_served_version_and_settles_once<S: JournalStore>(st
         settled_at: None,
         restored_id: None,
         superseded_by: None,
+        parent_id: None,
+        members: Vec::new(),
     };
     rig.commit(
         store,
@@ -6326,6 +6439,8 @@ pub async fn a_fix_marks_a_legacy_row_with_no_approval_at_the_fixs_time<S, F>(
         settled_at: None,
         restored_id: None,
         superseded_by: None,
+        parent_id: None,
+        members: Vec::new(),
     };
     rig.commit(
         store,
@@ -7169,6 +7284,7 @@ pub async fn a_tips_listing_holds_only_the_promoted_tips_on_its_nodes<S: Journal
             nodes,
             held: Vec::new(),
             current_scanner: None,
+            members: Vec::new(),
         })
     };
 
@@ -7191,6 +7307,56 @@ pub async fn a_tips_listing_holds_only_the_promoted_tips_on_its_nodes<S: Journal
         .await
         .is_empty(),
         "no filter reaches a held row through the tips scope"
+    );
+    // A released workspace's members are read by id beside the tips,
+    // whatever the claim's tip, never a held or rejected one, before the
+    // page's LIMIT and under its cursor (ADR-0085 d6; B2 of 2026-11-30).
+    let members = |nodes: Vec<Uuid>, ids: Vec<Uuid>| {
+        listing(ListingScope::Tips {
+            nodes,
+            held: Vec::new(),
+            current_scanner: None,
+            members: ids,
+        })
+    };
+    assert_eq!(
+        list(members(
+            vec![elsewhere],
+            vec![replaced.memory_id, held.memory_id, rejected.memory_id]
+        ))
+        .await,
+        vec![off_set.memory_id, replaced.memory_id],
+        "a member is listed though no longer its claim's tip, a held or rejected id never"
+    );
+    let first = store
+        .list_memories(
+            rig_tenant(32),
+            &members(vec![elsewhere], vec![replaced.memory_id]),
+            None,
+            1,
+        )
+        .await
+        .expect("a page of one");
+    assert_eq!(page_ids(&first), vec![off_set.memory_id], "the LIMIT holds");
+    let last = first.last().expect("a row");
+    let after = ListingPosition {
+        created_at: last.created_at.clone(),
+        artifact_id: last.memory_id,
+    };
+    assert_eq!(
+        page_ids(
+            &store
+                .list_memories(
+                    rig_tenant(32),
+                    &members(vec![elsewhere], vec![replaced.memory_id]),
+                    Some(&after),
+                    1,
+                )
+                .await
+                .expect("the next page")
+        ),
+        vec![replaced.memory_id],
+        "the cursor pages to the member"
     );
 }
 
@@ -7237,6 +7403,7 @@ pub async fn the_catalog_lists_by_kinds_and_prefix_and_counts_each_kind_under_ev
             nodes: vec![wa],
             held: Vec::new(),
             current_scanner: None,
+            members: Vec::new(),
         })
     };
     let list = |filter: ListingFilter| async move {
@@ -10802,6 +10969,8 @@ pub async fn a_fix_that_takes_over_a_mark_supersedes_the_earlier_unconfirmed_fix
         settled_at: None,
         restored_id: None,
         superseded_by: None,
+        parent_id: None,
+        members: Vec::new(),
     };
     let second = FixRecord {
         fix_id: Uuid::from_u128(0x4991),
@@ -11637,6 +11806,12 @@ where
     .await;
     Box::pin(
         ratifying_a_transition_moves_the_workspaces_status_in_the_same_commit_as_its_event(
+            &new_store().await,
+        ),
+    )
+    .await;
+    Box::pin(
+        an_ended_transition_leaves_the_pending_list_and_is_never_ratified_or_ended_again(
             &new_store().await,
         ),
     )

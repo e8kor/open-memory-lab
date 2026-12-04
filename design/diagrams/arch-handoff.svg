@@ -1,7 +1,7 @@
-<!-- The architecture handoff view (docs/concepts/producers-and-reviewers.md). Every colour is a design token, referenced in the style element alone; scripts/gen_design_tokens.py resolves them per theme. A dashed box tagged designed is not built. -->
+<!-- The architecture handoff view (docs/concepts/producers-and-reviewers.md). Every colour is a design token, referenced in the style element alone; scripts/gen_design_tokens.py resolves them per theme. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="470" viewBox="0 0 1100 470" role="img" aria-labelledby="title desc">
 <title id="title">Produce, review, publish, and binding wins: two keys&#x27; overlapping reach</title>
-<desc id="desc">Euler view in two panels. Panel 1: key A, an agent key bound to tip, writes memory v2 into payments.dev, in progress, where it is held. Key B, also bound to tip, reaches payments.dev too, a solid outline, so it reads key A&#x27;s held memory there, marked unreviewed. A key outside key A&#x27;s lineage, a reviewer crew&#x27;s or a person&#x27;s, approves it, and two persons cut and publish release payments.dev@1.4.0, which holds the promoted version; key B&#x27;s reach over the release is dashed (designed). Panel 2: key B is bound to latest instead (designed). Its scope is the same, but its reach is the release alone: it reads memory v2 as published, and neither the held v3 nor a memory promoted after the cut until the next release. Binding wins over in-progress.</desc>
+<desc id="desc">Euler view in two panels. Panel 1: key A, an agent key bound to tip, writes memory v2 into payments.dev, in progress, where it is held. Key B, also bound to tip, reaches payments.dev too, a solid outline, so it reads key A&#x27;s held memory there, marked unreviewed. A key outside key A&#x27;s lineage, a reviewer crew&#x27;s or a person&#x27;s, approves it, and two persons cut and publish release payments.dev@1.4.0, which holds the promoted version. Panel 2: key B is bound to latest instead. Its scope is the same, but its reach is the release alone: it reads memory v2 as published, and neither the held v3 nor a memory promoted after the cut until the next release. Binding wins over in-progress.</desc>
 <style>
 .plate{fill:var(--ground);stroke:var(--rule)}
 text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
@@ -61,18 +61,18 @@ text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Aria
 <text class="el" x="76" y="206">approves it (a crew or a person)</text>
 <circle class="gs" cx="66" cy="232" r="5.5"/>
 <text class="it" x="78" y="236">memory v2 · promoted</text>
-<rect class="reg plan" x="362" y="70" width="164" height="286" rx="12"/>
+<rect class="reg" x="362" y="70" width="164" height="286" rx="12"/>
 <text class="t" x="376" y="92">…dev@1.4.0</text>
 <text class="s" x="376" y="109">a release</text>
-<rect class="tag" x="452" y="62" width="64" height="16" rx="3"/><text class="tagt" x="484" y="74" text-anchor="middle">designed</text>
+
 <circle class="gs" cx="382" cy="136" r="5.5"/>
 <text class="it" x="394" y="140">memory v2 · published</text>
-<path class="e dash" d="M334 232 H360" marker-end="url(#a)"/>
+<path class="e" d="M334 232 H360" marker-end="url(#a)"/>
 <rect class="reach " x="36" y="62" width="306" height="302" rx="18"/>
 <text class="acct" x="48" y="382">key A · agent, contributor, tip: writes here</text>
 <rect class="reach b" x="28" y="54" width="322" height="318" rx="18"/>
-<rect class="reach b plan" x="354" y="54" width="180" height="318" rx="18"/>
-<rect class="tag" x="460" y="364" width="64" height="16" rx="3"/><text class="tagt" x="492" y="376" text-anchor="middle">designed</text>
+<rect class="reach b" x="354" y="54" width="180" height="318" rx="18"/>
+
 <text class="icet" x="48" y="402">key B · tip: reads A&#x27;s held memory here, marked, and the release</text>
 <text class="el" x="370" y="300">one person cuts,</text>
 <text class="el" x="370" y="316">another publishes</text>
@@ -87,14 +87,14 @@ text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Aria
 <text class="it dim" x="620" y="166">memory · promoted after the cut</text>
 <circle class="gs" cx="608" cy="188" r="5.5"/>
 <text class="it" x="620" y="192">memory v2 · promoted</text>
-<rect class="reg plan" x="904" y="70" width="164" height="286" rx="12"/>
+<rect class="reg" x="904" y="70" width="164" height="286" rx="12"/>
 <text class="t" x="918" y="92">…dev@1.4.0</text>
 <text class="s" x="918" y="109">the latest release</text>
-<rect class="tag" x="994" y="62" width="64" height="16" rx="3"/><text class="tagt" x="1026" y="74" text-anchor="middle">designed</text>
+
 <circle class="gs" cx="924" cy="136" r="5.5"/>
 <text class="it" x="936" y="140">memory v2 · published</text>
-<rect class="reach b plan" x="896" y="62" width="180" height="302" rx="18"/>
-<text class="icet" x="602" y="382">key B · latest (designed): scoped at payments.dev, it reads</text>
+<rect class="reach b" x="896" y="62" width="180" height="302" rx="18"/>
+<text class="icet" x="602" y="382">key B · latest: scoped at payments.dev, it reads</text>
 <text class="icet" x="602" y="400">the release alone, never a held item, whatever the mark</text>
 <circle class="gh" cx="26" cy="448" r="5.5"/>
 <text class="it" x="38" y="452">held: served marked unreviewed</text>

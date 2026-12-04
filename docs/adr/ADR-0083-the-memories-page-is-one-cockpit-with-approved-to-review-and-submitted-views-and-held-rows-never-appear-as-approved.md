@@ -11,9 +11,9 @@ answers: what the views of the Memories cockpit show and which API call serves e
 choices settled from the approved design system v18 mockups (d2, d3, d5 to d9, d11, d12), the withdraw act (d13) decided the same day, and every
 other default as drafted · proposed the same day, tracking #374, with the operator's answers
 (d10) · aligned with ADR-0089 (admins fix production at once, a person confirms or reverts) · amended by [ADR-0092](ADR-0092-search-filters-by-every-claim-kind-and-ranks-skills-and-guardrails-as-data-and-a-read-without-a-query-is-the-catalog-of-what-a-key-reads.md) (d12, 2026-11-15) · amendments of d11 and the workspace page of 2026-11-18, from the operator's batch (the "approved, not in a release" row and the stage tabs; #429), accepted 2026-11-19 by the operator · amendment of d13 of 2026-11-24, decided by the operator
-  (withdraw is a mode of `oml_write`), accepted 2026-11-24 by the operator · amended by [ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md) (d9, d11, 2026-11-24, decided by the operator)
+  (withdraw is a mode of `oml_write`), accepted 2026-11-24 by the operator · amended by [ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md) (d9, d11, 2026-11-24, decided by the operator) · amended 2026-11-29 by the operator (the "approved, not in a release" row lists the protected workspaces with no release; the decision of 2026-11-29 at the end of this record)
 
-**Release:** built in v0.8.3, except the To do groups of unbuilt features (d11, d14) and the 2026-11-18 amendments, which wait for ADR-0085 and ADR-0089; the amendment of 2026-11-24 (withdraw as an `oml_write` mode) is built in v0.8.4
+**Release:** built in v0.8.3; the To do groups for releases, withdrawals, imported versions and unreleased items and the 2026-11-18 amendments are built in v0.9.0 (#417, #469, #491); not built: the Gate overrides group and the rollback acts on the Fix form; the amendment of 2026-11-24 (withdraw as an `oml_write` mode) is built in v0.8.4
 
 **Amends:** ADR-0045 (d9 and d11: the user page's Memories view gains Submitted, and its Review
 view becomes the To do page with Judge at `/web/todo/judge`; d10: the admin page's Memories and
@@ -440,7 +440,9 @@ proposed and marked **[operator batch]**, and the operator accepted every one on
   workspace with at least one published release where the person's reviewer key holds reviewer,
   the Personal To do page lists one row after Releases to ratify: "approved, not in a release · N",
   N the promoted tips in the release's subtree that are members neither of its latest published
-  release nor of a proposed candidate. The row's act, Cut, opens the workspace's Releases view.
+  release nor of a proposed candidate. *(Widened 2026-11-29 by the operator, decision 14 at the
+  end of this record: the row also lists each `protected` or `frozen` workspace with approved
+  content and no published release.)* The row's act, Cut, opens the workspace's Releases view.
   Why: no one is prompted to cut a release, and under ADR-0085's D2 a `protected` workspace's
   `latest` readers are refused until someone does. The counts read gains `unreleased`, computed
   under the same grants as the other groups and counted to 1,000; the badge is still the sum.
@@ -507,8 +509,9 @@ Decided, not built.
 
 *Note of 2026-12-02:* built in v0.8.5 with ADR-0096: the Fix tab at
 `/web/admin/workspace?workspace=<w>&view=fix` with demote, edit, retire and erase, the "Brief
-proposals to ratify" group and the admin To do's alerts group. The imported-versions group stays
-unbuilt, as below, and release and import rollback wait for ADR-0085.
+proposals to ratify" group and the admin To do's alerts group. v0.9.0 builds the imported-versions
+group (#469) and the release and import rollbacks on the API and the CLI (ADR-0085 d13, ADR-0089
+d2); the Fix tab's acts for those two rollbacks are not built (#555).
 
 - **d9: the Fix form is a tab of the admin workspace page until the Releases view exists.**
   `/web/admin/workspace?workspace=<w>&view=fix` carries the form with the acts `POST
@@ -525,3 +528,21 @@ unbuilt, as below, and release and import rollback wait for ADR-0085.
   group (ADR-0096 d7).
 - **d11, imported versions:** the group and its attestation stay unbuilt this round
   (ADR-0096 d11).
+
+## The operator's decision of 2026-11-29: the unreleased row lists the workspaces D2 refuses (amends the 2026-11-18 amendment of d11)
+
+The v0.9.0 build plan left twenty decisions for the operator, who accepted every recommendation on
+2026-11-29; [ADR-0085](ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)'s
+section of that date lists where each is recorded. This record holds decision 14, **decided by the
+operator, 2026-11-29**. Not built; #491 builds it.
+
+- **Decision 14 — "Approved, not in a release · N" also lists every `protected` or `frozen`
+  workspace with approved content and no published release.**
+  - The row of 2026-11-18 lists only workspaces with at least one published release, yet its stated
+    reason is the `protected` workspace with none, whose `latest` readers ADR-0085's D2 refuses.
+  - The row now also lists, for the person's reviewer keys, each `protected` or `frozen` workspace
+    that holds an approved claim and has no published, not withdrawn release. Its N is every
+    promoted tip in the workspace's subtree, since none is in a published release. The
+    `unreleased` count covers both cases, under the same grants, counted to 1,000. `universe` is
+    never listed, since no release is cut there (ADR-0085 O2).
+  - *Rejected:* the row as written, which never prompts the workspaces whose readers are refused.

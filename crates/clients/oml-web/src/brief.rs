@@ -34,7 +34,15 @@ use crate::workspace::{
 use crate::{Capacity, Web, acts, outcome};
 
 /// The workspace page's acts (ADR-0095 d5, d6).
-pub const WORKSPACE_ACTIONS: &[&str] = &["propose_status", "ratify_brief"];
+pub const WORKSPACE_ACTIONS: &[&str] = &[
+    "propose_status",
+    "ratify_brief",
+    "propose_release",
+    "publish_release",
+    "withdraw_release",
+    "acknowledge_release",
+    "restore_release",
+];
 
 /// The refusal code of a second live proposal (ADR-0095 d5, d6).
 pub(crate) const PENDING: &str = "proposal.pending";
@@ -314,7 +322,7 @@ fn defined(action: &str, name: &str) -> bool {
     match action {
         "propose_status" => matches!(name, "workspace" | "to"),
         "ratify_brief" => matches!(name, "workspace" | "edge_id" | "confirm"),
-        _ => false,
+        other => crate::releases::defined(other, name),
     }
 }
 
@@ -332,6 +340,9 @@ pub async fn act(
         Ok(read) => read,
         Err(refusal) => return *refusal,
     };
+    if crate::releases::RELEASE_ACTIONS.contains(&action) {
+        return crate::releases::act(&web, &session, &calls, &fields, action).await;
+    }
     let Some(workspace) = fields.given("workspace") else {
         return acts::invalid("workspace is required", &calls);
     };

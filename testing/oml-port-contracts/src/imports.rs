@@ -1,7 +1,7 @@
 //! Workspace imports (ADR-0084 d6-d11, R11, I4; #426), stated over the
 //! application and run identically over the in-memory double and
 //! PostgreSQL: a person's writer key uploads a decrypted bundle and imports
-//! it into an in-progress workspace; every version lands held by the
+//! it into an open workspace (ADR-0084 D4); every version lands held by the
 //! importer; a re-import writes nothing; the source's key is pinned at the
 //! first import; an older bundle is refused unless allowed; the upload binds
 //! once and its key is nulled when the import ends.
@@ -33,6 +33,8 @@ use oml_bundle::{
 const TEST_SEED: [u8; 32] = [9; 32];
 const SOURCE_TENANT: &str = "00000000-0000-4000-8000-0000000000aa";
 const SOURCE_SERVER: &str = "00000000-0000-4000-8000-0000000000f1";
+/// The source workspace the bundles export, the manifest's first path.
+const SOURCE_WORKSPACE: &str = "universe.ada.notes";
 
 static NAMES: AtomicU64 = AtomicU64::new(0);
 
@@ -114,6 +116,7 @@ async fn rig<S: JournalStore + Clone>(store: S) -> Rig<S> {
         requests_per_minute: None,
         person: None,
         create_workspaces: Vec::new(),
+        binding: None,
     };
     let writer = app
         .issue_key(admin.as_str(), &issue("ada", UsedBy::Person))
@@ -382,6 +385,7 @@ async fn imported_versions_are_held_and_authored_by_the_importer<S: JournalStore
             done.target_workspace_id,
             SOURCE_SERVER,
             SOURCE_TENANT,
+            SOURCE_WORKSPACE,
         )
         .await
         .expect("the view");
@@ -406,12 +410,12 @@ async fn imported_versions_are_held_and_authored_by_the_importer<S: JournalStore
     }
 }
 
-/// d6: a target that is not in progress is refused by name.
-async fn an_import_into_a_non_in_progress_workspace_is_refused<S: JournalStore + Clone>(store: S) {
+/// D4 (amends d6): a `standard` development workspace another key created
+/// is an import target, and every version lands held there.
+async fn an_import_into_a_standard_workspace_lands_held<S: JournalStore + Clone>(store: S) {
     let rig = rig(store).await;
-    // Another key's standard workspace (ADR-0030 d1, amended 2026-11-18:
-    // only the importing key's own empty one is marked on a retry).
-    rig.app
+    let plain = rig
+        .app
         .create_workspace(
             rig.admin.as_str(),
             &name("plain"),
@@ -419,25 +423,21 @@ async fn an_import_into_a_non_in_progress_workspace_is_refused<S: JournalStore +
             None,
         )
         .await
-        .expect("a standard workspace");
+        .expect("a standard workspace")
+        .workspace
+        .workspace_id;
     let up = upload(&rig, &rig.writer, &first_bundle()).await;
-    let refused = import(
-        &rig,
-        &rig.writer,
-        &request(up, "plain", Some(fingerprint(&source_key()))),
-    )
-    .await;
-    assert!(
-        matches!(refused, Err(AppError::ImportTargetNotInProgress { .. })),
-        "{refused:?}"
+    let done = imported(
+        import(
+            &rig,
+            &rig.writer,
+            &request(up, "plain", Some(fingerprint(&source_key()))),
+        )
+        .await,
     );
-    let session = rig
-        .store
-        .upload_session(rig.tenant_id, up)
-        .await
-        .expect("read")
-        .expect("the session");
-    assert_eq!(session.state, UploadState::Completed, "nothing bound it");
+    assert_eq!(done.target_workspace_id, plain);
+    assert_eq!(done.counts.get("new"), Some(&2));
+    assert_eq!(held_count(&rig, plain).await, 2);
 }
 
 /// R11: a first import from a source names its key; a later bundle under
@@ -558,6 +558,7 @@ async fn the_upload_binds_once_and_its_key_is_nulled_at_the_end<S: JournalStore 
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -701,7 +702,7 @@ fn rename_second_entry(tar: &[u8], new_name: &str) -> Vec<u8> {
     builder.into_inner().expect("finish")
 }
 
-/// An import's target: an in-progress workspace `name` the importing key
+/// An import's target: a `standard` workspace `name` the importing key
 /// created through a first import of `first_bundle`, and its id.
 async fn imported_target<S: JournalStore + Clone>(rig: &Rig<S>, target: &str) -> ImportRecord {
     let up = upload(rig, &rig.writer, &first_bundle()).await;
@@ -725,9 +726,10 @@ fn begun<S>(rig: &Rig<S>, upload_id: Uuid, target: Uuid, signer: &SigningKey) ->
         ),
         target_workspace_id: target,
         importer_key_id: rig.writer_id,
-        upload_id,
+        upload_id: Some(upload_id),
         source_server_id: "00000000-0000-4000-8000-0000000000f2".to_owned(),
         source_tenant_id: SOURCE_TENANT.to_owned(),
+        source_workspace: SOURCE_WORKSPACE.to_owned(),
         manifest_digest: "sha256:00".to_owned(),
         signer_fingerprint: fingerprint(signer),
         authenticated: true,
@@ -1030,8 +1032,8 @@ async fn imported_steering_guardrail_and_skill_versions_land_held<S: JournalStor
         .await,
     );
     assert_eq!(done.counts.get("new"), Some(&3), "{:?}", done.refusals);
-    // ADR-0080 d10, d16: inside the in-progress target the held guardrail
-    // is served unreviewed and asking.
+    // D4: the new target is `standard`, so the held guardrail binds no key
+    // until a person approves it (ADR-0080 d16; ADR-0084 D4).
     let served = rig
         .app
         .guardrails(
@@ -1043,15 +1045,12 @@ async fn imported_steering_guardrail_and_skill_versions_land_held<S: JournalStor
         )
         .await
         .expect("the guardrails read");
-    let row = served
-        .guardrails
-        .iter()
-        .find(|g| g.claim_key == "no-force-push")
-        .expect("the imported guardrail is served inside");
-    assert!(row.unreviewed);
-    assert_eq!(
-        row.effect_inside,
-        Some(oml_app::domain::guardrail::Effect::Ask)
+    assert!(
+        !served
+            .guardrails
+            .iter()
+            .any(|g| g.claim_key == "no-force-push"),
+        "a held guardrail in a standard workspace is served to no key"
     );
     let view = rig
         .store
@@ -1060,6 +1059,7 @@ async fn imported_steering_guardrail_and_skill_versions_land_held<S: JournalStor
             done.target_workspace_id,
             SOURCE_SERVER,
             SOURCE_TENANT,
+            SOURCE_WORKSPACE,
         )
         .await
         .expect("the view");
@@ -1083,6 +1083,40 @@ async fn imported_steering_guardrail_and_skill_versions_land_held<S: JournalStor
     }
 }
 
+/// G1 of 2026-12-01: the ledger and the imported keys are per source
+/// workspace. Another workspace of the same source sees none of this
+/// import's keys as its own and inherits only the source's pin, with no
+/// export instant; this workspace sees its own keys and its ledger.
+async fn the_ledger_and_imported_keys_are_per_source_workspace<S: JournalStore + Clone>(store: S) {
+    let rig = rig(store).await;
+    let done = imported_target(&rig, "notes").await;
+    let view = |workspace: &'static str| {
+        let store = rig.store.clone();
+        let (tenant, target) = (rig.tenant_id, done.target_workspace_id);
+        async move {
+            store
+                .import_target_view(tenant, target, SOURCE_SERVER, SOURCE_TENANT, workspace)
+                .await
+                .expect("the view")
+        }
+    };
+    let own = view(SOURCE_WORKSPACE).await;
+    assert!(own.tips.iter().all(|t| t.imported_from_source), "{own:?}");
+    let ledger = own.ledger.expect("its ledger");
+    assert!(!ledger.exported_at.is_empty(), "{ledger:?}");
+    let other = view("universe.ada.other").await;
+    assert!(
+        other.tips.iter().all(|t| !t.imported_from_source),
+        "another workspace's keys are not this one's: {other:?}"
+    );
+    let pin = other.ledger.expect("the source's pin");
+    assert_eq!(
+        pin.exported_at, "",
+        "no export instant of another workspace"
+    );
+    assert_eq!(pin.signer_fingerprint, ledger.signer_fingerprint);
+}
+
 /// d4, I14: each imported version carries its provenance from its own
 /// commit, `workspace.imported` lists it, and the doctor counts none
 /// without provenance.
@@ -1100,6 +1134,7 @@ async fn import_provenance_names_the_source_line_and_the_journal_lists_each_vers
             done.target_workspace_id,
             SOURCE_SERVER,
             SOURCE_TENANT,
+            SOURCE_WORKSPACE,
         )
         .await
         .expect("the view");
@@ -1282,14 +1317,9 @@ async fn an_import_stopped_for_an_hour_is_ended_and_shredded_by_the_sweep<
     assert!(finished.import.is_ok(), "{:?}", finished.import);
 }
 
-/// I16 (ADR-0030 d1, amended 2026-11-18): a new target is created in
-/// progress in one commit; a retry against the importing key's own empty
-/// standard workspace marks it.
-async fn a_new_target_is_created_in_progress_and_a_retry_marks_its_own_empty_one<
-    S: JournalStore + Clone,
->(
-    store: S,
-) {
+/// D4 (I16 superseded): a new target is created `standard`, and no mode
+/// act follows its creation.
+async fn a_new_target_is_created_standard<S: JournalStore + Clone>(store: S) {
     let rig = rig(store).await;
     let before = rig
         .store
@@ -1303,14 +1333,17 @@ async fn a_new_target_is_created_in_progress_and_a_retry_marks_its_own_empty_one
         .events_range(rig.tenant_id, 1, 10_000)
         .await
         .expect("events");
-    let created = events[before..]
-        .iter()
-        .position(|e| e.envelope.event_type == "workspace.create")
-        .expect("the create");
-    assert_eq!(
-        events[before + created + 1].envelope.event_type,
-        "workspace.mode_set",
-        "the mark follows the create in the same chain commit"
+    assert!(
+        events[before..]
+            .iter()
+            .any(|e| e.envelope.event_type == "workspace.create"),
+        "the import created its target"
+    );
+    assert!(
+        !events[before..]
+            .iter()
+            .any(|e| e.envelope.event_type == "workspace.mode_set"),
+        "no key marked it in progress"
     );
     let ancestry = rig
         .store
@@ -1318,24 +1351,348 @@ async fn a_new_target_is_created_in_progress_and_a_retry_marks_its_own_empty_one
         .await
         .expect("read")
         .expect("the node");
-    assert!(ancestry[0].in_progress);
+    assert!(!ancestry[0].in_progress);
+}
 
-    // A crash before the mark of an earlier build left a standard, empty
-    // workspace the importing key created.
-    rig.app
-        .create_workspace(rig.writer.as_str(), &name("retry"), None, None)
+/// C1 of 2026-11-30 (ADR-0084 d14): a same-server copy's row binds no
+/// upload and reads back with none, and the sweep ends it `failed` once it
+/// stops, with no staging key to shred.
+async fn a_copys_row_binds_no_upload_and_the_sweep_ends_it_when_stopped<S: JournalStore + Clone>(
+    store: S,
+) {
+    let rig = rig(store).await;
+    let target = imported_target(&rig, "notes").await.target_workspace_id;
+    let at = rig.clock_now();
+    let mut copy = begun(&rig, Uuid::nil(), target, &source_key());
+    copy.upload_id = None;
+    copy.source_server_id = SOURCE_SERVER.to_owned();
+    assert_eq!(
+        rig.store.import_begin(&copy, &at).await.expect("begin"),
+        ImportBegin::Begun
+    );
+    let row = rig
+        .store
+        .import_record(rig.tenant_id, copy.import_id)
         .await
-        .expect("a standard workspace");
-    let up = upload(&rig, &rig.writer, &first_bundle()).await;
-    let done = imported(
+        .expect("read")
+        .expect("the row");
+    assert_eq!(row.upload_id, None);
+    rig.clock.advance(3_601);
+    let sweep = rig.app.sweep_uploads(rig.tenant_id).await.expect("sweep");
+    assert_eq!(sweep.imports_stopped, 1);
+    let row = rig
+        .store
+        .import_record(rig.tenant_id, copy.import_id)
+        .await
+        .expect("read")
+        .expect("the row");
+    assert_eq!(row.state, ImportState::Failed);
+}
+
+/// ADR-0089 d2, d8 and decision 7 (#472; lane E's readings of
+/// 2026-11-30): an admin's import rollback demotes a version that
+/// replaced a tip as a member fix and marks a held one in the store's
+/// provenance, lists once and is confirmed with its member, and a revert
+/// clears its own marks alone.
+async fn an_import_rollback_demotes_marks_confirms_and_reverts_on_the_store<
+    S: oml_app::ports::WebStore + oml_app::ports::ConnectionStore + Clone,
+>(
+    store: S,
+) {
+    let rig = rig(store).await;
+    // eve is an admin person and the person of her root: her console
+    // session's admin key takes the rollback, and her review key settles it
+    // in her own development root, marked same_user (ADR-0089 d8).
+    let (eve, _) = rig
+        .app
+        .allow_web_email(
+            rig.admin.as_str(),
+            &oml_app::types::WebEmailRequest {
+                email: oml_app::domain::web::Email::parse("eve@example.com").expect("an email"),
+                user: name("eve"),
+                admin: true,
+            },
+        )
+        .await
+        .expect("eve's entry");
+    rig.app.web_ensure_keys(&eve).await.expect("eve's keys");
+    let token = rig
+        .app
+        .web_session_open(&eve, 3600, None)
+        .await
+        .expect("a session")
+        .token;
+    let session = rig
+        .app
+        .web_session(&token)
+        .await
+        .expect("a read")
+        .expect("a live session");
+    let ops = rig
+        .app
+        .web_caller(&session, oml_app::app::Capacity::Admin)
+        .await
+        .expect("eve-admin");
+    let review = rig
+        .app
+        .web_caller(&session, oml_app::app::Capacity::Review)
+        .await
+        .expect("eve-review");
+    // eve's contributor key, issued once her entry stands, imports into
+    // her root.
+    let writer = rig
+        .app
+        .issue_key(
+            rig.admin.as_str(),
+            &IssueKeyRequest {
+                profile: None,
+                role: Role::Contributor,
+                name: fresh("import-key"),
+                principal: "eve/desk".to_owned(),
+                used_by: Some(UsedBy::Person),
+                default_workspace: None,
+                crew: None,
+                grants: [Role::Submitter, Role::Reader]
+                    .into_iter()
+                    .map(|role| GrantRequest {
+                        node: Reference::parse("eve").expect("a reference"),
+                        role,
+                        deny: Vec::new(),
+                        covers: Covers::Subtree,
+                        create: false,
+                    })
+                    .collect(),
+                connect_code: false,
+                user: Some(name("eve")),
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                person: None,
+                create_workspaces: Vec::new(),
+                binding: None,
+            },
+        )
+        .await
+        .expect("eve's contributor key")
+        .value;
+    let first_up = upload(&rig, &writer, &first_bundle()).await;
+    let first = imported(
         import(
             &rig,
-            &rig.writer,
-            &request(up, "retry", Some(fingerprint(&source_key()))),
+            &writer,
+            &request(first_up, "notes", Some(fingerprint(&source_key()))),
         )
         .await,
     );
-    assert_eq!(done.counts.get("new"), Some(&2));
+    let approve = |id: Uuid| {
+        let app = &rig.app;
+        let review = &review;
+        async move {
+            app.post_verdict_attested(
+                oml_app::types::Bearer::Session(review),
+                id,
+                oml_app::types::Verdict::Approve,
+                None,
+                true,
+            )
+            .await
+            .expect("approve");
+        }
+    };
+    let members = rig
+        .store
+        .import_members(rig.tenant_id, first.import_id)
+        .await
+        .expect("members");
+    assert_eq!(members.len(), 2, "{members:?}");
+    for m in &members {
+        approve(m.memory_id).await;
+    }
+    // A second import changes deploy-day, approved, and adds canary, held.
+    let up = upload(
+        &rig,
+        &writer,
+        &bundle_of(
+            vec![
+                line("art-1", 2, "deploy-day", "Deploys go out on Wednesdays."),
+                line("art-2", 1, "rollback", "A rollback is one command."),
+                line("art-3", 1, "canary", "A canary takes one hour."),
+            ],
+            "2026-11-18T09:00:00.000000Z",
+            &source_key(),
+        ),
+    )
+    .await;
+    let second = imported(
+        import(
+            &rig,
+            &writer,
+            &request(up, "notes", Some(fingerprint(&source_key()))),
+        )
+        .await,
+    );
+    let written = rig
+        .store
+        .import_members(rig.tenant_id, second.import_id)
+        .await
+        .expect("members");
+    assert_eq!(written.len(), 2, "{written:?}");
+    let by_outcome = |outcome: &str| {
+        written
+            .iter()
+            .find(|w| w.outcome == outcome)
+            .map(|w| w.memory_id)
+            .expect("a member")
+    };
+    let (changed, canary) = (by_outcome("changed"), by_outcome("new"));
+    approve(changed).await;
+    let fix = rig
+        .app
+        .admin_fix(
+            oml_app::types::Bearer::Session(&ops),
+            &oml_app::app::FixRequest {
+                act: oml_app::types::FixAct::ImportRollback,
+                target: second.import_id,
+                reason: "ticket 88: the bundle carried a bad rule".to_owned(),
+                body: None,
+                title: None,
+            },
+        )
+        .await
+        .expect("rolled back")
+        .fix()
+        .cloned()
+        .expect("a fix");
+    let mut outcomes: Vec<(Uuid, &str)> = fix
+        .members
+        .iter()
+        .map(|m| (m.memory_id, m.outcome.as_str()))
+        .collect();
+    outcomes.sort();
+    let mut expected = vec![(changed, "demoted"), (canary, "marked")];
+    expected.sort();
+    assert_eq!(outcomes, expected);
+    let demoted = rig
+        .store
+        .memory(rig.tenant_id, changed)
+        .await
+        .expect("read")
+        .expect("the row");
+    assert_eq!(demoted.status, MemoryStatus::Demoted);
+    let provenance = rig
+        .store
+        .import_provenance(rig.tenant_id, canary)
+        .await
+        .expect("read")
+        .expect("provenance");
+    assert_eq!(provenance["rolled_back"], true, "{provenance}");
+    let listed = rig.store.fixes(rig.tenant_id, true).await.expect("fixes");
+    assert_eq!(listed.len(), 1, "the rollback alone");
+    assert_eq!(listed[0].members, fix.members);
+    let member = fix
+        .members
+        .iter()
+        .find_map(|m| m.fix_id)
+        .expect("a member fix");
+    let read = rig
+        .store
+        .fix(rig.tenant_id, member)
+        .await
+        .expect("read")
+        .expect("the member fix");
+    assert_eq!(read.parent_id, Some(fix.fix_id));
+    // ada confirms the rollback in her own root, and its member with it.
+    rig.app
+        .confirm_fix(oml_app::types::Bearer::Session(&review), fix.fix_id)
+        .await
+        .expect("ada confirms");
+    let read = rig
+        .store
+        .fix(rig.tenant_id, member)
+        .await
+        .expect("read")
+        .expect("the member fix");
+    assert_eq!(read.state, oml_app::types::FixState::Confirmed);
+    // A third import adds pager, held: its rollback marks it alone, and
+    // its revert clears that mark and no other.
+    let third_up = upload(
+        &rig,
+        &writer,
+        &bundle_of(
+            vec![
+                line("art-1", 2, "deploy-day", "Deploys go out on Wednesdays."),
+                line("art-2", 1, "rollback", "A rollback is one command."),
+                line("art-3", 1, "canary", "A canary takes one hour."),
+                line("art-4", 1, "pager", "The pager rotates weekly."),
+            ],
+            "2026-11-19T09:00:00.000000Z",
+            &source_key(),
+        ),
+    )
+    .await;
+    let third = imported(
+        import(
+            &rig,
+            &writer,
+            &request(third_up, "notes", Some(fingerprint(&source_key()))),
+        )
+        .await,
+    );
+    let marked_only = rig
+        .app
+        .admin_fix(
+            oml_app::types::Bearer::Session(&ops),
+            &oml_app::app::FixRequest {
+                act: oml_app::types::FixAct::ImportRollback,
+                target: third.import_id,
+                reason: "ticket 89: the pager rule is wrong".to_owned(),
+                body: None,
+                title: None,
+            },
+        )
+        .await
+        .expect("rolled back")
+        .fix()
+        .cloned()
+        .expect("a fix");
+    let pager = marked_only
+        .members
+        .iter()
+        .find(|m| m.claim_key == "pager")
+        .expect("pager");
+    assert_eq!(pager.outcome, "marked", "{:?}", marked_only.members);
+    let pager = pager.memory_id;
+    let reverted = rig
+        .app
+        .revert_fix(oml_app::types::Bearer::Session(&review), marked_only.fix_id)
+        .await
+        .expect("ada reverts");
+    assert_eq!(reverted.state, oml_app::types::FixState::Reverted);
+    let provenance = rig
+        .store
+        .import_provenance(rig.tenant_id, pager)
+        .await
+        .expect("read")
+        .expect("provenance");
+    assert!(provenance.get("rolled_back").is_none(), "{provenance}");
+    let still = rig
+        .store
+        .import_provenance(rig.tenant_id, canary)
+        .await
+        .expect("read")
+        .expect("provenance");
+    assert_eq!(still["rolled_back"], true, "another rollback's mark stays");
+}
+
+/// Runs the import rollback law over the store `make` returns; it needs
+/// the web store for the admin's console session.
+pub async fn run_import_rollback_suite<S, F, Fut>(make: F)
+where
+    S: oml_app::ports::WebStore + oml_app::ports::ConnectionStore + Clone,
+    F: Fn() -> Fut,
+    Fut: core::future::Future<Output = S>,
+{
+    an_import_rollback_demotes_marks_confirms_and_reverts_on_the_store(make().await).await;
 }
 
 /// Runs every import law over the store `make` returns.
@@ -1347,7 +1704,7 @@ where
 {
     a_reimport_of_the_same_bundle_writes_nothing(make().await).await;
     imported_versions_are_held_and_authored_by_the_importer(make().await).await;
-    an_import_into_a_non_in_progress_workspace_is_refused(make().await).await;
+    an_import_into_a_standard_workspace_lands_held(make().await).await;
     the_source_key_is_pinned_at_the_first_import(make().await).await;
     an_older_bundle_is_refused_unless_allow_older(make().await).await;
     the_upload_binds_once_and_its_key_is_nulled_at_the_end(make().await).await;
@@ -1359,7 +1716,9 @@ where
     the_over_quota_pre_pass_writes_nothing(make().await).await;
     imported_steering_guardrail_and_skill_versions_land_held(make().await).await;
     import_provenance_names_the_source_line_and_the_journal_lists_each_version(make().await).await;
+    the_ledger_and_imported_keys_are_per_source_workspace(make().await).await;
     an_import_that_fails_shreds_its_upload_key(make().await).await;
     an_import_stopped_for_an_hour_is_ended_and_shredded_by_the_sweep(make().await).await;
-    a_new_target_is_created_in_progress_and_a_retry_marks_its_own_empty_one(make().await).await;
+    a_new_target_is_created_standard(make().await).await;
+    a_copys_row_binds_no_upload_and_the_sweep_ends_it_when_stopped(make().await).await;
 }

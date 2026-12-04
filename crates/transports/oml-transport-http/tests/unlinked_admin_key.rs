@@ -268,6 +268,7 @@ async fn whoami_answers_an_admin_key_whose_link_waits_and_other_routes_refuse_it
                 requests_per_minute: None,
                 person: Some(Name::parse("alice").expect("a name")),
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await

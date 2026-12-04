@@ -40,6 +40,23 @@ export type ListQuery = NonNullable<operations["listMemories"]["parameters"]["qu
 export type EventsQuery = NonNullable<operations["tailEvents"]["parameters"]["query"]>;
 /** `skills`' fields: the scope node, whether the key's own held skills are offered too, and a page's cursor. */
 export type SkillsQuery = NonNullable<operations["getSkills"]["parameters"]["query"]>;
+export type Release = Schemas["Release"];
+export type ReleaseView = Schemas["ReleaseView"];
+export type KeyBinding = Schemas["KeyBinding"];
+export type Consumers = Schemas["Consumers"];
+export type TestRun = Schemas["TestRun"];
+export type ImpactReport = Schemas["ImpactReport"];
+export type GateList = Schemas["GateList"];
+export type GateListProposal = Schemas["GateListProposal"];
+export type ReviewGates = Schemas["ReviewGates"];
+export type GateOverrideResult = Schemas["GateOverrideResult"];
+export type Restored = {
+  items: { workspace_id: string; claim_key: string; action: "superseded" | "retired" | "skipped"; artifact_id: string | null }[];
+};
+export type KeyBindingAnswer = Schemas["KeyBindingAnswer"];
+export type ReleasesQuery = NonNullable<operations["listReleases"]["parameters"]["query"]>;
+export type ReleaseList =
+  operations["listReleases"]["responses"]["200"]["content"]["application/json"];
 
 /**
  * `write`'s one flat field set (ADR-0039 d3): without `replaces` a submission, the server deriving
@@ -544,6 +561,265 @@ export class OmlClient {
     return answer.data as EventsPage;
   }
 
+  // -- releases and bindings (/v2; ADR-0085) ----------------------------------
+
+  /**
+   * The workspace's releases, newest first, `state` narrowing them; a candidate has no label until
+   * it is published (ADR-0085 D3).
+   */
+  async releases(workspace: string, query: ReleasesQuery = {}): Promise<ReleaseList> {
+    const answer = await this.#send((signal) =>
+      this.#api.GET("/v2/workspaces/{workspace}/releases", {
+        params: { path: { workspace }, query },
+        signal,
+      }),
+    );
+    return answer.data as ReleaseList;
+  }
+
+  /** One release of the workspace, by its id or its published label, with its manifest. */
+  async release(workspace: string, release: string): Promise<ReleaseView> {
+    const answer = await this.#send((signal) =>
+      this.#api.GET("/v2/workspaces/{workspace}/releases/{release}", {
+        params: { path: { workspace, release } },
+        signal,
+      }),
+    );
+    return answer.data as ReleaseView;
+  }
+
+  /**
+   * Cut a candidate of the workspace's subtree from its promoted tips, named by the id the server
+   * assigns and holding no label; a person's reviewer key only (ADR-0085 d1, d4).
+   */
+  proposeRelease(workspace: string, options: WriteOptions = {}): Promise<Written<ReleaseView>> {
+    return this.#write(options.idempotencyKey, (key, signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/releases", {
+        params: { path: { workspace }, header: { "Idempotency-Key": key } },
+        signal,
+      }),
+    );
+  }
+
+  /**
+   * Publish the candidate `release` under `label`, `MAJOR.MINOR.PATCH` above the workspace's
+   * latest; a person other than the proposer's (ADR-0085 d4, D3).
+   */
+  async publishRelease(workspace: string, release: string, label: string): Promise<ReleaseView> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/releases/{release}/ratify", {
+        params: { path: { workspace, release } },
+        body: { label },
+        signal,
+      }),
+    );
+    return answer.data as ReleaseView;
+  }
+
+  /**
+   * Withdraw a published release: it keeps its label, and `latest` keys read the previous one from
+   * their next request (ADR-0085 d9).
+   */
+  async withdrawRelease(workspace: string, release: string, reason?: string): Promise<Release> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/releases/{release}/withdraw", {
+        params: { path: { workspace, release } },
+        body: reason !== undefined ? { reason } : {},
+        signal,
+      }),
+    );
+    return answer.data as Release;
+  }
+
+  /** Acknowledge a withdrawal that loosened a guardrail, as a person other than the withdrawer. */
+  async acknowledgeWithdrawal(workspace: string, release: string): Promise<Release> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/releases/{release}/acknowledge", {
+        params: { path: { workspace, release } },
+        signal,
+      }),
+    );
+    return answer.data as Release;
+  }
+
+  /**
+   * The keys a release of the workspace reaches, counted by binding, with those that read it only
+   * through a public flag in `via_public`; an admin key is also given their names (ADR-0085 d8).
+   */
+  async consumers(workspace: string): Promise<Consumers> {
+    const answer = await this.#send((signal) =>
+      this.#api.GET("/v2/workspaces/{workspace}/consumers", {
+        params: { path: { workspace } },
+        signal,
+      }),
+    );
+    return answer.data as Consumers;
+  }
+
+  /**
+   * Write, as this person's own held writes, the supersessions back to release `to`'s text and the
+   * retirements of keys it did not have; each is reviewed and cut like any change (ADR-0085 d11).
+   */
+  async restore(workspace: string, to: string): Promise<Restored> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/restore", {
+        params: { path: { workspace } },
+        body: { to },
+        signal,
+      }),
+    );
+    return answer.data as Restored;
+  }
+
+  /**
+   * Run the workspace's test suite on the server under this key, against `tip` (the default),
+   * `release:<label>` or `candidate:<id>`; a candidate run is a gate run (ADR-0086 d2, d5).
+   */
+  async runTests(workspace: string, against?: string): Promise<TestRun> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/test-runs", {
+        params: { path: { workspace } },
+        body: against !== undefined ? { against } : {},
+        signal,
+      }),
+    );
+    return answer.data as TestRun;
+  }
+
+  /** One test run of the workspace with its full result, within its 90 days (ADR-0086 d3). */
+  async testRun(workspace: string, run: string): Promise<TestRun> {
+    const answer = await this.#send((signal) =>
+      this.#api.GET("/v2/workspaces/{workspace}/test-runs/{run}", {
+        params: { path: { workspace, run } },
+        signal,
+      }),
+    );
+    return answer.data as TestRun;
+  }
+
+  /**
+   * What candidate `candidate` changes for the workspaces that receive it, over the workspaces this
+   * key reads (ADR-0087 d1).
+   */
+  async impact(workspace: string, candidate: string): Promise<ImpactReport> {
+    const answer = await this.#send((signal) =>
+      this.#api.GET("/v2/workspaces/{workspace}/impact", {
+        params: { path: { workspace }, query: { candidate, baseline: "latest" } },
+        signal,
+      }),
+    );
+    return answer.data as ImpactReport;
+  }
+
+  /** The gates the workspace's review policy applies, and any pending proposal (ADR-0086 d6). */
+  async gateList(workspace: string): Promise<GateList> {
+    const answer = await this.#send((signal) =>
+      this.#api.GET("/v2/workspaces/{workspace}/gates", {
+        params: { path: { workspace } },
+        signal,
+      }),
+    );
+    return answer.data as GateList;
+  }
+
+  /** Propose the gates the workspace applies, of scan, tests and impact; another person ratifies. */
+  async proposeGates(
+    workspace: string,
+    gates: ("scan" | "tests" | "impact")[],
+  ): Promise<GateListProposal> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/gates", {
+        params: { path: { workspace } },
+        body: { gates },
+        signal,
+      }),
+    );
+    return answer.data as GateListProposal;
+  }
+
+  /** Ratify another person's pending gate list (ADR-0086 d6). */
+  async ratifyGates(workspace: string, proposal: string): Promise<GateListProposal> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/gates/{proposal}/ratify", {
+        params: { path: { workspace, proposal } },
+        signal,
+      }),
+    );
+    return answer.data as GateListProposal;
+  }
+
+  /** Withdraw a pending gate list the calling key's person proposed (ADR-0086 F1-1). */
+  async withdrawGates(workspace: string, proposal: string): Promise<GateListProposal> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/gates/{proposal}/withdraw", {
+        params: { path: { workspace, proposal } },
+        signal,
+      }),
+    );
+    return answer.data as GateListProposal;
+  }
+
+  /** Reject another person's pending gate list (ADR-0086 F1-1). */
+  async rejectGates(workspace: string, proposal: string): Promise<GateListProposal> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/gates/{proposal}/reject", {
+        params: { path: { workspace, proposal } },
+        signal,
+      }),
+    );
+    return answer.data as GateListProposal;
+  }
+
+  /** The gates waiting on candidates this person's key would publish, and the lists it would ratify. */
+  async reviewGates(): Promise<ReviewGates> {
+    const answer = await this.#send((signal) => this.#api.GET("/v2/review/gates", { signal }));
+    return answer.data as ReviewGates;
+  }
+
+  /**
+   * Override one failing case (`tests`) or one blocking finding (`impact`) of a candidate with a
+   * reason; a person who may publish it, never the one who cut it (ADR-0086 d6).
+   */
+  async overrideGate(
+    workspace: string,
+    release: string,
+    gate: "tests" | "impact",
+    input: { reason: string; case?: string; finding?: string },
+  ): Promise<GateOverrideResult> {
+    const answer = await this.#send((signal) =>
+      this.#api.POST("/v2/workspaces/{workspace}/releases/{release}/gates/{gate}/override", {
+        params: { path: { workspace, release, gate } },
+        body: input,
+        signal,
+      }),
+    );
+    return answer.data as GateOverrideResult;
+  }
+
+  /**
+   * Set what `key` reads through: `tip`, `latest`, or `pin` with a published label per workspace
+   * id. The key's issuer or its own person widens it, an admin narrows it with a `reason`, and a
+   * key never changes its own (ADR-0085 d7).
+   */
+  setBinding(
+    key: string,
+    binding: Omit<KeyBinding, "one_person" | "reviewer_tip">,
+    input: { reason?: string } = {},
+    options: WriteOptions = {},
+  ): Promise<Written<KeyBindingAnswer>> {
+    const pinned = binding.pins !== undefined && Object.keys(binding.pins).length > 0;
+    if ((binding.kind === "pin") !== pinned) {
+      return Promise.reject(invalid("binding/pins", "pins are sent with binding pin, and only then"));
+    }
+    return this.#write(options.idempotencyKey, (idem, signal) =>
+      this.#api.POST("/v2/keys/{key}/binding", {
+        params: { path: { key }, header: { "Idempotency-Key": idem } },
+        body: { binding, ...(input.reason !== undefined ? { reason: input.reason } : {}) },
+        signal,
+      }),
+    );
+  }
+
   // -- the review ceremony (/v2), for a reviewer key ---------------------------
 
   /** Serve exactly one held item to this reviewer, or null when nothing waits. */
@@ -560,10 +836,11 @@ export class OmlClient {
 
   /**
    * Approve the `serve_id` that `reviewNext` returned, or, omitted, the one item this key has
-   * claimed (ADR-0039 d10); the id is opaque and never built here.
+   * claimed (ADR-0039 d10); the id is opaque and never built here. An approval of a version an
+   * import wrote needs `attests_not_source_author: true` (ADR-0084 d4).
    */
   approve(
-    input: { serve_id?: string; reason?: string } = {},
+    input: { serve_id?: string; reason?: string; attests_not_source_author?: boolean } = {},
     options: WriteOptions = {},
   ): Promise<Written<VerdictResult>> {
     return this.#verdict("approve", input, options);
@@ -579,7 +856,7 @@ export class OmlClient {
 
   #verdict(
     verdict: "approve" | "reject",
-    input: { serve_id?: string; reason?: string },
+    input: { serve_id?: string; reason?: string; attests_not_source_author?: boolean },
     options: WriteOptions,
   ): Promise<Written<VerdictResult>> {
     return this.#write(options.idempotencyKey, (key, signal) =>
@@ -589,6 +866,9 @@ export class OmlClient {
           ...(input.serve_id !== undefined ? { serve_id: input.serve_id } : {}),
           verdict,
           ...(input.reason !== undefined ? { reason: input.reason } : {}),
+          ...(input.attests_not_source_author !== undefined
+            ? { attests_not_source_author: input.attests_not_source_author }
+            : {}),
         },
         signal,
       }),

@@ -1070,11 +1070,19 @@ pub fn tail_visible(event_type: &str, subject: &TailSubject<'_>, caller: &TailCa
             (1..=2).contains(&count)
                 && (caller.reader_clause(subject) || caller.author_clause(subject))
         }
+        // A release's events too, so a CI key learns of a candidate from
+        // the tail (ADR-0085 d4).
         "workspace.create"
         | "workspace.reparent"
         | "workspace.status_proposed"
         | "workspace.status_transition"
-        | "workspace.crew_updated" => {
+        | "workspace.transition_withdrawn"
+        | "workspace.transition_rejected"
+        | "workspace.crew_updated"
+        | "workspace.release_proposed"
+        | "workspace.release_ratified"
+        | "workspace.release_withdrawn"
+        | "workspace.release_withdrawal_acknowledged" => {
             count == 1
                 && subject
                     .workspaces

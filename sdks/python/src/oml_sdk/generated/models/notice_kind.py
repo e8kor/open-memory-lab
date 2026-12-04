@@ -3,6 +3,7 @@ from enum import StrEnum
 
 class NoticeKind(StrEnum):
     ACT_AGAINST_ADMIN = "act_against_admin"
+    IMPORT_ERASURE = "import_erasure"
     OFFENSIVE_NARROWING = "offensive_narrowing"
     RECOVERY = "recovery"
     ROOT_REACH = "root_reach"

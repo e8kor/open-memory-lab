@@ -351,6 +351,9 @@ where
             });
         };
         let tenant_id = caller.tenant_id;
+        // The chain head before the state the act decides from, so a commit
+        // landing between the two fails the chain check (ADR-0097 d2; #539).
+        let prev = self.head_event(tenant_id).await?;
         let key_id = self.resolve(&caller, NamedKind::Key, &key).await?;
         let mut target = self
             .journal
@@ -392,7 +395,6 @@ where
         }
         target.linked_user = Some(root_id);
         target.link_pending = None;
-        let prev = self.head_event(tenant_id).await?;
         let event = self.seal(
             prev.as_ref(),
             tenant_id,

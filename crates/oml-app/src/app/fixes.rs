@@ -433,7 +433,13 @@ where
                     "target": req.target.to_string(),
                 }),
                 Some(reason),
-                json!({ "memory_id": req.target.to_string() }),
+                if req.act.on_release() {
+                    json!({ "release_id": req.target.to_string() })
+                } else if req.act == FixAct::ImportRollback {
+                    json!({ "import_id": req.target.to_string() })
+                } else {
+                    json!({ "memory_id": req.target.to_string() })
+                },
                 prev.as_ref(),
             )
             .await?;
@@ -497,6 +503,8 @@ where
                     settled_at: None,
                     restored_id: None,
                     superseded_by: None,
+                    parent_id: None,
+                    members: Vec::new(),
                 };
                 (vec![commit_request(event, fold, None)], fix)
             }
@@ -504,28 +512,65 @@ where
                 self.rewrite_fix(&admin, admin_person, req, prev.as_ref(), fix_id, reason)
                     .await?
             }
+            FixAct::ImportRollback => {
+                self.import_rollback_fix(
+                    &admin,
+                    admin_person,
+                    req.target,
+                    act_id,
+                    prev.as_ref(),
+                    fix_id,
+                    reason,
+                )
+                .await?
+            }
+            FixAct::ReleaseWithdraw | FixAct::ReleaseRepoint => {
+                self.release_fix(
+                    &super::release_fixes::ReleaseFixAct {
+                        admin: &admin,
+                        admin_person,
+                        act: req.act,
+                        target: req.target,
+                        fix_id,
+                        act_id,
+                        reason,
+                    },
+                    prev.as_ref(),
+                )
+                .await?
+            }
         };
-        let last = &links.last().expect("a fix's lifecycle event").event;
+        // An import rollback whose members all stood still has no lifecycle
+        // event of its own: its admin.fix follows the act's.
+        let last = links
+            .last()
+            .map(|l| &l.event)
+            .or(prev.as_ref())
+            .expect("a fix's lifecycle event");
+        let mut payload = json!({
+            "act_id": act_id.to_string(),
+            "fix_id": fix.fix_id.to_string(),
+            "act": fix.act.as_str(),
+            "targets": [fix.target_id.to_string()],
+            "workspace_id": fix.workspace_id.to_string(),
+            "claim_key": fix.claim_key,
+            "replaced_artifact_id": fix.replaced_id.map(|id| id.to_string()),
+            "served_artifact_id": fix.served_id.map(|id| id.to_string()),
+            "reason": fix.reason,
+            "loosens_guardrail": fix.loosens_guardrail,
+            "lifecycle_event_id": fix.lifecycle_event_id.to_string(),
+            "admin_person": fix.admin_person.as_str(),
+        });
+        if fix.act == FixAct::ImportRollback {
+            payload["members"] = json!(fix.members);
+        }
         let fix_event = self.seal(
             Some(last),
             admin.tenant_id,
             event_types::ADMIN_FIX,
             &admin.principal,
             Some(admin.key_id),
-            json!({
-                "act_id": act_id.to_string(),
-                "fix_id": fix.fix_id.to_string(),
-                "act": fix.act.as_str(),
-                "targets": [fix.target_id.to_string()],
-                "workspace_id": fix.workspace_id.to_string(),
-                "claim_key": fix.claim_key,
-                "replaced_artifact_id": fix.replaced_id.map(|id| id.to_string()),
-                "served_artifact_id": fix.served_id.map(|id| id.to_string()),
-                "reason": fix.reason,
-                "loosens_guardrail": fix.loosens_guardrail,
-                "lifecycle_event_id": fix.lifecycle_event_id.to_string(),
-                "admin_person": fix.admin_person.as_str(),
-            }),
+            payload,
         )?;
         let fix = FixRecord {
             fixed_at: fix_event.envelope.at.clone(),
@@ -542,11 +587,13 @@ where
         // A production fix that loosens a guardrail is offensive narrowing:
         // loud at once, to every admin person and every reviewer person of
         // the fix's workspace, in the fix's own commit (ADR-0097 d20, d24).
-        let production = self
-            .journal
-            .workspace(admin.tenant_id, fix.workspace_id)
-            .await?
-            .is_some_and(|w| w.status != WorkspaceStatus::Development);
+        // A published release is production wherever it sits (ADR-0085 D1).
+        let production = fix.act.on_release()
+            || self
+                .journal
+                .workspace(admin.tenant_id, fix.workspace_id)
+                .await?
+                .is_some_and(|w| w.status != WorkspaceStatus::Development);
         if fix.loosens_guardrail && production {
             let detail = json!({
                 "act": act.record.act.as_str(),
@@ -570,7 +617,11 @@ where
             links.push(commit_request(event, fold, None));
         }
         match self.commit_requests(links).await {
-            Err(StoreError::TipMoved { .. }) => {
+            // A member's claim moved while the rollback was planned.
+            Err(StoreError::TipMoved { .. }) if fix.act == FixAct::ImportRollback => {
+                return Err(AppError::TipConflict { current_tip: None });
+            }
+            Err(StoreError::TipMoved { .. }) if !fix.act.on_release() => {
                 return Err(AppError::TipConflict {
                     current_tip: self
                         .journal
@@ -584,10 +635,209 @@ where
         };
         self.observer
             .admin_fix(fix.act.as_str(), fix.loosens_guardrail);
+        // An admin withdraws "as a fix under the same rule" (ADR-0085 d9),
+        // so it counts as a withdrawal too (d12; review finding write-5).
+        if fix.act == FixAct::ReleaseWithdraw {
+            self.observer.release_withdrawn(fix.loosens_guardrail);
+        }
         Ok(FixOutcome::Fixed {
             fix: Box::new(fix),
             act: act_record,
         })
+    }
+
+    /// An import rollback (ADR-0089 d2; decision 7 of 2026-11-29; lane E's
+    /// readings of 2026-11-30; #472): each version the import recorded, as
+    /// the head the act read stands. A promoted tip whose key the import
+    /// created is retired, one that replaced a tip is demoted, each as a
+    /// member fix of its own sealed on `prev`; a held version is marked
+    /// `import_rolled_back`; a promoted version no longer its claim's tip is
+    /// left, `superseded`; any other is `skipped`. A running import is
+    /// [`AppError::AdminField`] on `/target`; another tenant's or none is
+    /// [`AppError::NotFound`].
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one fix act's inputs, as the other fix kinds take them"
+    )]
+    async fn import_rollback_fix(
+        &self,
+        admin: &KeyRecord,
+        admin_person: &Name,
+        import_id: Uuid,
+        act_id: Uuid,
+        prev: Option<&SignedEnvelope>,
+        fix_id: Uuid,
+        reason: &str,
+    ) -> Result<(Vec<CommitRequest>, FixRecord), AppError> {
+        let tenant_id = admin.tenant_id;
+        let import = self
+            .journal
+            .import_record(tenant_id, import_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        if import.state == oml_domain::import::ImportState::Running {
+            return Err(AppError::AdminField {
+                field: "/target",
+                message: "import_running: the import has not ended".to_owned(),
+            });
+        }
+        let mut links: Vec<CommitRequest> = Vec::new();
+        let mut last = prev.cloned();
+        let mut members = Vec::new();
+        let mut loosens = false;
+        for written in self.journal.import_members(tenant_id, import_id).await? {
+            let Some(m) = self.journal.memory(tenant_id, written.memory_id).await? else {
+                continue;
+            };
+            let member = |outcome: &str, fix_id: Option<Uuid>, state: Option<&str>| {
+                crate::types::FixMember {
+                    memory_id: m.memory_id,
+                    claim_key: m.claim_key.clone(),
+                    outcome: outcome.to_owned(),
+                    fix_id,
+                    state: state.map(ToOwned::to_owned),
+                }
+            };
+            let act = match m.status {
+                MemoryStatus::Held => {
+                    members.push(member("marked", None, None));
+                    continue;
+                }
+                MemoryStatus::Promoted if !m.is_tip => {
+                    members.push(member("superseded", None, None));
+                    continue;
+                }
+                MemoryStatus::Promoted if written.outcome == "new" => FixAct::Retire,
+                MemoryStatus::Promoted => FixAct::Demote,
+                other => {
+                    members.push(member("skipped", None, Some(other.as_str())));
+                    continue;
+                }
+            };
+            let member_id = self.ids.new_id();
+            let taken = if act == FixAct::Retire {
+                self.rewrite_fix(
+                    admin,
+                    admin_person,
+                    &FixRequest {
+                        act,
+                        target: m.memory_id,
+                        reason: reason.to_owned(),
+                        body: None,
+                        title: None,
+                    },
+                    last.as_ref(),
+                    member_id,
+                    reason,
+                )
+                .await
+            } else {
+                self.demote_fix(
+                    admin,
+                    admin_person,
+                    m.memory_id,
+                    last.as_ref(),
+                    member_id,
+                    reason,
+                )
+                .await
+            };
+            // A member the act cannot take is skipped and named with why,
+            // and the rest of the import is still rolled back: decision 7
+            // rejects refusing the whole rollback for one member (the
+            // fix-round reading of 2026-12-01). The store's failures and a
+            // moved head still refuse the act.
+            let (member_links, fix) = match taken {
+                Ok(taken) => taken,
+                Err(e) => match unrollable(&e) {
+                    Some(why) => {
+                        members.push(member("skipped", None, Some(why)));
+                        continue;
+                    }
+                    None => return Err(e),
+                },
+            };
+            let fix = FixRecord {
+                parent_id: Some(fix_id),
+                ..fix
+            };
+            let tail = member_links
+                .last()
+                .map(|l| l.event.clone())
+                .or(last.clone());
+            let event = self.seal(
+                tail.as_ref(),
+                tenant_id,
+                event_types::ADMIN_FIX,
+                &admin.principal,
+                Some(admin.key_id),
+                json!({
+                    "act_id": act_id.to_string(),
+                    "fix_id": fix.fix_id.to_string(),
+                    "parent_fix_id": fix_id.to_string(),
+                    "act": fix.act.as_str(),
+                    "targets": [fix.target_id.to_string()],
+                    "workspace_id": fix.workspace_id.to_string(),
+                    "claim_key": fix.claim_key,
+                    "replaced_artifact_id": fix.replaced_id.map(|id| id.to_string()),
+                    "served_artifact_id": fix.served_id.map(|id| id.to_string()),
+                    "reason": fix.reason,
+                    "loosens_guardrail": fix.loosens_guardrail,
+                    "lifecycle_event_id": fix.lifecycle_event_id.to_string(),
+                    "admin_person": fix.admin_person.as_str(),
+                }),
+            )?;
+            loosens |= fix.loosens_guardrail;
+            members.push(member(
+                if act == FixAct::Retire {
+                    "retired"
+                } else {
+                    "demoted"
+                },
+                Some(member_id),
+                None,
+            ));
+            last = Some(event.clone());
+            let fix = FixRecord {
+                fixed_at: event.envelope.at.clone(),
+                ..fix
+            };
+            links.extend(member_links);
+            links.push(commit_request(
+                event,
+                MetadataFold::AdminFixRecorded(Box::new(fix)),
+                None,
+            ));
+        }
+        let first = links
+            .first()
+            .map(|l| &l.event)
+            .or(prev)
+            .ok_or_else(|| AppError::Store(StoreError::Backend("no act event".to_owned())))?;
+        let fix = FixRecord {
+            fix_id,
+            act: FixAct::ImportRollback,
+            target_id: import_id,
+            workspace_id: import.target_workspace_id,
+            claim_key: String::new(),
+            replaced_id: None,
+            served_id: None,
+            reason: reason.to_owned(),
+            loosens_guardrail: loosens,
+            admin_key_id: admin.key_id,
+            admin_person: admin_person.clone(),
+            lifecycle_event_id: first.envelope.event_id,
+            state: FixState::Unconfirmed,
+            fixed_at: first.envelope.at.clone(),
+            settled_by_key_id: None,
+            settled_same_user: None,
+            settled_at: None,
+            restored_id: None,
+            superseded_by: None,
+            parent_id: None,
+            members,
+        };
+        Ok((links, fix))
     }
 
     /// An erase's demotion half (ADR-0097 d4): every promoted version of
@@ -663,6 +913,8 @@ where
             settled_at: None,
             restored_id: None,
             superseded_by: None,
+            parent_id: None,
+            members: Vec::new(),
         };
         Ok((links, fix))
     }
@@ -729,6 +981,8 @@ where
             settled_at: None,
             restored_id: None,
             superseded_by: None,
+            parent_id: None,
+            members: Vec::new(),
         };
         Ok((vec![commit_request(planned.event, planned.fold, None)], fix))
     }
@@ -892,6 +1146,8 @@ where
             settled_at: None,
             restored_id: None,
             superseded_by: None,
+            parent_id: None,
+            members: Vec::new(),
         };
         let mut held = commit_request(
             submitted,
@@ -1167,6 +1423,31 @@ where
         let key = &caller.key;
         let prev = self.head_event(key.tenant_id).await?;
         let (fix, same_user) = self.settle_checks(&caller, fix_id).await?;
+        // An import rollback is confirmed whole: R2 by key and by person over
+        // each retirement the admin wrote, as for a retire fix (lane E's
+        // reading of 2026-11-30).
+        let same_user = if fix.act == FixAct::ImportRollback {
+            let mut same_user = same_user;
+            for member in self.rollback_member_fixes(key.tenant_id, &fix).await? {
+                if let (FixAct::Retire, Some(served)) = (member.act, member.served_id) {
+                    let served = self
+                        .journal
+                        .memory(key.tenant_id, served)
+                        .await?
+                        .ok_or(AppError::NotFound)?;
+                    check_reviewer(
+                        key.role,
+                        &key.principal,
+                        key.key_id,
+                        &served.lineage_closure(),
+                    )?;
+                    same_user = self.lineage_person_rule(key, &served, same_user).await?;
+                }
+            }
+            same_user
+        } else {
+            same_user
+        };
         // An edit or retirement serves a version the admin wrote over the
         // claim's lineage: R2 by key and by person over that lineage, so a
         // person never confirms a fix of a claim they wrote outside their
@@ -1200,7 +1481,8 @@ where
             }),
         )?;
         let at = event.envelope.at.clone();
-        self.commit(
+        let then = self.release_fix_confirmed(key, &fix, &event).await?;
+        let links = std::iter::once(commit_request(
             event,
             MetadataFold::AdminFixSettled {
                 fix_id,
@@ -1211,8 +1493,10 @@ where
                 served_id: fix.served_id,
             },
             None,
-        )
-        .await?;
+        ))
+        .chain(then)
+        .collect();
+        self.commit_requests(links).await?;
         Ok(FixRecord {
             state: FixState::Confirmed,
             settled_by_key_id: Some(key.key_id),
@@ -1247,6 +1531,164 @@ where
         if fix.act == FixAct::Erase {
             return Err(AppError::FixNotRevertible);
         }
+        if fix.act.on_release() {
+            return self
+                .revert_release_fix(key, &fix, same_user, prev.as_ref())
+                .await;
+        }
+        if fix.act == FixAct::ImportRollback {
+            return self
+                .revert_import_rollback(key, fix, same_user, prev.as_ref())
+                .await;
+        }
+        let (server, mut links) = self.server_key(tenant_id, prev.as_ref()).await?;
+        let last = links
+            .last()
+            .map(|l: &CommitRequest| l.event.clone())
+            .or(prev);
+        let (member, restored_id, same_user) = self
+            .revert_member(key, &server, &fix, same_user, last.as_ref())
+            .await?;
+        let at = member
+            .last()
+            .map(|l| l.event.envelope.at.clone())
+            .expect("a revert's event");
+        links.extend(member);
+        match self.commit_requests(links).await {
+            Err(StoreError::TipMoved { .. }) => return Err(AppError::FixSuperseded),
+            other => other?,
+        };
+        Ok(FixRecord {
+            state: FixState::Reverted,
+            settled_by_key_id: Some(key.key_id),
+            settled_same_user: Some(same_user),
+            settled_at: Some(at),
+            restored_id: Some(restored_id),
+            ..fix
+        })
+    }
+
+    /// An import rollback's revert (ADR-0089 d8; lane E's reading of
+    /// 2026-11-30): member by member, each member fix whose claim still
+    /// serves what the rollback made it serve restored as its own revert
+    /// restores it, journalled `admin.fix_reverted` naming the member's
+    /// fix; a member whose claim moved, or whose fix a later one took over,
+    /// is left and named `superseded`; then the rollback's own
+    /// `admin.fix_reverted`, which settles the members left `superseded`
+    /// and clears every `import_rolled_back` mark, in one commit.
+    async fn revert_import_rollback(
+        &self,
+        key: &KeyRecord,
+        fix: FixRecord,
+        same_user: bool,
+        prev: Option<&SignedEnvelope>,
+    ) -> Result<FixRecord, AppError> {
+        let tenant_id = key.tenant_id;
+        let (server, mut links) = self.server_key(tenant_id, prev).await?;
+        let mut last = links
+            .last()
+            .map(|l: &CommitRequest| l.event.clone())
+            .or(prev.cloned());
+        let mut members = fix.members.clone();
+        for member in &mut members {
+            let Some(member_id) = member.fix_id else {
+                if member.outcome == "marked" {
+                    member.outcome = "unmarked".to_owned();
+                }
+                continue;
+            };
+            let Some(member_fix) = self
+                .journal
+                .fix(tenant_id, member_id)
+                .await?
+                .filter(|f| f.state == FixState::Unconfirmed)
+            else {
+                member.outcome = "superseded".to_owned();
+                continue;
+            };
+            match self
+                .revert_member(key, &server, &member_fix, same_user, last.as_ref())
+                .await
+            {
+                Ok((member_links, _, _)) => {
+                    last = member_links.last().map(|l| l.event.clone());
+                    links.extend(member_links);
+                    member.outcome = "restored".to_owned();
+                }
+                Err(AppError::FixSuperseded) => member.outcome = "superseded".to_owned(),
+                Err(e) => return Err(e),
+            }
+        }
+        let reverted = self.seal(
+            last.as_ref(),
+            tenant_id,
+            event_types::ADMIN_FIX_REVERTED,
+            &key.principal,
+            Some(key.key_id),
+            json!({
+                "fix_id": fix.fix_id.to_string(),
+                "same_user": same_user,
+                "members": members,
+            }),
+        )?;
+        let at = reverted.envelope.at.clone();
+        links.push(commit_request(
+            reverted,
+            MetadataFold::AdminFixSettled {
+                fix_id: fix.fix_id,
+                state: FixState::Reverted,
+                settled_by_key_id: key.key_id,
+                same_user,
+                restored_id: None,
+                served_id: None,
+            },
+            None,
+        ));
+        match self.commit_requests(links).await {
+            Err(StoreError::TipMoved { .. }) => return Err(AppError::FixSuperseded),
+            other => other?,
+        };
+        Ok(FixRecord {
+            state: FixState::Reverted,
+            settled_by_key_id: Some(key.key_id),
+            settled_same_user: Some(same_user),
+            settled_at: Some(at),
+            members,
+            ..fix
+        })
+    }
+
+    /// The member fixes of an import rollback, as its members name them.
+    async fn rollback_member_fixes(
+        &self,
+        tenant_id: Uuid,
+        fix: &FixRecord,
+    ) -> Result<Vec<FixRecord>, AppError> {
+        let mut out = Vec::new();
+        for id in fix.members.iter().filter_map(|m| m.fix_id) {
+            if let Some(member) = self.journal.fix(tenant_id, id).await? {
+                out.push(member);
+            }
+        }
+        Ok(out)
+    }
+
+    /// One demote, edit or retire fix's revert, sealed on `last`: a new
+    /// version carrying the text the fix took out of service, authored by
+    /// `server` and promoted by `key`'s verdict, then `admin.fix_reverted`
+    /// (ADR-0089 d8, d17 c5). Returns its links, the restored version and
+    /// the verdict's `same_user`. A fix whose claim moved on is
+    /// [`AppError::FixSuperseded`].
+    async fn revert_member(
+        &self,
+        key: &KeyRecord,
+        server: &KeyRecord,
+        fix: &FixRecord,
+        same_user: bool,
+        last: Option<&SignedEnvelope>,
+    ) -> Result<(Vec<CommitRequest>, Uuid, bool), AppError> {
+        let tenant_id = key.tenant_id;
+        let fix_id = fix.fix_id;
         let original = match fix.replaced_id {
             Some(id) => self.journal.memory(tenant_id, id).await?,
             None => None,
@@ -1279,7 +1721,7 @@ where
             // tip again, replacing the version it carries the text of.
             None => original.clone(),
         };
-        let (server, mut links) = self.server_key(tenant_id, prev.as_ref()).await?;
+        let mut links: Vec<CommitRequest> = Vec::new();
         let admin_principal = self
             .journal
             .key(tenant_id, fix.admin_key_id)
@@ -1287,7 +1729,7 @@ where
             .map(|k| k.principal);
         let restored = self
             .fix_version(
-                &server,
+                server,
                 &replaced,
                 FixVersion {
                     kind: original.kind,
@@ -1330,14 +1772,7 @@ where
             key.crew_id.is_some(),
             key.profile.is_some(),
         )?;
-        let last = links.last().map(|l: &CommitRequest| l.event.clone());
-        let submitted = self.submission_event(
-            last.as_ref().or(prev.as_ref()),
-            &server,
-            &restored,
-            &replaced,
-            fix_id,
-        )?;
+        let submitted = self.submission_event(last, server, &restored, &replaced, fix_id)?;
         let verdict = self.seal(
             Some(&submitted),
             tenant_id,
@@ -1378,7 +1813,6 @@ where
                 "derives_from": original.memory_id.to_string(),
             }),
         )?;
-        let at = reverted.envelope.at.clone();
         let restored_id = restored.memory_id;
         let mut held = commit_request(
             submitted,
@@ -1416,18 +1850,7 @@ where
             },
             None,
         ));
-        match self.commit_requests(links).await {
-            Err(StoreError::TipMoved { .. }) => return Err(AppError::FixSuperseded),
-            other => other?,
-        };
-        Ok(FixRecord {
-            state: FixState::Reverted,
-            settled_by_key_id: Some(key.key_id),
-            settled_same_user: Some(same_user),
-            settled_at: Some(at),
-            restored_id: Some(restored_id),
-            ..fix
-        })
+        Ok((links, restored_id, same_user))
     }
 
     /// A reserved key of the server: role reader with no grant, `used_by:
@@ -1460,6 +1883,7 @@ where
             pending_act: None,
             suspended: None,
             issuer_person: None,
+            binding: oml_domain::binding::KeyBinding::default(),
         }
     }
 
@@ -1556,6 +1980,9 @@ where
             .journal
             .fix(key.tenant_id, fix_id)
             .await?
+            // A rollback's member is settled with the rollback alone (lane
+            // E's reading of 2026-11-30).
+            .filter(|f| f.parent_id.is_none())
             .ok_or(AppError::NotFound)?;
         self.require_access(caller, fix.workspace_id, Role::Reviewer, "fix")
             .await
@@ -1607,15 +2034,38 @@ where
             .is_some_and(|w| w.status == WorkspaceStatus::Development);
         // The admin's person's own root, whichever reading made the key
         // that person's (the operator's decision of 2026-11-20).
+        // A release fix is never loose: a published release is production
+        // wherever it sits (ADR-0085 D1; lane A's reading of 2026-11-30).
         let loose = development
+            && !fix.act.on_release()
             && self
                 .in_root_of_person(key.tenant_id, person, fix.workspace_id)
                 .await?
             && self
                 .journal
                 .member_of_no_release(key.tenant_id, fix.target_id)
-                .await?;
+                .await?
+            && self.rollback_members_unreleased(key.tenant_id, fix).await?;
         Ok(loose.then_some(true))
+    }
+
+    /// Whether no member of an import rollback is a member of a release;
+    /// true for every other act, whose target the caller checks.
+    async fn rollback_members_unreleased(
+        &self,
+        tenant_id: Uuid,
+        fix: &FixRecord,
+    ) -> Result<bool, AppError> {
+        for member in &fix.members {
+            if !self
+                .journal
+                .member_of_no_release(tenant_id, member.memory_id)
+                .await?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Whether `key` settles `fix` as a person other than the fix's admin's:
@@ -1827,6 +2277,45 @@ pub struct FixStats {
     /// acceptance; each acts for no one, so an admin key among them takes
     /// no fix (ADR-0085 d16, the operator's decision of 2026-11-19).
     pub links_pending: u64,
+    /// Release-bound keys this process served at the tip, marked
+    /// `binding_fallback`, since it started (ADR-0085 d12).
+    pub binding_fallback_keys: u64,
+    /// Reads this process refused `release.none_published` since it
+    /// started, summed over workspaces (ADR-0085 D2).
+    pub none_published_refusals: u64,
+    /// Live keys pinned to a release since withdrawn
+    /// (`binding.pin_withdrawn`, ADR-0085 d12).
+    pub withdrawn_pin_keys: u64,
+    /// (key, workspace) pairs this process served a guardrail set at the
+    /// promoted tip, since it started (`binding.guardrail_fallback`;
+    /// decision 3 of 2026-11-29).
+    pub guardrail_fallbacks: u64,
+    /// Live keys marked `one_person` still at `tip`
+    /// (`binding.one_person_key`; decision 4 of 2026-11-29).
+    pub one_person_keys: u64,
+    /// Live keys marked `reviewer_tip` still at `tip`
+    /// (`binding.reviewer_tip_key`; R1(b) of 2026-12-01), a key whose
+    /// issuer lapsed left out.
+    pub reviewer_tip_keys: u64,
+    /// Live keys marked `reviewer_tip` still at `tip` whose issuer's person
+    /// no longer qualifies, so they read as `latest`
+    /// (`binding.reviewer_tip_lapsed`; R4 of 2026-12-01).
+    pub reviewer_tip_lapsed: u64,
+    /// Person's keys this process served a workspace's tip under R1(a)
+    /// since it started (`binding.reviewer_tip_reads`, an info line;
+    /// finding r2-new-5), apart from `binding_fallback_keys`.
+    pub reviewer_tip_read_keys: u64,
+    /// The tenant's live reading keys by binding: `oml_key_bindings{binding}`
+    /// (ADR-0085 d12).
+    pub keys_tip: u64,
+    pub keys_latest: u64,
+    pub keys_pin: u64,
+    /// Live agent and service keys at `tip` outside a user root whose
+    /// scope lies outside every in-progress audience: keys issued before
+    /// bindings, and keys an admin issued at `tip` while the tenant had one
+    /// person (`binding.tip_agent_key`; ADR-0085 d7, d12; decision 4 of
+    /// 2026-11-29).
+    pub tip_agent_keys: u64,
     /// Allowlist entries that wait on their person's acceptance; each
     /// signs in to nothing until then (ADR-0045 d2's note of 2026-11-19).
     pub emails_pending: u64,
@@ -1889,6 +2378,35 @@ pub struct FixStats {
     /// Authentication rows this process could not write since it started
     /// (`auth.log_write_failed`, answer 24).
     pub authentication_write_failures: u64,
+    /// Published releases a member dropped out of since the cut
+    /// (`release.degraded`, ADR-0085 d1, d12, O4).
+    pub releases_degraded: u64,
+    /// Withdrawals that loosened a guardrail and no other person has
+    /// acknowledged (`release.withdrawal_unacknowledged`, ADR-0085 d9, d12).
+    pub release_withdrawals_unacknowledged: u64,
+    /// Workspaces whose `latest` an admin's `release_repoint` fix serves,
+    /// until a person's next publish there (`release.repointed`, ADR-0085
+    /// d13; A3 of 2026-11-30).
+    pub releases_repointed: u64,
+    /// Candidates with a suite and no gate run for their digest
+    /// (`gate.no_gate_run`, ADR-0086 Consequences).
+    pub proposals_without_gate_run: u64,
+    /// Candidates the impact gate applies to whose report is missing for
+    /// their digest, or older than the newest approval in the receiving
+    /// scopes (`gate.impact_stale`, ADR-0087 Consequences).
+    pub proposals_impact_stale: u64,
+    /// Candidates whose gate 3 or 4 is failing, not overridden in full
+    /// (`gate.blocked`, ADR-0086 d6).
+    pub proposals_gate_blocked: u64,
+    /// Published releases published over an override (`gate.overridden`,
+    /// ADR-0086 Consequences).
+    pub releases_overridden: u64,
+    /// Gate runs this process refused for their read scope
+    /// (`gate.run_scope_insufficient`, ADR-0086 d2).
+    pub gate_runs_scope_refused: u64,
+    /// Test runs this process refused by decision 15's caps, by the hour
+    /// and the suite (`test_run.refused`).
+    pub test_runs_capped: u64,
 }
 
 impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
@@ -1899,6 +2417,137 @@ where
     I: IdGen,
     Sc: Scanner,
 {
+    /// Whether a candidate's recorded impact report is missing, or older
+    /// than the newest approval in its receiving scopes, the node and its
+    /// subtree (ADR-0087 Consequences): the scopes it judged have moved.
+    /// `newest` caches each node's newest approval for one stats read, so
+    /// candidates on one node read its subtree once (finding server-new-2).
+    async fn impact_stale(
+        &self,
+        tenant_id: Uuid,
+        release: &oml_domain::release::ReleaseRecord,
+        gate: Option<&oml_domain::release::GateRecord>,
+        newest: &mut std::collections::BTreeMap<Uuid, Option<i64>>,
+    ) -> Result<bool, AppError> {
+        let Some(gate) = gate else {
+            return Ok(true);
+        };
+        let Some(scope) = gate.detail.get("scope_digest").and_then(|v| v.as_str()) else {
+            return Ok(true);
+        };
+        let Some(report) = self
+            .journal
+            .impact_report(tenant_id, release.release_id, scope)
+            .await?
+        else {
+            return Ok(true);
+        };
+        let newest = match newest.get(&release.workspace_id) {
+            Some(at) => *at,
+            None => {
+                let nodes: Vec<Uuid> = self
+                    .journal
+                    .workspace_subtree(tenant_id, release.workspace_id)
+                    .await?
+                    .iter()
+                    .map(|w| w.workspace_id)
+                    .collect();
+                let at = self
+                    .journal
+                    .export_versions(tenant_id, &nodes, &[])
+                    .await?
+                    .into_iter()
+                    .filter_map(|m| m.promoted_at.map(|at| at.unix_micros()))
+                    .max();
+                newest.insert(release.workspace_id, at);
+                at
+            }
+        };
+        Ok(newest.is_some_and(|at| at > report.computed_at.unix_micros()))
+    }
+
+    /// Whether narrowing `key` to `latest` refuses none of its reads, so the
+    /// doctor names it (ADR-0085 d7, F3; finding client-new-2 of
+    /// 2026-12-01): a node it reads, its default workspace or a node its
+    /// grants reach, has a published release, and every one of them that is
+    /// `protected` or `frozen` and holds approved content has one, its own
+    /// or an ancestor's (D2).
+    async fn scope_released(&self, key: &KeyRecord) -> Result<bool, AppError> {
+        let tenant_id = key.tenant_id;
+        let mut nodes: std::collections::BTreeSet<Uuid> =
+            key.default_workspace.into_iter().collect();
+        if let Some(access) = self.journal.key_access(tenant_id, key.key_id).await? {
+            for g in access.grants {
+                nodes.insert(g.grant.node);
+                if g.grant.covers == oml_domain::access::Covers::Subtree {
+                    nodes.extend(
+                        self.journal
+                            .workspace_subtree(tenant_id, g.grant.node)
+                            .await?
+                            .iter()
+                            .map(|w| w.workspace_id),
+                    );
+                }
+            }
+        }
+        let mut any = false;
+        for node in nodes {
+            if self
+                .journal
+                .latest_published(tenant_id, node)
+                .await?
+                .is_some()
+            {
+                any = true;
+                continue;
+            }
+            let Some(record) = self.journal.workspace(tenant_id, node).await? else {
+                continue;
+            };
+            if matches!(
+                record.status,
+                oml_domain::WorkspaceStatus::Protected | oml_domain::WorkspaceStatus::Frozen
+            ) && self
+                .journal
+                .workspace_holds_promoted(tenant_id, node)
+                .await?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(any)
+    }
+
+    /// The gauges the lead's sweep sets for the tenant every five minutes:
+    /// its unconfirmed fixes and the oldest one's age (ADR-0089 d15), and its
+    /// live reading keys by binding (ADR-0085 d12). Two reads, so the sweep
+    /// never pays for the doctor's release and gate lines (finding
+    /// server-new-2); each count equals [`Self::fix_stats`]'s.
+    ///
+    /// # Errors
+    /// The store's.
+    pub async fn fix_gauges(&self, tenant_id: Uuid) -> Result<FixStats, AppError> {
+        let now = self.clock.now();
+        let mut stats = FixStats::default();
+        for fix in self.journal.fixes(tenant_id, false).await? {
+            if fix.state == FixState::Unconfirmed {
+                stats.unconfirmed += 1;
+                let age = (now.unix_micros() - fix.fixed_at.unix_micros()).max(0) / 1_000_000;
+                stats.oldest_unconfirmed_seconds = stats
+                    .oldest_unconfirmed_seconds
+                    .max(u64::try_from(age).unwrap_or(0));
+            }
+        }
+        for key in self.journal.live_reading_keys(tenant_id).await? {
+            match key.binding.binding {
+                oml_domain::binding::Binding::Tip => stats.keys_tip += 1,
+                oml_domain::binding::Binding::Latest => stats.keys_latest += 1,
+                oml_domain::binding::Binding::Pin(_) => stats.keys_pin += 1,
+            }
+        }
+        Ok(stats)
+    }
+
     /// The tenant's fix counts for `oml doctor` and the fix gauges
     /// (ADR-0089 d15), with its links pending acceptance (ADR-0085 d16).
     /// Reads no claim text and journals nothing.
@@ -1917,6 +2566,38 @@ where
             .filter(|k| !k.expired_at(&now))
             .count() as u64;
         stats.emails_pending = self.journal.web_pending_emails(tenant_id).await?.len() as u64;
+        let reads = self.binding_reads(tenant_id);
+        stats.binding_fallback_keys = reads.fallback_keys.len() as u64;
+        stats.reviewer_tip_read_keys = reads.reviewer_tip_read_keys.len() as u64;
+        stats.none_published_refusals = reads.refused.values().sum();
+        let names = self.binding_names(tenant_id).await?;
+        stats.withdrawn_pin_keys = names
+            .withdrawn_pins
+            .iter()
+            .map(|(k, _, _)| *k)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len() as u64;
+        stats.guardrail_fallbacks = names.guardrail_fallbacks.len() as u64;
+        stats.one_person_keys = names.one_person_keys.len() as u64;
+        stats.reviewer_tip_keys = names.reviewer_tip_keys.len() as u64;
+        stats.reviewer_tip_lapsed = names.reviewer_tip_lapsed.len() as u64;
+        for key in self.journal.live_reading_keys(tenant_id).await? {
+            match key.binding.binding {
+                oml_domain::binding::Binding::Tip => stats.keys_tip += 1,
+                oml_domain::binding::Binding::Latest => stats.keys_latest += 1,
+                oml_domain::binding::Binding::Pin(_) => stats.keys_pin += 1,
+            }
+        }
+        // d7: a key on `tip` whose scope node is outside any in-progress
+        // root and has a published release. Before a release there,
+        // narrowing the key refuses its reads, so the keys migration 0081
+        // left at `tip` are not named at the upgrade (the fix-round reading
+        // F3 of 2026-12-01).
+        for key in self.journal.live_tip_agent_keys(tenant_id).await? {
+            if !self.tip_audience(&key).await? && self.scope_released(&key).await? {
+                stats.tip_agent_keys += 1;
+            }
+        }
         // The admin acts (ADR-0097, its doctor lines): read whole, one
         // indexed read of the tenant's acts.
         stats.sole_admin = self.journal.admin_standing(tenant_id).await?.sole_admin;
@@ -2008,6 +2689,80 @@ where
             self.recovery_counts(tenant_id).await?;
         stats.authentication_coverage_days = self.authentication_coverage_days().await?;
         stats.authentication_write_failures = self.authentication_write_failures();
+        // The release lines (ADR-0085 d12): one read of the tenant's
+        // releases, and each published one's manifest checked for members
+        // that dropped out.
+        let mut newest = std::collections::BTreeMap::new();
+        for release in self.journal.releases(tenant_id, None, None).await? {
+            if release.awaits_acknowledgement() {
+                stats.release_withdrawals_unacknowledged += 1;
+            }
+            let gates = self
+                .journal
+                .release_gates(tenant_id, release.release_id)
+                .await?;
+            let of = |g: oml_domain::release::Gate| {
+                gates
+                    .iter()
+                    .find(|r| r.gate == g && r.manifest_digest == release.manifest_digest)
+            };
+            match release.state {
+                oml_domain::release::ReleaseState::Proposed => {
+                    let suite = self
+                        .journal
+                        .release_members(tenant_id, release.release_id)
+                        .await?
+                        .iter()
+                        .any(|m| m.kind == oml_domain::MemoryKind::Test);
+                    let list = self.gate_list(tenant_id, release.workspace_id).await?.gates;
+                    if list.applies(oml_domain::release::Gate::Tests, suite)
+                        && of(oml_domain::release::Gate::Tests).is_none()
+                    {
+                        stats.proposals_without_gate_run += 1;
+                    }
+                    if list.applies(oml_domain::release::Gate::Impact, suite)
+                        && self
+                            .impact_stale(
+                                tenant_id,
+                                &release,
+                                of(oml_domain::release::Gate::Impact),
+                                &mut newest,
+                            )
+                            .await?
+                    {
+                        stats.proposals_impact_stale += 1;
+                    }
+                    if [
+                        oml_domain::release::Gate::Tests,
+                        oml_domain::release::Gate::Impact,
+                    ]
+                    .into_iter()
+                    .any(|g| {
+                        of(g).is_some_and(|r| r.outcome == oml_domain::release::GateOutcome::Failed)
+                    }) {
+                        stats.proposals_gate_blocked += 1;
+                    }
+                }
+                oml_domain::release::ReleaseState::Published
+                    if gates.iter().any(|g| !g.overrides.is_empty()) =>
+                {
+                    stats.releases_overridden += 1;
+                }
+                _ => {}
+            }
+            if release.state == oml_domain::release::ReleaseState::Published {
+                let view = self.release_view(release).await?;
+                if !view.degraded.is_empty() {
+                    stats.releases_degraded += 1;
+                }
+                if view.latest_by.is_some() {
+                    stats.releases_repointed += 1;
+                }
+            }
+        }
+        let (scope, rate, cap) = self.run_refusals(tenant_id);
+        stats.gate_runs_scope_refused = scope;
+        stats.test_runs_capped = rate + cap;
         if all.is_empty() {
             return Ok(stats);
         }
@@ -2094,4 +2849,24 @@ struct FixVersion {
     /// Principals and key ids its lineage gains beyond its author's and
     /// the replaced version's.
     lineage: (Vec<String>, Vec<Uuid>),
+}
+
+/// Why an import rollback's member act refused one member, named on the
+/// member as its `state`: an imported retirement, which no demotion takes;
+/// a vocabulary claim, which is neither demoted nor retired; a frozen
+/// workspace; or another refusal of that member alone. `None` for a
+/// failure of the act itself, the store's or a moved head, which refuses
+/// the whole rollback.
+fn unrollable(e: &AppError) -> Option<&'static str> {
+    match e {
+        AppError::Store(_) => None,
+        AppError::DemoteKindUnsupported {
+            retirement: true, ..
+        } => Some("retirement"),
+        AppError::DemoteKindUnsupported { .. }
+        | AppError::TermRetirement
+        | AppError::VocabularyTarget(_) => Some("vocabulary"),
+        AppError::WorkspaceFrozen { .. } => Some("frozen"),
+        _ => Some("refused"),
+    }
 }

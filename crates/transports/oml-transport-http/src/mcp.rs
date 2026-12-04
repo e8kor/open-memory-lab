@@ -1964,10 +1964,13 @@ where
                 Value::Object(item)
             })
             .collect();
-        out.insert(
-            "brief".to_owned(),
-            json!({ "items": items, "budget": view["brief"]["budget"] }),
-        );
+        let mut brief = json!({ "items": items, "budget": view["brief"]["budget"] });
+        // The members a `latest` or pinned key was not served, named as the
+        // workspace read names them (ADR-0085 d6).
+        if let (Some(skipped), Some(obj)) = (view["brief"].get("skipped"), brief.as_object_mut()) {
+            obj.insert("skipped".to_owned(), skipped.clone());
+        }
+        out.insert("brief".to_owned(), brief);
         Ok(Value::Object(out))
     }
 }
@@ -2017,6 +2020,15 @@ fn claim_item(m: &Value) -> Map<String, Value> {
     ]
     .into_iter()
     .map(|(from, to)| (to.to_owned(), m[from].clone()))
+    .chain(
+        // A release-bound key's marks, present only where the ring serves
+        // them, so an agent reads over MCP what the HTTP item says: the
+        // tip served in place of a release, a pinned release since
+        // withdrawn, a lapsed `reviewer_tip` key (ADR-0085 d6, D2, R4).
+        ["binding_fallback", "withdrawn", "reviewer_tip_lapsed"]
+            .into_iter()
+            .filter_map(|field| m.get(field).map(|v| (field.to_owned(), v.clone()))),
+    )
     .collect()
 }
 
@@ -2468,6 +2480,9 @@ mod tests {
             uri: "oml://workspace/app/skill/deploy".to_owned(),
             unreviewed,
             body_bytes: 8,
+            binding_fallback: false,
+            release_withdrawn: false,
+            reviewer_tip_lapsed: false,
         }
     }
 
@@ -2575,6 +2590,9 @@ mod tests {
                 effect_inside: None,
                 conflict: Vec::new(),
                 fix: mark,
+                binding_fallback: false,
+                release_withdrawn: false,
+                reviewer_tip_lapsed: false,
             }],
             own_held: Vec::new(),
             served_ids: Vec::new(),

@@ -51,6 +51,30 @@ follows from that.
       and the CLI adds a reader grant beside the submitter grant; say so before you run it.
     - whether the key only reads (`--role reader`): a reader key holds one reader grant on the
       workspace, recalls there and writes nothing, so its plugin hooks and MCP entry only read.
+    - what the key **reads through** (`--binding`): `latest`, an agent key's default outside a
+      person's own workspace, reads each workspace's newest published release, and a workspace
+      that is `protected` or `frozen` with approved claims and no release refuses its reads with
+      `release.none_published`; `tip` reads today's approved claims, as every key did before
+      releases; `pin` with one `--pin <workspace id>=<label>` per workspace reads that published
+      release there. Pass it only if the operator asked, and say which applies before you run
+      step 4. The server admits an agent key at `tip` inside or above an in-progress workspace;
+      while the tenant has one person, marked `one_person`; and when the issuing key's person is
+      an admin person or reviews the workspace, marked `reviewer_tip`. The admin key this skill
+      runs under qualifies on any workspace once it is linked to its person; an admin key that
+      counts as no person is refused, and `oml keys link-self --person <name> --reason <why>` links it.
+      One case calls for a recommendation: when no release of the workspace exists and nobody can
+      publish one, a `latest` agent key is refused in a protected or frozen workspace with
+      approved claims. Publishing needs a second person who reviews the workspace; the persons
+      who merely signed up, each with their own workspace, do not count for that. Ask the
+      operator whether a second person reviews the workspace; do not guess. Where none does,
+      recommend `--binding tip` and say the key is marked `reviewer_tip` (or `one_person` where
+      the tenant has one person), that `oml doctor` names it as `binding.reviewer_tip_key`, and
+      that it reads approved claims no release published, so the operator's own approvals reach
+      the agent directly. Say too that a `reviewer_tip` key reads as `latest` from the moment the
+      person who issued it is no longer an admin person or a reviewer of the workspace, or is
+      disabled, with no warning to the agent, and that `oml doctor` then names it as
+      `binding.reviewer_tip_lapsed`. `oml doctor`'s `binding.tenant_persons` line gives the person
+      count the server reads.
     - **why** the key is issued, one sentence, for example `the nightly digest agent for
       metals-crew`. It goes in `--reason`, is scanned and journalled with the issuance, and a
       second admin person reads it before confirming. Outside a tenant that has only ever had one
@@ -69,7 +93,8 @@ follows from that.
     ```
 
 4. Run the issuance, adding `--user <user>`, `--used-by person`, `--crew <crew>`,
-   `--role submitter` or `--role reader` only if the operator asked (with `--user`, `--workspace` may be left out):
+   `--role submitter`, `--role reader` or `--binding <tip|latest|pin>` (with its `--pin` lines)
+   only if the operator asked (with `--user`, `--workspace` may be left out):
 
     ```sh
     oml keys issue-agent agent-7-laptop --principal crew/agent-7 --workspace metals-crew --reason "the nightly digest agent for metals-crew" --out "$HOME/.config/oml/keys/crew-agent-7"
@@ -84,7 +109,12 @@ follows from that.
     `oml setup claude-code` line, and stderr
     names the key id, its grants and its default workspace. Exit `1` is the server refusing the issuance, with the reason and the rule
     it names, and nothing was issued; `name.taken` means a key of the tenant, live or revoked,
-    already has that name, so ask for another. Exit `2` is a local failure: a refusal such as an
+    already has that name, so ask for another; `request.validation` naming `binding` with
+    `tip_outside_in_progress` means the issuing key's person is neither an admin person nor a
+    person who reviews the workspace, and the workspace is outside every in-progress workspace,
+    so offer `latest` or a pin; where the message says the admin key counts as no person, the
+    operator links it with `oml keys link-self --person <name> --reason <why>` first.
+    Exit `2` is a local failure: a refusal such as an
     existing file or no server configured, where nothing was issued, or one of the two cases at
     the end of this page. Report what the CLI printed and stop; never retry without `--out`.
 

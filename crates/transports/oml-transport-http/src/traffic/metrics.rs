@@ -124,6 +124,16 @@ struct FixLabels {
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct BindingLabels {
+    binding: String,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct WithdrawalLabels {
+    loosens_guardrail: String,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct VerdictLabels {
     verdict: String,
 }
@@ -213,6 +223,15 @@ pub struct Metrics {
     unreviewed_hits: Counter,
     recall_sources: Family<ModeLabels, Counter>,
     federated_hits: Counter,
+    /// Release-bound reads served the tip, and refused
+    /// `release.none_published`; the release members' read (ADR-0085 d12,
+    /// D2).
+    binding_fallbacks: Counter,
+    binding_refusals: Counter,
+    /// Person's keys' tip reads under R1(a), no D2 fallback (ADR-0085 R1
+    /// of 2026-12-01; finding r2-new-5).
+    binding_reviewer_tips: Counter,
+    release_read_join: Histogram,
     handler_panics: Counter,
     idempotency_unsettled: Counter,
     recall_counts_lost: Counter,
@@ -232,6 +251,7 @@ pub struct Metrics {
     upload_unswept: Gauge,
     upload_staging_stale: Gauge,
     upload_sweep_failures: Counter,
+    fix_sweep_failures: Counter,
     upload_store_unavailable: Family<ReasonLabels, Gauge>,
     import_refusals: Family<CodeLabels, Counter>,
     export_refusals: Family<CodeLabels, Counter>,
@@ -240,9 +260,12 @@ pub struct Metrics {
     imports_allow_older: Gauge,
     imports_stopped: Gauge,
     imports_unprovenanced: Gauge,
+    imports_erasure_notices: Gauge,
     exports: Counter,
     admin_reads: Counter,
     admin_fixes: Family<FixLabels, Counter>,
+    release_withdrawals: Family<WithdrawalLabels, Counter>,
+    key_bindings: Family<BindingLabels, Gauge>,
     admin_fixes_unconfirmed: Gauge,
     admin_fix_oldest_unconfirmed: Gauge,
     scan_findings: Family<ScanLabels, Counter>,
@@ -387,6 +410,10 @@ impl Default for Metrics {
         let unreviewed_hits = Counter::default();
         let recall_sources = Family::<ModeLabels, Counter>::default();
         let federated_hits = Counter::default();
+        let binding_fallbacks = Counter::default();
+        let binding_refusals = Counter::default();
+        let binding_reviewer_tips = Counter::default();
+        let release_read_join = histogram();
         let handler_panics = Counter::default();
         let idempotency_unsettled = Counter::default();
         let recall_counts_lost = Counter::default();
@@ -405,6 +432,7 @@ impl Default for Metrics {
         let upload_unswept = Gauge::default();
         let upload_staging_stale = Gauge::default();
         let upload_sweep_failures = Counter::default();
+        let fix_sweep_failures = Counter::default();
         let upload_store_unavailable = Family::<ReasonLabels, Gauge>::default();
         let import_refusals = Family::<CodeLabels, Counter>::default();
         let export_refusals = Family::<CodeLabels, Counter>::default();
@@ -413,9 +441,12 @@ impl Default for Metrics {
         let imports_allow_older = Gauge::default();
         let imports_stopped = Gauge::default();
         let imports_unprovenanced = Gauge::default();
+        let imports_erasure_notices = Gauge::default();
         let exports = Counter::default();
         let admin_reads = Counter::default();
         let admin_fixes = Family::<FixLabels, Counter>::default();
+        let release_withdrawals = Family::<WithdrawalLabels, Counter>::default();
+        let key_bindings = Family::<BindingLabels, Gauge>::default();
         let admin_fixes_unconfirmed = Gauge::default();
         let admin_fix_oldest_unconfirmed = Gauge::default();
         registry.register(
@@ -493,6 +524,26 @@ impl Default for Metrics {
             "oml_recall_federated_hits",
             "recall hits served from a federated source, outside the recall's scope",
             federated_hits.clone(),
+        );
+        registry.register(
+            "oml_binding_fallback",
+            "release-bound reads served the promoted tip, marked binding_fallback: tip (ADR-0085 d12, D2)",
+            binding_fallbacks.clone(),
+        );
+        registry.register(
+            "oml_binding_refused",
+            "release-bound reads refused release.none_published (ADR-0085 D2)",
+            binding_refusals.clone(),
+        );
+        registry.register(
+            "oml_binding_reviewer_tip",
+            "person's key reads served a workspace's tip because their person is an admin person or reviews it, marked binding_fallback: tip; no fallback (ADR-0085 R1)",
+            binding_reviewer_tips.clone(),
+        );
+        registry.register(
+            "oml_release_read_join_seconds",
+            "the read of a release-bound request's members and their admin-fix overlay (ADR-0085 d12; B2 of 2026-11-30)",
+            release_read_join.clone(),
         );
         // The mode is a closed set: in_progress or standard (ADR-0030 d5).
         registry.register(
@@ -586,6 +637,11 @@ impl Default for Metrics {
             upload_sweep_failures.clone(),
         );
         registry.register(
+            "oml_fix_sweep_failures",
+            "accounts whose fix and binding gauges failed to read at a sweep since start; that sweep's gauges leave each one out",
+            fix_sweep_failures.clone(),
+        );
+        registry.register(
             "oml_upload_store_unavailable",
             "1 while the object store at storage.url cannot be opened, by the closed kind of its failure",
             upload_store_unavailable.clone(),
@@ -624,6 +680,11 @@ impl Default for Metrics {
             imports_unprovenanced.clone(),
         );
         registry.register(
+            "oml_imports_erasure_notices",
+            "open import erasure notices, each naming an imported version whose source was erased, at the last sweep (ADR-0084 d13)",
+            imports_erasure_notices.clone(),
+        );
+        registry.register(
             "oml_export_refusals",
             "workspace exports refused, by code: export.busy, export.too_large or another the route answered (ADR-0084 I13)",
             export_refusals.clone(),
@@ -640,6 +701,17 @@ impl Default for Metrics {
         );
         // The act is a closed set: demote, edit, retire or erase (ADR-0089
         // d2, d6, d15).
+        registry.register(
+            "oml_release_withdrawals",
+            "release withdrawals, by whether each loosens a guardrail (ADR-0085 d9, d12)",
+            release_withdrawals.clone(),
+        );
+        // The binding is a closed set: tip, latest or pin (ADR-0085 d6).
+        registry.register(
+            "oml_key_bindings",
+            "live reading keys by binding, tip, latest or pin, at the last sweep (ADR-0085 d12)",
+            key_bindings.clone(),
+        );
         registry.register(
             "oml_admin_fixes",
             "admin fixes committed, by act and whether each loosens a guardrail (ADR-0089 d6, d15)",
@@ -682,6 +754,10 @@ impl Default for Metrics {
             unreviewed_hits,
             recall_sources,
             federated_hits,
+            binding_fallbacks,
+            binding_refusals,
+            binding_reviewer_tips,
+            release_read_join,
             handler_panics,
             idempotency_unsettled,
             recall_counts_lost,
@@ -702,16 +778,20 @@ impl Default for Metrics {
             imports_allow_older,
             imports_stopped,
             imports_unprovenanced,
+            imports_erasure_notices,
             upload_sessions,
             upload_unbound_bytes,
             upload_stored_bytes,
             upload_unswept,
             upload_staging_stale,
             upload_sweep_failures,
+            fix_sweep_failures,
             upload_store_unavailable,
             exports,
             admin_reads,
             admin_fixes,
+            release_withdrawals,
+            key_bindings,
             admin_fixes_unconfirmed,
             admin_fix_oldest_unconfirmed,
             scan_findings,
@@ -820,6 +900,7 @@ impl Metrics {
         allow_older: u64,
         stopped: u64,
         unprovenanced: u64,
+        erasure_notices: u64,
     ) {
         for state in oml_app::domain::import::ImportState::ALL {
             self.imports
@@ -837,6 +918,8 @@ impl Metrics {
             .set(i64::try_from(stopped).unwrap_or(i64::MAX));
         self.imports_unprovenanced
             .set(i64::try_from(unprovenanced).unwrap_or(i64::MAX));
+        self.imports_erasure_notices
+            .set(i64::try_from(erasure_notices).unwrap_or(i64::MAX));
     }
 
     /// One item of a bulk verdict: `approved`, `rejected` or `skipped`
@@ -886,6 +969,29 @@ impl Metrics {
         self.federated_hits.inc_by(n);
     }
 
+    /// Release-bound reads (ADR-0085 d12, D2): fallbacks, refusals, R1(a)'s
+    /// tip reads and the members' read.
+    pub(crate) fn binding_reads(
+        &self,
+        fallbacks: u64,
+        refusals: u64,
+        reviewer_tips: u64,
+        joins: &[f64],
+    ) {
+        if fallbacks > 0 {
+            self.binding_fallbacks.inc_by(fallbacks);
+        }
+        if refusals > 0 {
+            self.binding_refusals.inc_by(refusals);
+        }
+        if reviewer_tips > 0 {
+            self.binding_reviewer_tips.inc_by(reviewer_tips);
+        }
+        for seconds in joins {
+            self.release_read_join.observe(*seconds);
+        }
+    }
+
     /// One workspace mode set by a person's key (ADR-0030 d5).
     pub(crate) fn mode_set(&self, mode: &'static str) {
         self.mode_changes
@@ -896,6 +1002,14 @@ impl Metrics {
     }
 
     /// One admin fix committed (ADR-0089 d6, d15).
+    pub(crate) fn release_withdrawn(&self, loosens_guardrail: bool) {
+        self.release_withdrawals
+            .get_or_create(&WithdrawalLabels {
+                loosens_guardrail: loosens_guardrail.to_string(),
+            })
+            .inc();
+    }
+
     pub(crate) fn admin_fix(&self, act: &'static str, loosens_guardrail: bool) {
         self.admin_fixes
             .get_or_create(&FixLabels {
@@ -912,6 +1026,24 @@ impl Metrics {
             .set(i64::try_from(unconfirmed).unwrap_or(i64::MAX));
         self.admin_fix_oldest_unconfirmed
             .set(i64::try_from(oldest_seconds).unwrap_or(i64::MAX));
+    }
+
+    /// Tenants whose fix and binding gauges failed to read at one sweep
+    /// (finding server-new-2): the lead logs each under `fix_sweep_failed`.
+    pub fn fix_sweep_failed(&self, tenants: u64) {
+        self.fix_sweep_failures.inc_by(tenants);
+    }
+
+    /// The deployment's live reading keys by binding, at one sweep
+    /// (ADR-0085 d12).
+    pub fn binding_sweep(&self, tip: u64, latest: u64, pin: u64) {
+        for (binding, n) in [("tip", tip), ("latest", latest), ("pin", pin)] {
+            self.key_bindings
+                .get_or_create(&BindingLabels {
+                    binding: binding.to_owned(),
+                })
+                .set(i64::try_from(n).unwrap_or(i64::MAX));
+        }
     }
 
     /// One curator act (ADR-0030 d5, d9).

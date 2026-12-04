@@ -130,6 +130,7 @@ async fn key<S: JournalStore + Clone>(rig: &Rig<S>, key_name: &str, role: Role) 
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -361,6 +362,7 @@ async fn only_a_contributor_or_a_submitter_key_opens_an_upload<S: JournalStore +
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -708,6 +710,7 @@ async fn without_an_object_store_no_upload_opens<S: JournalStore + Clone>(store:
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await

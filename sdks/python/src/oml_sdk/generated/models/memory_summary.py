@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from ..models.approver import Approver
     from ..models.attachment_descriptor import AttachmentDescriptor
     from ..models.document_fields import DocumentFields
+    from ..models.import_provenance import ImportProvenance
     from ..models.memory_summary_replaces_type_0 import MemorySummaryReplacesType0
     from ..models.origin import Origin
     from ..models.scan_finding import ScanFinding
@@ -77,6 +78,8 @@ class MemorySummary:
         scan_findings (list[ScanFinding] | Unset): Every finding stored on the version, in the order recorded, on the
             review serve, the held listing and the named read alone; absent elsewhere, so an empty list means the scan found
             nothing (ADR-0074 d17, d23).
+        import_provenance (ImportProvenance | Unset): Where an imported version came from, as its row keeps it (ADR-0084
+            d4): never the source's text. Since v0.9.0.
         principal (None | str | Unset): The authoring principal; null on a version in universe served to a key outside
             its authoring key set, which is served with derives_from empty and workspace_path universe, so no field names
             its source (ADR-0044 d9).
@@ -145,6 +148,7 @@ class MemorySummary:
     test: TestFields | Unset = UNSET
     load_warning: str | Unset = UNSET
     scan_findings: list[ScanFinding] | Unset = UNSET
+    import_provenance: ImportProvenance | Unset = UNSET
     principal: None | str | Unset = UNSET
     author_key_id: None | str | Unset = UNSET
     scan_finding: None | str | Unset = UNSET
@@ -260,6 +264,10 @@ class MemorySummary:
             for scan_findings_item_data in self.scan_findings:
                 scan_findings_item = scan_findings_item_data.to_dict()
                 scan_findings.append(scan_findings_item)
+
+        import_provenance: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.import_provenance, Unset):
+            import_provenance = self.import_provenance.to_dict()
 
         principal: None | str | Unset
         if isinstance(self.principal, Unset):
@@ -390,6 +398,8 @@ class MemorySummary:
             field_dict["load_warning"] = load_warning
         if scan_findings is not UNSET:
             field_dict["scan_findings"] = scan_findings
+        if import_provenance is not UNSET:
+            field_dict["import_provenance"] = import_provenance
         if principal is not UNSET:
             field_dict["principal"] = principal
         if author_key_id is not UNSET:
@@ -435,6 +445,7 @@ class MemorySummary:
         from ..models.approver import Approver
         from ..models.attachment_descriptor import AttachmentDescriptor
         from ..models.document_fields import DocumentFields
+        from ..models.import_provenance import ImportProvenance
         from ..models.memory_summary_replaces_type_0 import MemorySummaryReplacesType0
         from ..models.origin import Origin
         from ..models.scan_finding import ScanFinding
@@ -608,6 +619,13 @@ class MemorySummary:
 
                 scan_findings.append(scan_findings_item)
 
+        _import_provenance = d.pop("import_provenance", UNSET)
+        import_provenance: ImportProvenance | Unset
+        if isinstance(_import_provenance, Unset):
+            import_provenance = UNSET
+        else:
+            import_provenance = ImportProvenance.from_dict(_import_provenance)
+
         def _parse_principal(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -776,6 +794,7 @@ class MemorySummary:
             test=test,
             load_warning=load_warning,
             scan_findings=scan_findings,
+            import_provenance=import_provenance,
             principal=principal,
             author_key_id=author_key_id,
             scan_finding=scan_finding,

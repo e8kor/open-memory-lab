@@ -510,6 +510,7 @@ where
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             };
             self.issue_key_by(&issuer, &req, Issuance::Session(&entry.user))
                 .await?;

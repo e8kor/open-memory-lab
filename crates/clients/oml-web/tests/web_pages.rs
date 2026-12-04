@@ -1371,6 +1371,7 @@ async fn tenant_reviewer_in(rig: &Rig, name: &str, user: &str) -> oml_app::types
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -6003,6 +6004,7 @@ async fn alice_key(
                 requests_per_minute,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -6993,6 +6995,7 @@ async fn other_tenant_writes(rig: &Rig, body: &str) {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -8470,6 +8473,7 @@ async fn held_in_a_nested_shared_workspace(rig: &Rig) -> (String, String, uuid::
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -8851,6 +8855,7 @@ async fn team_key(
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -9684,7 +9689,7 @@ async fn the_workspace_page_lists_skills_with_edit_and_retire_on_an_approved_tip
         "{page}"
     );
     assert!(
-        page.contains(r#"<nav class="oml-views" aria-label="Approved contents by kind"><a href="/web/memories?workspace=alice">Memories <span class="n">1</span></a><a href="/web/workspace?workspace=alice&amp;kind=skill" aria-current="page">Skills <span class="n">1</span></a><a href="/web/workspace?workspace=alice&amp;kind=guardrail">Guardrails <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=document">Documents <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=brief">Brief <span class="n">0</span></a></nav>"#),
+        page.contains(r#"<nav class="oml-views" aria-label="Approved contents by kind"><a href="/web/memories?workspace=alice">Memories <span class="n">1</span></a><a href="/web/workspace?workspace=alice&amp;kind=skill" aria-current="page">Skills <span class="n">1</span></a><a href="/web/workspace?workspace=alice&amp;kind=guardrail">Guardrails <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=document">Documents <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=brief">Brief <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=releases">Releases</a></nav>"#),
         "{page}"
     );
     assert!(
@@ -11758,7 +11763,7 @@ async fn the_import_pages_hand_off_to_the_command_line_and_list_the_persons_impo
     let cookie = signed_in(&rig, "sub-1", EMAIL).await;
     let (status, _, page) = send(&rig.router, get("/web/workspaces/import", Some(&cookie))).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert!(page.contains("import.target_not_in_progress"), "{page}");
+    assert!(page.contains("import.target_frozen"), "{page}");
     let (_, _, page) = send(
         &rig.router,
         get("/web/workspaces/import?into=docs", Some(&cookie)),
@@ -12417,6 +12422,7 @@ async fn the_admin_console_rotates_a_tenant_key_and_offers_no_rotate_on_a_person
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
         )
         .await
@@ -12613,6 +12619,7 @@ async fn two_admins_and_a_pending_key() -> (Rig, String) {
                 requests_per_minute: None,
                 person: None,
                 create_workspaces: Vec::new(),
+                binding: None,
             },
             Some("an agent for the nightly digest"),
         )
@@ -12926,4 +12933,136 @@ async fn a_quota_raise_from_the_quotas_page_says_it_waits_on_another_admin_and_l
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(headers[header::LOCATION], "/web/admin/users?done=set");
+}
+
+/// The workspace page's Releases view draws the stage tabs Drafts ·
+/// Candidate · Published under the place's captions, and Drafts offers
+/// the cut (ADR-0083 d11, amended 2026-11-18; ADR-0085 d12; #417, #491).
+#[tokio::test]
+async fn the_releases_view_draws_the_stage_tabs_captioned_by_the_place() {
+    let rig = rig().await;
+    let (cookie, _) = approved_skill(&rig).await;
+    let (status, _, page) = send(
+        &rig.router,
+        get("/web/workspace?kind=releases", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_builder_copy(&page);
+    assert!(
+        page.contains(r#"<nav class="oml-views" aria-label="Release stages">"#),
+        "{page}"
+    );
+    for (tab, caption) in [
+        ("Drafts", "Development"),
+        ("Candidate", "Staging"),
+        ("Published", "Production"),
+    ] {
+        assert!(
+            page.contains(&format!(r#"{tab} <span class="dim">{caption}</span>"#)),
+            "{tab}: {page}"
+        );
+    }
+    assert!(
+        page.contains(r#"name="action" value="propose_release""#),
+        "{page}"
+    );
+    assert!(page.contains("Cut a candidate"), "{page}");
+    assert!(
+        page.contains(r#"kind=releases" aria-current="page">Releases</a>"#),
+        "the Releases tab is the page: {page}"
+    );
+    assert!(
+        !page.contains(r#"kind=brief" aria-current="page""#),
+        "{page}"
+    );
+}
+
+/// The Releases view of a shared workspace the person's review key does
+/// not read opens as the linked key named in `as`, and its Cut acts as
+/// that key: the place is read through the acting key (ADR-0085 d16, C2;
+/// review finding console-1).
+#[tokio::test]
+async fn the_releases_view_of_a_shared_workspace_opens_and_cuts_as_the_linked_key() {
+    let rig = rig().await;
+    shared_team(&rig).await;
+    let linked = team_key(
+        &rig,
+        "alice-team",
+        Role::Reviewer,
+        UsedBy::Person,
+        &[Role::Reviewer, Role::Reader],
+    )
+    .await;
+    let cookie = signed_in(&rig, "sub-1", EMAIL).await;
+    rig.allow("ops@example.com", "ops", true).await;
+    let ops = signed_in(&rig, "sub-ops", "ops@example.com").await;
+    let (status, _, body) = act(
+        &rig,
+        &ops,
+        "/web/admin/keys",
+        &[
+            ("action", "link_key"),
+            ("key", "alice-team"),
+            ("user", "alice"),
+            ("reason", "alice works with this key"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let (status, _, body) = act(
+        &rig,
+        &cookie,
+        "/web/keys",
+        &[("action", "accept_link"), ("key", "alice-team")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let view = format!(
+        "/web/workspace?workspace=team&kind=releases&as={}",
+        linked.key_id
+    );
+    let (status, _, page) = send(&rig.router, get(&view, Some(&cookie))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(r#"<nav class="oml-views" aria-label="Release stages">"#),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!(
+            r#"<input type="hidden" name="as" value="{}">"#,
+            linked.key_id
+        )),
+        "{page}"
+    );
+    let head = rig.head().await;
+    let (status, headers, body) = act(
+        &rig,
+        &cookie,
+        "/web/workspace",
+        &[
+            ("action", "propose_release"),
+            ("workspace", "team"),
+            ("as", &linked.key_id.to_string()),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(
+        headers[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .contains("done=release_proposed"),
+        "{headers:?}"
+    );
+    let events = rig
+        .store
+        .events_range(rig.boot.tenant_id, head + 1, 500)
+        .await
+        .unwrap();
+    let cut = events
+        .iter()
+        .find(|e| e.envelope.event_type == "workspace.release_proposed")
+        .expect("the cut is journalled");
+    assert_eq!(cut.envelope.api_key_id, Some(linked.key_id));
 }

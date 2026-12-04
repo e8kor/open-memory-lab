@@ -110,16 +110,19 @@ def sync_detailed(
     person, no crew, no profile); any other key is refused 403 review.person_required, details.reason
     instruction_needs_person and details.kind the instruction's kind, the replaced version's for such a
     successor, nothing is journalled and the version stays held, while a reject from it is admitted
-    (ADR-0080 d3, d16). Resulting state: promoted, held (more verdicts needed) or rejected. serve_id is
-    optional: omitted, the verdict applies to the one review item this key has claimed through review
-    next, and with none or several it is refused with request.validation, details.field /serve_id,
-    nothing journalled; the default rests on the claimed queue row, not on a serve record (#130;
-    ADR-0039 d10). The Idempotency-Key record, scoped to the key and a nil workspace, is looked up
-    before the default resolves: a retry of a committed verdict replays its stored response with
-    Idempotency-Replay: true and never applies to another item. Outside a person's own root, a verdict
-    from a key acting for the person whose key wrote the version, approve or reject, is
-    review.author_in_lineage with details.reason same_person; inside it the verdict counts, marked
-    same_user (ADR-0001 d5; ADR-0082 d7; since v0.8.3).
+    (ADR-0080 d3, d16). In a protected workspace, or one with a published or withdrawn release, an
+    approval of an imported version counts only from a person's reviewer key of a person other than the
+    importer, judged where the version is at the verdict; any other is 403 review.person_required,
+    details.reason imported_needs_person, and the version stays held (ADR-0084 D4; since v0.9.0).
+    Resulting state: promoted, held (more verdicts needed) or rejected. serve_id is optional: omitted,
+    the verdict applies to the one review item this key has claimed through review next, and with none
+    or several it is refused with request.validation, details.field /serve_id, nothing journalled; the
+    default rests on the claimed queue row, not on a serve record (#130; ADR-0039 d10). The Idempotency-
+    Key record, scoped to the key and a nil workspace, is looked up before the default resolves: a retry
+    of a committed verdict replays its stored response with Idempotency-Replay: true and never applies
+    to another item. Outside a person's own root, a verdict from a key acting for the person whose key
+    wrote the version, approve or reject, is review.author_in_lineage with details.reason same_person;
+    inside it the verdict counts, marked same_user (ADR-0001 d5; ADR-0082 d7; since v0.8.3).
 
     Args:
         x_request_id (str | Unset):
@@ -174,16 +177,19 @@ def sync(
     person, no crew, no profile); any other key is refused 403 review.person_required, details.reason
     instruction_needs_person and details.kind the instruction's kind, the replaced version's for such a
     successor, nothing is journalled and the version stays held, while a reject from it is admitted
-    (ADR-0080 d3, d16). Resulting state: promoted, held (more verdicts needed) or rejected. serve_id is
-    optional: omitted, the verdict applies to the one review item this key has claimed through review
-    next, and with none or several it is refused with request.validation, details.field /serve_id,
-    nothing journalled; the default rests on the claimed queue row, not on a serve record (#130;
-    ADR-0039 d10). The Idempotency-Key record, scoped to the key and a nil workspace, is looked up
-    before the default resolves: a retry of a committed verdict replays its stored response with
-    Idempotency-Replay: true and never applies to another item. Outside a person's own root, a verdict
-    from a key acting for the person whose key wrote the version, approve or reject, is
-    review.author_in_lineage with details.reason same_person; inside it the verdict counts, marked
-    same_user (ADR-0001 d5; ADR-0082 d7; since v0.8.3).
+    (ADR-0080 d3, d16). In a protected workspace, or one with a published or withdrawn release, an
+    approval of an imported version counts only from a person's reviewer key of a person other than the
+    importer, judged where the version is at the verdict; any other is 403 review.person_required,
+    details.reason imported_needs_person, and the version stays held (ADR-0084 D4; since v0.9.0).
+    Resulting state: promoted, held (more verdicts needed) or rejected. serve_id is optional: omitted,
+    the verdict applies to the one review item this key has claimed through review next, and with none
+    or several it is refused with request.validation, details.field /serve_id, nothing journalled; the
+    default rests on the claimed queue row, not on a serve record (#130; ADR-0039 d10). The Idempotency-
+    Key record, scoped to the key and a nil workspace, is looked up before the default resolves: a retry
+    of a committed verdict replays its stored response with Idempotency-Replay: true and never applies
+    to another item. Outside a person's own root, a verdict from a key acting for the person whose key
+    wrote the version, approve or reject, is review.author_in_lineage with details.reason same_person;
+    inside it the verdict counts, marked same_user (ADR-0001 d5; ADR-0082 d7; since v0.8.3).
 
     Args:
         x_request_id (str | Unset):
@@ -233,16 +239,19 @@ async def asyncio_detailed(
     person, no crew, no profile); any other key is refused 403 review.person_required, details.reason
     instruction_needs_person and details.kind the instruction's kind, the replaced version's for such a
     successor, nothing is journalled and the version stays held, while a reject from it is admitted
-    (ADR-0080 d3, d16). Resulting state: promoted, held (more verdicts needed) or rejected. serve_id is
-    optional: omitted, the verdict applies to the one review item this key has claimed through review
-    next, and with none or several it is refused with request.validation, details.field /serve_id,
-    nothing journalled; the default rests on the claimed queue row, not on a serve record (#130;
-    ADR-0039 d10). The Idempotency-Key record, scoped to the key and a nil workspace, is looked up
-    before the default resolves: a retry of a committed verdict replays its stored response with
-    Idempotency-Replay: true and never applies to another item. Outside a person's own root, a verdict
-    from a key acting for the person whose key wrote the version, approve or reject, is
-    review.author_in_lineage with details.reason same_person; inside it the verdict counts, marked
-    same_user (ADR-0001 d5; ADR-0082 d7; since v0.8.3).
+    (ADR-0080 d3, d16). In a protected workspace, or one with a published or withdrawn release, an
+    approval of an imported version counts only from a person's reviewer key of a person other than the
+    importer, judged where the version is at the verdict; any other is 403 review.person_required,
+    details.reason imported_needs_person, and the version stays held (ADR-0084 D4; since v0.9.0).
+    Resulting state: promoted, held (more verdicts needed) or rejected. serve_id is optional: omitted,
+    the verdict applies to the one review item this key has claimed through review next, and with none
+    or several it is refused with request.validation, details.field /serve_id, nothing journalled; the
+    default rests on the claimed queue row, not on a serve record (#130; ADR-0039 d10). The Idempotency-
+    Key record, scoped to the key and a nil workspace, is looked up before the default resolves: a retry
+    of a committed verdict replays its stored response with Idempotency-Replay: true and never applies
+    to another item. Outside a person's own root, a verdict from a key acting for the person whose key
+    wrote the version, approve or reject, is review.author_in_lineage with details.reason same_person;
+    inside it the verdict counts, marked same_user (ADR-0001 d5; ADR-0082 d7; since v0.8.3).
 
     Args:
         x_request_id (str | Unset):
@@ -295,16 +304,19 @@ async def asyncio(
     person, no crew, no profile); any other key is refused 403 review.person_required, details.reason
     instruction_needs_person and details.kind the instruction's kind, the replaced version's for such a
     successor, nothing is journalled and the version stays held, while a reject from it is admitted
-    (ADR-0080 d3, d16). Resulting state: promoted, held (more verdicts needed) or rejected. serve_id is
-    optional: omitted, the verdict applies to the one review item this key has claimed through review
-    next, and with none or several it is refused with request.validation, details.field /serve_id,
-    nothing journalled; the default rests on the claimed queue row, not on a serve record (#130;
-    ADR-0039 d10). The Idempotency-Key record, scoped to the key and a nil workspace, is looked up
-    before the default resolves: a retry of a committed verdict replays its stored response with
-    Idempotency-Replay: true and never applies to another item. Outside a person's own root, a verdict
-    from a key acting for the person whose key wrote the version, approve or reject, is
-    review.author_in_lineage with details.reason same_person; inside it the verdict counts, marked
-    same_user (ADR-0001 d5; ADR-0082 d7; since v0.8.3).
+    (ADR-0080 d3, d16). In a protected workspace, or one with a published or withdrawn release, an
+    approval of an imported version counts only from a person's reviewer key of a person other than the
+    importer, judged where the version is at the verdict; any other is 403 review.person_required,
+    details.reason imported_needs_person, and the version stays held (ADR-0084 D4; since v0.9.0).
+    Resulting state: promoted, held (more verdicts needed) or rejected. serve_id is optional: omitted,
+    the verdict applies to the one review item this key has claimed through review next, and with none
+    or several it is refused with request.validation, details.field /serve_id, nothing journalled; the
+    default rests on the claimed queue row, not on a serve record (#130; ADR-0039 d10). The Idempotency-
+    Key record, scoped to the key and a nil workspace, is looked up before the default resolves: a retry
+    of a committed verdict replays its stored response with Idempotency-Replay: true and never applies
+    to another item. Outside a person's own root, a verdict from a key acting for the person whose key
+    wrote the version, approve or reject, is review.author_in_lineage with details.reason same_person;
+    inside it the verdict counts, marked same_user (ADR-0001 d5; ADR-0082 d7; since v0.8.3).
 
     Args:
         x_request_id (str | Unset):

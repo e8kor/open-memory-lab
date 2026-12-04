@@ -106,6 +106,7 @@ nav:
       - Use:
           - Write and read memories: use/remember-and-recall.md
           - Review held memories: guides/reviewing.md
+          - Cut and publish a release: guides/releases.md
           - Organize memory in workspaces: use/workspaces.md
           - Capture chat memory: use/chat-memory.md
           - Sync docs and code: use/sync.md
@@ -154,6 +155,7 @@ nav:
       - Is OML a fit: product/is-oml-for-you.md
       - Why a write is held: concepts/why-a-write-is-held.md
       - Producers and reviewers: concepts/producers-and-reviewers.md
+      - Releases and bindings: concepts/releases-and-bindings.md
       - What OML guarantees: product/commitments.md
       - Compliance: product/compliance.md
   - Architecture:

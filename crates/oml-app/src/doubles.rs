@@ -356,6 +356,11 @@ struct UnnamedWorkspace {
 
 #[derive(Debug, Default, Clone)]
 struct TenantState {
+    /// Every key this tenant issues folds at `tip`, unmarked, as migration
+    /// 0081 left every key issued before it: a fixture for suites that test
+    /// the reads of `tip` keys (ADR-0085 d7, "keys issued before this record
+    /// keep tip").
+    keys_at_tip: bool,
     /// Upload sessions, with whether their objects were recorded removed
     /// (ADR-0004 d3, as amended 2026-11-17).
     uploads: BTreeMap<Uuid, (crate::types::UploadSession, bool)>,
@@ -364,7 +369,7 @@ struct TenantState {
     /// (ADR-0084 d4, d8, d11).
     imports: BTreeMap<Uuid, crate::types::ImportRecord>,
     import_versions: Vec<(Uuid, crate::types::ImportedVersion)>,
-    import_ledger: BTreeMap<(Uuid, String, String), crate::types::ImportLedgerEntry>,
+    import_ledger: BTreeMap<(Uuid, String, String, String), crate::types::ImportLedgerEntry>,
     import_provenance: BTreeMap<Uuid, Value>,
     events: Vec<crate::domain::SignedEnvelope>,
     memories: BTreeMap<Uuid, MemoryRecord>,
@@ -403,6 +408,26 @@ struct TenantState {
     /// Each status-ladder proposal with the seq of the event that proposed
     /// it, as `workspace_transitions.proposed_seq` holds it (ADR-0009 d3).
     transitions: BTreeMap<Uuid, (u64, TransitionRecord)>,
+    /// Each release with its manifest, and each workspace's live admin
+    /// re-point (migration 0080; ADR-0085 d1, d13).
+    releases: BTreeMap<
+        Uuid,
+        (
+            oml_domain::release::ReleaseRecord,
+            Vec<oml_domain::release::ReleaseMember>,
+        ),
+    >,
+    release_pointers: BTreeMap<Uuid, oml_domain::release::LatestPointer>,
+    /// Each release's gate records, in the order recorded (migration 0083).
+    release_gates: BTreeMap<Uuid, Vec<oml_domain::release::GateRecord>>,
+    /// Test runs by id (migration 0082).
+    test_runs: BTreeMap<Uuid, crate::types::TestRunRecord>,
+    /// Each account's test runs by UTC day (`account_activity.test_runs`).
+    test_run_meter: BTreeMap<(Uuid, String), u64>,
+    /// Cached impact reports by release and read-scope digest (0084).
+    impact_reports: BTreeMap<(Uuid, String), crate::types::ImpactRecord>,
+    /// Gate-list proposals in the order proposed (0084).
+    gate_lists: Vec<crate::types::GateListProposal>,
     outbox: Vec<OutboxRow>,
     idempotency: BTreeMap<(Uuid, Uuid, String), IdempotencyRecord>,
     /// The scopes an act claimed and has not settled or released, each with
@@ -630,6 +655,15 @@ impl MemStore {
     /// workspace for a timing law, built in one step (ADR-0072 d13 test 7).
     /// A held template's copies wait in the review queue, as a large queue
     /// for a count's bound. Answers the copies' ids.
+    /// From now on every key `tenant_id` issues folds at `tip`, as a key
+    /// issued before migration 0081 reads (ADR-0085 d7): a fixture for the
+    /// suites written for `tip` keys before bindings.
+    pub fn keep_keys_at_tip(&self, tenant_id: Uuid) {
+        if let Some(tenant) = self.tenant_existing(tenant_id) {
+            tenant.lock().expect("tenant lock").keys_at_tip = true;
+        }
+    }
+
     pub fn seed_copies(&self, tenant_id: Uuid, memory_id: Uuid, n: u32) -> Vec<Uuid> {
         let Some(tenant) = self.tenant_existing(tenant_id) else {
             return Vec::new();
@@ -929,6 +963,24 @@ impl MemStore {
         }
     }
 
+    /// Marks a stored row's approval `same_user`, journalling nothing: the
+    /// approval a fix confirmed by the author's own person under
+    /// development rules leaves (ADR-0089 d8), which takes an investigation
+    /// and a fix to reach through the ports. A row the tenant does not hold,
+    /// or one with no approval, is left as it is.
+    pub fn mark_approval_same_user(&self, tenant_id: Uuid, memory_id: Uuid) {
+        if let Some(tenant) = self.tenant_existing(tenant_id)
+            && let Some(approval) = tenant
+                .lock()
+                .expect("tenant lock")
+                .memories
+                .get_mut(&memory_id)
+                .and_then(|m| m.approval.as_mut())
+        {
+            approval.same_user = Some(true);
+        }
+    }
+
     /// Holds a pending transition proposal, journalling nothing: one a build
     /// before ADR-0085 d17 left inside a user root, which no proposal through
     /// the port now produces. The proposal's fold checks it as a journalled
@@ -1073,6 +1125,17 @@ impl MemStore {
         let mut state = tenant.lock().expect("tenant lock");
         if let Some(key) = state.keys.get_mut(&key_id) {
             key.issued_by = Some(issuer);
+        }
+    }
+
+    /// Sets a key row's `issuer_person`, as no verb does: a key a build
+    /// before v0.8.6 issued, which recorded no issuer's person, for R4's
+    /// reading (1) (ADR-0085 R4 of 2026-12-01).
+    pub fn set_key_issuer_person(&self, tenant_id: Uuid, key_id: Uuid, person: Option<Name>) {
+        let tenant = self.tenant(tenant_id);
+        let mut state = tenant.lock().expect("tenant lock");
+        if let Some(key) = state.keys.get_mut(&key_id) {
+            key.issuer_person = person;
         }
     }
 
@@ -1257,6 +1320,7 @@ fn fold_poc_event(
                     pending_act: None,
                     suspended: None,
                     issuer_person: None,
+                    binding: oml_domain::binding::KeyBinding::default(),
                 },
             );
         }
@@ -1463,6 +1527,105 @@ fn needs_person_row(memories: &BTreeMap<Uuid, MemoryRecord>, m: &MemoryRecord) -
         || m.replaces
             .and_then(|id| memories.get(&id))
             .is_some_and(|t| t.kind.class().needs_person())
+}
+
+/// `workspace_id` and its ancestors, nearest first; empty for a node the
+/// tenant does not hold.
+fn mem_ancestry(state: &TenantState, workspace_id: Uuid) -> Vec<Uuid> {
+    let mut chain = Vec::new();
+    let mut at = Some(workspace_id);
+    while let Some(id) = at {
+        let Some(node) = state.workspaces.get(&id) else {
+            break;
+        };
+        if chain.contains(&id) {
+            break;
+        }
+        chain.push(id);
+        at = node.parent_id;
+    }
+    chain
+}
+
+/// The release `release_id` of the tenant in `wanted`, else the commit
+/// writes nothing (migration 0080).
+fn release_row(
+    state: &TenantState,
+    release_id: Uuid,
+    wanted: oml_domain::release::ReleaseState,
+) -> Result<
+    &(
+        oml_domain::release::ReleaseRecord,
+        Vec<oml_domain::release::ReleaseMember>,
+    ),
+    StoreError,
+> {
+    let row = state
+        .releases
+        .get(&release_id)
+        .ok_or_else(|| StoreError::Backend(format!("release {release_id} is not this tenant's")))?;
+    if row.0.state != wanted {
+        return Err(StoreError::Backend(format!(
+            "release {release_id} is {}, not {}",
+            row.0.state.as_str(),
+            wanted.as_str()
+        )));
+    }
+    Ok(row)
+}
+
+/// `workspace.release_proposed`'s fold (ADR-0085 d1, D3).
+fn release_proposed_fold(
+    state: &mut TenantState,
+    seq: u64,
+    at: &EventTime,
+    (mut record, mut members, gates): (
+        oml_domain::release::ReleaseRecord,
+        Vec<oml_domain::release::ReleaseMember>,
+        Vec<oml_domain::release::GateRecord>,
+    ),
+) -> Result<(), StoreError> {
+    use oml_domain::release::ReleaseState;
+    if !state.workspaces.contains_key(&record.workspace_id) {
+        return Err(StoreError::Backend(format!(
+            "workspace {} is not this tenant's",
+            record.workspace_id
+        )));
+    }
+    if state.releases.contains_key(&record.release_id) {
+        return Err(StoreError::Backend(format!(
+            "release {} is held already",
+            record.release_id
+        )));
+    }
+    if record.state != ReleaseState::Proposed || record.label.is_some() {
+        return Err(StoreError::Backend(format!(
+            "release {} is proposed with no label",
+            record.release_id
+        )));
+    }
+    if usize::try_from(record.member_count).ok() != Some(members.len()) {
+        return Err(StoreError::Backend(format!(
+            "release {}'s member count is not its manifest's",
+            record.release_id
+        )));
+    }
+    record.proposed_seq = seq;
+    record.proposed_at = at.clone();
+    state.release_gates.insert(record.release_id, gates);
+    oml_domain::release::sort_members(&mut members);
+    state.releases.insert(record.release_id, (record, members));
+    Ok(())
+}
+
+/// Upserts `record` among a release's gate records: a gate is recorded
+/// once, and a later record replaces it in place (ADR-0086 d6).
+fn upsert_gate(state: &mut TenantState, release_id: Uuid, record: oml_domain::release::GateRecord) {
+    let gates = state.release_gates.entry(release_id).or_default();
+    match gates.iter_mut().find(|g| g.gate == record.gate) {
+        Some(slot) => *slot = record,
+        None => gates.push(record),
+    }
 }
 
 fn propose_transition_fold(
@@ -1784,6 +1947,20 @@ fn apply_fold(
                 }
             }
         }
+        MetadataFold::ImportErasureNoticeKept { notice_id } => {
+            let mut kept = 0;
+            for n in state.notices.iter_mut().filter(|n| {
+                n.notice_id == notice_id
+                    && n.kind == oml_domain::notice::NoticeKind::ImportErasure
+                    && n.dismissed_at.is_none()
+            }) {
+                n.dismissed_at = Some(at.clone());
+                kept += 1;
+            }
+            if kept == 0 {
+                return Err(StoreError::NoticeNotOpen { notice_id });
+            }
+        }
         MetadataFold::RecoveryRequested(recovery) => {
             if state
                 .recoveries
@@ -1925,6 +2102,15 @@ fn apply_fold(
                     }),
                 }));
             }
+            // An import rollback's held members read `rolled_back` in
+            // their provenance (ADR-0089 d2; lane E's reading).
+            for member in fix.members.iter().filter(|m| m.outcome == "marked") {
+                let provenance = state
+                    .import_provenance
+                    .entry(member.memory_id)
+                    .or_insert_with(|| serde_json::json!({}));
+                provenance["rolled_back"] = Value::Bool(true);
+            }
             state.fixes.insert(fix.fix_id, *fix);
         }
         MetadataFold::AdminFixSettled {
@@ -1947,6 +2133,49 @@ fn apply_fold(
             fix.settled_same_user = Some(same_user);
             fix.settled_at = Some(at.clone());
             fix.restored_id = restored_id;
+            let marked: Vec<Uuid> = fix
+                .members
+                .iter()
+                .filter(|m| m.outcome == "marked")
+                .map(|m| m.memory_id)
+                .collect();
+            // An import rollback settles its members with it, as the
+            // store's update does (ADR-0089 d2, d8; lane E's reading).
+            let confirmed = settled == crate::types::FixState::Confirmed;
+            let mut served_members = Vec::new();
+            for member in state.fixes.values_mut().filter(|f| {
+                f.parent_id == Some(fix_id) && f.state == crate::types::FixState::Unconfirmed
+            }) {
+                member.settled_at = Some(at.clone());
+                if confirmed {
+                    member.state = crate::types::FixState::Confirmed;
+                    member.settled_by_key_id = Some(settled_by_key_id);
+                    member.settled_same_user = Some(same_user);
+                    served_members.extend(member.served_id.map(|id| (id, member.fix_id)));
+                } else {
+                    member.state = crate::types::FixState::Superseded;
+                    member.superseded_by = Some(fix_id);
+                }
+            }
+            for (served, member_id) in served_members {
+                if let Some(approval) = state
+                    .memories
+                    .get_mut(&served)
+                    .and_then(|m| m.approval.as_mut())
+                    && let Some(mut mark) = approval.fix.filter(|f| f.fix_id == member_id)
+                {
+                    mark.confirmed = true;
+                    approval.same_user = Some(same_user);
+                    approval.fix = Some(mark);
+                }
+            }
+            if !confirmed {
+                for id in marked {
+                    if let Some(Value::Object(provenance)) = state.import_provenance.get_mut(&id) {
+                        provenance.remove("rolled_back");
+                    }
+                }
+            }
             // The served version, by its id: confirmed and `same_user` as
             // judged, or marked reverted (ADR-0089 d7, d17).
             if let Some(served) = served_id {
@@ -2026,6 +2255,7 @@ fn apply_fold(
                     ended.target_workspace_id,
                     ended.source_server_id,
                     ended.source_tenant_id,
+                    ended.source_workspace,
                 ))
                 .or_insert_with(|| ended.ledger.clone());
             if ended.ledger.exported_at > entry.exported_at {
@@ -2290,7 +2520,10 @@ fn apply_fold(
         MetadataFold::NamesAssigned(naming) => {
             assign_names_fold(state, tenant_id, &naming)?;
         }
-        MetadataFold::KeyIssued(key) => {
+        MetadataFold::KeyIssued(mut key) => {
+            if state.keys_at_tip {
+                key.binding = oml_domain::binding::KeyBinding::default();
+            }
             // api_keys_connector_has_no_hash (ADR-0031 d7).
             if key.credential == Credential::Connection && key.key_hash.is_some() {
                 return Err(StoreError::Backend(format!(
@@ -2446,6 +2679,18 @@ fn apply_fold(
             };
             key.expiry = expiry;
             key.requests_per_minute = requests_per_minute;
+        }
+        MetadataFold::KeyBindingSet { key_id, binding } => {
+            let Some(key) = state
+                .keys
+                .get_mut(&key_id)
+                .filter(|k| k.revoked_at.is_none())
+            else {
+                return Err(StoreError::Backend(format!(
+                    "key {key_id} is not a live key of this tenant"
+                )));
+            };
+            key.binding = binding;
         }
         MetadataFold::KeyDefaultSet {
             key_id,
@@ -2934,6 +3179,20 @@ fn apply_fold(
                 }
             }
             state.queue.retain(|e| !ids.contains(&e.memory_id));
+            // The erasure an import's erasure notice asked for clears it
+            // (ADR-0084 d13; decision 8 of 2026-11-29).
+            for n in &mut state.notices {
+                if n.kind == oml_domain::notice::NoticeKind::ImportErasure
+                    && n.dismissed_at.is_none()
+                    && n.detail
+                        .get("artifact_id")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|a| Uuid::parse_str(a).ok())
+                        .is_some_and(|a| ids.contains(&a))
+                {
+                    n.dismissed_at = Some(at.clone());
+                }
+            }
         }
         MetadataFold::SourceChecked { memory_id, check } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
@@ -3052,6 +3311,269 @@ fn apply_fold(
         }
         MetadataFold::TransitionProposed(proposal) => {
             propose_transition_fold(state, seq, proposal)?;
+        }
+        MetadataFold::ReleaseProposed(boxed) => release_proposed_fold(state, seq, at, *boxed)?,
+        MetadataFold::ReleaseRatified {
+            release_id,
+            label,
+            publisher_key_id,
+            publisher_person,
+            ends_repoint,
+            gates,
+        } => {
+            use oml_domain::release::ReleaseState;
+            let (row, _) = release_row(state, release_id, ReleaseState::Proposed)?;
+            let workspace_id = row.workspace_id;
+            if state.releases.values().any(|(r, _)| {
+                r.workspace_id == workspace_id && r.label.as_deref() == Some(label.as_str())
+            }) {
+                return Err(StoreError::Backend(format!(
+                    "release label {label} is held already on workspace {workspace_id}"
+                )));
+            }
+            let (row, _) = state.releases.get_mut(&release_id).expect("checked");
+            row.state = ReleaseState::Published;
+            row.label = Some(label);
+            row.publisher_key_id = Some(publisher_key_id);
+            row.publisher_person = publisher_person;
+            row.published_at = Some(at.clone());
+            row.published_seq = Some(seq);
+            for g in gates {
+                upsert_gate(state, release_id, g);
+            }
+            let ended = state.release_pointers.remove(&workspace_id);
+            if ended.and_then(|p| p.fix_id) != ends_repoint {
+                return Err(StoreError::Backend(format!(
+                    "the publish names re-point fix {ends_repoint:?}, the store holds another"
+                )));
+            }
+            if let Some(fix_id) = ends_repoint
+                && let Some(f) = state
+                    .fixes
+                    .get_mut(&fix_id)
+                    .filter(|f| f.state == crate::types::FixState::Unconfirmed)
+            {
+                f.state = crate::types::FixState::Superseded;
+                f.superseded_by = Some(release_id);
+                f.settled_at = Some(at.clone());
+            }
+        }
+        MetadataFold::TestRunRecorded(boxed) => {
+            let (run, gate) = *boxed;
+            if state.test_runs.contains_key(&run.run_id) {
+                return Err(StoreError::Backend(format!(
+                    "test run {} is held already",
+                    run.run_id
+                )));
+            }
+            if let Some(root) = run.user_root {
+                *state
+                    .test_run_meter
+                    .entry((root, oml_domain::usage::day_of(at).to_owned()))
+                    .or_default() += 1;
+            }
+            let cutoff = at.unix_micros()
+                - oml_domain::test_case::RESULT_RETENTION_DAYS * 86_400 * 1_000_000;
+            state
+                .test_runs
+                .retain(|_, r| r.created_at.unix_micros() >= cutoff);
+            let mut run = run;
+            run.created_at = at.clone();
+            if let Some((release_id, record)) = gate {
+                upsert_gate(state, release_id, record);
+            }
+            state.test_runs.insert(run.run_id, run);
+        }
+        MetadataFold::ImpactReported(boxed) => {
+            let (report, gate) = *boxed;
+            let release_id = report.release_id;
+            let mut report = report;
+            report.computed_at = at.clone();
+            state
+                .impact_reports
+                .insert((release_id, report.scope_digest.clone()), report);
+            if let Some(record) = gate {
+                upsert_gate(state, release_id, record);
+            }
+        }
+        MetadataFold::GateOverridden { release_id, record } => {
+            let held = state
+                .release_gates
+                .get(&release_id)
+                .is_some_and(|g| g.iter().any(|g| g.gate == record.gate));
+            if !held {
+                return Err(StoreError::Backend(format!(
+                    "release {release_id} holds no {} gate to override",
+                    record.gate.as_str()
+                )));
+            }
+            upsert_gate(state, release_id, record);
+        }
+        MetadataFold::GatesProposed(mut proposal) => {
+            if state
+                .gate_lists
+                .iter()
+                .any(|p| p.proposal_id == proposal.proposal_id)
+            {
+                return Err(StoreError::Backend(format!(
+                    "gate-list proposal {} is held already",
+                    proposal.proposal_id
+                )));
+            }
+            proposal.proposed_at = at.clone();
+            state.gate_lists.push(proposal);
+        }
+        MetadataFold::GatesSet {
+            proposal_id,
+            ratifier_key_id,
+        } => {
+            let Some(p) = state
+                .gate_lists
+                .iter_mut()
+                .find(|p| p.proposal_id == proposal_id && p.pending())
+            else {
+                return Err(StoreError::Backend(format!(
+                    "gate-list proposal {proposal_id} is not pending"
+                )));
+            };
+            p.ratified = true;
+            p.ratifier_key_id = Some(ratifier_key_id);
+            p.ratified_at = Some(at.clone());
+        }
+        MetadataFold::GatesEnded {
+            proposal_id,
+            end,
+            key_id,
+        } => {
+            let Some(p) = state
+                .gate_lists
+                .iter_mut()
+                .find(|p| p.proposal_id == proposal_id && p.pending())
+            else {
+                return Err(StoreError::Backend(format!(
+                    "gate-list proposal {proposal_id} is not pending"
+                )));
+            };
+            p.ended = Some(end);
+            p.ended_by_key_id = Some(key_id);
+        }
+        MetadataFold::TransitionEnded {
+            transition_id,
+            end,
+            key_id: _,
+        } => {
+            let Some((_, row)) = state.transitions.get_mut(&transition_id) else {
+                return Err(StoreError::Backend(format!(
+                    "transition {transition_id} is not held"
+                )));
+            };
+            if row.state != TransitionState::Pending {
+                return Err(StoreError::TransitionStale {
+                    transition_id,
+                    workspace_id: row.workspace_id,
+                    from: row.from,
+                    to: row.to,
+                });
+            }
+            row.state = match end {
+                crate::types::ProposalEnd::Withdrawn => TransitionState::Withdrawn,
+                crate::types::ProposalEnd::Rejected => TransitionState::Rejected,
+            };
+        }
+        MetadataFold::ReleaseWithdrawn {
+            release_id,
+            by_key_id,
+            by_person,
+            reason,
+            loosens_guardrail,
+        } => {
+            use oml_domain::release::ReleaseState;
+            release_row(state, release_id, ReleaseState::Published)?;
+            let (row, _) = state.releases.get_mut(&release_id).expect("checked");
+            row.state = ReleaseState::Withdrawn;
+            row.withdrawn_by_key_id = Some(by_key_id);
+            row.withdrawn_by_person = by_person;
+            row.withdrawn_at = Some(at.clone());
+            row.withdraw_reason = reason;
+            row.loosens_guardrail = loosens_guardrail;
+            let workspace_id = row.workspace_id;
+            if state
+                .release_pointers
+                .get(&workspace_id)
+                .is_some_and(|p| p.release_id == release_id)
+                && let Some(ended) = state.release_pointers.remove(&workspace_id)
+                && let Some(fix_id) = ended.fix_id
+            {
+                settle_ended_repoint(state, fix_id, release_id, at);
+            }
+        }
+        MetadataFold::ReleaseAcknowledged {
+            release_id,
+            by_key_id,
+            by_person,
+        } => {
+            use oml_domain::release::ReleaseState;
+            let (row, _) = release_row(state, release_id, ReleaseState::Withdrawn)?;
+            if !row.awaits_acknowledgement() {
+                return Err(StoreError::Backend(format!(
+                    "release {release_id} has no loosening withdrawal to acknowledge"
+                )));
+            }
+            let (row, _) = state.releases.get_mut(&release_id).expect("checked");
+            row.acknowledged_by_key_id = Some(by_key_id);
+            row.acknowledged_by_person = by_person;
+            row.acknowledged_at = Some(at.clone());
+        }
+        MetadataFold::ReleasePointerSet(pointer) => {
+            use oml_domain::release::ReleaseState;
+            let (row, _) = release_row(state, pointer.release_id, ReleaseState::Published)?;
+            if row.workspace_id != pointer.workspace_id {
+                return Err(StoreError::Backend(format!(
+                    "release {} is not a release of workspace {}",
+                    pointer.release_id, pointer.workspace_id
+                )));
+            }
+            if let (Some(old), Some(new)) = (
+                state
+                    .release_pointers
+                    .get(&pointer.workspace_id)
+                    .and_then(|p| p.fix_id),
+                pointer.fix_id,
+            ) && old != new
+            {
+                settle_ended_repoint(state, old, new, at);
+            }
+            state.release_pointers.insert(pointer.workspace_id, pointer);
+        }
+        MetadataFold::ReleasePointerCleared {
+            workspace_id,
+            fix_id,
+        } => {
+            if state
+                .release_pointers
+                .get(&workspace_id)
+                .and_then(|p| p.fix_id)
+                != Some(fix_id)
+            {
+                return Err(StoreError::Backend(format!(
+                    "workspace {workspace_id} holds no re-point of fix {fix_id}"
+                )));
+            }
+            state.release_pointers.remove(&workspace_id);
+        }
+        MetadataFold::ReleaseReinstated { release_id } => {
+            use oml_domain::release::ReleaseState;
+            release_row(state, release_id, ReleaseState::Withdrawn)?;
+            let (row, _) = state.releases.get_mut(&release_id).expect("checked");
+            row.state = ReleaseState::Published;
+            row.withdrawn_by_key_id = None;
+            row.withdrawn_by_person = None;
+            row.withdrawn_at = None;
+            row.withdraw_reason = None;
+            row.loosens_guardrail = false;
+            row.acknowledged_by_key_id = None;
+            row.acknowledged_by_person = None;
+            row.acknowledged_at = None;
         }
         MetadataFold::TransitionRatified {
             transition_id,
@@ -3617,6 +4139,14 @@ impl Retriever for MemStore {
                     && (kind == RetrieverKind::KeywordAll
                         || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)));
             }
+            // A released workspace's member is a candidate by id, as the
+            // store's by-id statement reads it before its own `LIMIT`,
+            // whatever the claim's tip (ADR-0085 d6; B2 of 2026-11-30).
+            if instructions.contains(&m.memory_id) {
+                return (kind == RetrieverKind::KeywordAll
+                    || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)))
+                    && scope.anchor.admits_row(m.anchor.as_deref(), m.origin_kind);
+            }
             if !node_kinds.contains(&m.kind) {
                 return false;
             }
@@ -4041,21 +4571,39 @@ impl JournalStore for MemStore {
         target_workspace_id: Uuid,
         source_server_id: &str,
         source_tenant_id: &str,
+        source_workspace: &str,
     ) -> Result<crate::types::ImportTargetView, StoreError> {
         let mut view = crate::types::ImportTargetView::default();
         let Some(state) = self.tenant_existing(tenant_id) else {
             return Ok(view);
         };
         let state = state.lock().expect("tenant lock");
+        // The source workspace's own imports, and those from before v0.9.0,
+        // which named none (the fix-round reading of 2026-12-01).
+        let of_source = |i: &&crate::types::ImportRecord| {
+            i.target_workspace_id == target_workspace_id
+                && i.source_server_id == source_server_id
+                && i.source_tenant_id == source_tenant_id
+        };
         let from_source: BTreeSet<Uuid> = state
             .imports
             .values()
-            .filter(|i| {
-                i.target_workspace_id == target_workspace_id
-                    && i.source_server_id == source_server_id
-                    && i.source_tenant_id == source_tenant_id
-            })
+            .filter(of_source)
+            .filter(|i| i.source_workspace == source_workspace || i.source_workspace.is_empty())
             .map(|i| i.import_id)
+            .collect();
+        let own: BTreeSet<Uuid> = state
+            .imports
+            .values()
+            .filter(of_source)
+            .filter(|i| i.source_workspace == source_workspace)
+            .map(|i| i.import_id)
+            .collect();
+        let own_ids: BTreeSet<Uuid> = state
+            .import_versions
+            .iter()
+            .filter(|(id, _)| own.contains(id))
+            .map(|(_, v)| v.memory_id)
             .collect();
         let written: Vec<&crate::types::ImportedVersion> = state
             .import_versions
@@ -4079,7 +4627,7 @@ impl JournalStore for MemStore {
         let imported_keys: BTreeSet<&str> = state
             .memories
             .values()
-            .filter(|m| written_ids.contains(&m.memory_id))
+            .filter(|m| own_ids.contains(&m.memory_id))
             .map(|m| m.claim_key.as_str())
             .collect();
         view.tips = tips
@@ -4102,14 +4650,33 @@ impl JournalStore for MemStore {
             .iter()
             .map(|v| (v.source_artifact_id.clone(), v.memory_id))
             .collect();
-        view.ledger = state
-            .import_ledger
-            .get(&(
-                target_workspace_id,
-                source_server_id.to_owned(),
-                source_tenant_id.to_owned(),
-            ))
-            .cloned();
+        let row = |workspace: &str| {
+            state
+                .import_ledger
+                .get(&(
+                    target_workspace_id,
+                    source_server_id.to_owned(),
+                    source_tenant_id.to_owned(),
+                    workspace.to_owned(),
+                ))
+                .cloned()
+        };
+        view.ledger = row(source_workspace).or_else(|| row("")).or_else(|| {
+            state
+                .import_ledger
+                .iter()
+                .find(|((t, server, tenant, _), _)| {
+                    *t == target_workspace_id
+                        && server == source_server_id
+                        && tenant == source_tenant_id
+                })
+                .map(|(_, l)| crate::types::ImportLedgerEntry {
+                    exported_at: String::new(),
+                    release_label: None,
+                    release_manifest_digest: None,
+                    signer_fingerprint: l.signer_fingerprint.clone(),
+                })
+        });
         Ok(view)
     }
 
@@ -4122,48 +4689,62 @@ impl JournalStore for MemStore {
         use oml_domain::upload::UploadState;
         let state = self.tenant(import.tenant_id);
         let mut state = state.lock().expect("tenant lock");
-        let bindable = state.uploads.get(&import.upload_id).is_some_and(|(s, _)| {
-            s.state == UploadState::Completed
-                && s.key_id == import.importer_key_id
-                && s.expires_at
-                    .as_ref()
-                    .is_some_and(|e| e.unix_micros() > at.unix_micros())
+        // A same-server copy binds no upload (ADR-0084 d14; C1).
+        let bindable = import.upload_id.is_none_or(|upload_id| {
+            state.uploads.get(&upload_id).is_some_and(|(s, _)| {
+                s.state == UploadState::Completed
+                    && s.key_id == import.importer_key_id
+                    && s.expires_at
+                        .as_ref()
+                        .is_some_and(|e| e.unix_micros() > at.unix_micros())
+            })
         });
         if !bindable {
             return Ok(ImportBegin::NotBindable);
         }
-        // I12: the pin, inserted where none exists, then compared.
+        // I12: the pin, inserted where none exists for the source
+        // workspace, then compared with the source's pin on any of its
+        // workspaces' rows (the fix-round reading of 2026-12-01).
         let ledger_key = (
             import.target_workspace_id,
             import.source_server_id.clone(),
             import.source_tenant_id.clone(),
+            import.source_workspace.clone(),
         );
         let pinned = state
             .import_ledger
-            .get(&ledger_key)
-            .map(|l| l.signer_fingerprint.clone());
-        if let Some(pinned) = pinned {
-            if pinned != import.signer_fingerprint {
-                return Ok(ImportBegin::KeyPinned { pinned });
-            }
-        } else {
-            state.import_ledger.insert(
-                ledger_key,
-                crate::types::ImportLedgerEntry {
-                    exported_at: String::new(),
-                    release_label: None,
-                    release_manifest_digest: None,
-                    signer_fingerprint: import.signer_fingerprint.clone(),
-                },
-            );
+            .iter()
+            .find(|((t, server, tenant, _), _)| {
+                *t == import.target_workspace_id
+                    && *server == import.source_server_id
+                    && *tenant == import.source_tenant_id
+            })
+            .map(|(_, l)| l.signer_fingerprint.clone());
+        if let Some(pinned) = &pinned
+            && *pinned != import.signer_fingerprint
+        {
+            return Ok(ImportBegin::KeyPinned {
+                pinned: pinned.clone(),
+            });
         }
-        let (session, _) = state
-            .uploads
-            .get_mut(&import.upload_id)
-            .expect("checked bindable above");
-        session.state = UploadState::Bound;
-        session.expires_at = None;
-        session.bound_at = Some(at.clone());
+        state
+            .import_ledger
+            .entry(ledger_key)
+            .or_insert_with(|| crate::types::ImportLedgerEntry {
+                exported_at: String::new(),
+                release_label: None,
+                release_manifest_digest: None,
+                signer_fingerprint: import.signer_fingerprint.clone(),
+            });
+        if let Some(upload_id) = import.upload_id {
+            let (session, _) = state
+                .uploads
+                .get_mut(&upload_id)
+                .expect("checked bindable above");
+            session.state = UploadState::Bound;
+            session.expires_at = None;
+            session.bound_at = Some(at.clone());
+        }
         state.imports.insert(import.import_id, import.clone());
         Ok(ImportBegin::Begun)
     }
@@ -4187,6 +4768,8 @@ impl JournalStore for MemStore {
             {
                 import.state = oml_domain::import::ImportState::Failed;
                 import.ended_at = Some(at.clone());
+                // A copy's row has no upload, and counts as stopped all
+                // the same.
                 uploads.push(import.upload_id);
             }
         }
@@ -4196,7 +4779,7 @@ impl JournalStore for MemStore {
             .imports
             .values()
             .filter(|i| i.state != oml_domain::import::ImportState::Running)
-            .map(|i| i.upload_id)
+            .filter_map(|i| i.upload_id)
             .collect();
         for id in &ended {
             if let Some((session, _)) = state.uploads.get_mut(id)
@@ -4287,6 +4870,29 @@ impl JournalStore for MemStore {
         Ok(())
     }
 
+    async fn import_members(
+        &self,
+        tenant_id: Uuid,
+        import_id: Uuid,
+    ) -> Result<Vec<crate::types::ImportedVersion>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|state| {
+                state
+                    .lock()
+                    .expect("tenant lock")
+                    .import_versions
+                    .iter()
+                    .filter(|(id, _)| *id == import_id)
+                    .map(|(_, v)| crate::types::ImportedVersion {
+                        provenance: Value::Null,
+                        ..v.clone()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     async fn import_provenance(
         &self,
         tenant_id: Uuid,
@@ -4300,6 +4906,47 @@ impl JournalStore for MemStore {
                 .get(&memory_id)
                 .cloned()
         }))
+    }
+
+    async fn promoted_tip_ids(
+        &self,
+        tenant_id: Uuid,
+        nodes: &[Uuid],
+    ) -> Result<Vec<Uuid>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|state| {
+                let state = state.lock().expect("tenant lock");
+                state
+                    .memories
+                    .values()
+                    .filter(|m| {
+                        nodes.contains(&m.workspace_id)
+                            && m.status == MemoryStatus::Promoted
+                            && m.is_tip
+                            && !m.retirement
+                    })
+                    .map(|m| m.memory_id)
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    async fn import_provenances(
+        &self,
+        tenant_id: Uuid,
+        memory_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Value)>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|state| {
+                let state = state.lock().expect("tenant lock");
+                memory_ids
+                    .iter()
+                    .filter_map(|id| state.import_provenance.get(id).map(|v| (*id, v.clone())))
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     async fn import_failed(
@@ -4411,6 +5058,15 @@ impl JournalStore for MemStore {
             .filter_map(|(_, record)| record.response.get("memory_id")?.as_str()?.parse().ok())
             .filter(|id: &Uuid| !state.import_provenance.contains_key(id))
             .count() as u64;
+        stats.erasure_notices = state
+            .notices
+            .iter()
+            .filter(|n| {
+                n.kind == oml_domain::notice::NoticeKind::ImportErasure && n.dismissed_at.is_none()
+            })
+            .map(|n| n.notice_id)
+            .collect::<BTreeSet<_>>()
+            .len() as u64;
         Ok(stats)
     }
 
@@ -5189,17 +5845,22 @@ impl JournalStore for MemStore {
                 nodes,
                 held,
                 current_scanner,
+                members,
             } => {
-                nodes.contains(&m.workspace_id)
-                    && (match &filter.as_of {
-                        None => m.status == MemoryStatus::Promoted && m.is_tip,
-                        Some(at) => tip_at(&state, m, at),
-                    } || (held.contains(&m.workspace_id)
-                        && filter.as_of.as_ref().is_none_or(|at| recorded_by(m, at))
-                        && m.status == MemoryStatus::Held
-                        && !m.retirement
-                        && m.scan_finding.is_none()
-                        && &m.scanned_under == current_scanner))
+                // A released workspace's members by id (ADR-0085 d6; B2).
+                (members.contains(&m.memory_id)
+                    && m.status == MemoryStatus::Promoted
+                    && !m.retirement)
+                    || nodes.contains(&m.workspace_id)
+                        && (match &filter.as_of {
+                            None => m.status == MemoryStatus::Promoted && m.is_tip,
+                            Some(at) => tip_at(&state, m, at),
+                        } || (held.contains(&m.workspace_id)
+                            && filter.as_of.as_ref().is_none_or(|at| recorded_by(m, at))
+                            && m.status == MemoryStatus::Held
+                            && !m.retirement
+                            && m.scan_finding.is_none()
+                            && &m.scanned_under == current_scanner))
             }
         };
         let position = |m: &MemoryRecord| (m.created_at.as_str().to_owned(), m.memory_id);
@@ -5504,6 +6165,8 @@ impl JournalStore for MemStore {
             .fixes
             .values()
             .filter(|f| !unconfirmed_only || f.state == crate::types::FixState::Unconfirmed)
+            // A rollback's members are settled with it and listed in it.
+            .filter(|f| f.parent_id.is_none())
             .cloned()
             .collect();
         all.sort_by(|a, b| (a.fixed_at.as_str(), a.fix_id).cmp(&(b.fixed_at.as_str(), b.fix_id)));
@@ -5653,6 +6316,17 @@ impl JournalStore for MemStore {
             .filter(|r| filter.is_none_or(|f| r.state == f))
             .cloned()
             .collect())
+    }
+
+    async fn person_disabled(&self, tenant_id: Uuid, user: &Name) -> Result<bool, StoreError> {
+        let Some(state) = self.tenant_existing(tenant_id) else {
+            return Ok(false);
+        };
+        let state = state.lock().expect("tenant lock");
+        Ok(state
+            .web_entries
+            .values()
+            .any(|e| &e.user == user && e.disabled_at.is_some()))
     }
 
     async fn admin_standing(
@@ -6458,6 +7132,23 @@ impl JournalStore for MemStore {
         Ok(subtree)
     }
 
+    async fn workspace_holds_promoted(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(false);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state.memories.values().any(|m| {
+            m.workspace_id == workspace_id
+                && m.status == MemoryStatus::Promoted
+                && m.is_tip
+                && !m.retirement
+        }))
+    }
+
     async fn workspace_children(
         &self,
         tenant_id: Uuid,
@@ -6499,6 +7190,191 @@ impl JournalStore for MemStore {
             .transitions
             .get(&transition_id)
             .map(|(_, row)| row.clone()))
+    }
+
+    async fn release(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Option<oml_domain::release::ReleaseRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state.releases.get(&release_id).map(|(r, _)| r.clone()))
+    }
+
+    async fn releases(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+        wanted: Option<oml_domain::release::ReleaseState>,
+    ) -> Result<Vec<oml_domain::release::ReleaseRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let mut rows: Vec<_> = state
+            .releases
+            .values()
+            .map(|(r, _)| r)
+            .filter(|r| workspace_id.is_none_or(|w| r.workspace_id == w))
+            .filter(|r| wanted.is_none_or(|s| r.state == s))
+            .cloned()
+            .collect();
+        rows.sort_by_key(|r| (r.proposed_seq, r.release_id));
+        Ok(rows)
+    }
+
+    async fn release_members(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Vec<oml_domain::release::ReleaseMember>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state
+            .releases
+            .get(&release_id)
+            .map(|(_, m)| m.clone())
+            .unwrap_or_default())
+    }
+
+    async fn latest_published(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<Option<oml_domain::release::ReleaseRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let chain = mem_ancestry(&state, workspace_id);
+        let releases: Vec<_> = state
+            .releases
+            .values()
+            .map(|(r, _)| r)
+            .filter(|r| chain.contains(&r.workspace_id))
+            .cloned()
+            .collect();
+        let pointers: Vec<_> = chain
+            .iter()
+            .filter_map(|w| state.release_pointers.get(w).cloned())
+            .collect();
+        Ok(oml_domain::release::resolve_latest(&releases, &pointers).cloned())
+    }
+
+    async fn has_release(&self, tenant_id: Uuid, workspace_id: Uuid) -> Result<bool, StoreError> {
+        use oml_domain::release::ReleaseState;
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(false);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let chain = mem_ancestry(&state, workspace_id);
+        Ok(state.releases.values().any(|(r, _)| {
+            chain.contains(&r.workspace_id)
+                && matches!(r.state, ReleaseState::Published | ReleaseState::Withdrawn)
+        }))
+    }
+
+    async fn release_gates(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+    ) -> Result<Vec<oml_domain::release::GateRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let mut gates = state
+            .release_gates
+            .get(&release_id)
+            .cloned()
+            .unwrap_or_default();
+        gates.sort_by_key(|g| g.gate);
+        Ok(gates)
+    }
+
+    async fn test_run(
+        &self,
+        tenant_id: Uuid,
+        run_id: Uuid,
+    ) -> Result<Option<crate::types::TestRunRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state.test_runs.get(&run_id).cloned())
+    }
+
+    async fn test_runs_since(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        since: &EventTime,
+        gate: bool,
+    ) -> Result<u32, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(0);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let n = state
+            .test_runs
+            .values()
+            .filter(|r| {
+                r.workspace_id == workspace_id
+                    && r.gate == gate
+                    && r.created_at.unix_micros() >= since.unix_micros()
+            })
+            .count();
+        Ok(u32::try_from(n).unwrap_or(u32::MAX))
+    }
+
+    async fn impact_report(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        scope_digest: &str,
+    ) -> Result<Option<crate::types::ImpactRecord>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state
+            .impact_reports
+            .get(&(release_id, scope_digest.to_owned()))
+            .cloned())
+    }
+
+    async fn gate_lists(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Option<Uuid>,
+    ) -> Result<Vec<crate::types::GateListProposal>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state
+            .gate_lists
+            .iter()
+            .filter(|p| workspace_id.is_none_or(|w| p.workspace_id == w))
+            .cloned()
+            .collect())
+    }
+
+    async fn release_pointer(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<Option<oml_domain::release::LatestPointer>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state.release_pointers.get(&workspace_id).cloned())
     }
 
     async fn pending_transitions(
@@ -6998,6 +7874,25 @@ impl WebStore for MemStore {
     async fn live_admin_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
         Ok(self.tenant_keys(tenant_id, |k| {
             k.revoked_at.is_none() && k.role == Role::Admin
+        }))
+    }
+
+    async fn live_reading_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        Ok(self.tenant_keys(tenant_id, |k| {
+            k.revoked_at.is_none()
+                && k.credential == crate::types::Credential::Bearer
+                && k.role != Role::Admin
+        }))
+    }
+
+    async fn live_tip_agent_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        Ok(self.tenant_keys(tenant_id, |k| {
+            k.revoked_at.is_none()
+                && k.credential == crate::types::Credential::Bearer
+                && k.used_by != oml_domain::UsedBy::Person
+                && k.user.is_none()
+                && k.role != Role::Admin
+                && k.binding.binding == oml_domain::binding::Binding::Tip
         }))
     }
 
@@ -8375,5 +9270,20 @@ impl crate::ports::ObjectStore for MemObjects {
                 .map(|(_, bytes)| bytes.len() as u64)
                 .sum())
         })
+    }
+}
+
+/// Settles `superseded`, naming `by`, the unconfirmed `release_repoint` fix
+/// whose re-point an act ended: a later re-point, or a withdrawal of the
+/// release it pointed at (ADR-0089 A6; review finding write-4).
+fn settle_ended_repoint(state: &mut TenantState, fix_id: Uuid, by: Uuid, at: &EventTime) {
+    if let Some(f) = state
+        .fixes
+        .get_mut(&fix_id)
+        .filter(|f| f.state == crate::types::FixState::Unconfirmed)
+    {
+        f.state = crate::types::FixState::Superseded;
+        f.superseded_by = Some(by);
+        f.settled_at = Some(at.clone());
     }
 }

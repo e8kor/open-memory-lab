@@ -129,6 +129,14 @@ export class LifecycleError extends ApiError {
 export class AdminError extends ApiError {
   override name = "AdminError";
 }
+/** `release`: a release-bound read no published release serves (ADR-0085 D2). */
+export class ReleaseError extends ApiError {
+  override name = "ReleaseError";
+}
+/** `gate`: a release gate's override by a key that may not ratify the release (ADR-0086 d6). */
+export class GateError extends ApiError {
+  override name = "GateError";
+}
 /** `limit`: rate and quota. */
 export class LimitError extends ApiError {
   override name = "LimitError";
@@ -176,6 +184,8 @@ export const FAMILIES: Readonly<Record<string, typeof ApiError>> = Object.freeze
   lifecycle: LifecycleError,
   admin: AdminError,
   operator: OperatorError,
+  release: ReleaseError,
+  gate: GateError,
   limit: LimitError,
   bundle: BundleError,
   import: WorkspaceImportError,

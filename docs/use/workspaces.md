@@ -80,14 +80,22 @@ agents' work, marked `same_user`.
 
 ## Import a bundle
 
-A bundle exported from another server lands in a workspace in progress, and every version in it arrives held, written by the person who imports it ([ADR-0084](../adr/ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md) d6). A second person reviews each one before anyone else is served it.
+A bundle exported from another server lands in an open or protected workspace, never a frozen one (`import.target_frozen`), and every version in it arrives held, written by the person who imports it ([ADR-0084](../adr/ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md) d6, D4). A second person reviews each one before anyone else is served it. In a protected workspace, or one with a published release, that review comes from a person's reviewer key of a person other than the importer; an agent's key or the importer's own person is refused `review.person_required` (`imported_needs_person`).
 
 ```sh
 oml workspaces import payments.oml-bundle --into payments-dev \
   --identity ~/.config/age/key.txt --expect-key <source key fingerprint> --dry-run
 ```
 
-The CLI decrypts the bundle on the importing machine, checks it, and uploads it; nothing decrypted is written to disk. `--dry-run` prints the plan: which claim keys are new, changed, unchanged or in conflict, and the upload it sent, which `--upload <id>` then imports without sending the bundle again. Without it the import starts on the server and the CLI reads its state every 2 seconds until it is done or failed, then prints its counts and the versions the target refused; `GET /v2/imports/{id}` reads the same. A failed run abandons the upload it opened. A tenant runs one import at a time; a second is refused `import.busy` until the first ends. The first import from a source needs `--expect-key`, the source key's fingerprint obtained out of band, and the target pins it: a later bundle signed by another key is refused. Importing the same bundle again writes nothing, and an older one is refused unless `--allow-older`. A name that does not exist yet is created in progress. The key is a contributor key used by a person; an agent's key never imports.
+The CLI decrypts the bundle on the importing machine, checks it, and uploads it; nothing decrypted is written to disk. `--dry-run` prints the plan: which claim keys are new, changed, unchanged or in conflict, and the upload it sent, which `--upload <id>` then imports without sending the bundle again. Without it the import starts on the server and the CLI reads its state every 2 seconds until it is done or failed, then prints its counts and the versions the target refused; `GET /v2/imports/{id}` reads the same. A failed run abandons the upload it opened. A tenant runs one import at a time; a second is refused `import.busy` until the first ends. The first import from a source needs `--expect-key`, the source key's fingerprint obtained out of band, and the target pins it: a later bundle signed by another key is refused. Importing the same bundle again writes nothing, and an older one is refused unless `--allow-older`. A name that does not exist yet is created `standard`; a person's reviewer key marks it in progress afterwards if the team's `tip` keys should read the imported work. The key is a contributor key used by a person; an agent's key never imports.
+
+### Copy a workspace on this server
+
+A same-server copy streams a workspace of this server into an open workspace with no file between ([ADR-0084](../adr/ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md) d14). From a person's own root it carries the approved versions; from a shared workspace it carries a published release, the one `@<label>` names or else the latest. It lands as an import does: held, written by the person who copies, each version deriving from the one it copies, so the source's authors never review the copy. A protected target is refused `import.copy_target_protected`: work reaches a protected workspace through a release.
+
+```sh
+oml workspaces import --from payments@1.4.0 --into payments-sandbox --dry-run
+```
 
 ## Links and the brief
 

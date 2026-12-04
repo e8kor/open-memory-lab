@@ -254,6 +254,7 @@ fn agent_req() -> IssueKeyRequest {
         requests_per_minute: None,
         person: None,
         create_workspaces: Vec::new(),
+        binding: None,
     }
 }
 
@@ -2055,6 +2056,7 @@ fn creating_req(child: &str) -> IssueKeyRequest {
     IssueKeyRequest {
         grants: Vec::new(),
         create_workspaces: vec![new_workspace("crew", child)],
+        binding: None,
         ..agent_req()
     }
 }
@@ -4503,6 +4505,7 @@ async fn an_admin_grant_into_an_in_progress_subtree_is_refused_by_name() {
                 role: Role::Reviewer,
                 grants: Vec::new(),
                 create_workspaces: vec![new_workspace("lab", "x")],
+                binding: None,
                 ..agent_req()
             },
             Some("an agent in a new lab workspace"),
@@ -5798,4 +5801,245 @@ async fn the_admin_acts_read_filters_by_act_limit_and_to_confirm() {
     let ids: Vec<Uuid> = to_confirm.iter().map(|(a, _)| a.act_id).collect();
     assert_eq!(ids, vec![first, second]);
     assert!(to_confirm.iter().all(|(_, flag)| *flag));
+}
+
+/// A revocation reads the chain head before the key it decides from, so a
+/// revocation another replica commits between its reads is in the key it
+/// reads, and it is refused `revoked` rather than journalling a second
+/// `key.revoked` over an ended key (ADR-0097 d2, d14; #539).
+#[tokio::test]
+async fn a_revocation_sent_while_another_admin_revokes_the_key_reads_the_revocation() {
+    let r = rig().await;
+    let issued = r
+        .app
+        .issue_key(r.admin(), &agent_req())
+        .await
+        .expect("an agent key");
+    let racing = replica(&r);
+    let admin = r.admin().to_owned();
+    let key_id = issued.key_id;
+    r.store.before_next_head_read(async move {
+        racing
+            .revoke_key(admin.as_str(), key_id.into(), Some("leaked"))
+            .await
+            .expect("a revocation, committed between the other's reads");
+    });
+    let before_kinds = r.journal().await.len();
+    let err = r
+        .app
+        .revoke_key(r.admin(), issued.key_id.into(), Some("leaked too"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::KeyRevocation(oml_app::types::KeyRevocationRefusal::Revoked)
+        ),
+        "{err:?}"
+    );
+    let revocations = r.journal().await[before_kinds..]
+        .iter()
+        .filter(|e| e.envelope.event_type == event_types::KEY_REVOKED)
+        .count();
+    assert_eq!(revocations, 1, "the racing revocation alone");
+}
+
+/// Removing an entry reads the chain head before the entry it classes, so a
+/// pending admin flag another admin person confirms between the reads makes
+/// the removal an act against an admin, never a plain narrowing that skips
+/// d8's act and d21's suspension (ADR-0097 d2, d8; #539, r5-new-1).
+#[tokio::test]
+async fn a_removal_sent_while_the_targets_admin_flag_is_confirmed_is_an_act_against_an_admin() {
+    let r = two_admins().await;
+    r.app
+        .allow_web_email(r.admin(), &entry_of("carol", false))
+        .await
+        .expect("carol signs in");
+    r.app
+        .allow_web_email_with_reason(r.admin(), &entry_of("carol", true), true, Some("carol"))
+        .await
+        .expect("a pending admin entry");
+    let flag = last_act(&r, "allow_admin").await;
+    let racing = replica(&r);
+    let bob = r.admin_session("bob").await;
+    r.store.before_next_head_read(async move {
+        racing
+            .confirm_admin_act(Bearer::Session(&bob), flag.act_id, Some("carol admins"))
+            .await
+            .expect("the flag, confirmed between the removal's reads");
+    });
+    let alice = r.admin_session("alice").await;
+    r.app
+        .remove_web_email_with_reason(
+            Bearer::Session(&alice),
+            &entry_of("carol", true).email,
+            true,
+            Some("carol leaves"),
+        )
+        .await
+        .expect("the removal");
+    let act = last_act(&r, "remove_admin").await;
+    assert_eq!(act.class().as_str(), "against_admin");
+}
+
+/// A disable reads the chain head before the entries it classes, so a
+/// pending admin flag confirmed between the reads makes it `disable_admin`,
+/// an act against an admin (ADR-0097 d2, d8; #539, r5-new-1).
+#[tokio::test]
+async fn a_disable_sent_while_the_targets_admin_flag_is_confirmed_is_an_act_against_an_admin() {
+    let r = two_admins().await;
+    r.app
+        .allow_web_email(r.admin(), &entry_of("carol", false))
+        .await
+        .expect("carol signs in");
+    r.app
+        .allow_web_email_with_reason(r.admin(), &entry_of("carol", true), true, Some("carol"))
+        .await
+        .expect("a pending admin entry");
+    let flag = last_act(&r, "allow_admin").await;
+    let racing = replica(&r);
+    let bob = r.admin_session("bob").await;
+    r.store.before_next_head_read(async move {
+        racing
+            .confirm_admin_act(Bearer::Session(&bob), flag.act_id, Some("carol admins"))
+            .await
+            .expect("the flag, confirmed between the disable's reads");
+    });
+    let alice = r.admin_session("alice").await;
+    r.app
+        .disable_web_user_with_reason(&alice, &name("carol"), Some("carol leaves"))
+        .await
+        .expect("the disable");
+    let act = last_act(&r, "disable_admin").await;
+    assert_eq!(act.class().as_str(), "against_admin");
+}
+
+/// A link acceptance reads the chain head before the key it checks, so a
+/// revocation committed between its reads refuses it `revoked` (ADR-0085
+/// d16; ADR-0097 d2; #539).
+#[tokio::test]
+async fn a_link_accepted_while_the_key_is_revoked_is_refused_revoked() {
+    let r = rig().await;
+    r.admin_person("alice").await;
+    let issued = r
+        .app
+        .issue_key(
+            r.admin(),
+            &IssueKeyRequest {
+                role: Role::Admin,
+                grants: Vec::new(),
+                used_by: Some(UsedBy::Person),
+                person: Some(name("alice")),
+                ..agent_req()
+            },
+        )
+        .await
+        .expect("an admin key, its link pending");
+    let racing = replica(&r);
+    let admin = r.admin().to_owned();
+    let key_id = issued.key_id;
+    r.store.before_next_head_read(async move {
+        racing
+            .revoke_key(admin.as_str(), key_id.into(), Some("leaked"))
+            .await
+            .expect("a revocation, committed between the acceptance's reads");
+    });
+    let web = r.person_session("alice", Capacity::Web).await;
+    let err = r
+        .app
+        .accept_key_link(Bearer::Session(&web), issued.key_id.into())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::KeyLinkRefused { reason: "revoked" }),
+        "{err:?}"
+    );
+}
+
+/// A rotation reads the chain head before the key it checks, so a
+/// revocation committed between its reads refuses it `revoked` (ADR-0097
+/// d2, d9; #539).
+#[tokio::test]
+async fn a_rotation_sent_while_the_key_is_revoked_is_refused_revoked() {
+    let r = rig().await;
+    let issued = r
+        .app
+        .issue_key(r.admin(), &agent_req())
+        .await
+        .expect("an agent key");
+    let racing = replica(&r);
+    let admin = r.admin().to_owned();
+    let key_id = issued.key_id;
+    r.store.before_next_head_read(async move {
+        racing
+            .revoke_key(admin.as_str(), key_id.into(), Some("leaked"))
+            .await
+            .expect("a revocation, committed between the rotation's reads");
+    });
+    let err = r
+        .app
+        .rotate_key(r.admin(), issued.key_id.into(), None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::KeyRotation(oml_app::types::KeyRotationRefusal::Revoked)
+        ),
+        "{err:?}"
+    );
+}
+
+/// A confirmation reads the chain head before the act it confirms, so a
+/// decline committed between its reads refuses it `not_pending`, and the
+/// declined act's effect is never applied (ADR-0097 d2, d5; #539).
+#[tokio::test]
+async fn a_confirmation_sent_while_the_act_is_declined_is_refused_not_pending() {
+    let r = two_admins().await;
+    let act_id = pending_key(&r).await.pending_act.expect("pending");
+    let racing = replica(&r);
+    let alice = r.admin_session("alice").await;
+    r.store.before_next_head_read(async move {
+        racing
+            .decline_admin_act(Bearer::Session(&alice), act_id, Some("not this agent"))
+            .await
+            .expect("a decline, committed between the confirmation's reads");
+    });
+    let bob = r.admin_session("bob").await;
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), act_id, Some("confirmed"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::NotPending)),
+        "{err:?}"
+    );
+}
+
+/// A decline reads the chain head before the act it declines, so a
+/// confirmation committed between its reads refuses it `not_pending`
+/// (ADR-0097 d2, d23; #539).
+#[tokio::test]
+async fn a_decline_sent_while_the_act_is_confirmed_is_refused_not_pending() {
+    let r = two_admins().await;
+    let act_id = pending_key(&r).await.pending_act.expect("pending");
+    let racing = replica(&r);
+    let bob = r.admin_session("bob").await;
+    r.store.before_next_head_read(async move {
+        racing
+            .confirm_admin_act(Bearer::Session(&bob), act_id, Some("confirmed"))
+            .await
+            .expect("a confirmation, committed between the decline's reads");
+    });
+    let alice = r.admin_session("alice").await;
+    let err = r
+        .app
+        .decline_admin_act(Bearer::Session(&alice), act_id, Some("not this agent"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::NotPending)),
+        "{err:?}"
+    );
 }

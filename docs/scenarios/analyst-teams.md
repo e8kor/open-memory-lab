@@ -61,21 +61,21 @@ The review card shows each scan finding and, for a synced claim, the anchor. A r
 
 **Designed** ([ADR-0083](../adr/ADR-0083-the-memories-page-is-one-cockpit-with-approved-to-review-and-submitted-views-and-held-rows-never-appear-as-approved.md)): the console's To do page lists what waits on each analyst, in a shared workspace once the analyst's tenant keys are linked to the sign-in (ADR-0083 d11, ADR-0085 d16), and the Memories cockpit shows Approved, To review and Submitted, where a held row never appears as approved. The builder edits documents in a form, each save a held version under the analyst's own key ([ADR-0082](../adr/ADR-0082-a-person-builds-and-edits-a-workspaces-skills-guardrails-and-documents-in-the-console-each-edit-a-held-version-under-the-persons-own-keys.md)).
 
-**Designed** ([ADR-0086](../adr/ADR-0086-a-workspaces-tests-are-reviewed-claims-the-server-runs-under-the-callers-key-and-a-release-is-published-only-through-ordered-gates.md), [ADR-0087](../adr/ADR-0087-an-impact-report-shows-under-the-callers-own-reads-what-a-candidate-release-changes-for-the-workspaces-that-receive-it.md)): recall test cases such as "a query for 'annual refund' finds `doc/policies/refunds` in the top 3", and an impact report naming near-copies already approved elsewhere.
+**Built in v0.9.0** ([ADR-0086](../adr/ADR-0086-a-workspaces-tests-are-reviewed-claims-the-server-runs-under-the-callers-key-and-a-release-is-published-only-through-ordered-gates.md), [ADR-0087](../adr/ADR-0087-an-impact-report-shows-under-the-callers-own-reads-what-a-candidate-release-changes-for-the-workspaces-that-receive-it.md)): recall test cases such as "a query for 'annual refund' finds `doc/policies/refunds` in the top 3", and an impact report naming near-copies already approved elsewhere.
 
 ## 5. Release on staging
 
-**Designed** ([ADR-0085](../adr/ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)). priya cuts `pricing.draft@2.0.0`; sam publishes it once the gates pass. The release notes list every document, term and instruction added, changed or retired.
+**Built in v0.9.0** ([ADR-0085](../adr/ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)). priya cuts a candidate with `oml workspaces release propose draft`; sam runs the tests and reads the impact report against it, then publishes it as `2.0.0` with `oml workspaces release publish draft <id> --label 2.0.0` once the gates pass. The release notes list every document, term and instruction added, changed or retired.
 
-Built today: the ladder. Moving `pricing.draft` to `protected` needs zero held items and two keys; a `frozen` workspace takes no new writes.
+The ladder is separate. Moving `pricing.draft` to `protected` needs zero held items and two keys; a `frozen` workspace takes no new writes.
 
 ## 6. Export from staging, import to production
 
-**Designed** ([ADR-0084](../adr/ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md), [import and export](import-export.md)).
+**Built in v0.9.0** ([ADR-0084](../adr/ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md), [import and export](import-export.md)).
 
 1. On staging, priya exports the release, encrypted to the production team's age key: `oml workspaces export draft --release 2.0.0 --recipient age1… --out pricing-2.0.0.oml`. The tenant's export policy must allow a shared workspace's export.
-2. On production, an admin has created `pricing.prod` and granted the team. An analyst makes its drafts visible to everyone working here and imports with a contributor key, and so becomes the author of every imported version on production. The production scan runs on each version.
-3. A second analyst on production reviews every imported item again, attesting no authorship of it on staging. The staging verdicts show as evidence and count for nothing.
+2. On production, an admin has created `pricing.prod` and granted the team. An analyst imports with a person's contributor key, `oml workspaces import pricing-2.0.0.oml --into prod --identity key.txt --expect-key <fingerprint>`, and so becomes the author of every imported version on production. The production scan runs on each version. A later move exports `--since 2.0.0` and carries only what changed.
+3. A second analyst on production reviews every imported item again, with `oml review approve --attest-not-source-author`: in a protected or released workspace only a person other than the importer approves it. The staging verdicts show as evidence and count for nothing.
 4. Two analysts cut and publish `pricing.prod@2.0.0`.
 
 ## What the consuming agents see
@@ -90,7 +90,7 @@ Built today: the ladder. Moving `pricing.draft` to `protected` needs zero held i
 | Released on production | the release, every kind: documents, terms, instructions | not applicable |
 | Admin fix on production | the fixed item, marked `admin_fix`, until a person confirms | not applicable |
 
-Built today, without bindings, every key reads as `tip`: a support agent with reader access on a protected `pricing.prod` reads each version the moment it is approved there.
+Built in v0.9.0. A support agent's key issued before v0.9.0 keeps `tip` and reads each version the moment it is approved there; bind it to `latest` with `oml keys bind` once `pricing.prod` has a published release.
 
 ## What the team pays
 
