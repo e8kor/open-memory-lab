@@ -582,7 +582,7 @@ impl Card {
             checked: None,
             replaces: None,
             replaces_valid_until: None,
-            retirement: false,
+            retirement: m.retirement,
             derives_from: Vec::new(),
             load_warning: None,
             search_text: None,

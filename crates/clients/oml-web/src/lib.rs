@@ -18,6 +18,7 @@ pub mod catalog;
 pub mod config;
 mod diff;
 pub mod doctor;
+mod export;
 pub mod fix;
 pub mod imports;
 pub mod investigation;

@@ -24,6 +24,8 @@ from .admin_list_releases_response_200 import AdminListReleasesResponse200
 from .admin_list_releases_state import AdminListReleasesState
 from .admin_memory import AdminMemory
 from .admin_memory_kind import AdminMemoryKind
+from .admin_memory_rule_type_0 import AdminMemoryRuleType0
+from .admin_memory_severity import AdminMemorySeverity
 from .admin_memory_state import AdminMemoryState
 from .admin_open_investigation_body import AdminOpenInvestigationBody
 from .admin_read_memory_response_200 import AdminReadMemoryResponse200
@@ -109,6 +111,8 @@ from .close_web_deletion_body_outcome import CloseWebDeletionBodyOutcome
 from .close_web_deletion_response_200 import CloseWebDeletionResponse200
 from .confirm_admin_act_body import ConfirmAdminActBody
 from .connect_code import ConnectCode
+from .connect_code_admin_act import ConnectCodeAdminAct
+from .connect_code_admin_act_state import ConnectCodeAdminActState
 from .connection import Connection
 from .connection_client_kind import ConnectionClientKind
 from .connection_revoked_cause_type_1 import ConnectionRevokedCauseType1
@@ -657,6 +661,8 @@ __all__ = (
     "AdminListReleasesState",
     "AdminMemory",
     "AdminMemoryKind",
+    "AdminMemoryRuleType0",
+    "AdminMemorySeverity",
     "AdminMemoryState",
     "AdminOpenInvestigationBody",
     "AdminReadMemoryResponse200",
@@ -722,6 +728,8 @@ __all__ = (
     "CloseWebDeletionResponse200",
     "ConfirmAdminActBody",
     "ConnectCode",
+    "ConnectCodeAdminAct",
+    "ConnectCodeAdminActState",
     "Connection",
     "ConnectionClientKind",
     "ConnectionRevokedCauseType1",

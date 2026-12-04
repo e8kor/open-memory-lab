@@ -17,7 +17,7 @@ a:hover{text-decoration-thickness:var(--stroke-strong)}
    changes ground and ink places and closes with a heavy star-fill rule. Pinned at every width;
    from 1100px (bp-rail) one row; below it the nav and the switch take a second row; below 600px
    the mark replaces the wordmark and the first row holds the mark, the scope word, who and the
-   switch, with Sign out ending the nav's rows. The nav wraps; it never scrolls inside itself. */
+   switch, with the To do badge and Sign out ending the nav's rows. The nav wraps; it never scrolls inside itself. */
 header.top{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--space-3);min-height:var(--header-h);padding:0 var(--space-4);background:var(--ground);color:var(--ink);border-bottom:1px solid var(--rule)}
 header.top .brand{flex:none;display:flex;align-items:center;line-height:0;color:inherit;text-decoration:none}
 header.top .brand svg{display:block;height:var(--space-6);width:auto}
@@ -379,13 +379,13 @@ a.oml-wa-browse::after,.oml-wa-browse>summary::after{content:"";width:var(--spac
 .oml-wa-close a{display:inline-flex;align-items:center;min-height:var(--target-min);font:var(--t-code-weight) var(--t-meta-size)/var(--t-meta-line) var(--font-mono);font-variant-ligatures:none}
 .oml-atlas-up{margin:0 0 var(--space-2);font:var(--t-caption-weight) var(--t-caption-size)/var(--t-caption-line) var(--font-body);color:var(--ink-dim)}
 @media (max-width:599px){.oml-wa{max-width:none}}
-/* To do (ADR-0083 d6, d11; TodoScreen, BrandHeader): the header's badge beside the account name on both sides, a word and a number in an outline with no colour for the count, in the first row at phone width; the To do rows; the empty state */
+/* To do (ADR-0083 d6, d11; TodoScreen, BrandHeader): the header's badge beside the account name on both sides, a word and a number in an outline with no colour for the count, beside Sign out at the end of the nav's rows at phone width so the name keeps the first row (#499); the To do rows; the empty state */
 header.top .oml-todo-b{flex:none;display:inline-flex;align-items:center;min-height:var(--control-h-sm);padding:0 var(--space-2);border:1px solid var(--control-border);border-radius:var(--radius-pill);color:var(--ink);text-decoration:none;white-space:nowrap;font:var(--t-button-weight) var(--t-caption-size)/var(--t-caption-line) var(--font-body);font-variant-numeric:tabular-nums}
 header.top .oml-todo-b:hover{border-color:var(--ice)}
 header.top .oml-todo-b[aria-current]{box-shadow:inset 0 calc(-1 * var(--stroke-strong)) 0 var(--star)}
 header.top.admin .oml-todo-b{color:var(--ground);border-color:var(--ground)}
 header.top.admin .oml-todo-b[aria-current]{box-shadow:inset 0 calc(-1 * var(--stroke-strong)) 0 var(--ground)}
-@media (max-width:599px){header.top .oml-todo-b{order:1}}
+@media (max-width:599px){header.top .oml-todo-b{order:4}}
 .oml-todo{list-style:none;margin:0 0 var(--space-4);padding:0;display:flex;flex-direction:column;max-width:var(--card-max);border-top:1px solid var(--rule-soft)}
 .oml-todo>li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-4);padding:var(--space-3) 0;border-bottom:1px solid var(--rule-soft)}
 .oml-todo .td-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:var(--space-1)}

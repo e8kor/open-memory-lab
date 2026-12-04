@@ -107,6 +107,7 @@ def render(doc: dict) -> str:
         "- **Request ids.** Every response carries `X-Request-Id` and `X-Correlation-Id`. The caller may send its own `X-Request-Id`, `X-Correlation-Id` and `traceparent`.",
         "- **Errors.** Every failure has one JSON shape with a `code` from the [error codes](errors.md). Any operation can answer `429 limit.rate` or `limit.quota`.",
         "- **Absence.** A read the key may not make answers `404 access.not_found`, the same answer as a missing id.",
+        "- **Instants.** Every `date-time` the API reads, a key's expiry, a limit and a valid time among them, is RFC 3339 with its offset. A day its month does not hold is read as the day that many days on, not refused: `2026-11-31` is `2026-12-01` and `2999-02-30` is `2999-03-02` (ADR-0079).",
         "- **Limits.** Body size, page size and rate bounds are on the [limits page](../reference/limits.md).\n",
         "## Operations by area\n",
         "| Area | Operations | What it covers |\n|---|---|---|",

@@ -378,16 +378,27 @@ pub fn minted_code_printed(key: &str, answer: &Value, replayed: bool, json: bool
             exit: 0,
         };
     }
+    // An admin's mint that waits on a second admin person opens and voids
+    // nothing yet, and its life runs from the confirmation (ADR-0097 d6;
+    // #576).
+    let said = if answer["admin_act"]["state"] == "pending_confirmation" {
+        format!(
+            "connect code for connector key {key}: single use, shown this once; the mint waits \
+             on another admin: the code opens nothing and the key's earlier codes still connect \
+             until a second admin person runs `oml admin confirm {}`, and its lifetime runs \
+             from then",
+            text(&answer["admin_act"]["act_id"]),
+        )
+    } else {
+        format!(
+            "connect code for connector key {key}: single use, shown this once, expiring at {}; \
+             the key's earlier codes no longer connect",
+            text(&answer["expires_at"]),
+        )
+    };
     Printed {
         stdout: vec![text(&answer["connector_url"]), code.to_owned()],
-        stderr: vec![
-            format!(
-                "connect code for connector key {key}: single use, shown this once, expiring at \
-                 {}; the key's earlier codes no longer connect",
-                text(&answer["expires_at"]),
-            ),
-            NEXT_STEP.to_owned(),
-        ],
+        stderr: vec![said, NEXT_STEP.to_owned()],
         exit: 0,
     }
 }
@@ -744,6 +755,33 @@ mod tests {
             printed.stderr[0].contains("oml keys connect-code claude-mobile"),
             "{:?}",
             printed.stderr
+        );
+    }
+
+    #[test]
+    fn keys_connect_code_says_a_pending_mint_waits_on_another_admin_and_names_the_act() {
+        let answer = json!({
+            "code_id": "cc_01J9ZK",
+            "code": "7KQ2-M9XD-4TPA",
+            "expires_at": "2026-11-04T10:10:00Z",
+            "connector_url": "https://oml.example.com/mcp",
+            "admin_act": {"act_id": "0b5e1c1a-1111-4222-8333-444455556666", "state": "pending_confirmation"},
+        });
+        let printed = minted_code_printed("claude-mobile", &answer, false, false);
+        assert_eq!(
+            printed.stdout,
+            ["https://oml.example.com/mcp", "7KQ2-M9XD-4TPA"]
+        );
+        assert_eq!(printed.exit, 0);
+        let said = printed.stderr.join("\n");
+        assert!(
+            said.contains("waits on another admin")
+                && said.contains("oml admin confirm 0b5e1c1a-1111-4222-8333-444455556666"),
+            "{said}"
+        );
+        assert!(
+            !said.contains("expiring at") && !said.contains("no longer connect"),
+            "a pending mint neither runs its expiry nor voids earlier codes: {said}"
         );
     }
 }

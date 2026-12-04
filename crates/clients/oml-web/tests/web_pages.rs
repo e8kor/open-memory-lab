@@ -3399,6 +3399,11 @@ async fn the_admin_memory_page_renders_the_admin_read_with_its_attribution() {
         "{page}"
     );
     assert!(page.contains("No verdict yet."), "{page}");
+    // The review policy comes with the admin read (#362).
+    assert!(
+        page.contains("0 of the 1 approval this workspace's review policy asks for."),
+        "{page}"
+    );
     assert!(
         page.contains(&format!(r#"href="/web/admin/curate?memory={memory}""#)),
         "{page}"
@@ -9691,7 +9696,7 @@ async fn the_workspace_page_lists_skills_with_edit_and_retire_on_an_approved_tip
         "{page}"
     );
     assert!(
-        page.contains(r#"<nav class="oml-views" aria-label="Approved contents by kind"><a href="/web/memories?workspace=alice">Memories <span class="n">1</span></a><a href="/web/workspace?workspace=alice&amp;kind=skill" aria-current="page">Skills <span class="n">1</span></a><a href="/web/workspace?workspace=alice&amp;kind=guardrail">Guardrails <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=document">Documents <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=brief">Brief <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=releases">Releases</a></nav>"#),
+        page.contains(r#"<nav class="oml-views" aria-label="Approved contents by kind"><a href="/web/memories?workspace=alice">Memories <span class="n">1</span></a><a href="/web/workspace?workspace=alice&amp;kind=skill" aria-current="page">Skills <span class="n">1</span></a><a href="/web/workspace?workspace=alice&amp;kind=guardrail">Guardrails <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=document">Documents <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=brief">Brief <span class="n">0</span></a><a href="/web/workspace?workspace=alice&amp;kind=releases">Releases</a><a href="/web/workspace?workspace=alice&amp;kind=export">Export</a></nav>"#),
         "{page}"
     );
     assert!(
@@ -13074,4 +13079,193 @@ async fn the_releases_view_of_a_shared_workspace_opens_and_cuts_as_the_linked_ke
         .find(|e| e.envelope.event_type == "workspace.release_proposed")
         .expect("the cut is journalled");
     assert_eq!(cut.envelope.api_key_id, Some(linked.key_id));
+}
+
+/// The admin workspace table shows a guardrail's severity and rule, as the
+/// Personal one does, and marks a retirement version, from the admin
+/// search alone (ADR-0083 d5; #496).
+#[tokio::test]
+async fn the_admin_guardrail_table_shows_severity_and_rule_and_marks_a_retirement() {
+    let rig = rig().await;
+    let cookie = signed_in(&rig, "sub-1", EMAIL).await;
+    let value = laptop_key(&rig, &cookie).await;
+    let id = rig
+        .app
+        .submit_memory(
+            value.as_str(),
+            &oml_app::types::SubmitRequest {
+                on_similar: Default::default(),
+                anchor: None,
+                origin: None,
+                idempotency_key: "g-force-push".to_owned(),
+                claim_key: None,
+                verb: None,
+                kind: oml_app::domain::MemoryKind::Guardrail,
+                body: "Never force-push to main.".to_owned(),
+                workspace: None,
+                derives_from: Vec::new(),
+                severity: Some(oml_app::domain::guardrail::Severity::Never),
+                rule: Some(json!({
+                    "rule": "oml-gr/1", "tool": "shell",
+                    "command": ["git", "push", "*"], "effect": "deny",
+                })),
+                kind_fields: None,
+                valid_from: None,
+                valid_until: None,
+                format: None,
+                title: None,
+            },
+        )
+        .await
+        .expect("the agent proposes a guardrail")
+        .receipt
+        .memory_id;
+    person_approves(&rig, &cookie, id).await;
+    let (status, _, form) = send(
+        &rig.router,
+        get(&format!("/web/workspace/retire?memory={id}"), Some(&cookie)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    let (status, _, previewed) = post_form(
+        &rig,
+        &cookie,
+        "/web/workspace/retire",
+        &form_values(&form),
+        &[("step", "preview"), ("reason", "Main is protected now.")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{previewed}");
+    let (status, _, _) = post_form(
+        &rig,
+        &cookie,
+        "/web/workspace/retire",
+        &form_values(&previewed),
+        &[("step", "propose")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    rig.allow("boss@example.com", "boss", true).await;
+    let boss = signed_in(&rig, "sub-boss", "boss@example.com").await;
+    let (status, _, page) = send(
+        &rig.router,
+        get(
+            "/web/admin/workspace?workspace=alice&kind=guardrail",
+            Some(&boss),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("<th>Severity</th><th>Rule</th>"), "{page}");
+    assert!(
+        page.contains("<td>never</td><td>shell · command <code>git push *</code> · deny</td>"),
+        "{page}"
+    );
+    assert!(page.contains("Retirement"), "{page}");
+    assert!(page.contains("retirement, follows v1"), "{page}");
+}
+
+/// The Personal workspace page exports its subtree: Export in the kinds
+/// nav opens the form, a review names the recipients and the acting key,
+/// and the confirmation answers the age file as an attachment, without
+/// script and in neutral copy (ADR-0084 d15; #465).
+#[tokio::test]
+async fn the_workspace_page_exports_the_subtree_to_named_age_recipients_after_a_confirmation() {
+    const RECIPIENT: &str = "age1c7uc8xfckg2ntq76m2tsazw6xqsm9awvg8v4f4g57xqgcvs3e5pq9963un";
+    let rig = rig().await;
+    let (cookie, _) = approved_skill(&rig).await;
+    let (status, _, page) = send(
+        &rig.router,
+        get("/web/workspace?workspace=alice&kind=export", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_builder_copy(&page);
+    assert!(
+        page.contains(r#"<a href="/web/workspace?workspace=alice&amp;kind=export">Export</a>"#),
+        "{page}"
+    );
+    assert!(
+        page.contains("Recipients: age public keys, one per line, at most 16"),
+        "{page}"
+    );
+    let values = form_values(&page);
+    let workspace = values
+        .iter()
+        .find(|(n, _)| n == "workspace")
+        .map(|(_, v)| v.clone())
+        .expect("the workspace field");
+    // A line that is not an age key is refused by name, before any call.
+    let (status, _, refused) = act(
+        &rig,
+        &cookie,
+        "/web/workspace",
+        &[
+            ("action", "export"),
+            ("workspace", &workspace),
+            ("recipients", "ssh-ed25519 AAAA"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused.contains("is not an age public key"), "{refused}");
+    let (status, _, review) = act(
+        &rig,
+        &cookie,
+        "/web/workspace",
+        &[
+            ("action", "export"),
+            ("workspace", &workspace),
+            ("recipients", RECIPIENT),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert_builder_copy(&review);
+    assert!(review.contains("<h1>Export alice?</h1>"), "{review}");
+    assert!(
+        review.contains("Read as <code>alice-web</code>."),
+        "{review}"
+    );
+    assert!(
+        review.contains(&format!("<li><code>{RECIPIENT}</code></li>")),
+        "{review}"
+    );
+    assert!(review.contains(">Export</button>"), "{review}");
+    let exported_before = rig
+        .store
+        .events_range(rig.boot.tenant_id, 1, 100_000)
+        .await
+        .expect("the journal")
+        .iter()
+        .filter(|e| e.envelope.event_type == "workspace.exported")
+        .count();
+    assert_eq!(exported_before, 0, "the review exports nothing");
+    let (status, headers, file) = act(
+        &rig,
+        &cookie,
+        "/web/workspace",
+        &[
+            ("action", "export"),
+            ("workspace", &workspace),
+            ("recipients", RECIPIENT),
+            ("confirm", "yes"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"alice.oml-bundle\""
+    );
+    assert!(file.starts_with("age-encryption.org/v1"), "an age file");
+    let exported = rig
+        .store
+        .events_range(rig.boot.tenant_id, 1, 100_000)
+        .await
+        .expect("the journal")
+        .iter()
+        .filter(|e| e.envelope.event_type == "workspace.exported")
+        .count();
+    assert_eq!(exported, 1, "one export, journalled");
 }

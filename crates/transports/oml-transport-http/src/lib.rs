@@ -5493,12 +5493,18 @@ fn denial_json(denial: &oml_app::types::DenialRecord) -> Value {
 /// openapi.yaml `ConnectCode`: the code shown once, its expiry and the URL
 /// to enter as the custom connector (ADR-0031 d7, d8).
 fn connect_code_json(code: &ConnectCodeIssued) -> Value {
-    json!({
+    let mut body = json!({
         "code_id": code.code_id,
         "code": code.code,
         "expires_at": code.expires_at.as_str(),
         "connector_url": code.connector_url,
-    })
+    });
+    // An admin's mint names its act: pending, the code opens and voids
+    // nothing and its life runs from the confirmation (ADR-0097 d6; #576).
+    if let Some(act) = code.admin_act {
+        body["admin_act"] = json!({ "act_id": act.act_id, "state": act.state.as_str() });
+    }
+    body
 }
 
 /// openapi.yaml `Connection`: one of a key's open or revoked connections,

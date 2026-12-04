@@ -2159,7 +2159,7 @@ export interface paths {
         };
         /**
          * One memory of the tenant with its text and full attribution, a universe claim with its source.
-         * @description Requires: admin key role (ADR-0045 d21). The fields of the search plus derives_from, replaces, every verdict with its reviewing key, principal, reason and time, and plaintext_digest; ADR-0044 d9's served view does not apply. Requires an open investigation of the admin key in ?investigation=, else admin.investigation_required naming investigation (ADR-0089 d10). Journalled as memory.admin_read with the one artifact_id and the investigation_id. Served on the lead only. Since v0.5.0.
+         * @description Requires: admin key role (ADR-0045 d21). The fields of the search plus derives_from, replaces, every verdict with its reviewing key, principal, reason and time, plaintext_digest, and the workspace's review policy (since v0.9.1, #362); ADR-0044 d9's served view does not apply. Requires an open investigation of the admin key in ?investigation=, else admin.investigation_required naming investigation (ADR-0089 d10). Journalled as memory.admin_read with the one artifact_id and the investigation_id. Served on the lead only. Since v0.5.0.
          */
         get: operations["adminReadMemory"];
         put?: never;
@@ -2970,6 +2970,15 @@ export interface components {
             scan_finding?: string | null;
             /** @description The version's anchor, which the reviewer judges beside the text, or null (ADR-0057 d2). */
             anchor?: components["schemas"]["Anchor"] | null;
+            /** @description Whether the version is a retirement: approved as tip, it retires the claim (ADR-0025 d10; ADR-0083 d5). Since v0.9.1 (#496). */
+            retirement?: boolean;
+            /**
+             * @description A guardrail version's severity; absent for every other kind and for a retirement (ADR-0037 d2; ADR-0083 d5). Since v0.9.1 (#496).
+             * @enum {string}
+             */
+            severity?: "never" | "must" | "should";
+            /** @description A guardrail version's rule (oml-gr/1), null where it has none; absent for every other kind and for a retirement (ADR-0037 d8; ADR-0083 d5). Since v0.9.1 (#496). */
+            rule?: Record<string, never> | null;
         };
         /** @description One person of the tenant as GET /v2/web/users lists them and the quota update answers (ADR-0068 d5). */
         WebUser: {
@@ -5515,6 +5524,13 @@ export interface components {
             expires_at: string;
             /** @description The URL to enter as the custom connector: <issuer>/mcp, from oauth.issuer, not from the address the CLI used. */
             connector_url: string;
+            /** @description In the 201 of POST /v2/keys/{key}/connect-codes for an admin key's mint alone, a widening admin act (ADR-0097 d5, d6). state pending_confirmation: the code opens no connection and the key's earlier codes still work until a second admin person confirms the act with POST /v2/admin/acts/{act}/confirm; the code's lifetime runs from the confirmation, so expires_at is not yet in force. state effective: the tenant has never had two live admin persons, and the mint took effect at once, marked sole_admin (ADR-0097 d10). Absent for a person's own mint and inside an issued key, whose own admin_act names the act. Since v0.9.1 (#576). */
+            admin_act?: {
+                /** Format: uuid */
+                act_id: string;
+                /** @enum {string} */
+                state: "effective" | "pending_confirmation";
+            };
         };
         /** @description One of a connector key's connections, never a token or a digest of one. Whether it is live, the client's name and its opening and revocation times are designed (docs/api/http-api.md, Keys). */
         Connection: {
@@ -12219,6 +12235,8 @@ export interface operations {
                         derives_from?: string[];
                         replaces?: string | null;
                         plaintext_digest?: string;
+                        /** @description The version's workspace's review policy, the object GET /v2/workspaces/{workspace} serves, so the admin one-memory page reads it in the same round (ADR-0070 d8; #362). Since v0.9.1. */
+                        policy?: components["schemas"]["ReviewPolicy"];
                         verdicts?: {
                             verdict?: string;
                             key?: string;

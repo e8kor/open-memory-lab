@@ -149,6 +149,10 @@ pub struct AdminMemory {
     pub author: Option<KeyRecord>,
     pub author_user: Option<Name>,
     pub verdicts: Vec<VerdictTrail>,
+    /// The workspace's review policy, the object a workspace read serves,
+    /// on the read of one memory alone, so the admin one-memory page needs
+    /// no third round (#362; ADR-0070 d8); `None` on a search row.
+    pub policy: Option<serde_json::Value>,
 }
 
 /// The admin read's answer: the page and the cursor of the next.
@@ -1802,7 +1806,11 @@ where
             .memory(tenant_id, memory_id)
             .await?
             .ok_or(AppError::NotFound)?;
-        let read = self.admin_memory(tenant_id, memory, true).await?;
+        let mut read = self.admin_memory(tenant_id, memory, true).await?;
+        read.policy = Some(
+            self.review_policy_of(tenant_id, read.memory.workspace_id)
+                .await?,
+        );
         self.journal_admin_read(
             &caller.key,
             investigation,
@@ -1841,6 +1849,7 @@ where
             author,
             author_user,
             verdicts,
+            policy: None,
         })
     }
 
