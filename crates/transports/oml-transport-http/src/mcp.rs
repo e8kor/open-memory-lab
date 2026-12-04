@@ -1137,7 +1137,7 @@ where
                 passage,
                 version,
             }) => {
-                let Some(contents) = Self::document_contents(
+                let Some((contents, on)) = Self::document_contents(
                     st, presented, uri, &workspace, &path, passage, version,
                 )
                 .await
@@ -1148,7 +1148,7 @@ where
                     .as_str()
                     .and_then(|a| uuid::Uuid::parse_str(a).ok())
                 {
-                    Self::log_resource_read(st, presented, uri, served).await;
+                    Self::log_resource_read(st, presented, uri, served, on).await;
                 }
                 return rpc_result(id, &json!({ "contents": [contents] }));
             }
@@ -1183,7 +1183,7 @@ where
             return not_found(call);
         };
         let s = &skill.skill;
-        Self::log_resource_read(st, presented, uri, s.artifact_id).await;
+        Self::log_resource_read(st, presented, uri, s.artifact_id, s.workspace_id).await;
         let marks = (
             s.binding_fallback,
             s.release_withdrawn,
@@ -1243,21 +1243,25 @@ where
         .unwrap_or_default()
     }
 
-    /// Logs a served `resources/read` of `artifact_id` at `uri` in the recall
-    /// telemetry, kind `resource_read` (#479). A failure to record is logged
-    /// and never fails the read, as a recall's event never fails the recall
-    /// (ADR-0054 d2).
+    /// Logs a served `resources/read` of `artifact_id`, on `workspace_id`,
+    /// at `uri` in the recall telemetry, kind `resource_read` (#479). The
+    /// served version's workspace is passed, so the record reads no version
+    /// again; it resolves the credential once more, the cost limits.md
+    /// names. A failure to record is logged and never fails the read, as a
+    /// recall's event never fails the recall (ADR-0054 d2; review finding
+    /// read-6).
     async fn log_resource_read(
         st: &Self,
         presented: Presented<'_>,
         uri: &str,
         artifact_id: uuid::Uuid,
+        workspace_id: uuid::Uuid,
     ) {
         let headers = ring_headers(presented);
         let recorded = match crate::acting(&headers, presented.connection) {
             Ok(acting) => st
                 .app
-                .record_resource_read(acting.bearer(), uri, artifact_id)
+                .record_resource_read(acting.bearer(), uri, artifact_id, workspace_id)
                 .await
                 .map_err(|e| e.to_string()),
             Err(e) => Err(e.message),
@@ -1375,7 +1379,8 @@ where
     /// key may read it, a held one included; a retired document is not
     /// served. Its body byte for byte, or with `passage` the lines of the
     /// passage it names, by fragment or by lines, and its provenance in
-    /// `_meta.oml`. `None` for every URI the key is not served, a refused
+    /// `_meta.oml`, with the served version's workspace. `None` for every
+    /// URI the key is not served, a refused
     /// read included, so the answer never tells a row the key cannot read
     /// from one that is not there.
     #[allow(clippy::too_many_arguments, reason = "the URI's parts, each read once")]
@@ -1387,7 +1392,7 @@ where
         path: &str,
         passage: Option<String>,
         version: Option<u64>,
-    ) -> Option<Value> {
+    ) -> Option<(Value, uuid::Uuid)> {
         let key = format!("doc/{path}");
         let query = vec![
             ("workspace".to_owned(), workspace.to_owned()),
@@ -1461,7 +1466,7 @@ where
             served.release_withdrawn,
             served.reviewer_tip_lapsed,
         );
-        Some(with_marks(
+        let contents = with_marks(
             json!({
                 "uri": uri,
                 "mimeType": m.format.media_type,
@@ -1486,7 +1491,8 @@ where
                 }},
             }),
             marks,
-        ))
+        );
+        Some((contents, m.workspace_id))
     }
 
     /// What `Authorization: Bearer` presents, resolved: a key value

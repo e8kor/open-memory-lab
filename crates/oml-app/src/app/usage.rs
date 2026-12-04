@@ -394,32 +394,32 @@ where
     /// ADR-0054): the version as its one hit, the URI's digest as its
     /// `query_digest` and no query text whatever the tenant's opt-in, so the
     /// 30-day purge and doctor's telemetry lines cover it. It labels no
-    /// recall. A deployment that records nothing reads nothing here, and a
-    /// version gone since the read records nothing.
+    /// recall. `workspace_id` is the served version's, which the caller
+    /// already holds, so the record reads no version again; it resolves the
+    /// credential once more (limits.md; review finding read-6). A
+    /// deployment that records nothing reads nothing here.
     ///
     /// # Errors
-    /// The caller's key and the store's read of the version.
+    /// The caller's key.
     pub async fn record_resource_read(
         &self,
         bearer: impl Into<Bearer<'_>>,
         uri: &str,
         artifact_id: Uuid,
+        workspace_id: Uuid,
     ) -> Result<(), AppError> {
         let Some(telemetry) = &self.telemetry else {
             return Ok(());
         };
         let caller = self.authenticate_bearer(bearer.into()).await?;
         let key = &caller.key;
-        let Some(version) = self.journal.memory(key.tenant_id, artifact_id).await? else {
-            return Ok(());
-        };
         telemetry.offer(TelemetryItem::Recall(Box::new(RecallEvent {
             tenant_id: key.tenant_id,
             recall_id: self.ids.new_id(),
             created_at: self.clock.now(),
             key_id: key.key_id,
             principal: key.principal.clone(),
-            scope_workspace_id: version.workspace_id,
+            scope_workspace_id: workspace_id,
             source_workspace_id: key.default_workspace,
             pipeline: RESOURCE_READ_PIPELINE,
             access: "none",
