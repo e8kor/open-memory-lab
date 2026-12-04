@@ -13943,8 +13943,28 @@ async fn a_pending_ladder_move_and_gate_list_are_withdrawn_or_rejected_over_http
 /// key's bearer value is, with the same code: a label the workspace does
 /// not hold, and a frozen workspace, which writes nothing (ADR-0085 d11,
 /// d16, C2; review finding console-7 (c)).
-#[tokio::test]
-async fn a_restore_through_the_acting_key_writes_as_that_key_and_is_refused_as_its_bearer_is() {
+///
+/// It runs on its own thread with a 64 MiB stack: polling the restore in a
+/// debug build outgrows the 2 MiB a test thread gets, which aborts the whole
+/// binary with a stack overflow rather than failing one test.
+#[test]
+fn a_restore_through_the_acting_key_writes_as_that_key_and_is_refused_as_its_bearer_is() {
+    std::thread::Builder::new()
+        .name("restore_through_the_acting_key".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime for the test")
+                .block_on(restore_through_the_acting_key());
+        })
+        .expect("the test's thread starts")
+        .join()
+        .expect("the test passes");
+}
+
+async fn restore_through_the_acting_key() {
     let Some(rig) = web_rig().await else {
         return;
     };
