@@ -1575,3 +1575,48 @@ async fn the_admin_read_of_one_memory_serves_the_policy_in_its_measured_store_ca
     );
     assert_eq!(read.store_calls(), 15, "{}", read.line);
 }
+
+/// Two reads v0.9.1's console added, each recorded as measured (ADR-0083
+/// d6's rule; review round 1 of #594, console-4 and console-5): the Keys
+/// page's **Reads** form reads `GET /v2/workspaces/{w}/releases?
+/// state=published` once per workspace the key is granted, deduplicated,
+/// as the capacity that will act, so its calls are this count times the
+/// key's granted workspaces (ADR-0085, note of 2026-12-04); and every
+/// Personal To do reads `GET /v2/admin/acts?to_confirm=true` as
+/// `<user>-web`, concurrently with its other reads, unconditionally,
+/// since no count the page already reads says whether an act waits on the
+/// person as a reviewer (ADR-0097, note of 2026-12-04). Printed, so the
+/// counts the report states are the ones measured.
+#[tokio::test]
+async fn the_binding_forms_label_read_and_to_dos_reviewer_acts_read_cost_their_measured_store_calls()
+ {
+    let rig = rig().await;
+    let releases = get(
+        &rig.router,
+        "/v2/workspaces/alice/releases?state=published",
+        &web(&rig.alice, "web"),
+        true,
+    )
+    .await;
+    assert_eq!(releases.status, StatusCode::OK, "{}", releases.body);
+    let to_confirm = get(
+        &rig.router,
+        "/v2/admin/acts?to_confirm=true",
+        &web(&rig.bob, "web"),
+        true,
+    )
+    .await;
+    assert_eq!(to_confirm.status, StatusCode::OK, "{}", to_confirm.body);
+    println!(
+        "store calls: releases of one workspace {}, reviewer acts to confirm {}",
+        releases.store_calls(),
+        to_confirm.store_calls()
+    );
+    // Measured 2026-12-04: one workspace's published releases 5, the
+    // gate's call, the node's resolution and access, and the listing; the
+    // reviewer acts 2 with none pending, the gate's call and the pending
+    // acts' read, plus the reviewer nodes' read per pending act that
+    // reaches an in-progress workspace.
+    assert_eq!(releases.store_calls(), 5, "{}", releases.line);
+    assert_eq!(to_confirm.store_calls(), 2, "{}", to_confirm.line);
+}

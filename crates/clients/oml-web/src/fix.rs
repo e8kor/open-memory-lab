@@ -281,50 +281,11 @@ async fn release_rollback(
     let act = fields
         .given("act")
         .filter(|a| RELEASE_ACTS.iter().any(|(o, _)| o == a));
-    // A choice carries the release's id and its label, so the review names
-    // the release it posts.
-    let release = fields
-        .given("release")
-        .and_then(|r| r.split_once('|'))
-        .filter(|(id, _)| is_id(id));
-    if let (Some("review_release"), Some(act), Some((release, label))) =
-        (fields.given("step"), act, release)
-    {
-        let consequence = if act == "release_withdraw" {
-            "The release is withdrawn at once; readers of latest return to the release before it."
-        } else {
-            "Latest serves this release at once, until a person's next publish here."
-        };
-        let _ = write!(
-            out,
-            r#"<section class="card"><h3>{} release {}?</h3><p class="oml-consequence">{consequence} The fix waits for a person with reviewer on the workspace to confirm or revert it.</p><p class="desc">Reason: {}</p>{}</section>"#,
-            if act == "release_withdraw" {
-                "Withdraw"
-            } else {
-                "Re-point latest to"
-            },
-            text(label),
-            text(reason),
-            form(
-                FIXES_PATH,
-                "fix",
-                &session.csrf(),
-                &format!(
-                    "{}{}{}{}{}",
-                    hidden("workspace", workspace),
-                    hidden("act", act),
-                    hidden("target", release),
-                    hidden("reason", reason),
-                    acts::nonce_field()
-                ),
-                "Fix",
-                true,
-            )
-        );
-        return out;
-    }
     let admin = session.credential(Capacity::Admin);
     let ids = calls.next_ids();
+    // The review reads the releases again, so the card names what the id
+    // is in this workspace, never what the link says (ADR-0089, note of
+    // 2026-12-04).
     let listed = match web
         .api
         .admin_releases(
@@ -345,6 +306,54 @@ async fn release_rollback(
             return out;
         }
     };
+    if let (Some("review_release"), Some(act)) = (fields.given("step"), act) {
+        let release = fields.given("release").unwrap_or_default();
+        let Some(row) = listed_by(&listed, "release_id", release) else {
+            out.push_str(r#"<p class="error" role="status">The chosen release is not a published release of this workspace; choose one from the list again.</p>"#);
+            return out;
+        };
+        let (id, label) = (
+            row["release_id"].as_str().unwrap_or_default(),
+            row["label"].as_str().unwrap_or("?"),
+        );
+        let consequence = if act == "release_withdraw" {
+            "The release is withdrawn at once; readers of latest return to the release before it."
+        } else {
+            "Latest serves this release at once, until a person's next publish here."
+        };
+        let _ = write!(
+            out,
+            r#"<section class="card"><h3>{} release {}?</h3><p class="desc">Published {} · id <code>{}</code></p><p class="oml-consequence">{consequence} The fix waits for a person with reviewer on the workspace to confirm or revert it.</p><p class="desc">Reason: {}</p>{}</section>"#,
+            if act == "release_withdraw" {
+                "Withdraw"
+            } else {
+                "Re-point latest to"
+            },
+            text(label),
+            row["published_at"]
+                .as_str()
+                .map(instant)
+                .unwrap_or_default(),
+            text(id),
+            text(reason),
+            form(
+                FIXES_PATH,
+                "fix",
+                &session.csrf(),
+                &format!(
+                    "{}{}{}{}{}",
+                    hidden("workspace", workspace),
+                    hidden("act", act),
+                    hidden("target", id),
+                    hidden("reason", reason),
+                    acts::nonce_field()
+                ),
+                "Fix",
+                true,
+            )
+        );
+        return out;
+    }
     let mut choices = String::new();
     for r in listed["items"].as_array().into_iter().flatten() {
         let (Some(id), Some(label)) = (r["release_id"].as_str(), r["label"].as_str()) else {
@@ -353,7 +362,7 @@ async fn release_rollback(
         let _ = write!(
             choices,
             r#"<label class="oml-check"><input type="radio" name="release" value="{}" required> {} · published {}</label>"#,
-            attr(&format!("{id}|{label}")),
+            attr(id),
             text(label),
             r["published_at"].as_str().map(instant).unwrap_or_default()
         );
@@ -407,17 +416,57 @@ async fn import_rollback(
         );
         return out;
     }
-    // A choice carries the import's id and what names it, so the review
-    // names the import it posts.
-    let import = fields
-        .given("import")
-        .and_then(|r| r.split_once('|'))
-        .filter(|(id, _)| is_id(id));
-    if let (Some("review_import"), Some((import, named))) = (fields.given("step"), import) {
+    let admin = session.credential(Capacity::Admin);
+    // The imports, page by page: the review reads them again, so the card
+    // names what the id is in this workspace, never what the link says
+    // (ADR-0089, note of 2026-12-04).
+    let review = fields.given("step") == Some("review_import");
+    let chosen = fields.given("import").unwrap_or_default();
+    let mut listed = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..if review { IMPORT_PAGES } else { 1 } {
+        let ids = calls.next_ids();
+        let page = match web
+            .api
+            .admin_imports(
+                &call(&admin, &ids),
+                reason,
+                Some(workspace),
+                cursor.as_deref(),
+            )
+            .await
+        {
+            Ok(page) => page,
+            Err(e) => {
+                let _ = write!(
+                    out,
+                    r#"<p class="error" role="status">The imports could not be read: {}</p>"#,
+                    text(&e.to_string())
+                );
+                return out;
+            }
+        };
+        let found = review && listed_by(&page, "import_id", chosen).is_some();
+        listed.extend(page["items"].as_array().into_iter().flatten().cloned());
+        cursor = page["next_cursor"].as_str().map(ToOwned::to_owned);
+        if found || cursor.is_none() {
+            break;
+        }
+    }
+    let listed = serde_json::json!({ "items": listed });
+    if review {
+        let Some(row) = listed_by(&listed, "import_id", chosen) else {
+            out.push_str(r#"<p class="error" role="status">The chosen import is not an ended import of this workspace; choose one from the list again.</p>"#);
+            return out;
+        };
+        let id = row["import_id"].as_str().unwrap_or_default();
         let _ = write!(
             out,
-            r#"<section class="card"><h3>Roll back the import {}?</h3><p class="oml-consequence">Each version the import made its claim's approved tip is retired where the import created the claim, and demoted otherwise, at once; each held version it wrote is marked rolled back; nothing is deleted. The fix waits for a person with reviewer on the workspace to confirm or revert it.</p><p class="desc">Reason: {}</p>{}</section>"#,
-            text(named),
+            r#"<section class="card"><h3>Roll back the import {}?</h3><p class="desc">{} {} · id <code>{}</code></p><p class="oml-consequence">Each version the import made its claim's approved tip is retired where the import created the claim, and demoted otherwise, at once; each held version it wrote is marked rolled back; nothing is deleted. The fix waits for a person with reviewer on the workspace to confirm or revert it.</p><p class="desc">Reason: {}</p>{}</section>"#,
+            text(&import_named(row)),
+            text(row["state"].as_str().unwrap_or("?")),
+            row["ended_at"].as_str().map(instant).unwrap_or_default(),
+            text(id),
             text(reason),
             form(
                 FIXES_PATH,
@@ -427,7 +476,7 @@ async fn import_rollback(
                     "{}{}{}{}{}",
                     hidden("workspace", workspace),
                     hidden("act", "import_rollback"),
-                    hidden("target", import),
+                    hidden("target", id),
                     hidden("reason", reason),
                     acts::nonce_field()
                 ),
@@ -437,37 +486,16 @@ async fn import_rollback(
         );
         return out;
     }
-    let admin = session.credential(Capacity::Admin);
-    let ids = calls.next_ids();
-    let listed = match web
-        .api
-        .admin_imports(&call(&admin, &ids), reason, Some(workspace), None)
-        .await
-    {
-        Ok(listed) => listed,
-        Err(e) => {
-            let _ = write!(
-                out,
-                r#"<p class="error" role="status">The imports could not be read: {}</p>"#,
-                text(&e.to_string())
-            );
-            return out;
-        }
-    };
     let mut choices = String::new();
     for i in listed["items"].as_array().into_iter().flatten() {
         let (Some(id), Some(state)) = (i["import_id"].as_str(), i["state"].as_str()) else {
             continue;
         };
-        let named = format!(
-            "{} from {}",
-            short(id),
-            i["source"]["server_id"].as_str().unwrap_or("?")
-        );
+        let named = import_named(i);
         let _ = write!(
             choices,
             r#"<label class="oml-check"><input type="radio" name="import" value="{}" required> {} · {} {}</label>"#,
-            attr(&format!("{id}|{named}")),
+            attr(id),
             text(&named),
             text(state),
             i["ended_at"].as_str().map(instant).unwrap_or_default()
@@ -484,6 +512,34 @@ async fn import_rollback(
         text(reason)
     );
     out
+}
+
+/// The pages of imports a review reads at most to find the chosen one.
+const IMPORT_PAGES: usize = 20;
+
+/// The row of a listing's `items` whose `field` is `id`, or `None`: what a
+/// rollback's review draws its card from (ADR-0089, note of 2026-12-04).
+fn listed_by<'a>(
+    listed: &'a serde_json::Value,
+    field: &str,
+    id: &str,
+) -> Option<&'a serde_json::Value> {
+    if !is_id(id) {
+        return None;
+    }
+    listed["items"]
+        .as_array()?
+        .iter()
+        .find(|r| r[field].as_str() == Some(id))
+}
+
+/// What names an import on the tab: its short id and its source server.
+fn import_named(import: &serde_json::Value) -> String {
+    format!(
+        "{} from {}",
+        short(import["import_id"].as_str().unwrap_or("?")),
+        import["source"]["server_id"].as_str().unwrap_or("?")
+    )
 }
 
 /// `POST /web/admin/fixes`: the reviewed fix, posted once to `POST
@@ -574,5 +630,28 @@ mod tests {
         assert_eq!(acts("frozen"), ["demote", "erase"]);
         assert_eq!(acts("protected"), ["demote", "edit", "retire", "erase"]);
         assert_eq!(acts("development"), ["demote", "edit", "retire", "erase"]);
+    }
+
+    /// A review draws its card from the row the read returns for the id,
+    /// so a label the link carried never reaches it, and an id the read
+    /// does not return names no row (ADR-0089, note of 2026-12-04).
+    #[test]
+    fn a_review_draws_its_label_from_the_listed_row_and_never_from_the_link() {
+        let id = "00000000-0000-4000-8000-0000000005a1";
+        let listed = json!({"items": [
+            {"release_id": "00000000-0000-4000-8000-0000000005a2", "label": "1.0.0-rc"},
+            {"release_id": id, "label": "2.0.0"},
+        ]});
+        let row = listed_by(&listed, "release_id", id).expect("the listed row");
+        assert_eq!(row["label"], "2.0.0");
+        assert!(listed_by(&listed, "release_id", &format!("{id}|1.0.0-rc")).is_none());
+        assert!(
+            listed_by(
+                &listed,
+                "release_id",
+                "00000000-0000-4000-8000-0000000005a3"
+            )
+            .is_none()
+        );
     }
 }

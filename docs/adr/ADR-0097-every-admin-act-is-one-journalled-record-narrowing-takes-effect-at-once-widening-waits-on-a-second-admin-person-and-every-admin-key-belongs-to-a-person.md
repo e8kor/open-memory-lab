@@ -1487,3 +1487,18 @@ takes it. Readings the build takes beyond the answers are marked **reading**.
       rows read under its own row security, since a day a key authenticated was a day the server
       ran. The coverage read takes the newest 64 days, so doctor's `auth.log_coverage` reports at
       most 63 days.
+
+## Note of 2026-12-04: the reviewer's confirmation row, after review round 1 of #594 (console-5, console-6; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-04, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night"). It amends the build of answer 33 of 2026-12-03.
+
+- **What the row names (console-6).** Each act in To do's "Admin acts to confirm as a reviewer"
+  names the grants a confirmation applies, role and workspace id each, from the listing's
+  `grants`, as the admin Acts page does, beside the key and the reason, so two grants to one key
+  are told apart and the reviewer sees the role that widens.
+- **The read's cost (console-5).** To do reads `GET /v2/admin/acts?to_confirm=true` as the web
+  session key on each Personal render, beside its other reads and concurrently with them, and
+  `web_console_reads.rs` measures it with the reason. It stays unconditional: no count the page
+  already reads says whether an act waits on this person as a reviewer, and adding one to
+  `GET /v2/todo/counts` would move the same walk into the badge read that every page makes.

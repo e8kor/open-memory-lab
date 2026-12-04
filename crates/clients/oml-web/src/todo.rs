@@ -899,34 +899,54 @@ fn reviewer_act_group(ctx: &Ctx<'_>, acts: &[oml_sdk::AdminAct]) -> Option<Strin
         acts.len()
     );
     for a in acts {
-        let field = |name: &str| a.target.get(name).and_then(serde_json::Value::as_str);
-        let _ = write!(
-            out,
-            r#"<li><span class="oml-decision">{}</span> · key {} · by {} · {} · {}{}</li>"#,
-            text(&a.act.replace('_', " ")),
-            code(field("name").unwrap_or("?")),
-            crate::admin_acts::taken_by(a),
-            a.reason
-                .as_deref()
-                .map_or_else(|| "no reason given".to_owned(), text),
-            instant(&a.at),
-            form(
-                TODO_PATH,
-                "confirm_act",
-                &ctx.session.csrf(),
-                &format!(
-                    "{}{}{}",
-                    hidden("act", &a.act_id),
-                    input("reason", "Reason", "", true),
-                    acts::nonce_field()
-                ),
-                "Confirm",
-                false
-            ),
-        );
+        out.push_str(&reviewer_act_row(a, &ctx.session.csrf()));
     }
     out.push_str("</ul></section>");
     Some(out)
+}
+
+/// One act of "Admin acts to confirm as a reviewer": the act, the key, who
+/// took it and why, when, and **Confirm** with a reason (ADR-0097 d5,
+/// d26).
+fn reviewer_act_row(a: &oml_sdk::AdminAct, csrf: &str) -> String {
+    let field = |name: &str| a.target.get(name).and_then(serde_json::Value::as_str);
+    // What a confirmation applies, from the listing's grants, as the admin
+    // Acts page draws it (note of 2026-12-04, console-6).
+    let grants: String = a
+        .grants
+        .iter()
+        .map(|g| {
+            let of = |name: &str| g.get(name).and_then(serde_json::Value::as_str);
+            format!(
+                " · adds <strong>{}</strong> on <code>{}</code>",
+                text(of("role").unwrap_or("?")),
+                text(of("node").unwrap_or("?"))
+            )
+        })
+        .collect();
+    format!(
+        r#"<li><span class="oml-decision">{}</span> · key {}{grants} · by {} · {} · {}{}</li>"#,
+        text(&a.act.replace('_', " ")),
+        code(field("name").unwrap_or("?")),
+        crate::admin_acts::taken_by(a),
+        a.reason
+            .as_deref()
+            .map_or_else(|| "no reason given".to_owned(), text),
+        instant(&a.at),
+        form(
+            TODO_PATH,
+            "confirm_act",
+            csrf,
+            &format!(
+                "{}{}{}",
+                hidden("act", &a.act_id),
+                input("reason", "Reason", "", true),
+                acts::nonce_field()
+            ),
+            "Confirm",
+            false
+        ),
+    )
 }
 
 /// **Confirm** as the reviewer person: `POST /v2/admin/acts/{act}/confirm
@@ -2233,6 +2253,31 @@ pub async fn admin_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reviewer's row names each grant a confirmation applies, its role
+    /// and its workspace, so two grants to one key are told apart (ADR-0097,
+    /// note of 2026-12-04; review round 1 of #594, console-6).
+    #[test]
+    fn a_reviewers_confirm_row_names_the_role_and_workspace_each_grant_adds() {
+        let act: oml_sdk::AdminAct = serde_json::from_value(serde_json::json!({
+            "act_id": "00000000-0000-4000-8000-0000000000a1",
+            "act": "grant",
+            "class": "widening",
+            "state": "pending_confirmation",
+            "target": {"name": "k"},
+            "grants": [{"node": "00000000-0000-4000-8000-0000000000d1", "role": "admin", "covers": "subtree"}],
+            "sole_admin": false,
+            "at": "2026-12-04T00:00:00Z",
+        }))
+        .expect("an act");
+        let row = reviewer_act_row(&act, "csrf");
+        assert!(
+            row.contains(
+                "adds <strong>admin</strong> on <code>00000000-0000-4000-8000-0000000000d1</code>"
+            ),
+            "{row}"
+        );
+    }
 
     /// A cleared public flag is listed in the administration To do as
     /// done, newest first, and a set is not (ADR-0098 d6).
