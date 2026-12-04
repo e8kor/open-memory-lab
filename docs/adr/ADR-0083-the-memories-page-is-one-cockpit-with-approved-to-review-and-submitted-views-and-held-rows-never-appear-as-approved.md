@@ -13,7 +13,7 @@ other default as drafted · proposed the same day, tracking #374, with the opera
 (d10) · aligned with ADR-0089 (admins fix production at once, a person confirms or reverts) · amended by [ADR-0092](ADR-0092-search-filters-by-every-claim-kind-and-ranks-skills-and-guardrails-as-data-and-a-read-without-a-query-is-the-catalog-of-what-a-key-reads.md) (d12, 2026-11-15) · amendments of d11 and the workspace page of 2026-11-18, from the operator's batch (the "approved, not in a release" row and the stage tabs; #429), accepted 2026-11-19 by the operator · amendment of d13 of 2026-11-24, decided by the operator
   (withdraw is a mode of `oml_write`), accepted 2026-11-24 by the operator · amended by [ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md) (d9, d11, 2026-11-24, decided by the operator) · amended 2026-11-29 by the operator (the "approved, not in a release" row lists the protected workspaces with no release; the decision of 2026-11-29 at the end of this record)
 
-**Release:** built in v0.8.3, except the To do groups of unbuilt features (d11, d14) and the 2026-11-18 amendments, which wait for ADR-0085 and ADR-0089; the amendment of 2026-11-24 (withdraw as an `oml_write` mode) is built in v0.8.4
+**Release:** built in v0.8.3; the To do groups for releases, withdrawals, imported versions and unreleased items and the 2026-11-18 amendments are built in v0.9.0 (#417, #469, #491); not built: the Gate overrides group and the rollback acts on the Fix form; the amendment of 2026-11-24 (withdraw as an `oml_write` mode) is built in v0.8.4
 
 **Amends:** ADR-0045 (d9 and d11: the user page's Memories view gains Submitted, and its Review
 view becomes the To do page with Judge at `/web/todo/judge`; d10: the admin page's Memories and
@@ -348,7 +348,8 @@ release" row and the stage tabs), which wait for releases (ADR-0085).
     - **No date on Rejected or Withdrawn (d3).** The own listing serves its author no instant of
       the rejection or the withdrawal, so Submitted says "Rejected." or "Withdrawn." without a date
       until the author's own read serves that instant, never naming the reviewer (ADR-0077 d2);
-      #487 tracks it. Rejected: the version's `created_at`, which
+      #487 tracks it. *(Built in v0.9.1, #487: migration 0094's `decided_at`, served as
+      `rejected_at` or `withdrawn_at` to the author's own key set alone.)* Rejected: the version's `created_at`, which
       dates the write, not the decision.
     - **"Served as" (d3).** An approved skill's sentence names the command its name is published
       as, `/mcp__oml__<name>`, derived in the console from the row's skill name; since a nearer

@@ -1913,6 +1913,12 @@ pub struct MemoryRecord {
     pub is_tip: bool,
     /// The `at` of the event that promoted this version; `None` until then.
     pub promoted_at: Option<EventTime>,
+    /// The `at` of the `review.reject` or `memory.withdrawn` that ended this
+    /// held version; `None` on every other state, and on a version ended
+    /// before migration 0094 whose event the journal does not hold. Served
+    /// to the author's own key set alone, never naming who decided
+    /// (ADR-0083 d15; ADR-0077 d2; #487).
+    pub decided_at: Option<EventTime>,
     /// A retirement version: ratified as tip, it retires the claim (ADR-0025
     /// d11).
     pub retirement: bool,
@@ -2071,6 +2077,12 @@ pub struct Approval {
     /// as the promotion's event marks it (ADR-0055 d7); `None` on a version
     /// ratified before the mark.
     pub same_user: Option<bool>,
+    /// Whether the approving key was a person's reviewer key at the
+    /// verdict: reviewer, used by a person, no crew, no profile
+    /// ([`oml_domain::is_person_reviewer`]); `None` on a row promoted
+    /// before migration 0095 whose verdict the journal does not name
+    /// (ADR-0080 d16; #460).
+    pub person: Option<bool>,
     /// The verdict's `at`.
     pub at: EventTime,
     /// The admin fix the version is served because of: `approver.act` is
@@ -2327,6 +2339,26 @@ pub struct ServedMemory {
     /// held listing and the named read only (ADR-0084 d4; ADR-0083 d11;
     /// ADR-0055 d2); `None` elsewhere and on a version no import wrote.
     pub import_provenance: Option<Box<serde_json::Value>>,
+    /// A held version that continues a claim whose earlier versions were
+    /// all demoted (ADR-0089 O8): those versions and the fixes that demoted
+    /// them, on the surfaces a reviewer judges from (the review serve, the
+    /// held listing and the named read); `None` elsewhere and on every
+    /// other version (#503).
+    pub continues_demoted: Option<Box<ContinuesDemoted>>,
+}
+
+/// What a reviewer is told of a held version that continues a claim whose
+/// approved versions were all demoted: it replaces nothing, yet its claim
+/// had versions before it (ADR-0089 O8; #503).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContinuesDemoted {
+    /// The claim's demoted versions below this one, ascending.
+    pub versions: Vec<u32>,
+    /// Every admin fix on the claim in its workspace, whichever version
+    /// it names, and an import rollback by its own id when one of its
+    /// members is a version of the claim, oldest first (the operator,
+    /// 2026-12-03).
+    pub fix_ids: Vec<Uuid>,
 }
 
 impl ServedMemory {
@@ -4183,11 +4215,17 @@ pub struct BriefEdgeListed {
 
 /// A workspace's brief as the workspace read and the session-start hook
 /// serve it: the ratified members the key reads that are still served
-/// tips, in ratification order, cut by `brief.max_tokens` (ADR-0046 d8, d9).
+/// tips, in ratification order, cut by `brief.max_tokens` (ADR-0046 d8, d9);
+/// for a `latest` or pinned key each member as its binding serves it
+/// (ADR-0085 d6, D2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Brief {
     pub items: Vec<ServedMemory>,
     pub budget: oml_domain::budget::Budget,
+    /// The workspaces whose members a `latest` or pinned key was not served,
+    /// a public node outside its scope with no published release, each
+    /// named `none_published` (decision 2 of 2026-11-29); empty otherwise.
+    pub skipped: Vec<crate::federation::SkippedSource>,
 }
 
 /// The stored idempotent response of a claim-edge proposal, the committed
@@ -4608,6 +4646,35 @@ impl FixState {
     }
 }
 
+/// An admin's allowance of one workspace's export under `own_root`, as
+/// stored (ADR-0084 d10; migration 0054): in force while `until` is `None`
+/// or later than the export's instant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportAllowance {
+    pub workspace_id: Uuid,
+    pub until: Option<EventTime>,
+    pub set_by_key_id: Uuid,
+}
+
+/// The tenant's export settings, as `GET /v2/tenant/export-policy` answers
+/// them (ADR-0084 I9's note of 2026-12-03).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportSettings {
+    pub policy: oml_domain::export::ExportPolicy,
+    pub allowances: Vec<ExportAllowance>,
+    /// The server's instant of the read: an allowance is in force when its
+    /// `until` is absent or later.
+    pub at: EventTime,
+}
+
+/// An export-policy or allowance act's outcome: the settings as they now
+/// stand, and the act when it waits on a second admin person (ADR-0097 d5).
+#[derive(Debug, Clone)]
+pub struct ExportActTaken {
+    pub now: ExportSettings,
+    pub pending: Option<AdminActRecord>,
+}
+
 /// An admin's fix as stored (ADR-0089 d3, d15, d16; migration 0064).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixRecord {
@@ -4992,6 +5059,14 @@ pub enum AppError {
         workspace: Uuid,
         binding: &'static str,
     },
+    /// A publish whose notes document's key, `doc/releases/<label>`, a
+    /// held or approved version already holds in the release's workspace:
+    /// nothing is written and the candidate stays `proposed`
+    /// (`release.notes_key_taken`, 409; ADR-0085 O6, N5 of 2026-12-03).
+    #[error(
+        "{claim_key} is already a claim of workspace {workspace}; the release's notes take that key"
+    )]
+    ReleaseNotesKeyTaken { workspace: Uuid, claim_key: String },
     /// A key that takes no new value, or a grace too long (ADR-0096 d13).
     #[error("{}", .0.message())]
     KeyRotation(KeyRotationRefusal),

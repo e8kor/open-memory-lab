@@ -240,6 +240,7 @@ async fn run(config: Result<Config, BootError>, export: Option<&Export>) -> Resu
                 .clone()
                 .map(|relay| Arc::new(relay) as Arc<dyn oml_app::ports::Mailer>),
         },
+        config.previous_journal_key,
     )
     .await?;
     // The encoder drains the queue every write fills, off the commit path

@@ -76,9 +76,6 @@ async fn rig_with(oauth: Option<&str>) -> Rig {
         clock.clone(),
         SeqIdGen::new(),
         MarkerScanner::default(),
-    )
-    .with_oauth_issuer(
-        oml_app::domain::oauth::Issuer::parse("https://oml.example.com").expect("a public origin"),
     );
     let app = match oauth {
         Some(issuer) => app.with_oauth_issuer(Issuer::parse(issuer).expect("a public origin")),
@@ -6915,6 +6912,290 @@ async fn the_user_root_writers_name_tenant_writers_in_a_persons_root_and_count_u
     assert_eq!(writers.universe_subtree, 1, "{writers:?}");
 }
 
+/// Loosening the tenant's export policy waits on a second admin person and
+/// applies at the confirmation, journalled `tenant.export_policy_set`
+/// naming the act; tightening takes effect at once (ADR-0084 I9's note of
+/// 2026-12-03; ADR-0097 d3, d5; #463).
+#[tokio::test]
+async fn loosening_the_export_policy_waits_on_a_second_admin_person_and_tightening_takes_effect_at_once()
+ {
+    use oml_app::domain::export::ExportPolicy;
+    let r = two_admins().await;
+    let alice = r.admin_session("alice").await;
+    let taken = r
+        .app
+        .set_export_policy(
+            Bearer::Session(&alice),
+            ExportPolicy::Allowed,
+            Some("shared exports"),
+        )
+        .await
+        .expect("a pending loosening");
+    assert_eq!(
+        taken.now.policy,
+        ExportPolicy::OwnRoot,
+        "nothing took effect"
+    );
+    let act = taken.pending.expect("the act waits");
+    assert_eq!(act.act.as_str(), "widen_export_policy");
+    assert_eq!(act.state, AdminActState::PendingConfirmation);
+    r.app
+        .confirm_admin_act(
+            Bearer::Session(&r.admin_session("bob").await),
+            act.act_id,
+            Some("confirmed"),
+        )
+        .await
+        .expect("bob confirms");
+    assert_eq!(
+        r.store
+            .export_policy(r.boot.tenant_id)
+            .await
+            .expect("the policy"),
+        ExportPolicy::Allowed
+    );
+    let events = r.journal().await;
+    let set = events
+        .iter()
+        .rev()
+        .find(|e| e.envelope.event_type == event_types::TENANT_EXPORT_POLICY_SET)
+        .expect("the effect");
+    assert_eq!(set.envelope.payload["policy"], "allowed");
+    assert_eq!(set.envelope.payload["from"], "own_root");
+    assert_eq!(set.envelope.payload["act_id"], act.act_id.to_string());
+    let tightened = r
+        .app
+        .set_export_policy(Bearer::Session(&alice), ExportPolicy::Off, None)
+        .await
+        .expect("a tightening at once");
+    assert!(tightened.pending.is_none());
+    assert_eq!(tightened.now.policy, ExportPolicy::Off);
+    assert_eq!(
+        last_act(&r, "narrow_export_policy").await.state,
+        AdminActState::Effective
+    );
+    let before = r.journal().await.len();
+    let same = r
+        .app
+        .set_export_policy(Bearer::Session(&alice), ExportPolicy::Off, None)
+        .await
+        .expect("the policy it holds");
+    assert!(same.pending.is_none());
+    assert_eq!(
+        r.journal().await.len(),
+        before,
+        "the policy it holds journals nothing"
+    );
+}
+
+/// A confirmation applies exactly the policy the act showed and refuses
+/// `changed_since` when the policy moved after the act (ADR-0097 d5; lesson
+/// (d) of the v0.9.0 reviews).
+#[tokio::test]
+async fn a_confirmed_export_policy_loosening_refuses_when_the_policy_moved_since_the_act() {
+    use oml_app::domain::export::ExportPolicy;
+    let r = two_admins().await;
+    let alice = r.admin_session("alice").await;
+    let act = r
+        .app
+        .set_export_policy(
+            Bearer::Session(&alice),
+            ExportPolicy::Allowed,
+            Some("wider"),
+        )
+        .await
+        .expect("a pending loosening")
+        .pending
+        .expect("the act waits");
+    r.app
+        .set_export_policy(Bearer::Session(&alice), ExportPolicy::Off, None)
+        .await
+        .expect("a tightening at once");
+    let err = r
+        .app
+        .confirm_admin_act(
+            Bearer::Session(&r.admin_session("bob").await),
+            act.act_id,
+            Some("confirmed"),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::ChangedSince)),
+        "{err:?}"
+    );
+    assert_eq!(
+        r.store
+            .export_policy(r.boot.tenant_id)
+            .await
+            .expect("the policy"),
+        ExportPolicy::Off,
+        "the tightening stands"
+    );
+}
+
+/// An export policy change reads the chain head before the policy it
+/// classes: `own_root` sent while another admin person sets `off` is a
+/// loosening that waits, not a tightening at once (ADR-0097 d2, d5).
+#[tokio::test]
+async fn an_export_policy_sent_while_another_admin_tightens_it_is_classed_against_the_tightening() {
+    use oml_app::domain::export::ExportPolicy;
+    let r = two_admins().await;
+    let alice = r.admin_session("alice").await;
+    let bob = r.admin_session("bob").await;
+    r.app
+        .set_export_policy(Bearer::Session(&alice), ExportPolicy::Allowed, Some("wide"))
+        .await
+        .expect("pending");
+    let racing = replica(&r);
+    r.store.before_next_head_read(async move {
+        let off = racing
+            .set_export_policy(Bearer::Session(&bob), ExportPolicy::Off, None)
+            .await
+            .expect("a tightening, committed between the change's reads");
+        assert!(off.pending.is_none());
+    });
+    let taken = r
+        .app
+        .set_export_policy(
+            Bearer::Session(&alice),
+            ExportPolicy::OwnRoot,
+            Some("own roots again"),
+        )
+        .await
+        .expect("the change");
+    let act = taken
+        .pending
+        .expect("classed against the tightening, the act waits");
+    assert_eq!(act.act.as_str(), "widen_export_policy");
+    assert_eq!(
+        r.store
+            .export_policy(r.boot.tenant_id)
+            .await
+            .expect("the policy"),
+        ExportPolicy::Off,
+        "the tightening stands"
+    );
+}
+
+/// An export allowance is widening whatever its `until`: it waits on a
+/// second admin person, applies at the confirmation journalled
+/// `export.allowance_set` naming the act, and a confirmation over an
+/// allowance that moved since the act is refused `changed_since`
+/// (ADR-0084 d10, I9's note of 2026-12-03; ADR-0097 d5).
+#[tokio::test]
+async fn an_export_allowance_waits_on_a_second_admin_person_and_its_confirmation_refuses_a_moved_allowance()
+ {
+    let r = two_admins().await;
+    let alice = r.admin_session("alice").await;
+    let bob = r.admin_session("bob").await;
+    let crew = r
+        .store
+        .resolve_name(r.boot.tenant_id, NamedKind::Workspace, &name("crew"))
+        .await
+        .expect("a read")
+        .expect("crew");
+    let taken = r
+        .app
+        .set_export_allowance(
+            Bearer::Session(&alice),
+            by_name("crew"),
+            None,
+            Some("a move"),
+        )
+        .await
+        .expect("a pending allowance");
+    assert!(taken.now.allowances.is_empty(), "nothing took effect");
+    let first = taken.pending.expect("the act waits");
+    assert_eq!(first.act.as_str(), "allow_export");
+    let later = r
+        .app
+        .set_export_allowance(
+            Bearer::Session(&alice),
+            by_name("crew"),
+            Some(oml_app::domain::EventTime::parse("2099-01-01T00:00:00.000000Z").expect("t")),
+            Some("a bounded move"),
+        )
+        .await
+        .expect("a second pending allowance")
+        .pending
+        .expect("it waits too");
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), later.act_id, Some("confirmed"))
+        .await
+        .expect("bob confirms the bounded one");
+    let held = r
+        .store
+        .export_allowances(r.boot.tenant_id)
+        .await
+        .expect("allowances");
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].workspace_id, crew);
+    assert_eq!(
+        held[0]
+            .until
+            .as_ref()
+            .map(oml_app::domain::EventTime::as_str),
+        Some("2099-01-01T00:00:00.000000Z")
+    );
+    let set = r
+        .journal()
+        .await
+        .into_iter()
+        .rev()
+        .find(|e| e.envelope.event_type == event_types::EXPORT_ALLOWANCE_SET)
+        .expect("the effect");
+    assert_eq!(set.envelope.payload["act_id"], later.act_id.to_string());
+    assert_eq!(set.envelope.payload["from"], serde_json::Value::Null);
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), first.act_id, Some("confirmed"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::ChangedSince)),
+        "{err:?}"
+    );
+}
+
+/// In a `sole_admin` tenant an allowance takes effect at once, marked; its
+/// decline ends the allowance it created, since every allowance row is kept
+/// (ADR-0097 d10; ADR-0084 d10).
+#[tokio::test]
+async fn a_declined_sole_admin_export_allowance_allows_nothing() {
+    let r = rig().await;
+    r.admin_person("alice").await;
+    let alice = r.admin_session("alice").await;
+    let taken = r
+        .app
+        .set_export_allowance(Bearer::Session(&alice), by_name("crew"), None, None)
+        .await
+        .expect("allowed at once");
+    assert!(taken.pending.is_none());
+    let crew = taken.now.allowances[0].workspace_id;
+    let act = last_act(&r, "allow_export").await;
+    assert!(act.sole_admin);
+    let at = r.clock.now();
+    assert!(
+        r.store
+            .export_allowed(r.boot.tenant_id, crew, &at)
+            .await
+            .expect("a read")
+    );
+    r.app
+        .decline_admin_act(Bearer::Session(&alice), act.act_id, Some("too wide"))
+        .await
+        .expect("declined");
+    let later = oml_app::domain::EventTime::parse("2099-01-01T00:00:00.000000Z").expect("t");
+    assert!(
+        !r.store
+            .export_allowed(r.boot.tenant_id, crew, &later)
+            .await
+            .expect("a read"),
+        "the decline ended the allowance"
+    );
+}
+
 /// A connector key confirmed through a second admin person, so its code is
 /// live.
 async fn confirmed_connector_key(r: &Rig) -> IssuedKey {
@@ -6947,7 +7228,10 @@ async fn confirmed_connector_key(r: &Rig) -> IssuedKey {
 /// earlier code as voided before the confirmation (ADR-0097 d6; #576).
 #[tokio::test]
 async fn a_pending_connect_code_mint_answers_its_admin_act_and_voids_nothing_before_confirmation() {
-    let r = two_admins().await;
+    let r = rig_with(Some(ISSUER)).await;
+    r.admin_person("alice").await;
+    r.admin_person("bob").await;
+    r.clock.advance(8 * DAY);
     let key = confirmed_connector_key(&r).await;
     let live = r
         .app
@@ -6976,7 +7260,7 @@ async fn a_pending_connect_code_mint_answers_its_admin_act_and_voids_nothing_bef
 /// act `effective` (ADR-0097 d6, d10; #576).
 #[tokio::test]
 async fn a_sole_admin_connect_code_mint_answers_its_act_effective() {
-    let r = rig().await;
+    let r = rig_with(Some(ISSUER)).await;
     let key = r
         .app
         .issue_key(

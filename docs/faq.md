@@ -1,6 +1,6 @@
 ---
 status: Stable
-verified: 2026-11-14
+verified: 2026-12-03
 answers: "the questions users and operators ask most, with a short answer and the page that holds the detail"
 ---
 
@@ -85,6 +85,14 @@ No. The author, and the author of anything the memory derives from, cannot appro
 ### How are many memories reviewed at once?
 
 List them with `oml review list`, then approve or reject the set. Each item gets its own verdict. See [review held memories](guides/reviewing.md).
+
+### Why does a production agent not see an approved memory yet?
+
+Its key is bound to `latest`, so it reads the workspace's newest published release, and the approval arrives with the next one. A person cuts a release with `oml workspaces release propose` and a second person publishes it. A key that should read approvals at once is bound to `tip`. A `latest` key refused `release.none_published` reads a protected or frozen workspace that holds approved content and has no published release yet. See [releases and bindings](concepts/releases-and-bindings.md).
+
+### Can a release be undone?
+
+Yes, and nothing is deleted. One person withdraws it and `latest` keys read the previous release on their next request; an admin can withdraw it or re-point `latest` at once as a fix another person confirms; `oml workspaces restore --to <label>` drafts the way back as held writes. See [cut and publish a release](guides/releases.md).
 
 ### What can an agent not do?
 

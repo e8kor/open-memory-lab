@@ -472,7 +472,7 @@ struct TenantState {
     /// each with its end (`tenants.export_policy`, `export_allowances`;
     /// ADR-0084 d10).
     export_policy: oml_domain::export::ExportPolicy,
-    export_allowances: BTreeMap<Uuid, Option<EventTime>>,
+    export_allowances: BTreeMap<Uuid, crate::types::ExportAllowance>,
     /// The profile an admin assigned each account (`account_profiles`;
     /// ADR-0071 d5).
     account_profiles: BTreeMap<Uuid, String>,
@@ -1047,7 +1047,14 @@ impl MemStore {
             .lock()
             .expect("tenant lock")
             .export_allowances
-            .insert(workspace_id, until);
+            .insert(
+                workspace_id,
+                crate::types::ExportAllowance {
+                    workspace_id,
+                    until,
+                    set_by_key_id: Uuid::nil(),
+                },
+            );
     }
 
     fn tenant_existing(&self, tenant_id: Uuid) -> Option<Arc<Mutex<TenantState>>> {
@@ -1904,7 +1911,8 @@ fn apply_fold(
         // The tenant's name is the deployment's, applied by the commit.
         MetadataFold::TenantGenesis { .. }
         | MetadataFold::VerdictRecorded { .. }
-        | MetadataFold::AdminRead => {}
+        | MetadataFold::AdminRead
+        | MetadataFold::SigningKeyRotated => {}
         MetadataFold::AdminMemoryRead {
             investigation_id,
             key_id,
@@ -2118,6 +2126,7 @@ fn apply_fold(
                 memory.approval = Some(Box::new(crate::types::Approval {
                     used_by: oml_domain::UsedBy::Person,
                     same_user: Some(false),
+                    person: Some(true),
                     at,
                     fix: Some(crate::types::FixMark {
                         fix_id: fix.fix_id,
@@ -2301,6 +2310,12 @@ fn apply_fold(
         }
         MetadataFold::SearchDefaultSet { pipeline } => state.search_default = pipeline,
         MetadataFold::FederationPolicySet(policy) => state.federation = policy,
+        MetadataFold::ExportPolicySet(policy) => state.export_policy = policy,
+        MetadataFold::ExportAllowanceSet(allowance) => {
+            state
+                .export_allowances
+                .insert(allowance.workspace_id, allowance);
+        }
         MetadataFold::WorkspaceFederationSet {
             workspace_id,
             accept_federated,
@@ -3107,12 +3122,14 @@ fn apply_fold(
         MetadataFold::MemoryRejected { memory_id } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
                 memory.status = MemoryStatus::Rejected;
+                memory.decided_at = Some(at.clone());
             }
             state.queue.retain(|e| e.memory_id != memory_id);
         }
         MetadataFold::MemoryWithdrawn { memory_id } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
                 memory.status = MemoryStatus::Withdrawn;
+                memory.decided_at = Some(at.clone());
             }
             state.queue.retain(|e| e.memory_id != memory_id);
         }
@@ -5133,14 +5150,28 @@ impl JournalStore for MemStore {
             return Ok(false);
         };
         let state = state.lock().expect("tenant lock");
-        Ok(state
-            .export_allowances
-            .get(&workspace_id)
-            .is_some_and(|until| {
-                until
-                    .as_ref()
-                    .is_none_or(|u| u.unix_micros() > at.unix_micros())
-            }))
+        Ok(state.export_allowances.get(&workspace_id).is_some_and(|a| {
+            a.until
+                .as_ref()
+                .is_none_or(|u| u.unix_micros() > at.unix_micros())
+        }))
+    }
+
+    async fn export_allowances(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<crate::types::ExportAllowance>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|s| {
+                s.lock()
+                    .expect("tenant lock")
+                    .export_allowances
+                    .values()
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     async fn export_versions(
@@ -6068,7 +6099,7 @@ impl JournalStore for MemStore {
                     && m.is_tip
                     && !m.retirement
                     && m.kind.class().needs_person()
-                    && m.approval.as_ref().map(|a| a.used_by) != Some(UsedBy::Person)
+                    && m.approval.as_ref().and_then(|a| a.person) != Some(true)
             })
             .count();
         Ok(crate::ports::ScanBacklog {

@@ -619,6 +619,10 @@ pub enum MetadataFold {
     /// An admin read that changes nothing but the journal: a read of other
     /// keys' recall telemetry or its replay (ADR-0054 d2, d11).
     AdminRead,
+    /// `system.signing_key_rotated`: the journal key changed at the lead's
+    /// start, which changes nothing but the journal (ADR-0002, the
+    /// amendment of 2026-12-03, d7b).
+    SigningKeyRotated,
     /// `memory.admin_read`: an admin key read memories' text under one of
     /// its open investigations, whose read count moves; the store refuses
     /// an investigation that is not open or not the key's with
@@ -980,6 +984,12 @@ pub enum MetadataFold {
     /// `federation.policy_set`: the tenant's federation policy, whole
     /// (ADR-0072 d5).
     FederationPolicySet(crate::federation::FederationPolicy),
+    /// `tenant.export_policy_set`: the tenant's export policy (ADR-0084
+    /// d10, I9's note of 2026-12-03).
+    ExportPolicySet(oml_domain::export::ExportPolicy),
+    /// `export.allowance_set`: one workspace's allowance under `own_root`,
+    /// replacing any it had (ADR-0084 d10). It reads no content.
+    ExportAllowanceSet(crate::types::ExportAllowance),
     /// `workspace.federation_set`: the node's `accept_federated`; the store
     /// refuses a node it does not hold (ADR-0072 d5).
     WorkspaceFederationSet {
@@ -1612,6 +1622,14 @@ pub trait JournalStore: Retriever + Send + Sync {
         workspace_id: Uuid,
         at: &EventTime,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// The tenant's export allowances, each with its `until`, past ones
+    /// included, ordered by workspace id (ADR-0084 d10; I9's note of
+    /// 2026-12-03).
+    fn export_allowances(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<crate::types::ExportAllowance>, StoreError>> + Send;
 
     /// A history export's versions of `nodes` (ADR-0084 d2, reading I6), in
     /// creation order: every version that is promoted, tip or superseded;
@@ -3517,8 +3535,8 @@ pub struct ScanBacklog {
     /// Served instruction-class tips whose approving key was not a
     /// person's, or that carry no approval: approved before #391 made an
     /// instruction a person's to approve (ADR-0080 d16; #436). Read off the
-    /// row's `approver_used_by`, so a person's key that had a crew is not
-    /// counted (#460).
+    /// row's `approver_person`, so a `used_by: person` key that had a crew
+    /// or a profile is counted (#460).
     pub instructions_without_person_approval: u64,
     /// Held versions that replace a version which is no longer their
     /// claim's promoted tip, so no verdict can approve them: a demoted

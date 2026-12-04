@@ -237,7 +237,7 @@ export interface paths {
         };
         /**
          * One node — id, parent, derived path, status, crew record — with the calling key's view of it.
-         * @description Requires: reader effective access (access.not_found otherwise), or the admin key role, which reads the structure of every workspace in its tenant without grants and never claim content — for an admin key every child and edge is present and my_effective_verbs is empty (docs/architecture/roles-and-keys.md, permission matrix footnote 6; ADR-0026 d15). children, my_effective_verbs and permission_epoch are relative to the calling key: children (ordered by path_leaf, then id) and edges (ordered by edge_id) outside read access are absent; my_effective_verbs is the union over the grant roles effective on the node (the effective-verbs table in docs/architecture/roles-and-keys.md), with remember for a person's session reviewer key where it holds reviewer and reader outside its person's own root (ADR-0082 d11, d10), create_workspace for a contributor key that names a user on a node inside that user's root where it holds submitter, and propose_brief for a contributor key holding submitter or a reviewer key holding reviewer (ADR-0095 d8; since v0.8.5); permission_epoch is the calling key's permission epoch as declared in docs/architecture/workspaces.md (ADR-0025 d14). One call carries all of it.
+         * @description Requires: reader effective access (access.not_found otherwise), or the admin key role, which reads the structure of every workspace in its tenant without grants and never claim content — for an admin key every child and edge is present and my_effective_verbs is empty (docs/architecture/roles-and-keys.md, permission matrix footnote 6; ADR-0026 d15). children, my_effective_verbs and permission_epoch are relative to the calling key: children (ordered by path_leaf, then id) and edges (ordered by edge_id) outside read access are absent; my_effective_verbs is the union over the grant roles effective on the node (the effective-verbs table in docs/architecture/roles-and-keys.md), with remember for a person's session reviewer key where it holds reviewer and reader outside its person's own root (ADR-0082 d11, d10), create_workspace for a contributor key that names a user on a node inside that user's root where it holds submitter, and propose_brief for a contributor key holding submitter or a reviewer key holding reviewer (ADR-0095 d8; since v0.8.5); permission_epoch is the calling key's permission epoch as declared in docs/architecture/workspaces.md (ADR-0025 d14). One call carries all of it. A latest or pinned key reads the brief through its binding: a brief member in a protected or frozen workspace of the key's scope with approved content and no published release refuses the whole read with 409 release.none_published, as recall does there (ADR-0085 d6, D2; since v0.9.0).
          */
         get: operations["getWorkspace"];
         put?: never;
@@ -379,7 +379,7 @@ export interface paths {
         put?: never;
         /**
          * A person exports a workspace's subtree as a signed bundle encrypted to named age recipients (ADR-0084).
-         * @description Requires: a key used_by person that is not an admin key and carries no profile, with reader effective access on every node of the subtree. Any other key is refused before any lookup with access.verb_ceiling, details.reason export_person_only. No recipient, or one that is not an age X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle, format oml-bundle/1, as a binary age file (docs/data/bundle-format.md). history mode carries every version ever promoted and the exporter's own held, rejected, demoted and withdrawn versions, never another key's; an erased version travels as a marker. release mode (since v0.9.0, #543) carries exactly one published release's manifest: the one release names, or the workspace's newest published release, its members as the cut approved them and no superseded version, an erased member as its marker; since names a base label and carries only the members that differ from it, the claim keys the release dropped, and both manifest digests. history is the default in a user root and release elsewhere. In a user root release mode, release and since are request.validation, details.reason user_root; release or since with mode history is details.reason history_mode; a label the workspace never published is access.not_found, and the default release mode on a workspace with no published release is release.none_published. The tenant's export policy (own_root by default) refuses with export.disabled; a subtree node the key cannot read refuses the whole export with export.not_readable. Journals workspace.exported with the manifest digest, the counts and the recipients' fingerprints, and counts the bytes on the exports meter. Each call exports again under a new salt, so it takes no Idempotency-Key. Since v0.8.3.
+         * @description Requires: a key used_by person that is not an admin key and carries no profile, with reader effective access on every node of the subtree. Any other key is refused before any lookup with access.verb_ceiling, details.reason export_person_only. No recipient, or one that is not an age X25519 public key, is bundle.unencrypted, checked before anything is read. The answer is the bundle, format oml-bundle/2 (since v0.9.1; event_keys names each journal key with the seqs it was in force for), as a binary age file (docs/data/bundle-format.md). history mode carries every version ever promoted and the exporter's own held, rejected, demoted and withdrawn versions, never another key's; an erased version travels as a marker. release mode (since v0.9.0, #543) carries exactly one published release's manifest: the one release names, or the workspace's newest published release, its members as the cut approved them and no superseded version, an erased member as its marker; since names a base label and carries only the members that differ from it, the claim keys the release dropped, and both manifest digests. history is the default in a user root and release elsewhere. In a user root release mode, release and since are request.validation, details.reason user_root; release or since with mode history is details.reason history_mode; a label the workspace never published is access.not_found, and the default release mode on a workspace with no published release is release.none_published. The tenant's export policy (own_root by default) refuses with export.disabled; a subtree node the key cannot read refuses the whole export with export.not_readable. Journals workspace.exported with the manifest digest, the counts and the recipients' fingerprints, and counts the bytes on the exports meter. Each call exports again under a new salt, so it takes no Idempotency-Key. Since v0.8.3.
          */
         post: operations["exportWorkspace"];
         delete?: never;
@@ -452,6 +452,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/workspaces/{workspace}/export-allowance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An admin allows one workspace's export under the own_root policy (ADR-0084 d10).
+         * @description Requires: admin key role. Allows a person who reads the workspace's whole subtree to export it under own_root until until, or without an end, replacing any allowance it had; an until already past allows nothing. It reads no content. An allowance is a widening admin act whatever its until (ADR-0097 d5; ADR-0084 I9's note of 2026-12-03): at once marked sole_admin in a tenant that has only ever had one admin person, and otherwise it answers 202 with the pending act and requires a reason. Journalled as export.allowance_set with the workspace, until, the allowance it replaced as from, the admin key and the act_id; the allowance the workspace holds already journals nothing. An until that is no RFC 3339 instant is request.validation at /until. Since v0.9.1.
+         */
+        post: operations["setExportAllowance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/workspaces/{workspace}/releases": {
         parameters: {
             query?: never;
@@ -507,7 +527,7 @@ export interface paths {
         put?: never;
         /**
          * A person other than the proposer's publishes the candidate and binds its semantic-version label (ADR-0085 d4, D3).
-         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person; an admin, agent or service key is refused access.verb_ceiling before any lookup (ADR-0085 d4, d13). The proposer's own person is review.ratifier_is_proposer. Refused workspace.release_refused with details.reason state (no longer proposed), label_invalid (not MAJOR.MINOR.PATCH), label_taken (not above the workspace's latest published label) or label_not_major (a candidate with a breaking item whose label keeps the major number); the candidate stays proposed and the label stays unused. Journals workspace.release_ratified with the gate records. Since v0.9.0.
+         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person; an admin, agent or service key is refused access.verb_ceiling before any lookup (ADR-0085 d4, d13). The proposer's own person is review.ratifier_is_proposer. Refused workspace.release_refused with details.reason state (no longer proposed), label_invalid (not MAJOR.MINOR.PATCH), label_taken (not above the workspace's latest published label) or label_not_major (a candidate with a breaking item whose label keeps the major number); the candidate stays proposed and the label stays unused. Journals workspace.release_ratified with the gate records. Since v0.9.1 the same commit writes the release's notes as the markdown document doc/releases/<label> in the workspace, authored by the server's reserved key and promoted by this verdict, a Release <label> heading and one line per added, changed or removed claim key with its version (ADR-0085 O6; N4 to N7 of 2026-12-03); a frozen workspace gets no document, and its notes stay generated on read. A held or approved claim already at doc/releases/<label> refuses the publish 409 release.notes_key_taken with details.workspace and details.claim_key, and nothing is written. Since v0.9.0.
          */
         post: operations["ratifyRelease"];
         delete?: never;
@@ -1914,6 +1934,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/tenant/export-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's export policy and its export allowances.
+         * @description Requires: admin or maintenance key role (ADR-0084 d10; ADR-0097 d18). policy is off, own_root (the default: a person exports only inside their own root, or a workspace an admin allowed) or allowed (shared subtrees too). allowances lists every allowance with its until, past ones included. It reads no content. Since v0.9.1.
+         */
+        get: operations["exportSettings"];
+        /**
+         * Set the tenant's export policy.
+         * @description Requires: admin key role (ADR-0084 d10). A policy other than off, own_root or allowed is request.validation at /policy. The change is an admin act (ADR-0097 d3, d5; ADR-0084 I9's note of 2026-12-03): tightening (allowed to own_root or off, own_root to off) is narrowing, narrow_export_policy, and takes effect at once; loosening (off to own_root or allowed, own_root to allowed) is widening, widen_export_policy, at once marked sole_admin in a tenant that has only ever had one admin person, and otherwise answers 202 with the pending act and requires a reason. Journalled as tenant.export_policy_set with the policy, the previous one as from, the admin key and the act_id; the policy the tenant holds already journals nothing. No Idempotency-Key: a PUT replaces the policy. Since v0.9.1.
+         */
+        put: operations["setExportPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/usage/settings": {
         parameters: {
             query?: never;
@@ -3300,18 +3344,18 @@ export interface components {
          * @description The closed error vocabulary; identical to docs/api/errors.md by construction. The oauth codes other than oauth.connect_refused and oauth.attach_refused travel inside RFC error bodies on the OAuth endpoints, at the start of error_description, or on the authorization page; oauth.connect_refused answers on /v2 in this envelope, and oauth.attach_refused, an /mcp tool result, is answered by no served tool since oml_attach left the catalog (ADR-0031, ADR-0039 d2, d9).
          * @enum {string}
          */
-        ErrorCode: "auth.missing" | "auth.invalid" | "access.verb_ceiling" | "admin.investigation_required" | "admin.read_requires_person" | "admin.fix_requires_person" | "gate.override_not_ratifier" | "gate.run_scope_insufficient" | "admin.fix_target_not_promoted" | "admin.fix_held_by_scan" | "admin.fix_superseded" | "admin.fix_not_revertible" | "admin.fix_settled" | "access.grant_refused" | "access.not_found" | "access.author_only" | "access.issuer_ceiling" | "access.role_exclusive" | "access.banned" | "request.validation" | "request.idempotency_key_required" | "request.payload_too_large" | "request.workspace_unresolved" | "request.unsupported_media" | "oauth.client_invalid" | "oauth.redirect_refused" | "oauth.pkce_required" | "oauth.resource_mismatch" | "oauth.authorization_expired" | "oauth.connect_code_invalid" | "oauth.authorization_code_invalid" | "oauth.refresh_invalid" | "oauth.origin_refused" | "oauth.attach_refused" | "oauth.connect_refused" | "idempotency.in_progress" | "idempotency.digest_mismatch" | "submission.scan_veto" | "submission.format_invalid" | "submission.attachment_missing" | "submission.simulation_id_required" | "submission.lineage_required" | "submission.tip_conflict" | "submission.version_conflict" | "submission.claim_key_conflict" | "submission.similar_exists" | "submission.universe_refused" | "submission.user_root_refused" | "workspace.frozen" | "workspace.in_progress_refused" | "workspace.held_remaining" | "workspace.admin_key_under_root" | "workspace.public_refused" | "workspace.release_refused" | "operator.recover_refused" | "workspace.transition_refused" | "review.author_in_lineage" | "review.person_required" | "review.ratifier_is_proposer" | "review.serve_invalid" | "release.none_published" | "simulation.audience_refused" | "simulation.ended" | "simulation.taint_refused" | "simulation.tip_refused" | "vocab.cycle_refused" | "vocab.prefix_conflict" | "vocab.unknown_curie" | "vocab.inactive_curie" | "upload.session_invalid" | "upload.digest_mismatch" | "upload.expired" | "upload.too_large" | "upload.part_size" | "upload.part_number" | "upload.incomplete" | "upload.session_limit" | "upload.tenant_limit" | "upload.storage_failed" | "bundle.format_unknown" | "bundle.layout" | "bundle.path_unsafe" | "bundle.too_large" | "bundle.line_too_long" | "bundle.depth" | "bundle.duplicate" | "bundle.unreferenced_body" | "bundle.malformed" | "bundle.digest_mismatch" | "bundle.signature_invalid" | "bundle.signature_unexpected" | "bundle.unencrypted" | "bundle.decrypt_failed" | "bundle.io" | "import.target_frozen" | "import.copy_target_protected" | "import.over_quota" | "import.bundle_older" | "import.since_mismatch" | "import.source_key_changed" | "import.busy" | "export.disabled" | "export.not_readable" | "export.busy" | "export.too_large" | "memory.not_held" | "lifecycle.erased" | "name.taken" | "limit.rate" | "limit.quota" | "proposal.pending" | "export.not_ready" | "settings.retired_key" | "settings.invalid" | "system.internal" | "system.unavailable";
+        ErrorCode: "auth.missing" | "auth.invalid" | "access.verb_ceiling" | "admin.investigation_required" | "admin.read_requires_person" | "admin.fix_requires_person" | "gate.override_not_ratifier" | "gate.run_scope_insufficient" | "admin.fix_target_not_promoted" | "admin.fix_held_by_scan" | "admin.fix_superseded" | "admin.fix_not_revertible" | "admin.fix_settled" | "access.grant_refused" | "access.not_found" | "access.author_only" | "access.issuer_ceiling" | "access.role_exclusive" | "access.banned" | "request.validation" | "request.idempotency_key_required" | "request.payload_too_large" | "request.workspace_unresolved" | "request.unsupported_media" | "oauth.client_invalid" | "oauth.redirect_refused" | "oauth.pkce_required" | "oauth.resource_mismatch" | "oauth.authorization_expired" | "oauth.connect_code_invalid" | "oauth.authorization_code_invalid" | "oauth.refresh_invalid" | "oauth.origin_refused" | "oauth.attach_refused" | "oauth.connect_refused" | "idempotency.in_progress" | "idempotency.digest_mismatch" | "submission.scan_veto" | "submission.format_invalid" | "submission.attachment_missing" | "submission.simulation_id_required" | "submission.lineage_required" | "submission.tip_conflict" | "submission.version_conflict" | "submission.claim_key_conflict" | "submission.similar_exists" | "submission.universe_refused" | "submission.user_root_refused" | "workspace.frozen" | "workspace.in_progress_refused" | "workspace.held_remaining" | "workspace.admin_key_under_root" | "workspace.public_refused" | "workspace.release_refused" | "operator.recover_refused" | "workspace.transition_refused" | "review.author_in_lineage" | "review.person_required" | "review.ratifier_is_proposer" | "review.serve_invalid" | "release.none_published" | "release.notes_key_taken" | "simulation.audience_refused" | "simulation.ended" | "simulation.taint_refused" | "simulation.tip_refused" | "vocab.cycle_refused" | "vocab.prefix_conflict" | "vocab.unknown_curie" | "vocab.inactive_curie" | "upload.session_invalid" | "upload.digest_mismatch" | "upload.expired" | "upload.too_large" | "upload.part_size" | "upload.part_number" | "upload.incomplete" | "upload.session_limit" | "upload.tenant_limit" | "upload.storage_failed" | "bundle.format_unknown" | "bundle.layout" | "bundle.path_unsafe" | "bundle.too_large" | "bundle.line_too_long" | "bundle.depth" | "bundle.duplicate" | "bundle.unreferenced_body" | "bundle.malformed" | "bundle.digest_mismatch" | "bundle.signature_invalid" | "bundle.signature_unexpected" | "bundle.unencrypted" | "bundle.decrypt_failed" | "bundle.io" | "import.target_frozen" | "import.copy_target_protected" | "import.over_quota" | "import.bundle_older" | "import.since_mismatch" | "import.source_key_changed" | "import.busy" | "export.disabled" | "export.not_readable" | "export.busy" | "export.too_large" | "memory.not_held" | "lifecycle.erased" | "name.taken" | "limit.rate" | "limit.quota" | "proposal.pending" | "export.not_ready" | "settings.retired_key" | "settings.invalid" | "system.internal" | "system.unavailable";
         ExportRequest: {
             /**
-             * @description history is the default in a user root; release is refused until releases are built.
+             * @description history is the default in a user root and release elsewhere; release mode in a user root is request.validation, details.reason user_root.
              * @enum {string}
              */
             mode?: "history" | "release";
             /** @description At least one; the bundle is encrypted to each. */
             recipients: string[];
-            /** @description A release label; refused until releases are built. */
+            /** @description Release mode: the published release label to carry, the newest published release when absent. With mode history, request.validation, details.reason history_mode; in a user root, details.reason user_root. Since v0.9.0. */
             release?: string;
-            /** @description A base release label; refused until releases are built. */
+            /** @description Release mode: a base release label; the bundle carries only the members that differ from it and the claim keys the release dropped. With mode history, request.validation, details.reason history_mode; in a user root, details.reason user_root. Since v0.9.0. */
             since?: string;
         };
         ErrorEnvelope: {
@@ -3533,6 +3577,13 @@ export interface components {
             scan_findings?: components["schemas"]["ScanFinding"][];
             /** @description On a held version an import wrote, on the held listing and the named read alone: its source's verdict and its source author's pseudonym, the evidence a reviewer judges with (ADR-0083 d11; ADR-0084 d4; ADR-0055 d2). Since v0.9.0. */
             import_provenance?: components["schemas"]["ImportProvenance"];
+            /** @description On a held version that replaces nothing yet continues a claim whose earlier versions an admin fix demoted, on the review serve, the held listing and the named read alone: those versions and the fixes that demoted them, so the reviewer judges it as the claim's return to service (ADR-0089 O8; #503). Absent elsewhere. Since v0.9.1. */
+            continues_demoted?: {
+                /** @description The claim's demoted versions below this one, ascending. */
+                versions: number[];
+                /** @description Every admin fix on the claim in its workspace, whichever version it names, and an import rollback by its own id when one of its members is a version of the claim, oldest first. */
+                fix_ids: string[];
+            };
             /** @description The authoring principal; null on a version in universe served to a key outside its authoring key set, which is served with derives_from empty and workspace_path universe, so no field names its source (ADR-0044 d9). */
             principal?: string | null;
             /** @description The authoring key's id; null wherever principal is (ADR-0044 d9). The web console names the kind of its person's own keys by it and narrows a search to one of them (ADR-0070 d5). Since v0.7.0. */
@@ -3577,6 +3628,16 @@ export interface components {
              * @description When the approving verdict that ratified the version was given: the verdict's own time, at or just before promoted_at. Null on a version that is not promoted, wherever principal is null (ADR-0044 d9), and on a version ratified before the journal named its verdict (ADR-0077 d1, d3, d4). Since v0.7.2.
              */
             approved_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When the review.reject that rejected this version was given. Present only on a rejected version served to its author's own key set, absent on every other read; it never names the reviewer (ADR-0083 d15; ADR-0077 d2; #487). Absent on a version rejected before migration 0094 whose event the journal does not hold. Since v0.9.1.
+             */
+            rejected_at?: string;
+            /**
+             * Format: date-time
+             * @description When its author withdrew this held version (memory.withdrawn). Present only on a withdrawn version served to its author's own key set, absent on every other read (ADR-0083 d13, d15; #487). Since v0.9.1.
+             */
+            withdrawn_at?: string;
             /** @description What kind of reviewer gave the approving verdict that ratified the version, never who; null wherever approved_at is (ADR-0077 d2, d4). Since v0.7.2. */
             approver?: components["schemas"]["Approver"] | null;
             /** @description The version's anchor, as its author declared it, or null (ADR-0057 d1, d2). */
@@ -3895,6 +3956,42 @@ export interface components {
                 count: number;
                 matches_at_least: number;
             };
+        };
+        /** @description The tenant's export policy and its allowances (ADR-0084 d10). Since v0.9.1. */
+        ExportSettings: {
+            /** @enum {string} */
+            policy: "off" | "own_root" | "allowed";
+            allowances: {
+                /** Format: uuid */
+                workspace_id: string;
+                /** @description Whether the allowance allows an export at the server's instant of the read. */
+                in_force: boolean;
+                /**
+                 * Format: date-time
+                 * @description The allowance ends here; null for none. One already past allows nothing.
+                 */
+                until: string | null;
+                /**
+                 * Format: uuid
+                 * @description The admin key whose act set it.
+                 */
+                set_by_key_id: string;
+            }[];
+        };
+        ExportPolicyRequest: {
+            /** @enum {string} */
+            policy: "off" | "own_root" | "allowed";
+            /** @description The admin act's reason, scanned as a verdict's; a loosening that waits requires one (ADR-0097 d26). */
+            reason?: string;
+        };
+        ExportAllowanceRequest: {
+            /**
+             * Format: date-time
+             * @description An RFC 3339 instant with its offset; absent, the allowance has no end.
+             */
+            until?: string;
+            /** @description The admin act's reason, scanned as a verdict's; an allowance that waits requires one (ADR-0097 d26). */
+            reason?: string;
         };
         /** @description The tenant's federation policy (ADR-0072 d5), and for doctor the keys whose recall met more than 1,000 candidate sources since the lead started (d12) and how the widen hint's signal fared (d8). */
         FederationSettings: {
@@ -4387,10 +4484,17 @@ export interface components {
             /** @description True until a ratified proposal sets the list. Since v0.9.0. */
             gates_default?: boolean;
         };
-        /** @description The workspace's ratified brief as this key reads it, in ratification order, cut by brief.max_tokens; empty for an admin key (ADR-0046 d8, d9). */
+        /** @description The workspace's ratified brief as this key reads it, in ratification order, cut by brief.max_tokens; empty for an admin key (ADR-0046 d8, d9). A latest or pinned key reads each member through its binding, as recall does: from a released workspace the version of the member's claim its release serves, an admin fix overlaid, and nothing where the release holds none; from an open workspace with no published release the promoted tip, each item marked binding_fallback: tip (ADR-0085 d6, D2). Since v0.9.0. */
         Brief: {
             items: components["schemas"]["Memory"][];
             budget: components["schemas"]["RecallBudget"];
+            /** @description For a latest or pinned key, the public nodes outside its scope whose members it was not served because they have no published release, reason none_published, as recall names them; absent when none is (ADR-0085 d6; decision 2 of 2026-11-29). Since v0.9.0. */
+            skipped?: {
+                workspace_id: string;
+                workspace_path: string;
+                /** @enum {string} */
+                reason: "none_published";
+            }[];
         };
         ClaimEdgeProposal: {
             /**
@@ -5721,7 +5825,7 @@ export interface components {
             findings_unlisted?: number;
             /** @description After this call, served versions (promoted tips) with no approval: their approved_at is null because migration 0044's fill could not match the verdict their promotion names. A version a ratified successor replaced is not counted. Doctor's approval_unmatched (ADR-0077 d6). A count, never a list. */
             promoted_unapproved?: number;
-            /** @description After this call, served instruction-class versions (promoted steering, guardrail and skill tips, retirements aside) whose approving key was not a person's reviewer key, or that carry no approval: approved before an instruction became a person's to approve. A person reviews one again by superseding it; the replaced version is then no tip and not counted. Read off the row's approver_used_by, so a person's key that had a crew is not counted. Doctor's instruction_approvals (ADR-0080 d16, #436). Since v0.8.3. */
+            /** @description After this call, served instruction-class versions (promoted steering, guardrail and skill tips, retirements aside) whose approving key was not a person's reviewer key, or that carry no approval: approved before an instruction became a person's to approve. A person reviews one again by superseding it; the replaced version is then no tip and not counted. Read off the row's approver_person, recorded at the verdict, so a used_by person key that had a crew or a profile is counted (#460, since v0.9.1). Doctor's instruction_approvals (ADR-0080 d16, #436). Since v0.8.3. */
             instructions_without_person_approval?: number;
             /** @description After this call, withdrawn versions still in a review queue, which a withdrawal's own transaction rules out: doctor's memory.withdrawn_in_queue (ADR-0083 d13). */
             withdrawn_in_queue?: number;
@@ -5801,6 +5905,8 @@ export interface components {
             binding_tip_agent_keys?: number;
             /** @description Reads this process refused release.none_published since it started: doctor's release.none_published (ADR-0085 D2). Since v0.9.0. */
             release_none_published_refusals?: number;
+            /** @description Publishes this process refused release.notes_key_taken since it started: doctor's release.notes_key_taken (ADR-0085 O6, N5 of 2026-12-03). Since v0.9.1. */
+            release_notes_key_taken_refusals?: number;
             /** @description Allowlist entries that wait on their person's acceptance. */
             web_emails_pending?: number;
             /** @description Admin acts that wait on a second admin person: doctor's admin.act_pending_confirmation (ADR-0097 d5). */
@@ -7522,6 +7628,63 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    setExportAllowance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+                /** @description Claims an idempotency record (key_id, workspace, idem_key) before side effects. On the provider ring the workspace component is the RESOLVED target — the body's workspace, else the key's default_workspace (ADR-0039 d7); for supersede the workspace component is the fixed nil value (ADR-0025 d10), and the record is looked up after step 1 of the supersede rule and before step 2, so a committed supersession always replays, and claimed only after step 2 passes. The request digest is SHA-256 over the RFC 8785 JSON of {method, route, path_params, body} (docs/api/http-api.md, Idempotency). Replay of the same request returns the stored response with header Idempotency-Replay: true; the same key with a different request digest is refused (idempotency.digest_mismatch). A committed record is retained for at least 24 hours — the replay-window setting may only raise that floor — and after it expires the same key is processed as a fresh request (expiry-then-reprocess is documented behavior, not a defect). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                workspace: components["parameters"]["WorkspaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "until": "2026-12-31T17:00:00Z",
+                 *       "reason": "the platform team moves this workspace to the new server"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ExportAllowanceRequest"];
+            };
+        };
+        responses: {
+            /** @description The tenant's export settings as they now are. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportSettings"];
+                };
+            };
+            /** @description A loosening or an allowance in a tenant that has had two admin persons: it takes effect only once a second admin person confirms the act, which applies exactly what it showed and is admin_act.changed_since when the policy or the allowance moved since (ADR-0097 d5). Since v0.9.1. */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAct"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
     listReleases: {
         parameters: {
             query?: {
@@ -7886,7 +8049,7 @@ export interface operations {
                              * @description The held write; null when skipped.
                              */
                             artifact_id: string | null;
-                            /** @description Why a key was skipped, not_promoted, erased or vocabulary; null for a write. */
+                            /** @description Why a key was skipped, not_promoted, erased, vocabulary or release_notes (a release's notes document, never retired; since v0.9.1); null for a write. */
                             reason: string | null;
                         }[];
                     };
@@ -11461,6 +11624,95 @@ export interface operations {
                 };
             };
             /** @description A widening in a tenant that has had two admin persons: it takes effect only once a second admin person confirms the act (ADR-0097 d5). Since v0.8.6. */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAct"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Error"];
+        };
+    };
+    exportSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export settings. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "policy": "own_root",
+                     *       "allowances": []
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ExportSettings"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setExportPolicy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "policy": "allowed",
+                 *       "reason": "teams move shared workspaces between servers this quarter"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ExportPolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description The tenant's export settings as they now are. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportSettings"];
+                };
+            };
+            /** @description A loosening or an allowance in a tenant that has had two admin persons: it takes effect only once a second admin person confirms the act, which applies exactly what it showed and is admin_act.changed_since when the policy or the allowance moved since (ADR-0097 d5). Since v0.9.1. */
             202: {
                 headers: {
                     "X-Request-Id": components["headers"]["XRequestId"];

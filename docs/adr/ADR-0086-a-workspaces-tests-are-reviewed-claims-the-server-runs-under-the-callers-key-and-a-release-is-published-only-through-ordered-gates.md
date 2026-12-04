@@ -21,7 +21,7 @@ decision 15; at the end of this record) · amended 2026-12-01 by the operator af
 key's and a ratifier's candidate runs count in the gate pool; R3: the merge lane's three readings;
 at the end of this record)
 
-**Release:** not scheduled; after ADR-0085
+**Release:** built in v0.9.0 (#419, #420), after ADR-0085; not built: the `test_runs` meter in the usage reads, the ledger and the console
 
 **Twin parts** (ADR-0090 d18, PR #388): test runs, their case results and the gate records, overrides included, are journal or part, never excluded; the build names each column's class under ADR-0090 d4.
 

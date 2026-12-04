@@ -1,7 +1,7 @@
 ---
 status: Stable
 verified: 2026-11-19
-answers: "the workspace bundle file oml-bundle/1: its layout, manifest, signature, encryption, the records it carries and never carries, every refusal a reader names, and how an import is planned; which parts are built and which are designed"
+answers: "the workspace bundle file oml-bundle/2: its layout, manifest, signature, encryption, the records it carries and never carries, every refusal a reader names, and how an import is planned; which parts are built and which are designed"
 ---
 
 # Bundle format
@@ -42,7 +42,7 @@ The tar is not compressed, and the same contents always make the same tar.
 
 ```json
 {
-  "format": "oml-bundle/1",
+  "format": "oml-bundle/2",
   "source": {"server_id": "…", "tenant_id": "…", "tenant_name": "acme"},
   "workspaces": ["universe.ada.notes"],
   "mode": "history",
@@ -51,7 +51,7 @@ The tar is not compressed, and the same contents always make the same tar.
   "dropped": [],
   "exported_at": "2026-11-17T09:00:00.000000Z",
   "exporter_pseudonym": "…",
-  "event_keys": ["<journal public key, hex>"],
+  "event_keys": [{"public_key": "<journal public key, hex>", "from_seq": 1, "until_seq": null}],
   "files": [{"path": "workspaces.jsonl", "bytes": 98, "lines": 1, "sha256": "sha256:…"}],
   "signature": {"alg": "ed25519", "key_fingerprint": "…", "public_key": "…", "sig": "ed25519:…"}
 }
@@ -63,7 +63,13 @@ The tar is not compressed, and the same contents always make the same tar.
   `dropped` names the claim keys the newer release no longer holds.
 - `files` lists every entry after the manifest with its size, its line count (null for a body) and
   its SHA-256.
-- The signature is Ed25519 over `oml-bundle/1\n` followed by the
+- `event_keys` lists each journal key of the source tenant's chain, in seq order, with the first
+  and last seq it was in force for; the key in force at the export has `until_seq: null`. The
+  intervals start at seq 1 and follow one another with no gap. A reader verifies each event under
+  the key whose interval holds its seq ([ADR-0084](../adr/ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md),
+  the amendment of 2026-12-03). Since v0.9.1, format `oml-bundle/2`; an `oml-bundle/1` bundle
+  is refused `bundle.format_unknown` and is exported again.
+- The signature is Ed25519 over `oml-bundle/2\n` followed by the
   [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) form of the manifest without `signature`.
   The prefix keeps a manifest signature from being replayed as a journal event's, or the reverse.
   `key_fingerprint` is the lowercase hex SHA-256 of the public key, the value `--expect-key`
@@ -107,7 +113,7 @@ signatures. The first failure refuses the whole bundle.
 
 | Code | When |
 |---|---|
-| `bundle.format_unknown` | the manifest names a format other than `oml-bundle/1` |
+| `bundle.format_unknown` | the manifest names a format other than `oml-bundle/2` |
 | `bundle.layout` | an entry outside the layout, out of order, missing, or not a regular file; a referenced body missing |
 | `bundle.path_unsafe` | an absolute path, a `..` or empty segment, a backslash, a symlink or a hard link |
 | `bundle.too_large` | the unpacked size, the entry count or one entry over its limit |
@@ -115,9 +121,9 @@ signatures. The first failure refuses the whole bundle.
 | `bundle.depth` | JSON nested deeper than 32 |
 | `bundle.duplicate` | an artifact id and version twice, a body twice, or an event id twice |
 | `bundle.unreferenced_body` | a body no line names |
-| `bundle.malformed` | a line that does not parse or breaks its closed shape, an `exported_at` outside `YYYY-MM-DDTHH:MM:SS.ffffffZ`, an erasure marker with content, a verdict on an erasure marker or on a version the bundle does not carry, an event on another author's version, or a foreign event |
+| `bundle.malformed` | a line that does not parse or breaks its closed shape, an `exported_at` outside `YYYY-MM-DDTHH:MM:SS.ffffffZ`, an erasure marker with content, a verdict on an erasure marker or on a version the bundle does not carry, an event on another author's version, or a foreign event, or `event_keys` intervals that do not start at seq 1 and follow one another with one open interval last |
 | `bundle.digest_mismatch` | a file, a body or a version's text that does not hash to what the manifest or its event states |
-| `bundle.signature_invalid` | the manifest or a carried event does not verify (strict Ed25519), an event names another tenant, or the manifest names a tenant other than the expected one |
+| `bundle.signature_invalid` | the manifest or a carried event does not verify (strict Ed25519), an event does not verify under the key in force at its seq or lies outside every `event_keys` interval, an event names another tenant, or the manifest names a tenant other than the expected one |
 | `bundle.signature_unexpected` | the manifest verifies under a key other than `--expect-key` |
 | `bundle.unencrypted` | an export to no recipient or to a recipient that does not parse, or an import of a file that is not age-encrypted |
 | `bundle.decrypt_failed` | the identity does not parse or is not a recipient of the file, the file is passphrase-encrypted, or its ciphertext does not authenticate |

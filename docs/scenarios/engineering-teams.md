@@ -86,29 +86,34 @@ Designed ([ADR-0083](../adr/ADR-0083-the-memories-page-is-one-cockpit-with-appro
 
 ## 5. Test and verify
 
-**Designed** ([ADR-0086](../adr/ADR-0086-a-workspaces-tests-are-reviewed-claims-the-server-runs-under-the-callers-key-and-a-release-is-published-only-through-ordered-gates.md), [ADR-0087](../adr/ADR-0087-an-impact-report-shows-under-the-callers-own-reads-what-a-candidate-release-changes-for-the-workspaces-that-receive-it.md)).
+**Built in v0.9.0** ([ADR-0086](../adr/ADR-0086-a-workspaces-tests-are-reviewed-claims-the-server-runs-under-the-callers-key-and-a-release-is-published-only-through-ordered-gates.md), [ADR-0087](../adr/ADR-0087-an-impact-report-shows-under-the-callers-own-reads-what-a-candidate-release-changes-for-the-workspaces-that-receive-it.md)).
 
-- A test case is a claim of kind `test`, claim key `test/<name>`, reviewed like any claim. Four shapes: a recall expectation, a guardrail decision on a tool call, a skill check, a document check.
-- `oml workspaces test` runs the suite on the server under the caller's key. A run on in-progress content is advisory. A run against a release candidate counts as a gate.
+- A test case is a claim of kind `test`, claim key `test/<name>`, reviewed like any claim. Four shapes: a recall expectation, a guardrail decision on a tool call, a skill check, a document check. Its body is the shape's JSON object, checked when it is written.
+- `oml workspaces test dev` runs every approved case of the subtree on the server under the caller's key, against the tip, a published release or a candidate. A run makes no recall event and moves no rank.
+- A run against a candidate by a CI service key, or by a person who may publish it, is a gate run; every other run is advisory. A workspace runs 30 gate runs and 30 advisory runs an hour, counted apart.
 - A guardrail case reads the rule's signed effect, not its in-progress softening, so a suite tests what production will do.
-- An impact report shows, under the caller's own reads, what the candidate changes for every workspace that receives it: near-copies, name collisions, guardrail decisions that change, and a per-scope diff of skills, guardrails and steering.
+- `oml workspaces impact dev --candidate <id>` shows, under the caller's own reads, what the candidate changes for every workspace that receives it: near-copies, skill names newly shadowed, guardrail decisions that change, breaking items, and a per-scope diff of skills, guardrails and steering.
 
-Built today: `oml sync --pr <n>` writes a draft pull request's records into `<workspace>-pr-<n>` for review beside the code ([sync](../use/sync.md)), and the [recall eval](../operations/recall-eval.md) measures search on its own corpus.
+Also built: `oml sync --pr <n>` writes a draft pull request's records into `<workspace>-pr-<n>` for review beside the code ([sync](../use/sync.md)), and the [recall eval](../operations/recall-eval.md) measures search on its own corpus.
 
 ## 6. Cut and publish a release
 
-**Designed** (ADR-0085). The workspace can stay in progress.
+**Built in v0.9.0** ([ADR-0085](../adr/ADR-0085-a-workspace-publishes-immutable-releases-that-one-person-cuts-and-another-ratifies-and-each-key-binds-to-the-tip-the-latest-release-or-a-pinned-one.md)). The workspace can stay in progress.
 
 ```sh
-OML_API_KEY=$(cat keys/alice-dev-review) oml workspaces release propose dev --label 1.4.0
-OML_API_KEY=$(cat keys/bob-dev-review)   oml workspaces release publish dev 1.4.0
+OML_API_KEY=$(cat keys/alice-dev-review) oml workspaces release propose dev
+OML_API_KEY=$(cat keys/bob-dev-review)   oml workspaces test dev --against candidate:<id>
+OML_API_KEY=$(cat keys/bob-dev-review)   oml workspaces impact dev --candidate <id>
+OML_API_KEY=$(cat keys/bob-dev-review)   oml workspaces release publish dev <id> --label 1.4.0
 ```
 
-- The release is a fixed list of promoted versions. No held, rejected or simulation row is in it.
-- Gates run in order: scan, review, tests, impact, publish. Only the ratifier overrides the tests or impact gate, per case, with a reason. CI attaches test runs and does nothing else.
-- Release notes are generated; a removed skill or a weaker guardrail is flagged breaking and needs a new major label.
+- The candidate is a fixed list of promoted versions, named by an id; no held, rejected or simulation row is in it. Its label is bound when bob publishes it, and bob is never the person who cut it.
+- Gates run in order: scan and review at the cut, then tests and impact, then publish. Only a person who may publish overrides a failing test case or a blocking impact finding, one at a time, with a reason (`oml workspaces release override`).
+- Release notes are generated on read against the previous release, and each publish keeps them as the document `doc/releases/<label>`: a removed skill or a weaker guardrail is flagged breaking and needs a new major label.
+- `oml workspaces release consumers dev` counts the keys the release reaches, by binding, before bob publishes.
+- The console's workspace page has the same acts on its Releases view, and To do lists the candidate for bob to ratify.
 
-Built today: the ladder. One key proposes `protected` and another ratifies it; moving there needs zero held items, and a `frozen` workspace takes no new writes.
+The ladder is separate: one key proposes `protected` and another ratifies it; moving there needs zero held items, and a `frozen` workspace takes no new writes.
 
 ```sh
 OML_API_KEY=$(cat keys/alice-dev-review) oml workspaces status propose dev --to protected
@@ -117,37 +122,40 @@ OML_API_KEY=$(cat keys/bob-dev-review)   oml workspaces status ratify dev <trans
 
 ## 7. Bind production agents
 
-**Designed** (ADR-0085 d6, d7). Every key has a binding.
+**Built in v0.9.0** (ADR-0085 d6, d7). Every key has a binding.
 
 | Binding | Reads | Default for |
 |---|---|---|
-| `tip` | the promoted tip, plus held work in an in-progress subtree, marked | a key used by a person; any key scoped in a user root |
-| `latest` | the newest published release; never a held item | every other agent or service key |
+| `tip` | the promoted tip, plus held work in an in-progress subtree, marked | a key used by a person; any key scoped in a user root; every key issued before v0.9.0 |
+| `latest` | the newest published release; never another key's held item | every other agent or service key |
 | a pin | one release by label, such as `payments.dev@1.3.0` | none; set on purpose |
 
-The defaults are ADR-0085 d7's. An agent key outside a user root defaults to `latest`; an admin may choose to issue it at `tip` instead when its scope node lies inside an in-progress root or at an ancestor of one, as the development agents of `payments.dev` are. That is an option at issuance, not a default.
+An agent key outside a user root defaults to `latest`. An admin may issue it at `tip` instead when its scope node lies inside an in-progress root or at an ancestor of one, as the development agents of `payments.dev` are; an admin, or a person who reviews the workspace, may also issue one at `tip` on a workspace with no release yet, marked `reviewer_tip` and named by `oml doctor`.
 
-A production agent bound to `latest` reads 1.4.0 from its next request and loads its guardrails and skills at its next session start. Its own held writes are still served to it. Only the key's issuer or its own person widens a binding; an admin only narrows one. Today every key reads as a `tip` key.
+```sh
+oml keys issue-agent payments-prod --principal agents/payments-prod --workspace payments --binding latest --reason "production agent"
+oml keys bind payments-prod pin --pin <payments-workspace-id>=1.3.0
+```
+
+A production agent bound to `latest` reads 1.4.0 from its next request and loads its guardrails and skills at its next session start. Its own held writes are still served to it. In a protected workspace with approved content and no published release, its read is refused `release.none_published`. Only the key's issuer or its own person widens a binding; an admin only narrows one.
 
 ## 8. Fix and roll back production
 
-**Withdraw a release. Designed** (ADR-0085 d9). bob withdraws 1.4.0 with a reason. `latest` keys read 1.3.0 on their next request. One person suffices; if 1.3.0 lacks a guardrail 1.4.0 has, the withdrawal still takes effect and raises an alert until another person acknowledges it.
+**Withdraw a release. Built in v0.9.0** (ADR-0085 d9). bob runs `oml workspaces release withdraw dev 1.4.0 --reason "…"`. `latest` keys read 1.3.0 on their next request. One person suffices; if 1.3.0 lacks a guardrail 1.4.0 has, the withdrawal still takes effect and raises an alert until another person acknowledges it with `oml workspaces release acknowledge`.
 
-**Fix forward. Designed** (ADR-0085 d11). `oml workspaces revert --to 1.3.0` drafts held supersessions back to 1.3.0's text, reviewed and cut as 1.4.1.
+**Fix forward. Built in v0.9.0** (ADR-0085 d11). `oml workspaces restore dev --to 1.3.0` writes held supersessions back to 1.3.0's text and retirements of keys 1.3.0 did not have, all or nothing, reviewed and cut as 1.4.1.
 
-**Admin fix at once. Built, release overlays designed** ([ADR-0089](../adr/ADR-0089-an-admin-fixes-a-production-workspace-at-once-by-a-marked-break-glass-act-that-a-person-confirms-or-reverts-afterwards.md)). At 03:00, with nobody on the team answering, the tenant's admin demotes the bad skill version:
+**Admin fix at once. Built** ([ADR-0089](../adr/ADR-0089-an-admin-fixes-a-production-workspace-at-once-by-a-marked-break-glass-act-that-a-person-confirms-or-reverts-afterwards.md)). At 03:00, with nobody on the team answering, the tenant's admin demotes the bad skill version:
 
 ```sh
 oml admin fix demote <artifact_id> --reason "refund-flow step 3 refunds twice"
 ```
 
-- `tip` keys get the previous promoted version at once. Every release that lists the bad version serves the previous one as a marked overlay, `approver.act: "admin_fix"`, `confirmed: false`, and reads `degraded`.
+- `tip` keys get the previous promoted version at once. Every release that lists the bad version serves the previous one as a marked overlay, `approver.act: "admin_fix"`, and reads `degraded`.
 - No one can cut 1.4.1 over an unconfirmed fix.
-- In the morning bob sees the fix with `oml review fixes` (the To do group "Admin fixes to confirm", ADR-0083 d8, is designed), reads the reason, and confirms it with `oml review fixes --confirm <fix_id>` or reverts it with `--revert`. The admin is never named to the reviewer. Outside the admin's own root only another person confirms, never the admin's own.
+- In the morning bob sees the fix with `oml review fixes`, reads the reason, and confirms it with `oml review fixes --confirm <fix_id>` or reverts it with `--revert`. The admin is never named to the reviewer. Outside the admin's own root only another person confirms, never the admin's own.
 
-Admin fixes are demote, edit, retire and erasure, built; release rollback and import rollback wait for releases. Each takes an admin key used by a person and a reason, is marked to every reader, and is journalled. An admin key never reaches an agent surface.
-
-Built today: rejection and retirement through review. Demotion and erasure are not built.
+Admin fixes are demote, edit, retire and erasure, and since v0.9.0 `release-withdraw`, `release-repoint` and `import-rollback` on the CLI and the API; the console's Fix form does not offer the last three yet. Each takes an admin key used by a person and a reason, is marked to every reader, and is journalled. An admin key never reaches an agent surface.
 
 ## What the team pays
 

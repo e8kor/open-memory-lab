@@ -67,9 +67,9 @@ class RescanReport:
         instructions_without_person_approval (int | Unset): After this call, served instruction-class versions (promoted
             steering, guardrail and skill tips, retirements aside) whose approving key was not a person's reviewer key, or
             that carry no approval: approved before an instruction became a person's to approve. A person reviews one again
-            by superseding it; the replaced version is then no tip and not counted. Read off the row's approver_used_by, so
-            a person's key that had a crew is not counted. Doctor's instruction_approvals (ADR-0080 d16, #436). Since
-            v0.8.3.
+            by superseding it; the replaced version is then no tip and not counted. Read off the row's approver_person,
+            recorded at the verdict, so a used_by person key that had a crew or a profile is counted (#460, since v0.9.1).
+            Doctor's instruction_approvals (ADR-0080 d16, #436). Since v0.8.3.
         withdrawn_in_queue (int | Unset): After this call, withdrawn versions still in a review queue, which a
             withdrawal's own transaction rules out: doctor's memory.withdrawn_in_queue (ADR-0083 d13).
         held_successors_stranded (int | Unset): Held successors of a version that is no longer its claim's promoted tip,
@@ -141,6 +141,8 @@ class RescanReport:
             2026-11-29). Since v0.9.0.
         release_none_published_refusals (int | Unset): Reads this process refused release.none_published since it
             started: doctor's release.none_published (ADR-0085 D2). Since v0.9.0.
+        release_notes_key_taken_refusals (int | Unset): Publishes this process refused release.notes_key_taken since it
+            started: doctor's release.notes_key_taken (ADR-0085 O6, N5 of 2026-12-03). Since v0.9.1.
         web_emails_pending (int | Unset): Allowlist entries that wait on their person's acceptance.
         admin_acts_pending (int | Unset): Admin acts that wait on a second admin person: doctor's
             admin.act_pending_confirmation (ADR-0097 d5).
@@ -241,6 +243,7 @@ class RescanReport:
     tenant_persons: int | Unset = UNSET
     binding_tip_agent_keys: int | Unset = UNSET
     release_none_published_refusals: int | Unset = UNSET
+    release_notes_key_taken_refusals: int | Unset = UNSET
     web_emails_pending: int | Unset = UNSET
     admin_acts_pending: int | Unset = UNSET
     admin_act_oldest_pending_seconds: int | Unset = UNSET
@@ -432,6 +435,8 @@ class RescanReport:
 
         release_none_published_refusals = self.release_none_published_refusals
 
+        release_notes_key_taken_refusals = self.release_notes_key_taken_refusals
+
         web_emails_pending = self.web_emails_pending
 
         admin_acts_pending = self.admin_acts_pending
@@ -593,6 +598,10 @@ class RescanReport:
         if release_none_published_refusals is not UNSET:
             field_dict["release_none_published_refusals"] = (
                 release_none_published_refusals
+            )
+        if release_notes_key_taken_refusals is not UNSET:
+            field_dict["release_notes_key_taken_refusals"] = (
+                release_notes_key_taken_refusals
             )
         if web_emails_pending is not UNSET:
             field_dict["web_emails_pending"] = web_emails_pending
@@ -896,6 +905,10 @@ class RescanReport:
             "release_none_published_refusals", UNSET
         )
 
+        release_notes_key_taken_refusals = d.pop(
+            "release_notes_key_taken_refusals", UNSET
+        )
+
         web_emails_pending = d.pop("web_emails_pending", UNSET)
 
         admin_acts_pending = d.pop("admin_acts_pending", UNSET)
@@ -1005,6 +1018,7 @@ class RescanReport:
             tenant_persons=tenant_persons,
             binding_tip_agent_keys=binding_tip_agent_keys,
             release_none_published_refusals=release_none_published_refusals,
+            release_notes_key_taken_refusals=release_notes_key_taken_refusals,
             web_emails_pending=web_emails_pending,
             admin_acts_pending=admin_acts_pending,
             admin_act_oldest_pending_seconds=admin_act_oldest_pending_seconds,

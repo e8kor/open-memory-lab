@@ -429,6 +429,13 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn export_allowances(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<oml_app::types::ExportAllowance>, StoreError>> + Send {
+        timed("export_allowances", self.inner.export_allowances(tenant_id))
+    }
+
     fn export_versions(
         &self,
         tenant_id: Uuid,

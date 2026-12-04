@@ -75,7 +75,7 @@ What exists today:
   2026-11-14).
 
 The decision has to say what a skill is, who sees which, how it is served without a local copy,
-and how it stays reviewed text. It cites [ADR-0001](ADR-0001-the-constitution.md)'s R1 to R4 and restates none of them; d16 widens ADR-0001 d5's first exception, the in-progress workspace, as that exception's own text records. Decided. The class rule's person verdict is built for steering and guardrail in v0.8.3 (#391), and for skill once the kind lands (#400, #403); d16's in-progress audience is built for recall, the scoped listing and a read by id in v0.8.3 (#402), and d10's and d14's held guardrails and steering, to their author key and inside in-progress roots up the key's chain, in v0.8.3 (#407); the offered set and `GET /v1/skills` (d4, d5, d9, d11), the MCP prompts and skill resources (d5 to d7) and the session-start index, the local-skill rule and its doctor lines (d8, d15) in v0.8.3 (#403, #404, #408), under the readings of 2026-11-17 and 2026-11-18 below; document resources in v0.8.3 (#405). Not built: offering held guardrails and steering down (d4, d10; #458).
+and how it stays reviewed text. It cites [ADR-0001](ADR-0001-the-constitution.md)'s R1 to R4 and restates none of them; d16 widens ADR-0001 d5's first exception, the in-progress workspace, as that exception's own text records. Decided. The class rule's person verdict is built for steering and guardrail in v0.8.3 (#391), and for skill once the kind lands (#400, #403); d16's in-progress audience is built for recall, the scoped listing and a read by id in v0.8.3 (#402), and d10's and d14's held guardrails and steering, to their author key and inside in-progress roots up the key's chain, in v0.8.3 (#407); the offered set and `GET /v1/skills` (d4, d5, d9, d11), the MCP prompts and skill resources (d5 to d7) and the session-start index, the local-skill rule and its doctor lines (d8, d15) in v0.8.3 (#403, #404, #408), under the readings of 2026-11-17 and 2026-11-18 below; document resources in v0.8.3 (#405). Offering held guardrails and steering down (d4, d10) is built in v0.9.1 (#458), under the note of 2026-12-03 below.
 
 ## Decision
 
@@ -422,6 +422,15 @@ and how it stays reviewed text. It cites [ADR-0001](ADR-0001-the-constitution.md
   goes to the nearer by tree distance, an ancestor winning a tie (d5). Outside in-progress roots
   the offering stays upward only. This amends ADR-0037 d4 and ADR-0025 d8's applicable set for
   in-progress subtrees.
+  *(Note of 2026-12-03, decided by the operator, #458: guardrails and steering offered from below
+  the scope node join the scope's own and its ancestors' as a union, with no clash rule: nothing
+  is dropped, and the guardrail set's existing conflict marks between promoted rules stand. The
+  downward walk is `offered_skills`' own: a `tip` key with `guardrail_scope: ancestors`, each
+  readable node below the scope node that lies inside an in-progress subtree; the guardrail read
+  (and so a write preview's `guardrail_set_after`), recall's guardrails and recall's steering list
+  take it alike. A `guardrail_scope: workspace` key keeps its own workspace alone. Rejected: d5's
+  nearer-wins clash rule for guardrails and steering, which would drop a rule an agent below
+  wrote to be followed.)*
   Release binding wins (ADR-0085 d6): a key bound to `latest` or a pin reads the release and never
   a held item, wherever it sits; only a key bound to `tip` gets the vertical held view.
   Horizontal reads, federation and wide sources (ADR-0072, as ADR-0085 d15 amends it) serve only

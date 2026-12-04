@@ -1271,6 +1271,8 @@ Kind: partitioned table, `PARTITION BY LIST (tenant_id)`.
 | `admin_fix_confirmed` | `boolean` | null |  | Whether a person confirmed the fix that serves this version: approver.confirmed. |
 | `admin_fix_same_user` | `boolean` | null |  | Whether that confirmation was by the admin's own person, in a development scope: approver.same_user. |
 | `admin_fix_reverted` | `boolean` | null |  | Whether a person reverted the fix that served this version: approver.reverted (the decision of 2026-11-19). |
+| `decided_at` | `timestamp(6) with time zone` | null |  | The at of the review.reject or memory.withdrawn event that ended a held version; NULL on every other state (. |
+| `approver_person` | `boolean` | null |  | Whether the approving verdict came from a person's reviewer key: reviewer, used_by person, no crew, no profile (. |
 
 Checks:
 

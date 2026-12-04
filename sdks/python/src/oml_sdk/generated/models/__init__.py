@@ -83,6 +83,8 @@ from .brief_edge_state import BriefEdgeState
 from .brief_proposal import BriefProposal
 from .brief_proposal_proposed_by import BriefProposalProposedBy
 from .brief_proposal_workspace import BriefProposalWorkspace
+from .brief_skipped_item import BriefSkippedItem
+from .brief_skipped_item_reason import BriefSkippedItemReason
 from .build import Build
 from .build_profile import BuildProfile
 from .bulk_verdict_request import BulkVerdictRequest
@@ -148,8 +150,14 @@ from .error_envelope import ErrorEnvelope
 from .error_envelope_error import ErrorEnvelopeError
 from .error_envelope_error_details import ErrorEnvelopeErrorDetails
 from .events_page import EventsPage
+from .export_allowance_request import ExportAllowanceRequest
+from .export_policy_request import ExportPolicyRequest
+from .export_policy_request_policy import ExportPolicyRequestPolicy
 from .export_request import ExportRequest
 from .export_request_mode import ExportRequestMode
+from .export_settings import ExportSettings
+from .export_settings_allowances_item import ExportSettingsAllowancesItem
+from .export_settings_policy import ExportSettingsPolicy
 from .export_web_person_response_200 import ExportWebPersonResponse200
 from .export_web_person_response_200_keys_item import ExportWebPersonResponse200KeysItem
 from .export_web_person_response_200_memories_item import (
@@ -299,6 +307,7 @@ from .memory_preview_set_after import MemoryPreviewSetAfter
 from .memory_preview_shadows_item import MemoryPreviewShadowsItem
 from .memory_preview_shadows_item_relation import MemoryPreviewShadowsItemRelation
 from .memory_summary import MemorySummary
+from .memory_summary_continues_demoted import MemorySummaryContinuesDemoted
 from .memory_summary_kind import MemorySummaryKind
 from .memory_summary_provenance import MemorySummaryProvenance
 from .memory_summary_replaces_type_0 import MemorySummaryReplacesType0
@@ -702,6 +711,8 @@ __all__ = (
     "BriefProposal",
     "BriefProposalProposedBy",
     "BriefProposalWorkspace",
+    "BriefSkippedItem",
+    "BriefSkippedItemReason",
     "Build",
     "BuildProfile",
     "BulkVerdictRequest",
@@ -759,8 +770,14 @@ __all__ = (
     "ErrorEnvelopeError",
     "ErrorEnvelopeErrorDetails",
     "EventsPage",
+    "ExportAllowanceRequest",
+    "ExportPolicyRequest",
+    "ExportPolicyRequestPolicy",
     "ExportRequest",
     "ExportRequestMode",
+    "ExportSettings",
+    "ExportSettingsAllowancesItem",
+    "ExportSettingsPolicy",
     "ExportWebPersonResponse200",
     "ExportWebPersonResponse200KeysItem",
     "ExportWebPersonResponse200MemoriesItem",
@@ -906,6 +923,7 @@ __all__ = (
     "MemoryPreviewShadowsItem",
     "MemoryPreviewShadowsItemRelation",
     "MemorySummary",
+    "MemorySummaryContinuesDemoted",
     "MemorySummaryKind",
     "MemorySummaryProvenance",
     "MemorySummaryReplacesType0",

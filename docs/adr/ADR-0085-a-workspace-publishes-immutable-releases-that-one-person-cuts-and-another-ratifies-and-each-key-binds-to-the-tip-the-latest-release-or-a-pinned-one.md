@@ -8,9 +8,14 @@ answers: what a workspace release is, when its manifest is fixed and what it may
 # ADR-0085 — A workspace publishes immutable releases that one person cuts and another ratifies, and each key binds to the tip, the latest release or a pinned one
 
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its three questions decided at their
-recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's build (B1 to B5: the contract suites under O3, the store-side member filter, the nearest pin, the person count, public reach and federated statistics; the decisions of 2026-11-30 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's second report (B6 to B10: a bound key's history export, the fixture keys, members in BM25's statistics, the recall's release, an edit fix in the degraded count) and lane A's second report (A8: the notes document at publish is follow-up #551); at the end of this record · amended 2026-11-30 by the operator's answers to lane C's report (C2: the console's release routes for a linked key; C4: the unreleased rows inside the releases review list; at the end of this record) · amended 2026-12-01 by the operator (lane F1's readings, and F1 to F7: the v0.9.0 review's fix-round readings decided; at the end of this record) · amended 2026-12-01 by the operator after the re-review (R1: an admin's or a workspace reviewer's keys read its tip, and such a person issues an agent key at `tip` there, marked; at the end of this record) · amended 2026-12-01 by the operator in fix round 3 (R4: a `reviewer_tip` key reads as `latest` once its issuer's person no longer qualifies; at the end of this record) · amended 2026-12-01 by the operator in fix round 4 (R6: R1(b) issues only from an issuer whose person qualifies; r3-new-4 deferred to v0.9.1; at the end of this record)
+recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's build (B1 to B5: the contract suites under O3, the store-side member filter, the nearest pin, the person count, public reach and federated statistics; the decisions of 2026-11-30 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's second report (B6 to B10: a bound key's history export, the fixture keys, members in BM25's statistics, the recall's release, an edit fix in the degraded count) and lane A's second report (A8: the notes document at publish is follow-up #551); at the end of this record · amended 2026-11-30 by the operator's answers to lane C's report (C2: the console's release routes for a linked key; C4: the unreleased rows inside the releases review list; at the end of this record) · amended 2026-12-01 by the operator (lane F1's readings, and F1 to F7: the v0.9.0 review's fix-round readings decided; at the end of this record) · amended 2026-12-01 by the operator after the re-review (R1: an admin's or a workspace reviewer's keys read its tip, and such a person issues an agent key at `tip` there, marked; at the end of this record) · amended 2026-12-01 by the operator in fix round 3 (R4: a `reviewer_tip` key reads as `latest` once its issuer's person no longer qualifies; at the end of this record) · amended 2026-12-01 by the operator in fix round 4 (R6: R1(b) issues only from an issuer whose person qualifies; r3-new-4 deferred to v0.9.1; at the end of this record) · amended 2026-12-03 by readings N4 to N7 for #551, taken autonomously overnight, for operator confirmation (the notes document at publish: none in a frozen workspace, a taken key refuses the publish, the body, never retired by a restore; at the end of this record)
 
-**Release:** not scheduled; the first record of the workspace lifecycle
+**Release:** built in v0.9.0 (#414 to #418, #489, #491): the cut, the publish, the withdrawal and
+restore, the bindings and their read path, the consumers read, the release fixes and the Releases
+view, with the decisions of 2026-11-29 to 2026-12-01 recorded below; built in v0.9.1: O6's release
+notes written as a document at publish (#551, N4 to N7), and the binding shown and changed on the
+personal Keys page (#549, the note of 2026-12-03).
+The first record of the workspace lifecycle
 ([review](https://github.com/e8kor/open-memory-lab/blob/main/design/workspace-lifecycle.md)), before
 ADR-0086, ADR-0087 and ADR-0084, with ADR-0089
 
@@ -171,7 +176,8 @@ Decided, not built.
     member, and ADR-0030 d3's and ADR-0080 d10's serving of held items does not apply. This amends
     ADR-0030 d2, d3 and ADR-0080 d10.
   - **What reads the manifest.** Recall, the listing, get, the skill and guardrail reads, and the
-    MCP prompts and resources (amends ADR-0037 d5).
+    MCP prompts and resources (amends ADR-0037 d5). *(Amended 2026-12-03 by the operator: the workspace
+    brief too, member by member; the decision of 2026-12-03 at the end of this record.)*
   - **Served tip.** ADR-0025 d8's served tip is, for a `tip` key, the default or overlay tip as
     today. For a release-bound key it is the bound release's member, with an admin fix overlaid
     (next bullet). A claim with no member is not served to that key.
@@ -1186,28 +1192,6 @@ operator, 2026-12-01**.
     a key that never reads at `tip` and leaves the doctor to report it at once.
 - **r3-new-4 is deferred to v0.9.1 by the operator, 2026-12-01:** a disabled person's linked tenant keys, and a release-bound person's key's test run against the tip, stay as they are until then.
 
-## Note of 2026-12-03: the personal Keys page widens and narrows a key's binding (#549; taken autonomously overnight, for operator confirmation)
-
-Taken autonomously overnight on 2026-12-03, for operator confirmation (the operator's "Do things
-as autonomously as possible over this night", reading N2). d7 lets the key's issuer or its own
-person widen a binding; the console offered no way to. #549 adds one to the Personal Keys page.
-
-- **What the page shows.** Each key's row names what it reads: tip, latest, or its pins. The key
-  listing, `GET /v2/keys`, serves each key's `binding` and `issued_by` (the issuing key's id), read
-  off the key row the listing already reads, so the page spends no call on them.
-- **Who acts.** The act is `POST /v2/keys/{key}/binding`, run as the `<user>-web` session key when
-  that key issued the key, and as `<user>-review` otherwise, the person's key that d7 lets widen.
-  It is a person's act: no `admin.act`, and no reason is asked.
-- **The form.** A key's **Reads** link opens the form: tip, latest, or a pin. A pin is chosen from
-  a select of the published labels of each workspace the key is granted, read when the form
-  opens; no label is typed. A key on no granted workspace with a published release offers no pin.
-- **Confirmation.** A change that is not plainly a narrowing (tip to latest, tip to a pin, latest
-  to a pin) is shown first as a confirmation that names the old and the new binding. A move between
-  pins is confirmed, since the page does not order labels. The API classifies and refuses as d7
-  says; the page decides nothing the API does not.
-- **Rejected alternative.** A typed `workspace=label` pin, as the admin narrowing form takes: a
-  label no published release holds is refused only after the post.
-
 ## The operator's decision of 2026-12-03: a disabled person's linked keys (r3-new-4; #563)
 
 Decided by the operator on 2026-12-03, answering r3-new-4, which fix round 4 deferred. It is
@@ -1232,6 +1216,99 @@ keys as ADR-0097 does for admin keys.
     store reads the state with the key, at no call more.
   - *Rejected:* suspending the keys, the recommendation, which ends reads that `latest` still
     serves.
+
+## The operator's decision of 2026-12-03 (the workspace brief)
+
+The review of PR #572 (finding pr572-1) found that the workspace brief, served by the workspace
+read, `oml_workspace` and the session-start hook, admitted its members by read access alone, so a
+`latest` or pinned key read tips outside its release. The operator decided on 2026-12-03; it is
+**decided by the operator, 2026-12-03**.
+
+- **B11 — The workspace brief reads the manifest member by member (amends d6's "What reads the
+  manifest").** A `latest` or pinned key's brief resolves each member's workspace under its binding,
+  as recall does: a released workspace serves the version of the member's claim its release
+  serves, an admin fix's overlay in its place, and nothing where the release holds none; an open
+  workspace with no published release serves the promoted tip, marked `binding_fallback: tip`; a
+  public node outside the key's scope with none is skipped and named `none_published` in
+  `brief.skipped`. A `tip` key, a `reviewer_tip` key and R1(a)'s person keys read the tip brief.
+  - **Refused, not omitted.** Where a member lies in a `protected` or `frozen` workspace of the
+    key's own scope with approved content and no published release, the whole workspace read is
+    refused `release.none_published`, as D2 refuses recall there. A brief with no such member
+    refuses nothing. *Rejected:* serving the workspace's structure with the brief left out and
+    marked, which gives the one read two answers to the same state.
+  - **A superseded edge.** A brief edge names a version; for a release-bound key it serves the
+    release's version of that claim even after a newer version superseded the one the edge names,
+    since the release is that key's view of the claim. A `tip` key's brief drops it, as before.
+  - **Metadata is outside the binding.** The claim keys, ids and version numbers of versions a
+    key's release does not hold may reach it in the events tail, the claim and brief edge listings
+    and a write's `similar` list; never their text or title. The commitments page states that
+    bound.
+  - **Two text bounds beside it (decided by the operator, 2026-12-03; finding r578-1).** A
+    release's notes (d10) show the line diffs between published releases to any key that reads
+    the workspace, and a candidate's to the person and service keys D3 admits; a `history`
+    export (B6) is a person's act and carries every approved version whatever the key's binding.
+    Both stay as built, and the commitments page names both as bounds.
+
+## Readings of 2026-12-03 for #551 (N4 to N7), taken autonomously overnight, for operator confirmation
+
+The operator said on 2026-12-03, about 22:00, "Do things as autonomously as possible over this night".
+O6 and A8 leave four things open for the notes document written at publish. The readings below were
+taken that night as the conservative ones, and each is **taken autonomously overnight, for operator
+confirmation**. The build of #551 follows them.
+
+- **N4 — A frozen workspace gets no notes document (reads O6 beside ADR-0009 d5).** A publish
+  in a `frozen` workspace writes no `doc/releases/<label>` document, and its notes stay generated on
+  read, as A8's v0.9.0 serves them. The freeze refuses a new claim write there, and the server's own
+  identity takes no exception to it.
+  - *Rejected:* writing the notes as a server act outside the freeze, the lane's recommendation, which
+    opens a write path a frozen workspace refuses everyone else.
+- **N5 — A taken `doc/releases/<label>` key refuses the publish (reads O6).** When a held or approved
+  version already holds `doc/releases/<label>` in the release's workspace, the publish is refused
+  `release.notes_key_taken` (409, `details`: `workspace`, `claim_key`), nothing is written and the
+  candidate stays `proposed`. A key whose every version is rejected, demoted or erased is released
+  (ADR-0089 d16, O8 of 2026-11-19), and the notes continue its numbering. The refusals since the
+  process started are the doctor's `release.notes_key_taken` line.
+  - *Rejected:* superseding the key's tip, the lane's recommendation, which replaces what a person
+    wrote with no review of that replacement.
+- **N6 — The notes body (reads d10 and O6).** Markdown: a level-1 heading `Release <label>`, then one
+  line per note item, in the notes' order: `added`, `changed` or `removed` (a retired or dropped key),
+  the claim key, and the version (the new version for an added or changed key, the baseline's for a
+  removed one). The document's title is the heading's text. Line diffs, reviewer kinds and gate records
+  stay generated on read (`GET .../releases/{label}`).
+- **N7 — A release's notes document is never retired by a restore, nor counted unreleased (reads
+  O6 beside decision 13 and decision 14 of 2026-11-29).** A restore to a label skips the notes
+  document of every release that bound a label, named `release_notes`, since that release stays
+  listed; and the "approved, not in a release" count leaves such a document out, since a cut made to
+  carry it would write notes of its own. The next cut still lists it like any promoted document.
+  - *Rejected:* retiring it like any key the release lacks, which proposes to retire the notes of the
+    very release restored to; and counting it, which lists every published workspace again at once.
+- **How it is written (O6, as built).** In the publish's one commit, after `workspace.release_ratified`:
+  the tenant's reserved server key's `key.issued` and `key.revoked` the first time (ADR-0089 d17 c5),
+  the document's `submission.remember` by that key (`provenance: release_notes`, `release_id`), the
+  publisher's `review.approve`, and `lifecycle.promote`. Its author is the server and its reviewer the
+  publishing person, so R2 holds.
+
+## Note of 2026-12-03: the personal Keys page widens and narrows a key's binding (#549; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-03, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night", reading N2). d7 lets the key's issuer or its own
+person widen a binding; the console offered no way to. #549 adds one to the Personal Keys page.
+
+- **What the page shows.** Each key's row names what it reads: tip, latest, or its pins. The key
+  listing, `GET /v2/keys`, serves each key's `binding` and `issued_by` (the issuing key's id), read
+  off the key row the listing already reads, so the page spends no call on them.
+- **Who acts.** The act is `POST /v2/keys/{key}/binding`, run as the `<user>-web` session key when
+  that key issued the key, and as `<user>-review` otherwise, the person's key that d7 lets widen.
+  It is a person's act: no `admin.act`, and no reason is asked.
+- **The form.** A key's **Reads** link opens the form: tip, latest, or a pin. A pin is chosen from
+  a select of the published labels of each workspace the key is granted, read when the form
+  opens; no label is typed. A key on no granted workspace with a published release offers no pin.
+- **Confirmation.** A change that is not plainly a narrowing (tip to latest, tip to a pin, latest
+  to a pin) is shown first as a confirmation that names the old and the new binding. A move between
+  pins is confirmed, since the page does not order labels. The API classifies and refuses as d7
+  says; the page decides nothing the API does not.
+- **Rejected alternative.** A typed `workspace=label` pin, as the admin narrowing form takes: a
+  label no published release holds is refused only after the post.
 
 ## Note of 2026-12-04: R7's person state is read with the key (#587)
 
