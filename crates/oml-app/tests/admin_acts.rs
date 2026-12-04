@@ -6716,7 +6716,9 @@ async fn seal_legacy(r: &Rig, event_type: &str, payload: serde_json::Value, fold
     let events = r.journal().await;
     let draft = EventDraft {
         tenant_id: r.boot.tenant_id,
-        event_id: Uuid::from_u128(0x5370_0000_0000_0000_0000_0000_0000_0001),
+        event_id: Uuid::from_u128(
+            0x5370_0000_0000_0000_0000_0000_0000_0000 + u128::from(events.len() as u64 + 1),
+        ),
         event_type: event_type.to_owned(),
         principal: "legacy".to_owned(),
         api_key_id: None,
@@ -6925,6 +6927,169 @@ async fn a_start_leaves_the_child_grant_a_confirmed_create_grant_in_another_pers
         assert_eq!(sweep.grants_pended, 0, "{start}: {sweep:?}");
         assert_eq!(grants(&r).await, held, "{start} revokes nothing");
     }
+}
+
+/// A legacy connect code of `key_id`, its `connection.code_issued` naming
+/// no act and `issued_by` as its issuer, voiding `voids`: its code.
+async fn legacy_code(r: &Rig, key_id: Uuid, issued_by: Uuid, voids: Uuid, seed: u8) -> String {
+    let symbols = oml_app::domain::oauth::ConnectCode::from_random([seed; 8]);
+    let code = oml_app::types::ConnectCode {
+        code_id: Uuid::from_u128(0x5380_0000_0000_0000_0000_0000_0000_0000 + u128::from(seed)),
+        key_id,
+        code_hash: oml_app::domain::Sha256Hash(symbols.digest()),
+        expires_at: oml_app::domain::EventTime::from_unix_micros(
+            r.clock.now().unix_micros() + 600 * 1_000_000,
+        )
+        .expect("a time"),
+    };
+    seal_legacy(
+        r,
+        event_types::CONNECTION_CODE_ISSUED,
+        serde_json::json!({
+            "code_id": code.code_id.to_string(),
+            "key_id": key_id.to_string(),
+            "issued_by_key_id": issued_by.to_string(),
+            "expires_at": code.expires_at.as_str(),
+            "voids_code_id": voids.to_string(),
+        }),
+        MetadataFold::ConnectCodeIssued {
+            code,
+            voids: Some(voids),
+        },
+    )
+    .await;
+    symbols.grouped()
+}
+
+/// Opens a connection on `code` through the authorization page, Connect
+/// and the exchange (ADR-0031 d9).
+async fn open_on(r: &Rig, code: &str) {
+    use oml_app::types::{ConfirmAction, ConfirmOutcome, ExchangeForm};
+    let handle = code_page(&r.app).await;
+    let CodeEntryOutcome::Confirmation(view) = r
+        .app
+        .enter_code(&handle, code, &PlainSealer)
+        .await
+        .expect("code entry is answered")
+    else {
+        panic!("a correct code shows the confirmation");
+    };
+    let ConfirmOutcome::Connected { code, .. } = r
+        .app
+        .confirm(&view.handle, ConfirmAction::Connect)
+        .await
+        .expect("Connect")
+    else {
+        panic!("Connect answers an authorization code");
+    };
+    r.app
+        .exchange(ExchangeForm {
+            code,
+            client_id: DOC_URL.to_owned(),
+            redirect_uri: Some(CLAUDE_CALLBACK.to_owned()),
+            code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_owned(),
+            resource: Some(format!("{ISSUER}/mcp")),
+            client_authentication: None,
+        })
+        .await
+        .expect("the exchange");
+}
+
+/// At the first start of a tenant that is not `sole_admin`, an open
+/// connection opened from a connect code an admin key minted before admin
+/// acts for a key in a person's root is revoked, `cause: admin`, naming the
+/// server's `revoke_connection` act; a connection from a code the person's
+/// own key minted stays open, and a later start revokes nothing (ADR-0097
+/// answer 34; review finding admin-6).
+#[tokio::test]
+async fn the_first_start_revokes_a_legacy_admin_minted_connection_in_a_persons_root_and_no_other() {
+    let r = rig_with(Some(ISSUER)).await;
+    r.admin_person("alice").await;
+    let (carol, _) = r
+        .app
+        .allow_web_email(r.admin(), &entry_of("carol", false))
+        .await
+        .expect("carol's entry");
+    r.app.web_ensure_keys(&carol).await.expect("carol's keys");
+    let connector = || IssueKeyRequest {
+        user: Some(name("carol")),
+        grants: vec![grant_on("carol", Role::Reader)],
+        role: Role::Reader,
+        connect_code: true,
+        ..agent_req()
+    };
+    let by_admin = r
+        .app
+        .issue_key(r.admin(), &connector())
+        .await
+        .expect("carol's first connector key");
+    let by_carol = r
+        .app
+        .issue_key(r.admin(), &connector())
+        .await
+        .expect("carol's second connector key");
+    let carol_web = r
+        .store
+        .resolve_name(r.boot.tenant_id, NamedKind::Key, &name("carol-web"))
+        .await
+        .expect("a read")
+        .expect("carol's web session key");
+    let first = |k: &IssuedKey| k.connect_code.as_ref().expect("a code").code_id;
+    let admin_code = legacy_code(
+        &r,
+        by_admin.key_id,
+        r.boot.admin_key.key_id,
+        first(&by_admin),
+        1,
+    )
+    .await;
+    let own_code = legacy_code(&r, by_carol.key_id, carol_web, first(&by_carol), 2).await;
+    open_on(&r, &admin_code).await;
+    open_on(&r, &own_code).await;
+    let open = |key_id: Uuid| {
+        let store = r.store.clone();
+        let tenant = r.boot.tenant_id;
+        async move {
+            store
+                .connections(tenant, key_id)
+                .await
+                .expect("connections")
+                .into_iter()
+                .filter(|c| c.state == oml_app::domain::oauth::ConnectionState::Open)
+                .count()
+        }
+    };
+    assert_eq!((open(by_admin.key_id).await, open(by_carol.key_id).await), (1, 1));
+    r.admin_person("bob").await;
+    r.clock.advance(8 * DAY);
+    let sweep = r
+        .app
+        .pend_root_reach(&[r.boot.tenant_id])
+        .await
+        .expect("the first start");
+    assert_eq!(sweep.connections_revoked, 1, "{sweep:?}");
+    assert_eq!(open(by_admin.key_id).await, 0, "the admin-minted one ends");
+    assert_eq!(open(by_carol.key_id).await, 1, "carol's own code's stays");
+    let act = last_act(&r, "revoke_connection").await;
+    assert_eq!(act.cause.map(|c| c.as_str()), Some("upgrade"));
+    let revoked = r
+        .journal()
+        .await
+        .into_iter()
+        .rev()
+        .find(|e| e.envelope.event_type == event_types::CONNECTION_REVOKED)
+        .expect("connection.revoked")
+        .envelope
+        .payload;
+    assert_eq!(revoked["cause"], "admin");
+    assert_eq!(revoked["act_id"], act.act_id.to_string());
+    assert_eq!(revoked["key_id"], by_admin.key_id.to_string());
+    let again = r
+        .app
+        .pend_root_reach(&[r.boot.tenant_id])
+        .await
+        .expect("a later start");
+    assert_eq!(again.connections_revoked, 0, "nothing is left to revoke");
 }
 
 /// The admin doctor's user-root read names the tenant keys that write with
