@@ -409,6 +409,7 @@ impl<S: WebStore + ConnectionStore + Clone> AsOfWorld<S> {
                     anchor: AnchorFilter::default(),
                     author: None,
                     as_of: as_of.cloned(),
+                    bodies: true,
                 },
             )
             .await

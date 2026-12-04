@@ -377,6 +377,68 @@ async fn a_tenant_whose_export_policy_is_off_refuses_every_export() {
     );
 }
 
+/// The admin route sets the policy `off`, a tightening at once, and every
+/// export is then refused `export.disabled` (ADR-0084 I9's note of
+/// 2026-12-03; #463).
+#[tokio::test]
+async fn the_export_policy_an_admin_sets_off_refuses_every_export() {
+    let (app, _store) = rig();
+    let a = alice(&app).await;
+    let taken = app
+        .set_export_policy(a.boot.admin_key.value.as_str(), ExportPolicy::Off, None)
+        .await
+        .expect("a tightening at once");
+    assert!(taken.pending.is_none());
+    assert_eq!(
+        app.export_settings(a.boot.admin_key.value.as_str())
+            .await
+            .expect("the settings")
+            .policy,
+        ExportPolicy::Off
+    );
+    let err = app
+        .export_workspace(a.person.value.as_str(), by_name("alice"), &history())
+        .await
+        .expect_err("policy off");
+    assert!(
+        matches!(err, AppError::ExportDisabled { reason: None }),
+        "{err:?}"
+    );
+}
+
+/// An allowance whose `until` is past allows nothing; one without an end
+/// allows the shared workspace's export (ADR-0084 d10; #463).
+#[tokio::test]
+async fn an_export_allowance_with_a_past_until_allows_nothing() {
+    let (app, _store) = rig();
+    let boot = bootstrap(&app).await;
+    let admin = boot.admin_key.value.as_str();
+    let (carol, _crew) = shared(&app, &boot, false).await;
+    let past = oml_app::domain::EventTime::parse("2001-01-01T00:00:00.000000Z").expect("t");
+    app.set_export_allowance(admin, by_name("crew"), Some(past), None)
+        .await
+        .expect("an allowance at once, the tenant's only admin");
+    let err = app
+        .export_workspace(carol.value.as_str(), by_name("crew"), &history())
+        .await
+        .expect_err("a past until allows nothing");
+    assert!(
+        matches!(
+            err,
+            AppError::ExportDisabled {
+                reason: Some("own_root")
+            }
+        ),
+        "{err:?}"
+    );
+    app.set_export_allowance(admin, by_name("crew"), None, None)
+        .await
+        .expect("an allowance without an end");
+    app.export_workspace(carol.value.as_str(), by_name("crew"), &history())
+        .await
+        .expect("an allowance in force");
+}
+
 /// A shared workspace `crew` with a child `inner`, and a person's tenant
 /// reader key on `crew`, `inner` denied when `deny_inner`.
 async fn shared(app: &TestApp, boot: &BootstrapResult, deny_inner: bool) -> (IssuedKey, Uuid) {
@@ -1285,8 +1347,12 @@ async fn a_release_export_carries_no_superseded_version() {
     );
     assert_eq!(
         texts(&c),
-        vec!["the crew keeps a, changed", "the crew keeps b"],
-        "a's first version is not in 1.1.0"
+        vec![
+            "# Release 1.0.0\n\n- added `claim-a` version 1\n- added `claim-b` version 1\n",
+            "the crew keeps a, changed",
+            "the crew keeps b"
+        ],
+        "a's first version is not in 1.1.0, and 1.0.0's notes document is (ADR-0085 O6)"
     );
     assert!(c.versions.iter().all(|v| match v {
         VersionEntry::Version(v) => v.state == State::Promoted,
@@ -1311,7 +1377,14 @@ async fn a_since_export_carries_only_the_difference_and_both_digests() {
         .await
         .expect("a since export"),
     );
-    assert_eq!(texts(&c), vec!["the crew keeps a, changed"]);
+    assert_eq!(
+        texts(&c),
+        vec![
+            "# Release 1.0.0\n\n- added `claim-a` version 1\n- added `claim-b` version 1\n",
+            "the crew keeps a, changed"
+        ],
+        "a's change, and 1.0.0's notes document 1.1.0 added (ADR-0085 O6)"
+    );
     assert_eq!(c.manifest.release.expect("release").manifest_digest, second);
     let since = c.manifest.since.expect("since");
     assert_eq!(
@@ -1331,4 +1404,98 @@ async fn a_since_export_carries_only_the_difference_and_both_digests() {
         .await
         .expect_err("no such release");
     assert!(matches!(err, AppError::NotFound), "{err:?}");
+}
+
+/// #466: a chain that spans a journal key rotation exports each key with
+/// the seqs it was in force for, and its events verify on import under the
+/// key in force at each seq (ADR-0084 R4a to R4c of 2026-12-03).
+#[tokio::test]
+async fn an_export_across_a_journal_key_rotation_names_each_key_and_verifies_on_import() {
+    use oml_app::ed25519_dalek::SigningKey;
+    const NEW_SEED: [u8; 32] = [8; 32];
+    let (app, store) = rig();
+    let a = alice(&app).await;
+    let before = written(
+        &app,
+        &a.person.value,
+        &submit("o", "the wheel turns at 120 rpm"),
+    )
+    .await;
+    let lead = App::new(
+        store.clone(),
+        MemSigner::new(NEW_SEED),
+        FixedClock::new(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    );
+    let new = SigningKey::from_bytes(&NEW_SEED).verifying_key();
+    let old = SigningKey::from_bytes(&TEST_SEED);
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(oml_app::domain::keys::cross_sign_rotation(&old, &new)),
+    };
+    assert_eq!(
+        lead.journal_key_at_start(a.boot.tenant_id, Some(&previous))
+            .await
+            .expect("the store"),
+        Ok(oml_app::app::JournalKeyOutcome::Rotated)
+    );
+    let rotated_at = store
+        .chain_head(a.boot.tenant_id)
+        .await
+        .expect("head")
+        .expect("a chain")
+        .seq;
+    let after = written(
+        &lead,
+        &a.person.value,
+        &submit("n", "the kiln cools overnight"),
+    )
+    .await;
+    let exported = lead
+        .export_workspace(a.person.value.as_str(), by_name("alice"), &history())
+        .await
+        .expect("export");
+    let mut tar = Vec::new();
+    crypt::decrypting_reader(exported.file.as_slice(), &identity())
+        .expect("opens")
+        .read_to_end(&mut tar)
+        .expect("plaintext");
+    let verified = oml_bundle::read_bundle(
+        tar.as_slice(),
+        &VerifyOptions {
+            expect_key: Some(oml_bundle::key_fingerprint(&new)),
+            ..VerifyOptions::default()
+        },
+    )
+    .expect("each event verifies under the key in force at its seq");
+    let c = verified.contents;
+    assert_eq!(
+        c.manifest.event_keys,
+        vec![
+            oml_bundle::EventKey {
+                public_key: hex_of_key(&old.verifying_key()),
+                from_seq: 1,
+                until_seq: Some(rotated_at - 1),
+            },
+            oml_bundle::EventKey {
+                public_key: hex_of_key(&new),
+                from_seq: rotated_at,
+                until_seq: None,
+            },
+        ]
+    );
+    let seq_of = |id: Uuid| {
+        c.events
+            .iter()
+            .find(|e| e.payload["artifact_id"].as_str() == Some(id.to_string().as_str()))
+            .map(|e| e.seq)
+            .expect("its event travels")
+    };
+    assert!(seq_of(before) < rotated_at, "signed by the old key");
+    assert!(seq_of(after) > rotated_at, "signed by the new key");
+}
+
+fn hex_of_key(key: &oml_app::ed25519_dalek::VerifyingKey) -> String {
+    key.as_bytes().iter().map(|b| format!("{b:02x}")).collect()
 }

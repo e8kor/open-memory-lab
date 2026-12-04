@@ -83,6 +83,69 @@ spellings that a new server refuses, and each refusal names the new spelling.
 Update the plugin with `claude plugin update oml@open-memory-lab`. Then set its `url` and `api_key` with
 `/plugin configure oml@open-memory-lab`. The plugin serves no tools until both are set.
 
+## Upgrading to v0.9.1
+
+### Migration 0090: the days the server ran
+
+Migration 0090 adds `server_heartbeat_days`, one row per UTC day the server ran, and fills it with
+every day `key_authentications` holds a row for, reading each tenant's rows under its own row
+security. From then on each start and the minute sweep write today's day. `oml operator recover`
+reads its 30 days from the contiguous run of these days, so a day on which no key authenticated no
+longer shortens the coverage; a day the server did not run still does (ADR-0097, answer 35 of
+2026-12-03; #531). The migration writes at most 30 rows and rewrites none, under the 5 s lock bound.
+
+### Migrations 0092 to 0097
+
+Each waits at most 5 s for a lock and fails the start when a wait runs longer; the next start runs
+it again, and each is safe to rerun. 0092 and 0096 run statement by statement, outside a migration
+transaction. These costs are read from the migration files as they stand when this page was
+written; a migration the review of #594 restructures is described by its file at the tag.
+
+| Migration | What it costs a live database |
+|---|---|
+| 0090 server heartbeat days | See above: at most 30 rows written, none rewritten. |
+| 0092 recall events kind | A column `kind` with a constant default on `recall_events`, catalog-only, so no row is rewritten. Its two CHECKs are added `NOT VALID` and each is validated in its own statement under `SHARE UPDATE EXCLUSIVE` over at most 30 days of rows, so recalls and writes go on. Every row before the migration reads `recall`. |
+| 0094 memory decided at | A nullable column `decided_at` on `memories`, catalog-only; then one UPDATE per tenant under that tenant's row security. It reads the tenant's `review.reject` and `memory.withdrawn` events once and rewrites each rejected or withdrawn row once. A row whose event the journal does not hold keeps `NULL`. |
+| 0095 memory approver person | A nullable column `approver_person` on `memories`, catalog-only; then two UPDATEs per tenant under its row security, which read its promotion and approval events once and rewrite each promoted row at most twice. A version with no approval stays `NULL` and is counted by `oml doctor` as before. |
+| 0096 claim key state probe | An index on `memories (tenant_id, workspace_id, claim_key)` including `version` and `status`: one entry for every stored version, so each insert and status change writes one more entry. Each tenant partition is built under a `SHARE` lock, in name order and committed after each, so that tenant's writes wait until its build ends and reads never wait. |
+| 0097 usage daily test runs | A column `test_runs` with a constant default on `usage_daily`, under an `ACCESS EXCLUSIVE` lock held for the catalog change only; then one UPDATE per tenant joining the ledger rows of the last 62 days to `account_activity`. |
+
+Rehearse them on the copy of step 3 and time 0094, 0095 and 0096 on the data: they are the three
+that scale with the rows of `memories`.
+
+0097's fill is the one write to a ledger row that was already appended. Each `usage_daily` row whose
+day `account_activity` still holds takes that day's `test_runs`; an older row reads 0, because the
+activity table keeps 62 days.
+
+### Bundles are `oml-bundle/2`
+
+v0.9.1 writes `oml-bundle/2`. A server on v0.9.1 refuses an `oml-bundle/1` file, from any earlier
+server, with `bundle.format_unknown`. It cannot be converted: re-export the workspace from a source
+server that runs v0.9.1, so the source upgrades before the files that move to this server are
+exported. A `/1` file kept as an archive stays readable only by the release that wrote it
+([Bundle format](../data/bundle-format.md)).
+
+### Set the previous journal key before the restart, when the journal key changed
+
+A server whose keyring holds a different journal key from the one that signed its chains' last
+events no longer starts writing under the new key unannounced. It stays not ready and refuses every
+write with `journal_key_changed`; `/readyz` reports `checks.journal_key` as `no_previous_key`,
+`previous_key_mismatch` or `cross_sig_invalid`, and `oml doctor` shows `journal.key_changed`. Reads
+keep flowing.
+
+An operator who rotated the journal key on v0.9.0 or earlier does this before the restart onto v0.9.1:
+
+1. Make the cross-signature with the old key, before it is retired: an Ed25519 signature over
+   `oml-signing-key-rotation:<new key fingerprint>:<new public key hex>`.
+2. Set `journal.previous_public_key` to the old public key (64 hex characters) and
+   `journal.previous_key_cross_sig` to that signature (128 hex characters)
+   ([configuration](configuration.md)). Set both: the signature alone stops the server at start.
+3. Start. Each chain whose last event the old key signed gets `system.signing_key_rotated`,
+   signed by the new key, before anything else is written on it.
+
+An operator whose journal key did not change sets neither. If the old key is gone, restore the
+previous keyring file ([Failure modes](failure-modes.md)).
+
 ## Upgrading to v0.9.0
 
 ### From v0.8.7, in order
@@ -389,7 +452,14 @@ Two items in ADR-0097's migration table are deferred to v0.8.8 (#537; first to v
 2026-11-28 (D27). In a multi-admin tenant, the admin-issued keys, grants and connections in
 another person's root are not made pending, and the investigations opened by keys that d16 now
 refuses stay open. In a one-admin tenant neither changes anything, because there is no second
-admin person to confirm.
+admin person to confirm. Since v0.9.1 the second item is built: at each start the server closes
+every open investigation whose opening key counts as no person or is no admin key, journalled as
+`admin.investigation_closed` with `cause: upgrade` under `oml-server`, and prints how many it
+closed. The root-reach item is built too: in a tenant that is not `sole_admin`, a grant a key holds
+on a node in another person's root from before admin acts is revoked, `grant.revoked {cause:
+upgrade}`, into a pending `add_grant` act of the server's that a second admin person confirms to
+re-issue it, and a connection opened from a connect code an admin key minted for a key in a person's
+root before admin acts is revoked; the start prints both counts (#537).
 
 ### The unlinked admin key suspended at the first start
 

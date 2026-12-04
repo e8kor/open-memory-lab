@@ -13,13 +13,13 @@ brief's recommendations, and this record re-derives every rule that rested on th
 recommendations (marked **re-derived** where it appears). The operator answered the five tensions
 those answers created, and three readings, the same day; each answer is recorded where it applies
 and marked **decided by the operator, 2026-11-25**. Readings this record takes beyond the answers
-were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator). Amended 2026-11-29 by the operator (the order of #539 and v0.9.0's two rollbacks; the amendment of 2026-11-29 at the end of this record).
+were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator). Amended 2026-11-29 by the operator (the order of #539 and v0.9.0's two rollbacks; the amendment of 2026-11-29 at the end of this record). Readings of 2026-12-04 for the review of #594 (N15 to N18 and the root-reach row's marker), taken autonomously overnight, for operator confirmation, at the end of this record.
 
 **Release:** built in v0.8.6; four pieces were built in v0.8.5 (d27). Not built in v0.8.6: the
 production migration's root-reach rows (keys, grants and connections in another person's root made
 pending, and investigations opened by keys d16 refuses closed), deferred by the
 operator's decision of 2026-11-28 (D27) to v0.8.7, and to v0.8.8 once v0.8.7 became a hotfix;
-and d14's rotation of another admin's key or a person's key under a confirmation, which stays refused (`not_admins_key`, `in_persons_root`).
+and d14's rotation of another admin's key or a person's key under a confirmation, which stays refused (`not_admins_key`, `in_persons_root`). Both d5's in-progress reviewer confirmation and d14's rotation of another admin's key are built in v0.9.1 (answers 32 and 33 of the amendment of 2026-12-03).
 
 **Amends:** [ADR-0001](ADR-0001-the-constitution.md) (d5, kept: exception 3 reads with two
 changes), [ADR-0009](ADR-0009-status-ladder.md) (d3),
@@ -163,7 +163,10 @@ Decided, and built in v0.8.6 except as the Release line says.
   - minting a connect code for any connector key, one in a person's root included (d6);
   - raising a limit or quota, clearing one, a later expiry, or a looser quota profile (d15);
   - accepting federation for a workspace, or widening the tenant's federation policy;
-  - an export allowance, once built (ADR-0084 d10).
+  - an export allowance, once built (ADR-0084 d10), and loosening the tenant's export policy.
+    *(Note of 2026-12-03, decided by the operator, #463: `allow_export` and
+    `widen_export_policy` are widening; tightening the export policy, `narrow_export_policy`, is
+    narrowing under d3. ADR-0084 I9's note has the routes and events.)*
 
   A pending act's key value or connect code is printed once at issuance and authenticates or
   redeems nothing until confirmed (d23). Under `sole_admin` it takes effect at once, marked (d10);
@@ -1182,14 +1185,14 @@ restored entry's `admin_since` as #536, answer 27's root-reach and investigation
 `an_admin_connect_code_for_a_key_in_a_persons_root_voids_nothing_until_confirmed` (d6's connect
 code, whose life runs from the confirmation), as #538.
 
-- **d5's in-progress reviewer confirmation is not built; such a grant is refused.** An admin's
+- **d5's in-progress reviewer confirmation is not built; such a grant is refused.** *Built in v0.9.1, answer 33 of the amendment of 2026-12-03, which supersedes this bullet.* An admin's
   grant, or an issuance's grant, on a node inside an in-progress subtree is refused
   `request.validation` with `details.field: /grants` and `details.reason: in_progress_subtree`
   wherever it would wait on a second admin person, instead of being confirmed by that admin
   person alone. A `sole_admin` tenant takes it at once, marked, as every widening act there (d10). The subtree's own people still issue their keys as persons' own acts. The two-party
   confirmation (a second admin person and a person holding reviewer there) is deferred to v0.8.8
   (#535).
-- **d14's v0.8.6 rotation by another admin is not built; it stays refused.** An admin's rotation
+- **d14's v0.8.6 rotation by another admin is not built; it stays refused.** *Built in v0.9.1, answer 32 of the amendment of 2026-12-03, which supersedes this bullet.* An admin's rotation
   of another admin person's key or of a person's key is still refused `not_admins_key` and
   `in_persons_root`, as in v0.8.5. The pending rotation, whose confirmation journals `key.rotated`,
   is deferred to v0.8.8 (#534).
@@ -1388,3 +1391,153 @@ decision 19, **decided by the operator, 2026-11-29**.
     light lane beside it.
   - *Rejected:* adding two admin acts on the pattern #539 fixes, which would copy its fault into
     both.
+
+## Note of 2026-12-03: deferrals built in v0.9.1
+
+Each is built as this record and its amendments already decide it; no rule changes.
+
+- **A contest keeps the restored admin's original `admin_since` (d8, d11; #536).** An un-flag, a
+  removal and the decline of an accepted `sole_admin` flag record the target's `admin_since` in
+  the act's `before`, and a contest's restoration, or a settlement that reverses the act, puts
+  it back with the flag, so the restored admin person counts as a second admin person as before
+  the act and the seven-day count does not restart. The restoration's `web.email_allowed` or
+  `web.email_changed` carries `admin_since`. An act taken before v0.9.1 recorded none, and its
+  restoration still starts the count at the restoration.
+- **The ADR-named test of d6's connect code is added (d6, d23; #538).**
+  `an_admin_connect_code_for_a_key_in_a_persons_root_voids_nothing_until_confirmed` runs an admin's
+  mint for a connector key in a person's root on a tenant with two admin persons, over the
+  authorization page: the pending code voids no earlier code and redeems nothing, and once a second
+  admin person confirms it twenty minutes after the mint, its ten minutes run from the confirmation.
+- **The investigation row of the production migration is built (d16; answer 27; #537, in
+  part).** At each start, before the lead serves, the server closes every open investigation whose
+  opening key counts as no person, or is no admin key now (a `maintenance` key included), as
+  `admin.investigation_closed {cause: upgrade}` sealed by `oml-server` with no key, in the same
+  per-tenant chain as the unlinked admin key sweep, its chain head read before the investigations.
+  A revoked key's investigation is left as it stands. The root-reach row was deferred here
+  until the operator decided it the same day (amendment of 2026-12-03, answer 34).
+
+## Amendment of 2026-12-03: the v0.9.1 lane's questions (decided by the operator)
+
+Decided by the operator on 2026-12-03, answering the questions lane B1a of v0.9.1 left (PR #575).
+Each answer is **decided by the operator, 2026-12-03**, and is recorded here before the code that
+takes it. Readings the build takes beyond the answers are marked **reading**.
+
+32. **d14's rotation by another admin waits on a second admin person (#534).** An admin's rotation
+    of another admin person's key, or of a key in a person's root (a user key, or a key linked or
+    with a link pending to a person), is the widening act `rotate_held_key`. The new value is shown
+    once at the act and authenticates nothing until a second admin person who counts (d11)
+    confirms it; the key's own value keeps working until then.
+    - (a) Declining a rotation that took effect under `sole_admin` restores the key's previous
+      value: the key's hash is set back, with no grace, while the key still holds the act's new
+      hash; otherwise the decline changes no key.
+    - (b) The grace runs from the confirmation.
+    - (c) The key's person gets a To do notice when the rotation takes effect, at the confirmation
+      or at once under `sole_admin`.
+    - (d) The target admin may confirm the rotation of their own key when they count (d11).
+    - **Readings.** The confirmation applies exactly what the act showed: it is refused
+      `request.validation` with `details.reason: changed_since` unless the key still holds the
+      hash it held at the act and is still rotatable (not revoked, cut off or expired), and the act
+      then waits until it is declined or expires (amendment of 2026-11-28, fourth, as for a profile
+      raise). The notice is a `root_reach` notice, the kind a reach into a person's root already
+      writes, so no notice kind is added. The rotation answers `admin_act {act_id, state}` beside
+      the value, as an issuance does.
+33. **d5's in-progress reviewer confirmation (#535).** An admin's grant, or an issuance's grant or
+    created workspace, inside an in-progress subtree, outside `sole_admin`, waits on two
+    confirmations: a second admin person who counts, and a reviewer person of that subtree. The
+    `in_progress_subtree` refusal is removed.
+    - The reviewer person is a person a live key of theirs that counts as them holds reviewer
+      effective access for, on the node or an ancestor; no seven-day age is required. They must
+      differ from the actor and from the second admin person.
+    - They confirm from their own To do through the existing confirm route; an admin person who is
+      also such a reviewer confirms in one role per act.
+    - With no such person, the act waits until it expires.
+    - `sole_admin` still takes the act at once, marked, with no reviewer confirmation.
+    - **Readings.** The act's target names the in-progress nodes it reaches (`in_progress`), and the
+      reviewer person must hold reviewer on every one. The two confirmations come in either order;
+      the act stays `pending_confirmation` until both are recorded and applies at the second. The
+      first is journalled as `admin.act` with the state unchanged and kept in the act's effect
+      (`confirmations`), not as a state. A key that is not an admin key confirms only as such a
+      reviewer person, and otherwise is refused `not_admin_person` as before; the reviewer's
+      confirmation also carries a reason (answer 18). `GET /v2/admin/acts?to_confirm=true` answers
+      such a reviewer person the acts that wait on them, and nothing else.
+34. **The root-reach row of the production migration (#537).** At the first start of a tenant
+    that is not `sole_admin`, an existing grant or capacity an admin key added on a node in another
+    person's root is revoked into a pending `add_grant` act's effect, `grant.revoked` naming the act,
+    and re-issued at that act's confirmation. A connection opened from a connect code an admin
+    minted for a key in a person's root is revoked, `connection.revoked {cause: upgrade}`.
+    - **Readings.** The acts are the server's, sealed under `oml-server` with no key acting and
+      `cause: upgrade`; a revoked connection is journalled `connection.revoked` with `cause:
+      admin`, naming the act, since its cause column admits no other. The row reads every start
+      but touches only what predates admin acts: a grant whose `grant.issued`, or a code whose
+      `connection.code_issued`, names an act (one an admin act issued since v0.8.6, this row's
+      own re-issue among them) is left as it is, so a later start finds nothing. The re-issued
+      grants take new ids. The admin-issued keys of the row are not changed: a key already
+      authenticating is not made pending, since the answer names grants and connections only. A
+      `sole_admin` tenant changes nothing, as the migration table says.
+35. **Recovery coverage counts heartbeat days (#531; amends answer 24).** The server writes one
+    heartbeat row per UTC day it runs, deployment wide, and records an install marker. A day with a
+    heartbeat counts as covered whether or not any key authenticated that day; coverage is the
+    contiguous run of heartbeat days ending today, bounded below by the install marker, and
+    `log_too_short` is answered only when that run is under 30 days. A day with no heartbeat, the
+    server down all day, is a gap and still shortens coverage, failing closed.
+    - **Readings.** The run may end yesterday as well as today, so a read just after midnight,
+      before the minute sweep writes the new day, is not a gap. The heartbeat is written at each
+      start and at each pass of the minute sweep, an insert that is a no-op once the day is held.
+      Migration 0090 fills the table with every day `key_authentications` holds, each tenant's
+      rows read under its own row security, since a day a key authenticated was a day the server
+      ran. The coverage read takes the newest 64 days, so doctor's `auth.log_coverage` reports at
+      most 63 days.
+
+## Note of 2026-12-04: the review of #594's readings (taken autonomously overnight, for operator confirmation)
+
+The operator asked on 2026-12-03 for the backlog to be worked autonomously overnight. The review
+of #594 found the defects these readings close. Each reading is **taken autonomously overnight,
+for operator confirmation**, and is recorded here before the code that takes it.
+
+- **R-34a — The root-reach row reads the issuer (answer 34; review finding admin-1).** Answer 34
+  names grants an admin key added. The row takes a grant only when its `grant.issued` names no act
+  and was sealed by an admin key, or by a key now `maintenance` that d18 converted, other than the
+  key holding the grant, or by no key at all. A child grant that d31 writes in a create's commit
+  is sealed by the creating key itself, so no start takes it. A grant a person's own key issued
+  is no admin's, and is not taken either. Every admin key's grant names its act since v0.8.6, so
+  the issuer is a marker that does not move: a later start finds nothing.
+- **N15 — Only the reviewer person's own key confirms (answer 33; review finding admin-2).** A
+  reviewer person's confirmation is accepted only from a key `used_by: person` that is in no crew
+  and has no profile, presented by its own value or as a web session: the person's web or review
+  session key, or a key they use themselves. An agent key the person issued, and any OAuth
+  connection's access token, are refused `not_admin_person`. So the key that receives a widened
+  grant can never confirm it.
+- **N16 — A subtree grant waits on every in-progress subtree it reaches (answer 33; d13; review
+  finding admin-3).** A grant covering a subtree reaches each in-progress subtree below its node.
+  The act's `in_progress` names the node when it lies inside one, and each in-progress root below
+  it when the grant covers the subtree. The reviewer person must review every node named. One
+  reach computation serves this and the time-box check of d13, which refuses a box that reaches
+  any in-progress node.
+- **Answer 33's To do, for an admin person who reviews (review finding admin-4).** An admin person
+  who is also the subtree's reviewer person sees, in "Admin acts to confirm" and its To do count,
+  an act a second admin person already confirmed that waits on them as its reviewer person. An act
+  they already confirmed as its reviewer person is not offered to them again as its admin person.
+- **N17 — The in-progress subtrees are read again at the confirmation (answer 33; review finding
+  admin-5).** A confirmation of an act that adds grants or creates workspaces reads the in-progress
+  nodes its grants reach again, after the chain head. When they differ from the act's
+  `in_progress`, it is refused `request.validation` with `details.reason: changed_since`, as
+  answer 32's reading refuses a rotation, and the act waits until it is declined or expires.
+- **N18 — An export allowance in a person's root names that person (ADR-0084 d10, I9's note of
+  2026-12-03; d6; review finding admin-8).** An `allow_export` act on a workspace inside a
+  person's root names that person as its target's `root_person`. The confirm screen names them,
+  and under `sole_admin` the act at once sends them the d6 `root_reach` notice.
+
+## Note of 2026-12-04: the reviewer's confirmation row, after review round 1 of #594 (console-5, console-6; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-04, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night"). It amends the build of answer 33 of 2026-12-03.
+
+- **What the row names (console-6).** Each act in To do's "Admin acts to confirm as a reviewer"
+  names the grants a confirmation applies, role and workspace id each, from the listing's
+  `grants`, as the admin Acts page does, beside the key and the reason, so two grants to one key
+  are told apart and the reviewer sees the role that widens.
+- **The read's cost (console-5).** To do reads `GET /v2/admin/acts?to_confirm=true` as the web
+  session key on each Personal render, beside its other reads and concurrently with them, and
+  `web_console_reads.rs` measures it with the reason. It stays unconditional: no count the page
+  already reads says whether an act waits on this person as a reviewer, and adding one to
+  `GET /v2/todo/counts` would move the same walk into the badge read that every page makes.

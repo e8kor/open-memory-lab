@@ -626,7 +626,8 @@ async fn a_meter_warns_at_eighty_percent_and_the_write_past_its_limit_names_quot
     assert_eq!(
         person["usage"],
         json!({"memories": 5, "text_bytes": bytes + "Four.".len() + "Five.".len(),
-               "writes": 5, "recalls": 1, "keys": 1, "connections": 0, "workspaces": 0})
+               "writes": 5, "recalls": 1, "keys": 1, "connections": 0, "workspaces": 0,
+               "test_runs": 0})
     );
     assert_eq!(
         person["quotas"],
@@ -1011,6 +1012,37 @@ async fn the_rollup_appends_one_ledger_row_per_account_per_closed_day_once_and_e
     let now = i64::try_from(now).expect("fits");
     let today = EventTime::from_unix_micros(now).expect("a time");
     let tomorrow = EventTime::from_unix_micros(now + 86_400_000_000).expect("a time");
+    // Two test runs of the account today, as a run's own commit counts them
+    // (ADR-0086 d5): the usage read answers them and the rollup copies them
+    // (note of 2026-12-03; #554).
+    let mut owner = PgConnection::connect(&owner_url(&rig.db))
+        .await
+        .expect("owner");
+    owner
+        .execute(
+            format!(
+                "SELECT set_config('oml.tenant_id', '{}', false); \
+                 UPDATE account_activity SET test_runs = 2 \
+                  WHERE user_root = '{account}' AND day = '{}'",
+                rig.boot.tenant_id,
+                &today.as_str()[..10]
+            )
+            .as_str(),
+        )
+        .await
+        .expect("two runs today");
+    drop(owner);
+    let meters = own_usage(&rig, &key).await;
+    let runs = meters["meters"]
+        .as_array()
+        .expect("meters")
+        .iter()
+        .find(|m| m["meter"] == "test_runs")
+        .cloned()
+        .expect("the test_runs meter");
+    assert_eq!(runs["used"], 2, "{meters}");
+    assert_eq!(runs["limit"], Value::Null, "test runs have no limit");
+    assert_eq!(runs["state"], "ok");
     let appended = rig
         .store
         .roll_up_usage(rig.boot.tenant_id, &tomorrow, Some("free"))
@@ -1050,6 +1082,10 @@ async fn the_rollup_appends_one_ledger_row_per_account_per_closed_day_once_and_e
     assert_eq!(row["writes"], 2);
     assert_eq!(row["recalls"], 1);
     assert_eq!(row["keys"], 1);
+    assert_eq!(
+        row["test_runs"], 2,
+        "the day's test runs, copied by the rollup"
+    );
     // The ledger holds counts: nothing a memory or a query said.
     assert!(!body.to_string().contains("Twelve"), "{body}");
     // The CSV export carries the same row under its header.
@@ -1074,12 +1110,13 @@ async fn the_rollup_appends_one_ledger_row_per_account_per_closed_day_once_and_e
     assert_eq!(
         lines.next(),
         Some(
-            "day,account,user,profile,memories,text_bytes,writes,recalls,keys,connections,workspaces"
+            "day,account,user,profile,memories,text_bytes,writes,recalls,keys,connections,workspaces,test_runs"
         )
     );
     assert!(
-        lines
-            .any(|l| l.starts_with(&format!("{day},{account},")) && l.ends_with(",2,24,2,1,1,0,0")),
+        lines.any(
+            |l| l.starts_with(&format!("{day},{account},")) && l.ends_with(",2,24,2,1,1,0,0,2")
+        ),
         "{csv}"
     );
     // A malformed period is refused by name.

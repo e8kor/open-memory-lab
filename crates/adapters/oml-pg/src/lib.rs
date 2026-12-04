@@ -813,11 +813,13 @@ pub fn recall_own_held_sql() -> String {
 /// The offered instructions' part of the v0.5.0 recall statement
 /// (ADR-0092 d3): `$2` the candidates by id, `$3` the query, `$4` `k`,
 /// the anchor's binds from `$5`; the rows of the instructions the core
-/// admitted, in any state, every query word held.
+/// admitted, still promoted or held, so one decided after the core read it
+/// is no candidate (#497), every query word held.
 #[must_use]
 pub fn recall_instructions_sql() -> String {
     keyword_all_sql(
-        "m.tenant_id = $1 AND m.id = ANY($2::uuid[]) AND NOT m.retirement /*anchor*/",
+        "m.tenant_id = $1 AND m.id = ANY($2::uuid[]) AND NOT m.retirement \
+         AND m.status IN ('promoted', 'held') /*anchor*/",
         "$3",
         "$4",
     )
@@ -880,7 +882,8 @@ pub const WIDEN_LINEAGE: &str = "WITH RECURSIVE \
 /// the own held author keys ([`held_authors`]) and `$5` their nodes:
 /// promoted served tips on
 /// the readable nodes, and the own held rows of the keys on theirs, never a
-/// retirement version (ADR-0025 d4, d8; ADR-0049 d2). Row security stays the
+/// retirement version (ADR-0025 d4, d8; ADR-0049 d2), and the offered
+/// instructions by id in `$4`, still promoted or held (ADR-0092 d3; #497). Row security stays the
 /// fence beneath it (ADR-0034 d11). A version whose valid time ended at or
 /// before the request's now, bound as `$NOW` (an `int8`; the least `int8`
 /// under `include_expired`), is outside it: a leakproof comparison of a
@@ -894,7 +897,7 @@ const SEARCH_SCOPE: &str = "m.tenant_id = $1 AND NOT m.retirement \
              AND (m.author_key_id = ANY($4::uuid[]) \
                OR (m.scan_finding IS NULL \
                    AND encode(substring(sha256(convert_to(COALESCE(m.scanned_under, '') || '/' || m.workspace_id::text, 'UTF8')) FROM 1 FOR 16), 'hex')::uuid = ANY($4::uuid[])))))) \
-         OR m.id = ANY($4::uuid[]))";
+         OR (m.id = ANY($4::uuid[]) AND m.status IN ('promoted', 'held')))";
 
 /// The author keys a held search statement binds: the own key set, and,
 /// for each node inside an in-progress subtree (`any_author_nodes`), the
@@ -945,6 +948,18 @@ const TIPS_TODAY: &str =
 
 /// The held part of [`SEARCH_SCOPE`], up to its author predicate.
 const HELD_TODAY: &str = "OR (m.status = 'held' AND m.workspace_id = ANY($5::uuid[])";
+
+/// The statement behind every submit's and supersede's read of a claim key's
+/// state: the greatest stored version of the claim key in a workspace, in
+/// every state, and whether any version is live or demoted. Equality on the
+/// three key columns, which `memories_claim_chain` (migration 0096) answers as
+/// an index-only probe of the claim's own entries; before it the statement
+/// read the workspace's rows (#328). Exported so the suite plans the
+/// statement the adapter runs.
+pub const CLAIM_KEY_STATE_SQL: &str = "SELECT max(version) AS greatest, \
+        coalesce(bool_or(status IN ('held', 'promoted')), false) AS live, \
+        coalesce(bool_or(status = 'demoted'), false) AS demoted \
+     FROM memories WHERE tenant_id = $1 AND workspace_id = $2 AND claim_key = $3";
 
 /// Whether `m` was its claim's tip at the instant `at`, an SQL
 /// `timestamptz` expression (ADR-0059 d15, d16, d20, d22): promoted at or
@@ -1253,7 +1268,7 @@ fn bm25_df(whole: &str, passages: &str) -> String {
 /// units holding every kept word under `$8`, one per version, cut at `$7`.
 fn bm25_tail() -> String {
     format!(
-        "scored AS (SELECT id, ordinal, body_bytes, sum(c)::float4 AS score, \
+        "scored AS (SELECT id, ordinal, body_bytes, sum(c ORDER BY w COLLATE \"C\")::float4 AS score, \
                            array_agg(w ORDER BY w COLLATE \"C\") AS words \
                     FROM per GROUP BY id, ordinal, body_bytes), \
          matching AS (SELECT id, ordinal, body_bytes, score, words AS matched FROM scored \
@@ -1508,11 +1523,13 @@ const POSTINGS_EXPIRED: &str = "SELECT m.id, m.search_len FROM memories m \
        AND m.is_tip AND NOT m.retirement AND m.workspace_id = ANY($2::uuid[]) \
        AND m.kind = ANY($3::text[])";
 
-/// The offered instructions `$2` (ADR-0092 d3, d4) with their lengths, in
-/// any state the core admitted them in: each counts in BM25's statistics
-/// as an own held row does, read by the primary key.
+/// The offered instructions `$2` (ADR-0092 d3, d4) with their lengths,
+/// still promoted or held, so one decided after the core offered it counts
+/// in no statistic (#497): each counts in BM25's statistics as an own held
+/// row does, read by the primary key.
 const POSTINGS_INSTRUCTIONS: &str = "SELECT m.id, m.search_len FROM memories m \
-     WHERE m.tenant_id = $1 AND m.id = ANY($2::uuid[]) AND NOT m.retirement";
+     WHERE m.tenant_id = $1 AND m.id = ANY($2::uuid[]) AND NOT m.retirement \
+       AND m.status IN ('promoted', 'held')";
 
 /// Each token of `$3`'s document frequency among the own held rows `$2`,
 /// from their postings by the `(memory_id)` index.
@@ -1571,13 +1588,13 @@ fn bm25_postings_sql_within(anchor: &str) -> String {
          {EXPIRED_IDS}, \
          top AS (SELECT memory_id FROM gen \
                  WHERE memory_id NOT IN (SELECT id FROM expired) GROUP BY memory_id \
-                 ORDER BY sum(c)::float4 DESC, memory_id ASC LIMIT $11), \
+                 ORDER BY sum(c ORDER BY w COLLATE \"C\")::float4 DESC, memory_id ASC LIMIT $11), \
          scored AS (SELECT p.memory_id, q.w, max({POSTING_CONTRIBUTION}) AS c \
                     FROM top JOIN search_postings p ON p.memory_id = top.memory_id \
                     JOIN q ON q.token_id = p.token_id \
                     WHERE p.tenant_id = $1 AND p.kind = 1 AND p.token_id = ANY($6::int8[]) \
                     GROUP BY p.memory_id, q.w), \
-         ranked AS (SELECT memory_id, sum(c) AS score, array_agg(w ORDER BY w COLLATE \"C\") AS words \
+         ranked AS (SELECT memory_id, sum(c ORDER BY w COLLATE \"C\") AS score, array_agg(w ORDER BY w COLLATE \"C\") AS words \
                     FROM scored GROUP BY memory_id) \
          SELECT r.memory_id AS id, m.body_bytes, m.kind, r.score::float4 AS score, r.words AS matched \
          FROM ranked r JOIN memories m ON m.tenant_id = $1 AND m.id = r.memory_id \
@@ -1620,9 +1637,9 @@ fn bm25_postings_units_sql_within(anchor: &str) -> String {
          gen AS (SELECT p.memory_id, q.w, max({POSTING_CONTRIBUTION}) AS c \
                  FROM p JOIN q ON q.token_id = p.token_id GROUP BY p.memory_id, q.w), \
          {EXPIRED_IDS}, \
-         top_w AS (SELECT memory_id, sum(c)::float4 AS s FROM gen \
+         top_w AS (SELECT memory_id, sum(c ORDER BY w COLLATE \"C\")::float4 AS s FROM gen \
                    WHERE memory_id NOT IN (SELECT id FROM expired) GROUP BY memory_id \
-                   ORDER BY sum(c)::float4 DESC, memory_id ASC LIMIT $11), \
+                   ORDER BY sum(c ORDER BY w COLLATE \"C\")::float4 DESC, memory_id ASC LIMIT $11), \
          pd AS (SELECT p.memory_id, p.ordinal, p.token_id, p.weight, p.doc_len FROM search_postings p \
                 WHERE p.tenant_id = $1 AND p.kind = 1 AND p.token_id = ANY($10::int8[]) \
                   AND p.workspace_id = ANY($2::uuid[]) AND p.state = 1 \
@@ -1633,7 +1650,7 @@ fn bm25_postings_units_sql_within(anchor: &str) -> String {
                   AND p.token_id = ANY($10::int8[]) AND p.ordinal >= 0{anchor}), \
          gen_d AS (SELECT p.memory_id, p.ordinal, q.w, max({POSTING_CONTRIBUTION}) AS c \
                    FROM pd p JOIN q ON q.token_id = p.token_id GROUP BY p.memory_id, p.ordinal, q.w), \
-         units_d AS (SELECT memory_id, ordinal, sum(c)::float4 AS s FROM gen_d \
+         units_d AS (SELECT memory_id, ordinal, sum(c ORDER BY w COLLATE \"C\")::float4 AS s FROM gen_d \
                      WHERE memory_id NOT IN (SELECT id FROM expired) GROUP BY memory_id, ordinal), \
          top AS (SELECT memory_id, ordinal, more_passages FROM ( \
                    SELECT memory_id, (-1)::int4 AS ordinal, s, 0::int8 AS more_passages FROM top_w \
@@ -1649,10 +1666,10 @@ fn bm25_postings_units_sql_within(anchor: &str) -> String {
                     JOIN q ON q.token_id = p.token_id \
                     WHERE p.tenant_id = $1 AND p.kind = 1 AND p.token_id = ANY($6::int8[]) \
                     GROUP BY p.memory_id, p.ordinal, q.w), \
-         ranked AS (SELECT memory_id, ordinal, sum(c) AS score, array_agg(w ORDER BY w COLLATE \"C\") AS words \
+         ranked AS (SELECT memory_id, ordinal, sum(c ORDER BY w COLLATE \"C\") AS score, array_agg(w ORDER BY w COLLATE \"C\") AS words \
                     FROM scored GROUP BY memory_id, ordinal) \
          SELECT r.memory_id AS id, r.ordinal, COALESCE(d.body_bytes, m.body_bytes) AS body_bytes, \
-                r.score::float4 AS score, r.words AS matched, top.more_passages \
+                m.kind, r.score::float4 AS score, r.words AS matched, top.more_passages \
          FROM ranked r JOIN top ON top.memory_id = r.memory_id AND top.ordinal = r.ordinal \
          JOIN memories m ON m.tenant_id = $1 AND m.id = r.memory_id \
          LEFT JOIN document_passages d \
@@ -1695,7 +1712,7 @@ fn sparse_sql_within(anchor: &str) -> String {
      hit AS (SELECT p.memory_id, p.ordinal, q.piece, q.w * p.weight::float8 AS c, p.doc_len = 1 AS in_text \
              FROM p JOIN q ON q.token_id = p.token_id), \
      {EXPIRED_IDS}, \
-     units AS (SELECT memory_id, ordinal, sum(c) AS score FROM hit \
+     units AS (SELECT memory_id, ordinal, sum(c ORDER BY piece COLLATE \"C\", c) AS score FROM hit \
                WHERE memory_id NOT IN (SELECT id FROM expired) GROUP BY memory_id, ordinal \
                HAVING NOT $8 OR count(*) = $9), \
      top AS (SELECT memory_id, ordinal, score, more_passages FROM ( \
@@ -2666,7 +2683,9 @@ const MEMORY_COLUMNS: &str = "m.id, m.tenant_id, m.workspace_id, m.claim_key, m.
      AS created_at_signed, \
      to_char(m.promoted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS promoted_at_signed, \
-     m.approver_used_by, m.approver_same_user, m.admin_fix_id, m.admin_fix_confirmed, m.admin_fix_same_user, \
+     to_char(m.decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+     AS decided_at_signed, \
+     m.approver_used_by, m.approver_same_user, m.approver_person, m.admin_fix_id, m.admin_fix_confirmed, m.admin_fix_same_user, \
      m.admin_fix_reverted, \
      CASE WHEN m.admin_fix_id IS NOT NULL THEN (SELECT f.act FROM admin_fixes f \
           WHERE f.tenant_id = m.tenant_id AND f.id = m.admin_fix_id) END AS admin_fix_act, \
@@ -2676,6 +2695,19 @@ const MEMORY_COLUMNS: &str = "m.id, m.tenant_id, m.workspace_id, m.claim_key, m.
      END AS admin_fix_at_signed, \
      to_char(m.approved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS approved_at_signed";
+
+/// [`MEMORY_COLUMNS`], or with `bodies` false the same columns with no
+/// body and no search text, which carries a titled version's body: a
+/// listing that serves no text reads none (ADR-0080 d11; #486).
+fn memory_columns(bodies: bool) -> String {
+    if bodies {
+        MEMORY_COLUMNS.to_owned()
+    } else {
+        MEMORY_COLUMNS
+            .replacen("m.claim, ", "''::text AS claim, ", 1)
+            .replacen("m.search_text, ", "NULL::text AS search_text, ", 1)
+    }
+}
 
 /// R2 by person in SQL, over `m` and the reviewer key `{key}`: true for a
 /// row whose author's person, recorded at its write (`m.author_person`,
@@ -2789,6 +2821,7 @@ fn memory_from_row(row: &PgRow) -> Result<MemoryRecord, StoreError> {
     let claim_digest: Vec<u8> = row.try_get("claim_digest").map_err(backend)?;
     let created: String = row.try_get("created_at_signed").map_err(backend)?;
     let promoted: Option<String> = row.try_get("promoted_at_signed").map_err(backend)?;
+    let decided: Option<String> = row.try_get("decided_at_signed").map_err(backend)?;
     let severity: Option<String> = row.try_get("severity").map_err(backend)?;
     let guardrail = severity
         .map(|word| {
@@ -2814,6 +2847,11 @@ fn memory_from_row(row: &PgRow) -> Result<MemoryRecord, StoreError> {
         status: status_from_str(&status)?,
         is_tip: row.try_get("is_tip").map_err(backend)?,
         promoted_at: promoted
+            .as_deref()
+            .map(EventTime::parse)
+            .transpose()
+            .map_err(backend)?,
+        decided_at: decided
             .as_deref()
             .map(EventTime::parse)
             .transpose()
@@ -2979,6 +3017,7 @@ fn approval_from_row(row: &PgRow) -> Result<Option<Approval>, StoreError> {
         return Ok(Some(Approval {
             used_by: UsedBy::Person,
             same_user: Some(same_user.unwrap_or(false)),
+            person: Some(true),
             at: EventTime::parse(&at).map_err(backend)?,
             fix: Some(oml_app::types::FixMark {
                 fix_id,
@@ -2997,6 +3036,7 @@ fn approval_from_row(row: &PgRow) -> Result<Option<Approval>, StoreError> {
     Ok(Some(Approval {
         used_by: used_by_from_str(&used_by)?,
         same_user: row.try_get("approver_same_user").map_err(backend)?,
+        person: row.try_get("approver_person").map_err(backend)?,
         at: EventTime::parse(&at).map_err(backend)?,
         fix: None,
     }))
@@ -3005,7 +3045,8 @@ fn approval_from_row(row: &PgRow) -> Result<Option<Approval>, StoreError> {
 /// A row's `kind` column as the kind it names; a kind this build does not
 /// know fails the read by name rather than being guessed.
 /// A statement that selects no `kind` leaves it to [`PgStore::fill_kinds`],
-/// which reads every candidate's kind before the list is returned.
+/// which reads every candidate's kind before the list is returned; the
+/// `time` and postings statements select it, and skip that read (#497).
 fn kind_of_row(row: &PgRow) -> Result<MemoryKind, StoreError> {
     let Ok(kind) = row.try_get::<String, _>("kind") else {
         return Ok(MemoryKind::Memory);
@@ -3324,10 +3365,26 @@ fn workspace_from_row(row: &PgRow) -> Result<WorkspaceRecord, StoreError> {
     })
 }
 
+/// Whether the `api_keys` row is a tenant key whose accepted link names a
+/// person disabled now: its linked user root's name holds a disabled
+/// allowlist entry (ADR-0085 R7 of 2026-12-03). A key read selects it as
+/// `linked_person_disabled`, so resolving a key costs no call more (#587);
+/// it reads `workspaces` and `web_emails` under the tenant's row security.
+macro_rules! linked_person_disabled_sql {
+    () => {
+        "(api_keys.user_root_id IS NULL \
+     AND api_keys.linked_user_id IS NOT NULL AND EXISTS (SELECT 1 FROM workspaces w \
+     JOIN web_emails e ON e.tenant_id = w.tenant_id AND e.user_name::text = w.name::text \
+     WHERE w.tenant_id = api_keys.tenant_id AND w.id = api_keys.linked_user_id \
+     AND w.user_root AND e.disabled_at IS NOT NULL))"
+    };
+}
+
 /// The `api_keys` columns a key read selects. `revoked_at` and
 /// `expires_at` come back through `to_char` in the fixed-width signed form,
 /// as a memory's `promoted_at` does, so `EventTime` round-trips exactly.
-const KEY_COLUMNS: &str = "id, tenant_id, role, principal, used_by, default_workspace_id, \
+const KEY_COLUMNS: &str = concat!(
+    "id, tenant_id, role, principal, used_by, default_workspace_id, \
      issued_by, hash, credential, name, crew_id, user_root_id, session_for, guardrail_scope, \
      profile, requests_per_minute, linked_user_id, link_pending_user_id, pending_act_id, \
      suspended_cause, suspended_act_id, issuer_person::text AS issuer_person, binding, \
@@ -3336,7 +3393,10 @@ const KEY_COLUMNS: &str = "id, tenant_id, role, principal, used_by, default_work
      to_char(revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS revoked_at_signed, \
      to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-     AS expires_at_signed";
+     AS expires_at_signed, ",
+    linked_person_disabled_sql!(),
+    " AS linked_person_disabled"
+);
 
 /// A claim edge's columns, `e` the edge and `k` its proposer's key row;
 /// `created_at` comes back through `to_char` in the fixed-width signed
@@ -3535,6 +3595,7 @@ fn key_from_row(row: &PgRow) -> Result<KeyRecord, StoreError> {
                 .map_err(backend)?,
         )
         .map_err(|e| StoreError::Backend(format!("api_keys.binding: {e}")))?,
+        linked_person_disabled: row.try_get("linked_person_disabled").map_err(backend)?,
     })
 }
 
@@ -4074,6 +4135,9 @@ async fn insert_memory(
         .execute(&mut **tx)
         .await
         .map_err(backend)?;
+        if let Some(person) = approval.person {
+            set_approver_person(tx, m.tenant_id, m.memory_id, person).await?;
+        }
     }
     Ok(())
 }
@@ -4092,19 +4156,57 @@ async fn enqueue_review(
     Ok(())
 }
 
-async fn set_memory_status(
+/// Whether the approving key was a person's reviewer key, in its own
+/// statement, written only where the schema keeps it, as the migration laws
+/// send a schema before migration 0095 (ADR-0080 d16; #460).
+async fn set_approver_person(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    memory_id: Uuid,
+    person: bool,
+) -> Result<(), StoreError> {
+    let keeps: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_attribute \
+         WHERE attrelid = 'memories'::regclass AND attname = 'approver_person' \
+           AND NOT attisdropped)",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(backend)?;
+    if !keeps {
+        return Ok(());
+    }
+    sqlx::query("UPDATE memories SET approver_person = $3 WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant_id)
+        .bind(memory_id)
+        .bind(person)
+        .execute(&mut **tx)
+        .await
+        .map_err(backend)?;
+    Ok(())
+}
+
+/// A held version rejected or withdrawn: its state, and the instant of the
+/// event that ended it, which the author's own read serves (ADR-0083 d15;
+/// #487); it leaves the review queue.
+async fn end_held_memory(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
     memory_id: Uuid,
     status: MemoryStatus,
+    at: &EventTime,
 ) -> Result<(), StoreError> {
-    sqlx::query("UPDATE memories SET status = $3 WHERE tenant_id = $1 AND id = $2")
-        .bind(tenant_id)
-        .bind(memory_id)
-        .bind(status.as_str())
-        .execute(&mut **tx)
-        .await
-        .map_err(backend)?;
+    sqlx::query(
+        "UPDATE memories SET status = $3, decided_at = ($4)::timestamptz \
+         WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(memory_id)
+    .bind(status.as_str())
+    .bind(at.as_str())
+    .execute(&mut **tx)
+    .await
+    .map_err(backend)?;
     sqlx::query("DELETE FROM review_queue WHERE tenant_id = $1 AND memory_id = $2")
         .bind(tenant_id)
         .bind(memory_id)
@@ -4168,6 +4270,9 @@ async fn promote_memory(
             .bind(approval.at.as_str());
     }
     promote.execute(&mut **tx).await.map_err(backend)?;
+    if let Some(person) = approval.and_then(|a| a.person) {
+        set_approver_person(tx, tenant_id, memory_id, person).await?;
+    }
     sqlx::query("DELETE FROM review_queue WHERE tenant_id = $1 AND memory_id = $2")
         .bind(tenant_id)
         .bind(memory_id)
@@ -4690,7 +4795,8 @@ async fn apply_fold(
         // a verdict short of the policy's k is journalled, metadata unchanged.
         MetadataFold::TenantGenesis { .. }
         | MetadataFold::VerdictRecorded { .. }
-        | MetadataFold::AdminRead => {}
+        | MetadataFold::AdminRead
+        | MetadataFold::SigningKeyRotated => {}
         MetadataFold::AdminMemoryRead {
             investigation_id,
             key_id,
@@ -4835,6 +4941,25 @@ async fn apply_fold(
         }
         MetadataFold::AdminAct(act) => {
             fold_admin_act(tx, tenant_id, &act, seq, at).await?;
+        }
+        MetadataFold::AdminActEffectKept { act_id, effect } => {
+            // A pending act's first of two confirmations (ADR-0097 d5;
+            // amendment of 2026-12-03, answer 33).
+            let kept = sqlx::query(
+                "UPDATE admin_acts SET effect = $3 \
+                  WHERE tenant_id = $1 AND id = $2 AND state = 'pending_confirmation'",
+            )
+            .bind(tenant_id)
+            .bind(act_id)
+            .bind(&effect)
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if kept.rows_affected() != 1 {
+                return Err(StoreError::Backend(format!(
+                    "admin act {act_id} is not pending"
+                )));
+            }
         }
         MetadataFold::AdminFixRecorded(fix) => {
             // The fix's row, unconfirmed, and its mark on the version it
@@ -5186,6 +5311,31 @@ async fn apply_fold(
             .await
             .map_err(backend)?;
         }
+        MetadataFold::ExportPolicySet(policy) => {
+            sqlx::query("UPDATE tenants SET export_policy = $2 WHERE id = $1")
+                .bind(tenant_id)
+                .bind(policy.as_str())
+                .execute(&mut **tx)
+                .await
+                .map_err(backend)?;
+        }
+        MetadataFold::ExportAllowanceSet(allowance) => {
+            sqlx::query(
+                "INSERT INTO export_allowances (tenant_id, workspace_id, until, set_by_key_id, event_id) \
+                 VALUES ($1, $2, ($3)::timestamptz, $4, $5) \
+                 ON CONFLICT (tenant_id, workspace_id) DO UPDATE \
+                 SET until = EXCLUDED.until, set_by_key_id = EXCLUDED.set_by_key_id, \
+                     event_id = EXCLUDED.event_id",
+            )
+            .bind(tenant_id)
+            .bind(allowance.workspace_id)
+            .bind(allowance.until.as_ref().map(EventTime::as_str))
+            .bind(allowance.set_by_key_id)
+            .bind(event_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+        }
         MetadataFold::WorkspaceFederationSet {
             workspace_id,
             accept_federated,
@@ -5395,6 +5545,25 @@ async fn apply_fold(
                 ));
             }
             fold_sole_admin(tx, tenant_id).await?;
+        }
+        MetadataFold::WebEntryRestored {
+            fold,
+            email_hash,
+            admin_since,
+        } => {
+            Box::pin(apply_fold(tx, tenant_id, event_id, seq, at, *fold)).await?;
+            // The restored flag keeps the acceptance the act took away, so
+            // the seven-day count does not restart (ADR-0097 d8, d11; #536).
+            sqlx::query(
+                "UPDATE web_emails SET admin_since = ($3)::timestamptz \
+                 WHERE tenant_id = $1 AND email_hash = $2 AND admin_since IS NOT NULL",
+            )
+            .bind(tenant_id)
+            .bind(email_hash.0.to_vec())
+            .bind(admin_since.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
         }
         MetadataFold::WebEmailAccepted {
             email_hash,
@@ -6224,10 +6393,10 @@ async fn apply_fold(
             promote_memory(tx, tenant_id, memory_id, at, approval.as_deref()).await?;
         }
         MetadataFold::MemoryRejected { memory_id } => {
-            set_memory_status(tx, tenant_id, memory_id, MemoryStatus::Rejected).await?;
+            end_held_memory(tx, tenant_id, memory_id, MemoryStatus::Rejected, at).await?;
         }
         MetadataFold::MemoryWithdrawn { memory_id } => {
-            set_memory_status(tx, tenant_id, memory_id, MemoryStatus::Withdrawn).await?;
+            end_held_memory(tx, tenant_id, memory_id, MemoryStatus::Withdrawn, at).await?;
         }
         MetadataFold::MemoryDemoted {
             memory_id,
@@ -6929,13 +7098,14 @@ async fn fold_connection_revoked(
 // ---------------------------------------------------------------------------
 
 /// An account's counters as `usage_accounts` reads them: root, profile and
-/// seven counts.
-type CounterRow = (Uuid, Option<String>, i64, i64, i64, i64, i64, i64, i64);
-/// A ledger row as read: root, day, profile and seven counts.
+/// eight counts.
+type CounterRow = (Uuid, Option<String>, i64, i64, i64, i64, i64, i64, i64, i64);
+/// A ledger row as read: root, day, profile and eight counts.
 type LedgerTuple = (
     Uuid,
     String,
     Option<String>,
+    i64,
     i64,
     i64,
     i64,
@@ -6960,13 +7130,13 @@ type DriftRow = (
     i64,
     i64,
 );
-/// Seven counts in [`Meter::ALL`]'s order.
-type Counts = (i64, i64, i64, i64, i64, i64, i64);
+/// Eight counts in [`Meter::ALL`]'s order.
+type Counts = (i64, i64, i64, i64, i64, i64, i64, i64);
 
-/// Seven counts in [`Meter::ALL`]'s order as a usage; a negative count,
+/// Eight counts in [`Meter::ALL`]'s order as a usage; a negative count,
 /// which only a drifted counter holds, reads as zero.
 fn usage_of(
-    (memories, text_bytes, writes, recalls, keys, connections, workspaces): Counts,
+    (memories, text_bytes, writes, recalls, keys, connections, workspaces, test_runs): Counts,
 ) -> oml_app::types::UserUsage {
     let n = |v: i64| u64::try_from(v).unwrap_or(0);
     oml_app::types::UserUsage {
@@ -6977,6 +7147,7 @@ fn usage_of(
         keys: n(keys),
         connections: n(connections),
         workspaces: n(workspaces),
+        test_runs: n(test_runs),
     }
 }
 
@@ -7291,9 +7462,11 @@ async fn meter_plan(
         | MetadataFold::FindingsRecorded { .. }
         | MetadataFold::WebEmailAllowed(_)
         | MetadataFold::WebEmailChanged { .. }
+        | MetadataFold::WebEntryRestored { .. }
         | MetadataFold::WebEmailAccepted { .. }
         | MetadataFold::WebEmailRemoved { .. }
         | MetadataFold::AdminRead
+        | MetadataFold::SigningKeyRotated
         | MetadataFold::AdminMemoryRead { .. }
         | MetadataFold::NoticeWritten { .. }
         | MetadataFold::NoticeDismissed { .. }
@@ -7305,6 +7478,7 @@ async fn meter_plan(
         | MetadataFold::AdminFixRecorded(_)
         | MetadataFold::AdminFixSettled { .. }
         | MetadataFold::AdminAct(_)
+        | MetadataFold::AdminActEffectKept { .. }
         // An import's end moves no meter: each version it wrote was
         // metered by its own commit (ADR-0084 d15).
         | MetadataFold::WorkspaceImported(_)
@@ -7337,6 +7511,8 @@ async fn meter_plan(
         | MetadataFold::SearchDefaultSet { .. }
         | MetadataFold::TelemetrySettingsSet { .. }
         | MetadataFold::FederationPolicySet(_)
+        | MetadataFold::ExportPolicySet(_)
+        | MetadataFold::ExportAllowanceSet(_)
         | MetadataFold::WorkspaceFederationSet { .. }
         | MetadataFold::WorkspacePublicSet { .. } => {}
         // The `exports` meter is a flow the fold counts itself, held under
@@ -7393,6 +7569,7 @@ async fn apply_meters(
             Meter::Connections => 4,
             Meter::Workspaces => 5,
             Meter::Recalls => unreachable!("no fold counts a recall"),
+            Meter::TestRuns => unreachable!("a test run is counted by its own fold"),
         };
         accounts.entry(root).or_default()[slot] += delta;
     }
@@ -7645,11 +7822,12 @@ impl PgStore {
         let appended = sqlx::query(
             "INSERT INTO usage_daily (tenant_id, user_root, day, profile, memories, text_bytes, \
                                       writes, recalls, keys, connections, exports, workspaces, \
-                                      recorded_at) \
+                                      test_runs, recorded_at) \
              SELECT m.tenant_id, m.user_root, d.day::date, coalesce(p.profile, $5), \
                     m.memories, m.text_bytes, \
                     coalesce(a.writes, 0), coalesce(a.recalls, 0), m.keys, m.connections, \
-                    coalesce(a.exports, 0), m.workspaces, ($3)::timestamptz \
+                    coalesce(a.exports, 0), m.workspaces, coalesce(a.test_runs, 0), \
+                    ($3)::timestamptz \
                FROM account_meters m \
                CROSS JOIN LATERAL generate_series( \
                    greatest(coalesce((SELECT max(u.day) + 1 FROM usage_daily u \
@@ -8271,6 +8449,8 @@ impl PgStore {
             };
         // The offered instructions count as the own held rows do, and are
         // candidates when their kind is asked (ADR-0092 d3, d4).
+        // Only those still promoted or held are read (#497).
+        let mut live_offered: BTreeSet<Uuid> = BTreeSet::new();
         if !scope.instructions.is_empty() {
             let offered: Vec<(Uuid, i32)> = sqlx::query_as(POSTINGS_INSTRUCTIONS)
                 .bind(scope.tenant_id)
@@ -8278,6 +8458,7 @@ impl PgStore {
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(backend)?;
+            live_offered.extend(offered.iter().map(|(id, _)| *id));
             held.extend(
                 offered
                     .into_iter()
@@ -8301,7 +8482,13 @@ impl PgStore {
             .iter()
             .filter(|(.., kind)| scope.kinds.contains(&kind.as_str()))
             .map(|(id, ..)| *id)
-            .chain(scope.candidate_instructions.iter().copied())
+            .chain(
+                scope
+                    .candidate_instructions
+                    .iter()
+                    .copied()
+                    .filter(|id| live_offered.contains(id)),
+            )
             .collect();
         held_ids.sort_unstable();
         held_ids.dedup();
@@ -8697,7 +8884,18 @@ impl Retriever for PgStore {
                     .collect::<Result<Vec<_>, _>>()?
             }
         };
-        let candidates = Self::fill_kinds(&mut tx, tenant_id, candidates).await?;
+        // `time` and the postings statement select each candidate's kind;
+        // every other list reads it by the primary key (#497).
+        let kinds_selected = match kind {
+            RetrieverKind::Time => true,
+            RetrieverKind::Bm25Postings => access == Access::Postings,
+            _ => false,
+        };
+        let candidates = if kinds_selected {
+            candidates
+        } else {
+            Self::fill_kinds(&mut tx, tenant_id, candidates).await?
+        };
         tx.commit().await.map_err(backend)?;
         Ok(Retrieved {
             terms,
@@ -9147,7 +9345,16 @@ impl PgStore {
                     .map(|(id, ..)| id)
                     .collect()
             };
-        held.extend(scope.candidate_instructions.iter().copied());
+        // The offered instructions still promoted or held (#497).
+        if !scope.candidate_instructions.is_empty() {
+            let live: Vec<(Uuid, i32)> = sqlx::query_as(POSTINGS_INSTRUCTIONS)
+                .bind(scope.tenant_id)
+                .bind(scope.candidate_instructions)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(backend)?;
+            held.extend(live.into_iter().map(|(id, _)| id));
+        }
         let tokens: Vec<i64> = query.sparse.iter().map(|t| i64::from(t.token_id)).collect();
         let weights: Vec<f64> = query.sparse.iter().map(|t| f64::from(t.weight)).collect();
         let pieces: Vec<&str> = query.sparse.iter().map(|t| t.piece.as_str()).collect();
@@ -10200,6 +10407,37 @@ impl JournalStore for PgStore {
         rows.iter().map(import_from_row).collect()
     }
 
+    async fn ended_imports(
+        &self,
+        tenant_id: Uuid,
+        workspace: Option<Uuid>,
+        before: Option<(&EventTime, Uuid)>,
+        limit: usize,
+    ) -> Result<Vec<oml_app::types::ImportRecord>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        // An admin read, a page at a time: the tenant's imports are not
+        // indexed by `created_at` alone, so this scans the tenant's rows
+        // (ADR-0089, note of 2026-12-04; #555).
+        let rows = sqlx::query(&format!(
+            "SELECT {IMPORT_COLUMNS} FROM imports i \
+              WHERE i.tenant_id = $1 AND i.state <> 'running' \
+                AND ($2::uuid IS NULL OR i.target_workspace_id = $2) \
+                AND ($3::text IS NULL OR (i.created_at, i.id) < (($3)::timestamptz, $4)) \
+              ORDER BY i.created_at DESC, i.id DESC LIMIT $5"
+        ))
+        .bind(tenant_id)
+        .bind(workspace)
+        .bind(before.map(|(at, _)| at.as_str().to_owned()))
+        .bind(before.map(|(_, id)| id))
+        .bind(i64::try_from(limit).map_err(backend)?)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.iter().map(import_from_row).collect()
+    }
+
     async fn import_stats(
         &self,
         tenant_id: Uuid,
@@ -10299,6 +10537,36 @@ impl JournalStore for PgStore {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         Ok(allowed)
+    }
+
+    async fn export_allowances(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<oml_app::types::ExportAllowance>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows: Vec<(Uuid, Option<String>, Uuid)> = sqlx::query_as(
+            "SELECT workspace_id, \
+                    to_char(until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
+                    set_by_key_id \
+               FROM export_allowances WHERE tenant_id = $1 ORDER BY workspace_id",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.into_iter()
+            .map(|(workspace_id, until, set_by_key_id)| {
+                Ok(oml_app::types::ExportAllowance {
+                    workspace_id,
+                    until: until
+                        .map(|u| EventTime::parse(&u).map_err(backend))
+                        .transpose()?,
+                    set_by_key_id,
+                })
+            })
+            .collect()
     }
 
     async fn export_versions(
@@ -10411,10 +10679,11 @@ impl JournalStore for PgStore {
             "SELECT coalesce(m.memories, 0), coalesce(m.text_bytes, 0), \
                     coalesce(a.writes, 0), coalesce(a.recalls, 0), \
                     coalesce(m.keys, 0), coalesce(m.connections, 0), \
-                    coalesce(m.workspaces, 0) \
+                    coalesce(m.workspaces, 0), coalesce(a.test_runs, 0) \
                FROM (SELECT 1) one \
                LEFT JOIN account_meters m ON m.tenant_id = $1 AND m.user_root = $2 \
-               LEFT JOIN (SELECT sum(writes)::bigint AS writes, sum(recalls)::bigint AS recalls \
+               LEFT JOIN (SELECT sum(writes)::bigint AS writes, sum(recalls)::bigint AS recalls, \
+                                 sum(test_runs)::bigint AS test_runs \
                             FROM account_activity \
                            WHERE tenant_id = $1 AND user_root = $2 \
                              AND day >= ($3)::date AND day < ($4)::date) a ON true",
@@ -10494,12 +10763,13 @@ impl JournalStore for PgStore {
         let rows: Vec<CounterRow> = sqlx::query_as(
             "SELECT m.user_root, p.profile, m.memories, m.text_bytes, \
                     coalesce(a.writes, 0), coalesce(a.recalls, 0), m.keys, m.connections, \
-                    m.workspaces \
+                    m.workspaces, coalesce(a.test_runs, 0) \
                FROM account_meters m \
                LEFT JOIN account_profiles p \
                  ON p.tenant_id = m.tenant_id AND p.user_root = m.user_root \
                LEFT JOIN (SELECT user_root, sum(writes)::bigint AS writes, \
-                                 sum(recalls)::bigint AS recalls \
+                                 sum(recalls)::bigint AS recalls, \
+                                 sum(test_runs)::bigint AS test_runs \
                             FROM account_activity \
                            WHERE tenant_id = $1 AND day >= ($2)::date AND day < ($3)::date \
                            GROUP BY user_root) a ON a.user_root = m.user_root \
@@ -10515,10 +10785,10 @@ impl JournalStore for PgStore {
         Ok(rows
             .into_iter()
             .map(
-                |(user_root, profile, a, b, c, d, e, f, g)| oml_app::types::AccountCounters {
+                |(user_root, profile, a, b, c, d, e, f, g, h)| oml_app::types::AccountCounters {
                     user_root,
                     profile,
-                    usage: usage_of((a, b, c, d, e, f, g)),
+                    usage: usage_of((a, b, c, d, e, f, g, h)),
                 },
             )
             .collect())
@@ -10533,7 +10803,7 @@ impl JournalStore for PgStore {
         set_tenant(&mut tx, tenant_id).await?;
         let rows: Vec<LedgerTuple> = sqlx::query_as(
             "SELECT user_root, day::text, profile, memories, text_bytes, writes, recalls, \
-                        keys, connections, workspaces \
+                        keys, connections, workspaces, test_runs \
                    FROM usage_daily \
                   WHERE tenant_id = $1 AND day >= ($2)::date AND day < ($3)::date \
                   ORDER BY day, user_root",
@@ -10548,11 +10818,11 @@ impl JournalStore for PgStore {
         Ok(rows
             .into_iter()
             .map(
-                |(user_root, day, profile, a, b, c, d, e, f, g)| oml_app::types::LedgerRow {
+                |(user_root, day, profile, a, b, c, d, e, f, g, h)| oml_app::types::LedgerRow {
                     user_root,
                     day,
                     profile,
-                    usage: usage_of((a, b, c, d, e, f, g)),
+                    usage: usage_of((a, b, c, d, e, f, g, h)),
                 },
             )
             .collect())
@@ -11352,13 +11622,7 @@ impl JournalStore for PgStore {
         set_tenant(&mut tx, tenant_id).await?;
         // A listing that serves no body selects none (ADR-0080 d11), nor
         // the search text, which carries a titled version's body.
-        let columns = if bodies {
-            MEMORY_COLUMNS.to_owned()
-        } else {
-            MEMORY_COLUMNS
-                .replacen("m.claim, ", "''::text AS claim, ", 1)
-                .replacen("m.search_text, ", "NULL::text AS search_text, ", 1)
-        };
+        let columns = memory_columns(bodies);
         // The promoted served tips of the kind on the named nodes,
         // never a retirement version, the held versions the calling key
         // authored there, and every held version on the nodes inside an
@@ -11393,8 +11657,11 @@ impl JournalStore for PgStore {
         limit: usize,
     ) -> Result<Vec<MemoryRecord>, StoreError> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        // A body-less listing selects no body (#486), as `instruction_rows`
+        // does (ADR-0080 d11).
         let mut sql = QueryBuilder::<Postgres>::new(format!(
-            "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.tenant_id = "
+            "SELECT {} FROM memories m WHERE m.tenant_id = ",
+            memory_columns(filter.bodies)
         ));
         sql.push_bind(tenant_id);
         push_listing_predicate(&mut sql, filter, false);
@@ -11463,18 +11730,13 @@ impl JournalStore for PgStore {
     ) -> Result<ClaimKeyState, StoreError> {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
-        let row = sqlx::query(
-            "SELECT max(version) AS greatest, \
-                    coalesce(bool_or(status IN ('held', 'promoted')), false) AS live, \
-                    coalesce(bool_or(status = 'demoted'), false) AS demoted \
-             FROM memories WHERE tenant_id = $1 AND workspace_id = $2 AND claim_key = $3",
-        )
-        .bind(tenant_id)
-        .bind(workspace_id)
-        .bind(claim_key)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(backend)?;
+        let row = sqlx::query(CLAIM_KEY_STATE_SQL)
+            .bind(tenant_id)
+            .bind(workspace_id)
+            .bind(claim_key)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         let greatest: Option<i32> = row.try_get("greatest").map_err(backend)?;
         let version = |v: i32| {
@@ -11503,8 +11765,10 @@ impl JournalStore for PgStore {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         set_tenant(&mut tx, tenant_id).await?;
         // The instruction class is read off the domain, as the queue read
-        // reads it; `approver_used_by` is the approving key's attestation,
-        // and a row with none is counted (ADR-0080 d16; #436).
+        // reads it; `approver_person` is whether the approving key was a
+        // person's reviewer key, so a person's key that had a crew or a
+        // profile is counted, and a row with none is counted (ADR-0080
+        // d16; #436, #460).
         let instructions: Vec<&str> = MemoryKind::ALL
             .iter()
             .filter(|k| k.class().needs_person())
@@ -11535,7 +11799,7 @@ impl JournalStore for PgStore {
                                                       AND q.memory_id = m.id)), \
                     count(*) FILTER (WHERE status = 'promoted' AND is_tip \
                                        AND NOT retirement AND kind = ANY($3::text[]) \
-                                       AND approver_used_by IS DISTINCT FROM 'person'), \
+                                       AND approver_person IS NOT TRUE), \
                     count(*) FILTER (WHERE status = 'held' AND replaces_artifact_id IS NOT NULL \
                                        AND NOT EXISTS (SELECT 1 FROM memories t \
                                                         WHERE t.tenant_id = m.tenant_id \
@@ -11902,11 +12166,17 @@ impl JournalStore for PgStore {
             .execute(&mut *tx)
             .await
             .map_err(backend)?;
-        let oldest: Option<String> =
-            sqlx::query_scalar("SELECT to_char(min(day), 'YYYY-MM-DD') FROM key_authentications")
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(backend)?;
+        // The newest heartbeat days, oldest first (0090; answer 35 of
+        // 2026-12-03).
+        let mut heartbeat_days: Vec<String> = sqlx::query_scalar(
+            "SELECT to_char(day, 'YYYY-MM-DD') FROM server_heartbeat_days \
+              ORDER BY day DESC LIMIT $1",
+        )
+        .bind(oml_app::types::HEARTBEAT_DAYS_READ)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        heartbeat_days.reverse();
         let installed: String = sqlx::query_scalar(
             "SELECT to_char(installed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
                FROM key_authentications_installed",
@@ -11916,9 +12186,21 @@ impl JournalStore for PgStore {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         Ok(oml_app::types::AuthenticationCoverage {
-            oldest_day: oldest,
+            heartbeat_days,
             installed_at: EventTime::parse(&installed).map_err(backend)?,
         })
+    }
+
+    async fn record_heartbeat(&self, day: &str) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO server_heartbeat_days (day) VALUES (($1)::date) \
+             ON CONFLICT (day) DO NOTHING",
+        )
+        .bind(day)
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(())
     }
 
     async fn purge_authentications(
@@ -12415,8 +12697,28 @@ impl JournalStore for PgStore {
         .fetch_optional(&mut *tx)
         .await
         .map_err(backend)?;
+        let Some(mut key) = row.as_ref().map(key_from_row).transpose()? else {
+            tx.commit().await.map_err(backend)?;
+            return Ok(None);
+        };
+        // Before the tenant is set, row security hides the linked person's
+        // root and entry, so a linked tenant key's person is read again
+        // under its tenant, in this call (ADR-0085 R7; #587).
+        if key.user.is_none() && key.linked_user.is_some() {
+            set_tenant(&mut tx, key.tenant_id).await?;
+            key.linked_person_disabled = sqlx::query_scalar(concat!(
+                "SELECT ",
+                linked_person_disabled_sql!(),
+                " FROM api_keys WHERE tenant_id = $1 AND id = $2"
+            ))
+            .bind(key.tenant_id)
+            .bind(key.key_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(backend)?;
+        }
         tx.commit().await.map_err(backend)?;
-        row.as_ref().map(key_from_row).transpose()
+        Ok(Some(key))
     }
 
     async fn key_by_previous_hash(
@@ -12909,6 +13211,51 @@ impl JournalStore for PgStore {
         release_id: Uuid,
     ) -> Result<Vec<oml_app::domain::release::ReleaseMember>, StoreError> {
         self.pg_release_members(tenant_id, release_id).await
+    }
+
+    async fn stranded_skills(
+        &self,
+        tenant_id: Uuid,
+        limit: usize,
+    ) -> Result<Vec<(Uuid, String)>, StoreError> {
+        // The stranded rule of `scan_backlog`, for kind `skill`, in a claim
+        // with no promoted tip left (ADR-0080 R21; #481).
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT m.workspace_id, m.skill_name FROM memories m \
+              WHERE m.tenant_id = $1 AND m.status = 'held' AND m.kind = 'skill' \
+                AND m.skill_name IS NOT NULL AND m.replaces_artifact_id IS NOT NULL \
+                AND NOT EXISTS (SELECT 1 FROM memories t \
+                                 WHERE t.tenant_id = m.tenant_id \
+                                   AND t.id = m.replaces_artifact_id \
+                                   AND t.status = 'promoted' AND t.is_tip) \
+                AND NOT EXISTS (SELECT 1 FROM memories p \
+                                 WHERE p.tenant_id = m.tenant_id \
+                                   AND p.workspace_id = m.workspace_id \
+                                   AND p.claim_key = m.claim_key \
+                                   AND p.status = 'promoted' AND p.is_tip) \
+              GROUP BY m.workspace_id, m.skill_name \
+              ORDER BY m.workspace_id, m.skill_name COLLATE \"C\" LIMIT $2",
+        )
+        .bind(tenant_id)
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(rows)
+    }
+
+    async fn release_member(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        workspace_id: Uuid,
+        claim_key: &str,
+    ) -> Result<Option<oml_app::domain::release::ReleaseMember>, StoreError> {
+        self.pg_release_member(tenant_id, release_id, workspace_id, claim_key)
+            .await
     }
 
     async fn latest_published(
@@ -14531,6 +14878,11 @@ impl WebStore for PgStore {
         .await
     }
 
+    async fn live_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        self.keys_where(tenant_id, "revoked_at IS NULL AND role <> 'admin'", |q| q)
+            .await
+    }
+
     async fn live_tip_agent_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
         self.keys_where(
             tenant_id,
@@ -15489,6 +15841,34 @@ impl ConnectionStore for PgStore {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         row.as_ref().map(connection_from_row).transpose()
+    }
+}
+
+#[cfg(test)]
+mod summation_order_tests {
+    use super::{bm25_postings_sql, bm25_postings_units_sql, bm25_sql, sparse_sql};
+
+    /// Every score a search statement sums over its words sums them in one
+    /// order, the word's bytes, so a parallel or hash-aggregate plan cannot
+    /// change a float's last digit, nor so the order of two hits (#310).
+    #[test]
+    fn every_search_score_sums_its_words_in_one_order_under_any_plan() {
+        for (name, sql) in [
+            ("bm25", bm25_sql()),
+            ("bm25-postings", bm25_postings_sql()),
+            ("bm25-postings units", bm25_postings_units_sql()),
+            ("sparse", sparse_sql()),
+        ] {
+            let sums: Vec<&str> = sql.split("sum(c").skip(1).collect();
+            assert!(!sums.is_empty(), "{name} sums its contributions");
+            for rest in sums {
+                assert!(
+                    rest.starts_with(" ORDER BY "),
+                    "{name}: an unordered sum: sum(c{}",
+                    &rest[..rest.len().min(40)]
+                );
+            }
+        }
     }
 }
 

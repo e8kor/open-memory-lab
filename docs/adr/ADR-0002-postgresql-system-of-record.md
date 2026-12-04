@@ -7,7 +7,7 @@ answers: why PostgreSQL is the sole system of record and commit point; why each 
 
 # ADR-0002 — PostgreSQL is the system of record: one commit point, per-tenant signed chains, a synchronous journal domain
 
-**Status:** accepted design · 2026-10-29 · [ADR-0023](ADR-0023-install-profiles-and-cluster-mode.md) d13 supersedes d6's every-replica-loads-the-key statement — the signing key is the lead's alone; the attests-the-deployment boundary stands
+**Status:** accepted design · 2026-10-29 · [ADR-0023](ADR-0023-install-profiles-and-cluster-mode.md) d13 supersedes d6's every-replica-loads-the-key statement — the signing key is the lead's alone; the attests-the-deployment boundary stands · amended 2026-12-03 by the operator (d7: the fork check reads each event under the key in force at its seq, and the lead journals a key rotation at start; #466), with the build's readings taken autonomously overnight, for operator confirmation (at the end of this record)
 
 **Release:** partly in v0.1.0; the rest not built ([releases](../changelog.md))
 
@@ -123,3 +123,80 @@ volume.
 | **A singleton signer service** | Reintroduces a single process on the hot write path with its own liveness and failover story. The database already serializes chain assignment; a signer singleton adds an availability dependency and removes nothing from the threat model while every server still handles plaintext. |
 | **Asynchronous replication with fork detection only** | A failover can lose acknowledged signed commits; the fork check (d7) detects the fork but cannot restore the lost suffix, and a journal whose honesty is "we notice when history is gone" is not a system of record. Detection stays as the backstop under d2's quorum guarantee. |
 | **Body plaintext in journal payloads** | Erasure (crypto-shredding) would then require rewriting signed bytes, which breaks the chain — or erasure would be impossible, which breaks the product. Digest-only payloads (d5) are what let R4 ("no silent deletion") and erasure coexist. |
+
+## Amendment of 2026-12-03: a journal key rotation is journalled at start, and every chain check reads the key in force (#466)
+
+The operator decided on 2026-12-03 (the third round of lane B3's report): build rotation first. The
+lead journals `system.signing_key_rotated` at start when its key differs from the chain's last key,
+cross-signed through a `journal.previous_public_key` setting, and the export, the import and every
+chain check verify each event under the key in force at its seq. This amends d7. The readings
+below the decision were taken the night of 2026-12-03 to build it, after the operator said, about
+22:00, "Do things as autonomously as possible over this night"; each is marked **taken
+autonomously overnight, for operator confirmation**.
+
+- **d7a — The key in force (decided by the operator, 2026-12-03).** A chain's rotation events bound
+  which key signed which seq: the key a rotation names as new is in force from that event's seq,
+  and the key it names as old is in force up to the seq before it. The fork check, `oml audit
+  verify-chain`, the import and the domain's verification accept each event only under the key in
+  force at its seq; trial verification against a key set (chain-format.md step 3) remains how the
+  verifier finds the confirmed key, and a chain with no rotation is one key's throughout. A chain
+  that mixes keys with no rotation between them no longer verifies.
+- **d7b — Where the rotation is journalled (taken autonomously overnight, for operator
+  confirmation).** In every tenant's chain whose head the lead's key did not sign, not only in the
+  provider tenant's, as chain-format.md had it: each tenant's chain is verified alone (the events
+  tail, the export, the fork check), so each must carry its own bound. The event is the first the
+  new key signs in that chain, by `oml-server`, its payload `{old_key_id, old_public_key,
+  new_key_id, new_public_key, rotation: "planned", cross_sig, ceremony_ref: null}`. `old_public_key`
+  is added to the catalog's fields so a verifier that confirmed only the new key can read the events
+  before the rotation (chain-format.md: cross-signatures extend the confirmed key in either
+  direction).
+  - *Rejected:* the provider chain alone, which leaves a tenant's export and its tail with no bound.
+- **d7c — The cross-signature is a second setting (taken autonomously overnight, for operator
+  confirmation).** The lead holds only its new key, and a public key vouches for nothing, so the old
+  key's signature over `oml-signing-key-rotation:<new_key_id>:<new_public_key_hex>` is supplied
+  beside `journal.previous_public_key` (64 hex characters) as `journal.previous_key_cross_sig` (128
+  hex characters), made with the old key before it is retired. The lead verifies both before it
+  writes anything. An unplanned rotation, with no cross-signature, is not journalled by the start:
+  trust in such a key restarts out of band, as chain-format.md says, and the start refuses.
+  - *Rejected:* a setting naming the old private key's file, which keeps a retired signing key on
+    the host; and journalling a rotation with no cross-signature, which a forger could write.
+- **d7d — A changed key without its previous key refuses service (taken autonomously overnight, for
+  operator confirmation).** When a chain's head verifies under neither the lead's key nor a
+  configured previous key, or its head verifies under the previous key and the cross-signature is
+  absent or does not verify, the start journals nothing, the fork check fails with the reason
+  `journal_key_changed` and the detail naming which (`no_previous_key`, `previous_key_mismatch` or
+  `cross_sig_invalid`), every write is refused `system.unavailable`, and `/readyz` answers 503 with
+  `checks.journal_key` set to that detail, which `oml doctor` prints as its `journal.key_changed`
+  line. Reads keep flowing, as d7 already has it for a failed fork check.
+  - *Rejected:* exiting the process, which leaves `oml doctor` nothing to read.
+- **d7e — The lake.** No reader in this build replays the lake's bronze events against the journal
+  key; a replay that verifies them reads the key in force by the same rule as d7a.
+
+
+### Note of 2026-12-04: one writes-open state, and the rotation only on a verified chain
+
+Review round 1 of the v0.9.1 bulk found the lead signing on a chain its own start had refused: the
+recovery sweep and two journalled admin reads sealed events after `journal_key_changed`, and the
+rotation was sealed after checking only the head. Both readings below were **taken autonomously
+overnight, for operator confirmation**.
+
+- **d7f — One writes-open state gates every signer.** The start decides once whether the lead may
+  sign: the fork check passed and the journal key needs no rotation it could not journal. Every
+  event the lead seals reads that one state, whatever asked for it: a request, a journalled read
+  (an admin read with its reason is a write), the start's naming and upgrade sweeps, and every
+  background task (the recovery sweep's cancellations, completions and suspensions). With writes
+  closed the seal is refused `system.unavailable` `fork_check_failed` before anything is written,
+  and the recovery sweep skips its signing acts, logging `recovery_sweep_writes_closed` once, so a
+  start refused `journal_key_changed` journals nothing and a later start with the settings can
+  still rotate.
+  - *Rejected:* gating each background task on its own copy of the check, which a new task can
+    forget; and stopping the sweep altogether, which also stops the heartbeat and the purge of old
+    authentication rows, neither of which signs.
+- **d7g — The rotation is sealed only on a chain that verifies.** Before the start seals
+  `system.signing_key_rotated`, the whole stored chain verifies against its stored head under the
+  previous key and the rotations already in it (d7a). A chain that does not journals nothing and
+  the start refuses `journal_key_changed` with the detail `previous_chain_unverified`, so the new
+  key never endorses a forked or tampered head (d7: the lead never signs on top of a fork).
+  - *Rejected:* journalling the rotation first and letting the fork check fail after it, which
+    leaves the new key's signature on the forged head and an extra event in the state an operator
+    restores from.

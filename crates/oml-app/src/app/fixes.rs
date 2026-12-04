@@ -1120,6 +1120,9 @@ where
             Approval {
                 used_by: UsedBy::Person,
                 same_user: Some(false),
+                // An admin's edit is served as the fix marks it, used by a
+                // person, as instruction_approvals read it before #460.
+                person: Some(true),
                 at: submitted.envelope.at.clone(),
                 fix: None,
             },
@@ -1199,6 +1202,7 @@ where
         key_ids.extend(v.lineage.1);
         let body_digest = sha256_digest_string(v.body.as_bytes());
         Ok(MemoryRecord {
+            decided_at: None,
             memory_id: self.ids.new_id(),
             tenant_id: author.tenant_id,
             workspace_id: replaced.workspace_id,
@@ -1421,6 +1425,7 @@ where
     ) -> Result<FixRecord, AppError> {
         let caller = self.authenticate_bearer(bearer.into()).await?;
         let key = &caller.key;
+        super::refuse_disabled_person(key, "confirm_fix")?;
         let prev = self.head_event(key.tenant_id).await?;
         let (fix, same_user) = self.settle_checks(&caller, fix_id).await?;
         // An import rollback is confirmed whole: R2 by key and by person over
@@ -1794,6 +1799,12 @@ where
             Approval {
                 used_by: key.used_by,
                 same_user: Some(same_user),
+                person: Some(oml_domain::is_person_reviewer(
+                    key.role,
+                    key.used_by,
+                    key.crew_id.is_some(),
+                    key.profile.is_some(),
+                )),
                 at: verdict.envelope.at.clone(),
                 fix: None,
             },
@@ -1884,6 +1895,7 @@ where
             suspended: None,
             issuer_person: None,
             binding: oml_domain::binding::KeyBinding::default(),
+            linked_person_disabled: false,
         }
     }
 
@@ -1894,7 +1906,7 @@ where
     /// value nobody is shown. It authenticates nothing.
     /// The key as stored, or as issued and revoked in links sealed by the
     /// server on `prev`.
-    async fn server_key(
+    pub(super) async fn server_key(
         &self,
         tenant_id: Uuid,
         prev: Option<&SignedEnvelope>,
@@ -2283,6 +2295,9 @@ pub struct FixStats {
     /// Reads this process refused `release.none_published` since it
     /// started, summed over workspaces (ADR-0085 D2).
     pub none_published_refusals: u64,
+    /// Publishes this process refused `release.notes_key_taken` since it
+    /// started (ADR-0085 O6, N5 of 2026-12-03).
+    pub notes_key_taken_refusals: u64,
     /// Live keys pinned to a release since withdrawn
     /// (`binding.pin_withdrawn`, ADR-0085 d12).
     pub withdrawn_pin_keys: u64,
@@ -2570,6 +2585,7 @@ where
         stats.binding_fallback_keys = reads.fallback_keys.len() as u64;
         stats.reviewer_tip_read_keys = reads.reviewer_tip_read_keys.len() as u64;
         stats.none_published_refusals = reads.refused.values().sum();
+        stats.notes_key_taken_refusals = self.notes_key_taken_refusals(tenant_id);
         let names = self.binding_names(tenant_id).await?;
         stats.withdrawn_pin_keys = names
             .withdrawn_pins

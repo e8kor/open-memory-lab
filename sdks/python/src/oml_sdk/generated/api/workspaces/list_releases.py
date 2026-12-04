@@ -88,7 +88,8 @@ def sync_detailed(
 
      Requires: reader effective access on the workspace. A person's key and a service key are listed
     every state; an agent key only published and withdrawn releases, since a candidate is never an
-    agent's (D3). Since v0.9.0.
+    agent's (D3), and so is a key linked to a disabled person (ADR-0085 R7, N14; since v0.9.1). Since
+    v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -138,7 +139,8 @@ def sync(
 
      Requires: reader effective access on the workspace. A person's key and a service key are listed
     every state; an agent key only published and withdrawn releases, since a candidate is never an
-    agent's (D3). Since v0.9.0.
+    agent's (D3), and so is a key linked to a disabled person (ADR-0085 R7, N14; since v0.9.1). Since
+    v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -183,7 +185,8 @@ async def asyncio_detailed(
 
      Requires: reader effective access on the workspace. A person's key and a service key are listed
     every state; an agent key only published and withdrawn releases, since a candidate is never an
-    agent's (D3). Since v0.9.0.
+    agent's (D3), and so is a key linked to a disabled person (ADR-0085 R7, N14; since v0.9.1). Since
+    v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -231,7 +234,8 @@ async def asyncio(
 
      Requires: reader effective access on the workspace. A person's key and a service key are listed
     every state; an agent key only published and withdrawn releases, since a candidate is never an
-    agent's (D3). Since v0.9.0.
+    agent's (D3), and so is a key linked to a disabled person (ADR-0085 R7, N14; since v0.9.1). Since
+    v0.9.0.
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved

@@ -21,11 +21,13 @@
 mod admin_acts;
 mod console;
 pub mod error;
+mod export_policy;
 mod exports;
 mod federation;
 mod fixes;
 mod gates;
 mod imports;
+mod json_members;
 pub mod mcp;
 mod metering;
 pub mod oauth;
@@ -157,6 +159,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/workspaces/{workspace}/federation"),
     ("POST", "/v2/workspaces/{workspace}/public"),
     ("POST", "/v2/workspaces/{workspace}/exports"),
+    ("POST", "/v2/workspaces/{workspace}/export-allowance"),
     ("POST", "/v2/workspaces/{workspace}/releases"),
     ("GET", "/v2/workspaces/{workspace}/releases"),
     ("GET", "/v2/workspaces/{workspace}/releases/{release}"),
@@ -233,6 +236,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/admin/fixes"),
     ("GET", "/v2/admin/fixes"),
     ("GET", "/v2/admin/releases"),
+    ("GET", "/v2/admin/imports"),
     ("GET", "/v2/admin/releases/{release}"),
     ("GET", "/v2/admin/acts"),
     ("POST", "/v2/admin/acts/{act}/confirm"),
@@ -265,6 +269,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/search/default"),
     ("GET", "/v2/federation"),
     ("POST", "/v2/federation"),
+    ("GET", "/v2/tenant/export-policy"),
+    ("PUT", "/v2/tenant/export-policy"),
     ("GET", "/v2/usage/settings"),
     ("POST", "/v2/usage/settings"),
     ("GET", "/v2/usage/events"),
@@ -353,6 +359,10 @@ pub struct ApiState<J, S, C, I, Sc> {
     names_assigned: bool,
     /// Why the startup former-names check failed, or `None` (ADR-0091 d4).
     former_names: Option<Arc<String>>,
+    /// Why the start journalled no key rotation on a chain whose head the
+    /// lead's key did not sign, or `None` (ADR-0002, the amendment of
+    /// 2026-12-03, d7d).
+    journal_key: Option<&'static str>,
     enrollment: Arc<Mutex<Option<String>>>,
     build: Arc<BuildInfo>,
     /// The authorization request's sealer: one key per process, held in
@@ -385,6 +395,7 @@ impl<J: Clone, S, C, I, Sc> Clone for ApiState<J, S, C, I, Sc> {
             fork_check_ok: Arc::clone(&self.fork_check_ok),
             names_assigned: self.names_assigned,
             former_names: self.former_names.clone(),
+            journal_key: self.journal_key,
             enrollment: Arc::clone(&self.enrollment),
             build: Arc::clone(&self.build),
             sealer: Arc::clone(&self.sealer),
@@ -505,6 +516,9 @@ where
             }
             ("POST", "/v2/workspaces/{workspace}/public") => post(Self::set_workspace_public),
             ("POST", "/v2/workspaces/{workspace}/exports") => post(Self::export_workspace_route),
+            ("POST", "/v2/workspaces/{workspace}/export-allowance") => {
+                post(Self::set_export_allowance_route)
+            }
             ("POST", "/v2/workspaces/{workspace}/releases") => post(Self::propose_release_route),
             ("GET", "/v2/workspaces/{workspace}/releases") => get(Self::list_releases_route),
             ("GET", "/v2/workspaces/{workspace}/releases/{release}") => {
@@ -581,6 +595,7 @@ where
             ("POST", "/v2/admin/fixes") => post(Self::fix_route),
             ("GET", "/v2/admin/fixes") => get(Self::admin_fixes_route),
             ("GET", "/v2/admin/releases") => get(Self::admin_releases_route),
+            ("GET", "/v2/admin/imports") => get(Self::admin_imports_route),
             ("GET", "/v2/admin/releases/{release}") => get(Self::admin_release_route),
             ("GET", "/v2/admin/acts") => get(Self::admin_acts_route),
             ("POST", "/v2/admin/acts/{act}/confirm") => post(Self::admin_act_confirm_route),
@@ -623,6 +638,8 @@ where
             ("POST", "/v2/search/default") => post(Self::set_search_default),
             ("GET", "/v2/federation") => get(Self::federation_settings),
             ("POST", "/v2/federation") => post(Self::set_federation_policy),
+            ("GET", "/v2/tenant/export-policy") => get(Self::export_settings_route),
+            ("PUT", "/v2/tenant/export-policy") => put(Self::set_export_policy_route),
             ("GET", "/v2/usage/settings") => get(Self::usage_settings),
             ("POST", "/v2/usage/settings") => post(Self::set_usage_settings),
             ("GET", "/v2/usage/events") => get(Self::usage_events),
@@ -650,13 +667,19 @@ where
         fork_check_ok: bool,
         enrollment_token: Option<String>,
     ) -> Self {
+        // One writes-open state: the app's, which every seal reads, so a
+        // route or task that forgets `require_writes_open` still signs
+        // nothing (ADR-0002 d7f).
+        app.set_writes_open(fork_check_ok);
+        let fork_check_ok = app.writes_gate();
         Self {
             app,
             store,
             db_ping,
-            fork_check_ok: Arc::new(AtomicBool::new(fork_check_ok)),
+            fork_check_ok,
             names_assigned: true,
             former_names: None,
+            journal_key: None,
             enrollment: Arc::new(Mutex::new(enrollment_token)),
             build: Arc::new(BuildInfo::unknown()),
             sealer: Arc::new(oauth::seal::AeadSealer::generate()),
@@ -738,6 +761,18 @@ where
         self
     }
 
+    /// Why the start refused a changed journal key, `None` when every
+    /// chain's head is the lead's key's or its rotation is journalled:
+    /// `/readyz` then reports `journal_key` not ready with that detail,
+    /// `no_previous_key`, `previous_key_mismatch`, `cross_sig_invalid` or
+    /// `previous_chain_unverified` (ADR-0002, the amendment of 2026-12-03,
+    /// d7d; note of 2026-12-04, d7g).
+    #[must_use]
+    pub fn with_journal_key(mut self, refusal: Option<&'static str>) -> Self {
+        self.journal_key = refusal;
+        self
+    }
+
     /// The composition's startup names check. `false` means the lead's
     /// start, which names every row that predates names before it serves
     /// (ADR-0026 d11; http-api.md "Rows created before names"), left a row
@@ -766,7 +801,11 @@ where
     async fn readyz(State(st): State<Self>, rid: Rid) -> Response {
         let postgres_ok = (st.db_ping)().await;
         let fork_ok = st.fork_check_ok.load(Ordering::SeqCst);
-        let ready = postgres_ok && fork_ok && st.names_assigned && st.former_names.is_none();
+        let ready = postgres_ok
+            && fork_ok
+            && st.names_assigned
+            && st.former_names.is_none()
+            && st.journal_key.is_none();
         let body = json!({
             "status": if ready { "ok" } else { "unavailable" },
             "checks": {
@@ -777,6 +816,10 @@ where
                 // the check found is the lead's start log's, never this
                 // answer's, which answers anyone (ADR-0091 d4).
                 "former_names": if st.former_names.is_none() { "ok" } else { "unmapped" },
+                // Doctor's journal.key_changed line reads it: a changed
+                // journal key the start journalled no rotation for
+                // (ADR-0002, the amendment of 2026-12-03, d7d).
+                "journal_key": st.journal_key.unwrap_or("ok"),
             },
             // Ready or not, the probe names the build it belongs to.
             "build": st.build.to_json(),
@@ -913,17 +956,19 @@ where
     /// and `resources/read` (ADR-0081 d6): `params` as `GET /v1/memories`
     /// takes them, `kind` set here, the rows as the app serves them, so a
     /// resource's size is its body's bytes and no text crosses the ring
-    /// as JSON.
+    /// as JSON. `bodies` false reads no body, for `resources/list` (#486).
     pub(crate) async fn documents_inner(
         st: &Self,
         params: &[(String, String)],
         headers: &HeaderMap,
         connection: Option<&Caller>,
+        bodies: bool,
     ) -> Result<oml_app::types::MemoryPage, ApiError> {
         let acting = acting(headers, connection)?;
         let mut params = params.to_vec();
         params.push(("kinds".to_owned(), "document".to_owned()));
-        let req = list_request(&params)?;
+        let mut req = list_request(&params)?;
+        req.bodies = bodies;
         st.app
             .list_memories(acting.bearer(), &req)
             .await
@@ -1790,6 +1835,7 @@ where
             .map_err(|e| map_app_error(e, ErrorContext::Write))?;
         refuse_workarea_header(headers, "/workspace")?;
         require_json(headers)?;
+        refuse_repeated_member(body)?;
         let parsed = (|| {
             let mut value: Value = serde_json::from_slice(body).map_err(not_the_shape)?;
             let replaces = value.as_object_mut().and_then(|o| o.remove("replaces"));
@@ -2448,8 +2494,12 @@ where
         claim
             .run(async move {
                 let rotated = retry_chain(|| {
-                    st.app
-                        .rotate_key(acting.bearer(), key.clone(), req.grace_seconds)
+                    st.app.rotate_key_with_reason(
+                        acting.bearer(),
+                        key.clone(),
+                        req.grace_seconds,
+                        req.reason.as_deref(),
+                    )
                 })
                 .await
                 .map_err(|e| console::ActFailure::first(map_app_error(e, ErrorContext::Write)))?;
@@ -2461,6 +2511,13 @@ where
                     "previous_valid_until": rotated.previous_valid_until.as_ref().map(|t| t.as_str()),
                     "journal_seq": rotated.journal_seq,
                 });
+                let mut answer = answer;
+                // A rotation of another admin's key or a person's key is an
+                // admin act; pending, its value authenticates nothing until
+                // a second admin person confirms it (ADR-0097 d14).
+                if let Some((act_id, state)) = &rotated.admin_act {
+                    answer["admin_act"] = json!({ "act_id": act_id, "state": state.as_str() });
+                }
                 let kept = console::without_secrets(&answer);
                 Ok(console::Acted {
                     status: StatusCode::OK,
@@ -2500,12 +2557,14 @@ where
         let key = reference("key", key_id)?;
         let req: KeyBindingBody = parse_json(headers, body)?;
         let binding = parse_binding(&req.binding)?;
+        let expected = req.expected.as_ref().map(parse_binding).transpose()?;
         let set = retry_chain(|| {
-            st.app.set_key_binding(
+            st.app.set_key_binding_expecting(
                 acting.bearer(),
                 key.clone(),
                 binding.clone(),
                 req.reason.as_deref(),
+                expected.as_ref(),
             )
         })
         .await
@@ -4668,6 +4727,11 @@ struct VerdictBody {
 struct RotateBody {
     #[serde(default)]
     grace_seconds: Option<u32>,
+    /// The admin's reason, which a rotation of another admin's key or a
+    /// person's key requires outside `sole_admin` (ADR-0097 d26;
+    /// amendment of 2026-12-03, answer 32).
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -4773,6 +4837,10 @@ struct KeyBindingBody {
     /// The admin's reason, journalled in a narrowing's `admin.act`.
     #[serde(default)]
     reason: Option<String>,
+    /// The binding the caller showed; refused `changed_since` when the key
+    /// holds another (ADR-0085, note of 2026-12-04).
+    #[serde(default)]
+    expected: Option<Value>,
 }
 
 /// A binding as a request sends it; `one_person` and `reviewer_tip` are the
@@ -5227,7 +5295,17 @@ fn parse_json<T: serde::de::DeserializeOwned>(
     body: &Bytes,
 ) -> Result<T, ApiError> {
     require_json(headers)?;
+    refuse_repeated_member(body)?;
     serde_json::from_slice(body).map_err(not_the_shape)
+}
+
+/// A JSON body that repeats a member is refused naming it, before any
+/// reading of it (ADR-0079, note of 2026-12-03; #354).
+fn refuse_repeated_member(body: &[u8]) -> Result<(), ApiError> {
+    match json_members::repeated_member(body) {
+        Some(pointer) => Err(ApiError::duplicate_member(&pointer)),
+        None => Ok(()),
+    }
 }
 
 /// [`parse_json`] for a body v0.4.0 renamed fields of: `renamed` sees the
@@ -5240,6 +5318,7 @@ fn parse_json_renamed<T: serde::de::DeserializeOwned>(
     renamed: impl Fn(&Value) -> Result<(), ApiError>,
 ) -> Result<T, ApiError> {
     require_json(headers)?;
+    refuse_repeated_member(body)?;
     let value: Value = serde_json::from_slice(body).map_err(not_the_shape)?;
     renamed(&value)?;
     serde_json::from_value(value).map_err(not_the_shape)
@@ -5441,12 +5520,18 @@ fn denial_json(denial: &oml_app::types::DenialRecord) -> Value {
 /// openapi.yaml `ConnectCode`: the code shown once, its expiry and the URL
 /// to enter as the custom connector (ADR-0031 d7, d8).
 fn connect_code_json(code: &ConnectCodeIssued) -> Value {
-    json!({
+    let mut body = json!({
         "code_id": code.code_id,
         "code": code.code,
         "expires_at": code.expires_at.as_str(),
         "connector_url": code.connector_url,
-    })
+    });
+    // An admin's mint names its act: pending, the code opens and voids
+    // nothing and its life runs from the confirmation (ADR-0097 d6; #576).
+    if let Some(act) = code.admin_act {
+        body["admin_act"] = json!({ "act_id": act.act_id, "state": act.state.as_str() });
+    }
+    body
 }
 
 /// openapi.yaml `Connection`: one of a key's open or revoked connections,
@@ -5744,6 +5829,7 @@ fn list_request(params: &[(String, String)]) -> Result<ListRequest, ApiError> {
         anchor: AnchorFilter::default(),
         author: None,
         as_of: None,
+        bodies: true,
     };
     let mut anchor_repo = None;
     let mut anchor_path_prefix = None;
@@ -6619,6 +6705,20 @@ pub fn memory_json(served: &ServedMemory, include_text: bool) -> Value {
         "stale": source_check(m).and_then(SourceCheck::stale),
         "source_checked": source_check(m).map(source_checked_json),
     });
+    // When the author's own rejected or withdrawn version was decided,
+    // served to its own key set alone and naming no reviewer; absent on
+    // every other read (ADR-0083 d15; ADR-0077 d2; #487).
+    if let (Some(at), Some(obj)) = (m.decided_at.as_ref(), value.as_object_mut()) {
+        match m.status {
+            MemoryStatus::Rejected => {
+                obj.insert("rejected_at".to_owned(), json!(at.as_str()));
+            }
+            MemoryStatus::Withdrawn => {
+                obj.insert("withdrawn_at".to_owned(), json!(at.as_str()));
+            }
+            _ => {}
+        }
+    }
     // The claim's text, `body` in v0.3.0 and still ADR-0004's storage
     // word (ADR-0039 d7).
     if include_text && let Some(obj) = value.as_object_mut() {
@@ -6678,6 +6778,14 @@ pub fn memory_json(served: &ServedMemory, include_text: bool) -> Value {
     // read: the source's verdict (its state and promotion time) and its
     // author's pseudonym and attestation, never the source's text (ADR-0083
     // d11; ADR-0084 d4; ADR-0055 d2).
+    // A held version continuing a claim whose versions were all demoted:
+    // which, and the fixes that demoted them (ADR-0089 O8; #503).
+    if let (Some(c), Some(obj)) = (&served.continues_demoted, value.as_object_mut()) {
+        obj.insert(
+            "continues_demoted".to_owned(),
+            json!({ "versions": c.versions, "fix_ids": c.fix_ids }),
+        );
+    }
     if let (Some(provenance), Some(obj)) = (&served.import_provenance, value.as_object_mut()) {
         obj.insert(
             "import_provenance".to_owned(),

@@ -59,7 +59,7 @@ pub const TODO_PAGE: u32 = 200;
 const OWN_KEYS_PAGE: u32 = 200;
 
 /// To do's one act, Next (ADR-0083 d11, d14).
-pub const TODO_ACTIONS: &[&str] = &["next", "ratify", "dismiss", "keep"];
+pub const TODO_ACTIONS: &[&str] = &["next", "ratify", "dismiss", "keep", "confirm_act"];
 
 /// One admin fix's page below To do, where a person confirms or reverts
 /// it (ADR-0089 d8, d15; ADR-0096 P14).
@@ -110,6 +110,10 @@ fn notice(fields: &Fields) -> Option<String> {
         "empty" => Some("Nothing waits for this account.".to_owned()),
         "ratified" => Some("Ratified: the memory joins the brief.".to_owned()),
         "dismissed" => Some("Dismissed: the notice leaves To do and stays in the journal.".to_owned()),
+        "confirmed" => Some(
+            "Confirmed as the reviewer: the act applies once a second admin person has confirmed it too."
+                .to_owned(),
+        ),
         "kept" => Some(
             "Kept: the imported version stays, and the notice leaves To do for every reviewer."
                 .to_owned(),
@@ -346,6 +350,9 @@ fn review_row(ctx: &Ctx<'_>, item: &HeldItem, roots: &Roots) -> String {
     };
     let imported = if m.import_provenance.is_some() {
         r#"<span class="tag oml-chip is-quiet">imported</span>"#
+    } else if m.continues_demoted.is_some() {
+        // ADR-0089 O8; #503: Judge says which versions and which fix.
+        r#"<span class="tag oml-chip is-quiet">continues demoted</span>"#
     } else {
         ""
     };
@@ -439,12 +446,12 @@ async fn todo_body(
     browse: Option<&Browse>,
 ) -> Result<String, Refusal> {
     let cursor = fields.given("cursor");
-    let (read, counted, briefs, fixes, notices, releases) = tokio::join!(
+    let (read, counted, briefs, fixes, (notices, reviewer_acts), releases) = tokio::join!(
         listing(ctx, &chosen, TODO_PAGE, cursor),
         group_count(ctx, &chosen),
         brief_proposals(ctx, &chosen),
         review_fixes(ctx, &chosen),
-        person_notices(ctx),
+        async { tokio::join!(person_notices(ctx), reviewer_acts(ctx)) },
         release_lists(ctx, &chosen)
     );
     let read = read.map_err(|e| Box::new(outcome::page(&e, ctx.calls, TODO_PATH)))?;
@@ -537,6 +544,9 @@ async fn todo_body(
     let briefs_section = briefs.as_ref().map(|b| brief_group(ctx, b));
     // The person's notices, whatever the workspace (ADR-0097 d20).
     let notices_section = notices.as_deref().map(|n| notice_group(ctx, n));
+    // The admin acts that wait on this person as the reviewer person of an
+    // in-progress workspace (ADR-0097 d5; amendment of 2026-12-03).
+    let reviewer_acts_section = reviewer_acts.as_deref().map(|a| reviewer_act_group(ctx, a));
     // Admin fixes to confirm, after To review (TodoScreen, v0.8.5).
     let fixes_section = fixes.as_deref().map(fix_group);
     // The release groups, under the key the page judges as (ADR-0083 d11;
@@ -553,6 +563,10 @@ async fn todo_body(
         let mut nothing = Vec::new();
         for (section, title) in [
             (&notices_section, "Notices"),
+            (
+                &reviewer_acts_section,
+                "Admin acts to confirm as a reviewer",
+            ),
             (&fixes_section, "Admin fixes to confirm"),
             (&ratify_section, "Releases to ratify"),
             (&unreleased_section, "Approved, not in a release"),
@@ -576,6 +590,7 @@ async fn todo_body(
     let others_wait = matches!(fixes_section, Some(Some(_)))
         || matches!(briefs_section, Some(Some(_)))
         || matches!(notices_section, Some(Some(_)))
+        || matches!(reviewer_acts_section, Some(Some(_)))
         || matches!(ratify_section, Some(Some(_)))
         || matches!(withdrawals_section, Some(Some(_)))
         || matches!(unreleased_section, Some(Some(_)));
@@ -850,6 +865,115 @@ fn notice_group(ctx: &Ctx<'_>, notices: &[oml_sdk::Notice]) -> Option<String> {
     }
     out.push_str("</ul></section>");
     Some(out)
+}
+
+/// The admin acts that wait on this person as the reviewer person of the
+/// in-progress workspace they reach, `GET /v2/admin/acts?to_confirm=true`
+/// as the web session key (ADR-0097 d5; amendment of 2026-12-03, answer
+/// 33). `None` where the page judges as a linked key, or the read fails.
+async fn reviewer_acts(ctx: &Ctx<'_>) -> Option<Vec<oml_sdk::AdminAct>> {
+    if ctx.acting.is_some() {
+        return None;
+    }
+    let credential = ctx.session.credential(Capacity::Web);
+    let ids = ctx.calls.next_ids();
+    Some(
+        ctx.web
+            .api
+            .admin_acts_to_confirm(&call(&credential, &ids))
+            .await
+            .ok()?
+            .items,
+    )
+}
+
+/// The group "Admin acts to confirm as a reviewer": each act with who took
+/// it and why, and **Confirm** with a reason (ADR-0097 d5, d26; amendment
+/// of 2026-12-03, answer 33). `None` where none waits.
+fn reviewer_act_group(ctx: &Ctx<'_>, acts: &[oml_sdk::AdminAct]) -> Option<String> {
+    if acts.is_empty() {
+        return None;
+    }
+    let mut out = format!(
+        r#"<section class="oml-todo-g" aria-labelledby="todo-reviewer-acts"><h2 id="todo-reviewer-acts">Admin acts to confirm as a reviewer · {}</h2><p class="desc">An admin's grant into an in-progress workspace this account reviews waits on a second admin person and on a person who reviews the workspace. Confirming here is the reviewer's confirmation; the act applies once both are given.</p><ul class="oml-todo">"#,
+        acts.len()
+    );
+    for a in acts {
+        out.push_str(&reviewer_act_row(a, &ctx.session.csrf()));
+    }
+    out.push_str("</ul></section>");
+    Some(out)
+}
+
+/// One act of "Admin acts to confirm as a reviewer": the act, the key, who
+/// took it and why, when, and **Confirm** with a reason (ADR-0097 d5,
+/// d26).
+fn reviewer_act_row(a: &oml_sdk::AdminAct, csrf: &str) -> String {
+    let field = |name: &str| a.target.get(name).and_then(serde_json::Value::as_str);
+    // What a confirmation applies, from the listing's grants, as the admin
+    // Acts page draws it (note of 2026-12-04, console-6).
+    let grants: String = a
+        .grants
+        .iter()
+        .map(|g| {
+            let of = |name: &str| g.get(name).and_then(serde_json::Value::as_str);
+            format!(
+                " · adds <strong>{}</strong> on <code>{}</code>",
+                text(of("role").unwrap_or("?")),
+                text(of("node").unwrap_or("?"))
+            )
+        })
+        .collect();
+    format!(
+        r#"<li><span class="oml-decision">{}</span> · key {}{grants} · by {} · {} · {}{}</li>"#,
+        text(&a.act.replace('_', " ")),
+        code(field("name").unwrap_or("?")),
+        crate::admin_acts::taken_by(a),
+        a.reason
+            .as_deref()
+            .map_or_else(|| "no reason given".to_owned(), text),
+        instant(&a.at),
+        form(
+            TODO_PATH,
+            "confirm_act",
+            csrf,
+            &format!(
+                "{}{}{}",
+                hidden("act", &a.act_id),
+                input("reason", "Reason", "", true),
+                acts::nonce_field()
+            ),
+            "Confirm",
+            false
+        ),
+    )
+}
+
+/// **Confirm** as the reviewer person: `POST /v2/admin/acts/{act}/confirm
+/// {reason}` as the web session key, and back to To do (ADR-0097 d5;
+/// amendment of 2026-12-03, answer 33).
+async fn confirm_act(web: &Web, session: &Session, calls: &PageCalls, fields: &Fields) -> Response {
+    let Some(act) = fields.given("act").filter(|id| is_id(id)) else {
+        return acts::invalid("act is an admin act's id", calls);
+    };
+    let Some(reason) = fields.given("reason") else {
+        return acts::invalid("reason is required to confirm", calls);
+    };
+    let key = match acts::key(session, fields, calls) {
+        Ok(key) => key,
+        Err(refusal) => return *refusal,
+    };
+    let _in_flight = acts::hold(&key).await;
+    let credential = session.credential(Capacity::Web);
+    let ids = calls.next_ids();
+    match web
+        .api
+        .confirm_admin_act(&call(&credential, &ids), &key, act, reason)
+        .await
+    {
+        Ok(_) => acts::see_other(&format!("{TODO_PATH}?done=confirmed"), &[]),
+        Err(e) => outcome::page(&e, calls, TODO_PATH),
+    }
 }
 
 /// An import's erasure notice (ADR-0084 d13; decision 8 of 2026-11-29):
@@ -1310,6 +1434,7 @@ fn defined(action: &str, name: &str) -> bool {
         "ratify" => matches!(name, "edge_id" | "title" | "confirm"),
         "dismiss" => name == "notice",
         "keep" => matches!(name, "notice" | "reason"),
+        "confirm_act" => matches!(name, "act" | "reason"),
         "judge" => matches!(
             name,
             "artifact_id" | "verdict" | "reason" | "as" | "attests_not_source_author"
@@ -1350,6 +1475,9 @@ pub async fn user_act(
     }
     if action == "keep" {
         return keep(&web, &session, &calls, &fields).await;
+    }
+    if action == "confirm_act" {
+        return confirm_act(&web, &session, &calls, &fields).await;
     }
     let acting = match fields.given("as") {
         None => None,
@@ -1613,6 +1741,11 @@ async fn judge_body(ctx: &Ctx<'_>, memory: Option<&str>) -> Result<(String, bool
     if same_user == Some(true) {
         body.push_str(r#"<p class="desc">Written by one of this account's keys inside its own root: approving it is marked <code>same_user</code>.</p>"#);
     }
+    // A version continuing a claim whose versions an admin fix demoted:
+    // the reviewer is told so, with the fix (ADR-0089 O8; #503).
+    if let Some(c) = &item.continues_demoted {
+        body.push_str(&continues_demoted_line(c));
+    }
     // An imported version: its source's verdict and author pseudonym as
     // evidence, and the attestation an approval carries (ADR-0083 d11;
     // ADR-0084 d4).
@@ -1680,6 +1813,38 @@ async fn judge_body(ctx: &Ctx<'_>, memory: Option<&str>) -> Result<(String, bool
             .map_or_else(String::new, |id| format!("?as={}", attr(&encode(id))))
     );
     Ok((body, drawing.is_some()))
+}
+
+/// The line a held version continuing a demoted claim carries on Judge:
+/// which versions were demoted and the fix that demoted them, each fix
+/// linked to its page (ADR-0089 O8; #503).
+fn continues_demoted_line(c: &oml_sdk::ContinuesDemoted) -> String {
+    let versions = c
+        .versions
+        .iter()
+        .map(|v| format!("v{v}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let fixes = c
+        .fix_ids
+        .iter()
+        .map(|id| {
+            format!(
+                r#"<a href="{TODO_FIX_PATH}?id={}"><code>{}</code></a>"#,
+                attr(&encode(id)),
+                text(&short(id))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let by = if fixes.is_empty() {
+        String::new()
+    } else {
+        format!(" (fix {fixes})")
+    };
+    format!(
+        r#"<p class="desc">Continues a claim whose versions were demoted: {versions}{by}. Approving it serves the claim again.</p>"#
+    )
 }
 
 /// The evidence line of an imported version: where it came from, its
@@ -2089,6 +2254,31 @@ pub async fn admin_page(
 mod tests {
     use super::*;
 
+    /// The reviewer's row names each grant a confirmation applies, its role
+    /// and its workspace, so two grants to one key are told apart (ADR-0097,
+    /// note of 2026-12-04; review round 1 of #594, console-6).
+    #[test]
+    fn a_reviewers_confirm_row_names_the_role_and_workspace_each_grant_adds() {
+        let act: oml_sdk::AdminAct = serde_json::from_value(serde_json::json!({
+            "act_id": "00000000-0000-4000-8000-0000000000a1",
+            "act": "grant",
+            "class": "widening",
+            "state": "pending_confirmation",
+            "target": {"name": "k"},
+            "grants": [{"node": "00000000-0000-4000-8000-0000000000d1", "role": "admin", "covers": "subtree"}],
+            "sole_admin": false,
+            "at": "2026-12-04T00:00:00Z",
+        }))
+        .expect("an act");
+        let row = reviewer_act_row(&act, "csrf");
+        assert!(
+            row.contains(
+                "adds <strong>admin</strong> on <code>00000000-0000-4000-8000-0000000000d1</code>"
+            ),
+            "{row}"
+        );
+    }
+
     /// A cleared public flag is listed in the administration To do as
     /// done, newest first, and a set is not (ADR-0098 d6).
     #[test]
@@ -2142,6 +2332,29 @@ mod tests {
         }))
         .unwrap();
         Card::of_held(&m, false)
+    }
+
+    /// Judge tells the reviewer of a version continuing a demoted claim
+    /// which versions were demoted and links each fix (ADR-0089 O8; #503).
+    #[test]
+    fn judge_says_a_version_continues_a_demoted_claim_and_links_its_fix() {
+        let c: oml_sdk::ContinuesDemoted = serde_json::from_value(serde_json::json!({
+            "versions": [1, 2],
+            "fix_ids": ["0198a0b2-0000-7000-8000-000000000001"],
+        }))
+        .unwrap();
+        let line = continues_demoted_line(&c);
+        assert!(
+            line.contains("Continues a claim whose versions were demoted: v1, v2 (fix <a href=\"/web/todo/fix?id=0198a0b2-0000-7000-8000-000000000001\">"),
+            "{line}"
+        );
+        let none: oml_sdk::ContinuesDemoted =
+            serde_json::from_value(serde_json::json!({"versions": [1], "fix_ids": []})).unwrap();
+        assert!(
+            continues_demoted_line(&none)
+                .contains("demoted: v1. Approving it serves the claim again."),
+            "a demotion no fix names links nothing"
+        );
     }
 
     #[test]

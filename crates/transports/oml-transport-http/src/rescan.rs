@@ -101,6 +101,14 @@ fn report_json(
                 .collect(),
         );
         obj.insert("public_ineligible".to_owned(), json!(public.ineligible));
+        // Doctor's `skill.held_successor_stranded` (ADR-0080 R21; #481).
+        obj.insert(
+            "stranded_skills".to_owned(),
+            r.stranded_skills
+                .iter()
+                .map(|s| json!({ "workspace": s.workspace, "name": s.name }))
+                .collect(),
+        );
         // Doctor's `binding.fallback` and `release.none_published`, since
         // this process started (ADR-0085 d12, D2).
         obj.insert(
@@ -110,6 +118,12 @@ fn report_json(
         obj.insert(
             "release_none_published_refusals".to_owned(),
             json!(fixes.none_published_refusals),
+        );
+        // Doctor's `release.notes_key_taken`, since this process started
+        // (ADR-0085 O6, N5 of 2026-12-03).
+        obj.insert(
+            "release_notes_key_taken_refusals".to_owned(),
+            json!(fixes.notes_key_taken_refusals),
         );
         // Doctor's `binding.reviewer_tip_reads`, R1(a)'s reads apart from
         // D2's fallbacks (ADR-0085 R1; finding r2-new-5).
@@ -271,7 +285,26 @@ where
                 .admin_binding_names(&token)
                 .await
                 .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            let (writers, writer_count) = st
+                .app
+                .admin_user_root_writers(&token)
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
             let mut body = report_json(&report, &fixes, &public);
+            // Doctor's user-root lines for an admin (ADR-0044 d16; #345):
+            // the tenant keys a person's root refuses new memories, named to
+            // an admin key and counted to a maintenance key.
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("user_root_write_keys".to_owned(), json!(writers.keys));
+                obj.insert(
+                    "user_root_write_key_count".to_owned(),
+                    json!(writer_count),
+                );
+                obj.insert(
+                    "user_root_universe_write_key_count".to_owned(),
+                    json!(writers.universe_subtree),
+                );
+            }
             // Doctor's binding lines that name keys (ADR-0085 d12;
             // decisions 3 and 4 of 2026-11-29): ids alone, none to a
             // maintenance key.

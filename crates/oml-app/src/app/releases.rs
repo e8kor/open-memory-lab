@@ -17,7 +17,7 @@ use oml_domain::release::{
 };
 use oml_domain::{MemoryStatus, Role, UsedBy, event_types};
 
-use super::{App, refuse_service, require_admissible};
+use super::{App, commit_request, refuse_service, require_admissible};
 use crate::ports::{
     AdmissionEnvelope, Clock, IdGen, JournalStore, MetadataFold, ScanOutcome, Scanner, Signer,
 };
@@ -180,7 +180,7 @@ where
         workspace: Reference,
     ) -> Result<ReleaseView, AppError> {
         const VERB: &str = "propose_release";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let tenant_id = caller.key.tenant_id;
         let workspace_id = self
             .resolve(&caller.key, NamedKind::Workspace, &workspace)
@@ -411,7 +411,11 @@ where
     /// and one that keeps the major number for a candidate with a breaking
     /// item (`label_not_major`), the candidate staying `proposed` and the
     /// label unused. The proposer's own person is
-    /// `review.ratifier_is_proposer`.
+    /// `review.ratifier_is_proposer`. The same commit writes the notes as
+    /// the document `doc/releases/<label>`, authored by the server and
+    /// promoted by this verdict, except in a frozen workspace; a held or
+    /// approved claim at that key refuses the publish
+    /// `release.notes_key_taken` (ADR-0085 O6; N4 to N6 of 2026-12-03).
     ///
     /// # Errors
     /// The refusals above, the caller's key and access, and the store's.
@@ -423,7 +427,7 @@ where
         label: &str,
     ) -> Result<ReleaseView, AppError> {
         const VERB: &str = "publish_release";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let tenant_id = caller.key.tenant_id;
         let workspace_id = self
             .resolve(&caller.key, NamedKind::Workspace, &workspace)
@@ -464,6 +468,16 @@ where
         check_label(parsed, bound, published, !record.breaking.is_empty())
             .map_err(|r| refused(workspace_id, r, Vec::new()))?;
         let label = parsed.to_string();
+        // The notes document's version, read after the head: none in a
+        // frozen workspace, and a key a claim already holds refuses the
+        // publish (ADR-0085 O6; N4, N5 of 2026-12-03).
+        let notes_version = self
+            .notes_document_version(
+                tenant_id,
+                workspace_id,
+                &super::release_notes::notes_claim_key(&label),
+            )
+            .await?;
         // Gate 5: every gate the node's list applies is cleared for the
         // digest, gate 4 computed now under this key when no ratifier's
         // report is recorded (ADR-0086 d6).
@@ -509,7 +523,16 @@ where
         record.publisher_person = Some(person.clone());
         record.published_at = Some(event.envelope.at.clone());
         record.published_seq = Some(event.envelope.seq);
-        self.commit(
+        // The notes document rides the publish's own commit, authored by
+        // the server and promoted by this verdict (ADR-0085 O6, A8; #551).
+        let notes = match notes_version {
+            Some(version) => {
+                self.notes_document_links(&caller.key, &record, version, &event)
+                    .await?
+            }
+            None => Vec::new(),
+        };
+        let mut links = vec![commit_request(
             event,
             MetadataFold::ReleaseRatified {
                 release_id,
@@ -520,8 +543,9 @@ where
                 gates: writes,
             },
             None,
-        )
-        .await?;
+        )];
+        links.extend(notes);
+        self.commit_requests(links).await?;
         let members = self.journal.release_members(tenant_id, release_id).await?;
         Ok(ReleaseView {
             record,
@@ -670,7 +694,7 @@ where
         release_id: Uuid,
     ) -> Result<ReleaseRecord, AppError> {
         const VERB: &str = "acknowledge_release_withdrawal";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let tenant_id = caller.key.tenant_id;
         let workspace_id = self
             .resolve(&caller.key, NamedKind::Workspace, &workspace)
@@ -717,9 +741,10 @@ where
 
     /// Whether `key` reads candidates (D3): a person's key and a service
     /// key do, under staging rules; an agent key reads published and
-    /// withdrawn releases alone.
+    /// withdrawn releases alone, and so does a key linked to a disabled
+    /// person (R7; N14 of 2026-12-04).
     fn reads_candidates(key: &KeyRecord) -> bool {
-        matches!(key.used_by, UsedBy::Person | UsedBy::Service)
+        matches!(key.used_by, UsedBy::Person | UsedBy::Service) && !key.linked_person_disabled
     }
 
     /// `GET /v2/workspaces/{w}/releases[?state=]` (ADR-0085 d12): the node's
@@ -792,7 +817,9 @@ where
     ///
     /// # Errors
     /// An id or label the node does not hold, a candidate to an agent key
-    /// (absent), the caller's key and access, and the store's.
+    /// (absent), a candidate to a key linked to a disabled person
+    /// (`request.validation`, `person_disabled`; N14), the caller's key and
+    /// access, and the store's.
     pub async fn read_release(
         &self,
         bearer: impl Into<Bearer<'_>>,
@@ -817,13 +844,14 @@ where
                 .find(|r| r.label.as_deref() == Some(release))
                 .ok_or(AppError::NotFound)?,
         };
-        if !Self::reads_candidates(&caller.key)
-            && !matches!(
-                record.state,
-                ReleaseState::Published | ReleaseState::Withdrawn
-            )
-        {
-            return Err(AppError::NotFound);
+        if !matches!(
+            record.state,
+            ReleaseState::Published | ReleaseState::Withdrawn
+        ) {
+            if !matches!(caller.key.used_by, UsedBy::Person | UsedBy::Service) {
+                return Err(AppError::NotFound);
+            }
+            refuse_disabled_candidate(&caller.key, "release")?;
         }
         let notes = self.notes_of(&record).await?;
         let mut view = self.release_view(record).await?;
@@ -887,4 +915,21 @@ where
                     && tip.approval.as_ref().is_some_and(|a| a.fix.is_some())
             }))
     }
+}
+
+/// A key linked to a disabled person reads published and withdrawn
+/// releases alone, so a candidate's read, its impact report or a test run
+/// against it is refused naming `person_disabled` on `field` (ADR-0085 R7;
+/// N14 of 2026-12-04; review finding read-2).
+pub(crate) fn refuse_disabled_candidate(
+    key: &KeyRecord,
+    field: &'static str,
+) -> Result<(), AppError> {
+    if key.linked_person_disabled {
+        return Err(AppError::AdminField {
+            field,
+            message: "person_disabled: a key linked to a disabled person reads published and withdrawn releases alone, never a candidate".to_owned(),
+        });
+    }
+    Ok(())
 }

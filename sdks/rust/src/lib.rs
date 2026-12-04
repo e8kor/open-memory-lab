@@ -553,6 +553,14 @@ pub struct ImportedAuthor {
     pub pseudonym: Option<String>,
 }
 
+/// What a reviewer is told of a held version continuing a claim whose
+/// versions were demoted (ADR-0089 O8; #503).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ContinuesDemoted {
+    pub versions: Vec<u32>,
+    pub fix_ids: Vec<String>,
+}
+
 /// A memory as the listings and recall serve it (openapi.yaml `Memory`),
 /// the fields the Memories list reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -607,6 +615,12 @@ pub struct Memory {
     /// an API before v0.9.0 (ADR-0084 d4; ADR-0083 d11).
     #[serde(default)]
     pub import_provenance: Option<ImportProvenance>,
+    /// On a held version continuing a claim whose versions an admin fix
+    /// demoted, on the review serve, the held listing and the named read:
+    /// those versions and the fixes; `None` elsewhere and from an API
+    /// before v0.9.1 (ADR-0089 O8; #503).
+    #[serde(default)]
+    pub continues_demoted: Option<ContinuesDemoted>,
     /// When the approving verdict was given; `None` on a version that is
     /// not promoted, on an anonymous `universe` row and from an API before
     /// v0.7.2 (ADR-0077 d1, d4).
@@ -616,6 +630,16 @@ pub struct Memory {
     /// `approved_at` is (ADR-0077 d2).
     #[serde(default)]
     pub approver: Option<Approver>,
+    /// When the version was rejected, served to its author's own key set
+    /// alone and naming no reviewer; `None` on every other read and from
+    /// an API before v0.9.1 (ADR-0083 d15; #487).
+    #[serde(default)]
+    pub rejected_at: Option<String>,
+    /// When its author withdrew the version, served to its author's own
+    /// key set alone; `None` on every other read and from an API before
+    /// v0.9.1 (ADR-0083 d15; #487).
+    #[serde(default)]
+    pub withdrawn_at: Option<String>,
     /// `memory`, `derived_fact`, `steering`, `guardrail` or a vocabulary
     /// kind; `None` from an API that does not name it.
     #[serde(default)]
@@ -1108,6 +1132,16 @@ pub struct AdminMemory {
     pub valid_until: Option<String>,
     #[serde(default)]
     pub scan_finding: Option<String>,
+    /// Whether the version is a retirement; false from an API before
+    /// v0.9.1 (ADR-0083 d5; #496).
+    #[serde(default)]
+    pub retirement: bool,
+    /// A guardrail version's severity and rule; absent for every other
+    /// kind, a retirement, and an API before v0.9.1 (#496).
+    #[serde(default)]
+    pub severity: Option<String>,
+    #[serde(default)]
+    pub rule: Option<serde_json::Value>,
 }
 
 /// An admin key's investigation (ADR-0089 d10, d15).
@@ -1131,6 +1165,14 @@ pub struct AdminVerdict {
     pub principal: Option<String>,
     pub reason: Option<String>,
     pub at: String,
+}
+
+/// A file the API answered in place of JSON: an export's age bundle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Download {
+    pub content_type: Option<String>,
+    pub content_disposition: Option<String>,
+    pub bytes: Vec<u8>,
 }
 
 /// `GET /v2/admin/memories/{artifact_id}`: one memory with its full
@@ -1184,6 +1226,10 @@ pub struct AdminRead {
     /// text (ADR-0065 d8).
     #[serde(default)]
     pub scan_finding: Option<String>,
+    /// The workspace's review policy, on the read of one memory; absent
+    /// from a search row and from an API before v0.9.1 (#362).
+    #[serde(default)]
+    pub policy: Option<ReviewPolicy>,
 }
 
 /// `POST /v1/memories` and `POST /v1/memories/{artifact_id}/supersede`:
@@ -1235,6 +1281,10 @@ pub struct Usage {
     /// Absent from an API before the `workspaces` meter (ADR-0095 d4).
     #[serde(default)]
     pub workspaces: Option<u64>,
+    /// This month's test runs, a count with no limit; absent from an API
+    /// before v0.9.1 (ADR-0086 d5).
+    #[serde(default)]
+    pub test_runs: Option<u64>,
 }
 
 /// A person's limits, each `None` where the quota is unlimited (the API
@@ -1933,6 +1983,11 @@ pub struct RotatedKey {
     pub rotated_at: String,
     #[serde(default)]
     pub previous_valid_until: Option<String>,
+    /// The `rotate_held_key` act of a rotation of another admin's key or a
+    /// person's key, and its state; `pending_confirmation` while it waits
+    /// on a second admin person (ADR-0097 d14).
+    #[serde(default)]
+    pub admin_act: Option<IssuedAct>,
 }
 
 /// One admin fix as a person's review read serves it (openapi.yaml `Fix`;
@@ -2009,6 +2064,14 @@ pub struct ListedKey {
     /// a node no reader grant of it reaches (ADR-0093 d3).
     #[serde(default)]
     pub without_recall: bool,
+    /// What the key reads through; `None` from a server before v0.9.1
+    /// (ADR-0085 d7, note of 2026-12-03).
+    #[serde(default)]
+    pub binding: Option<KeyBinding>,
+    /// The id of the key that issued the key; `None` for one the server
+    /// issued itself, and from a server before v0.9.1.
+    #[serde(default)]
+    pub issued_by: Option<String>,
     pub grants: Vec<ListedGrant>,
 }
 
@@ -2346,6 +2409,47 @@ impl<T: Transport> Client<T> {
         idempotency_key: Option<&str>,
         body: Option<&Value>,
     ) -> Result<(R, bool), Error> {
+        let response = self
+            .respond(
+                method,
+                call,
+                path,
+                idempotency_key,
+                body,
+                "application/json",
+            )
+            .await?;
+        let status = response.status().as_u16();
+        // `204 No Content` decodes as JSON `null`, so an `Option` answer
+        // reads it as `None` and any other type refuses it.
+        let replayed = response
+            .headers()
+            .get(IDEMPOTENCY_REPLAY)
+            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"true"));
+        let body: &[u8] = if status == 204 {
+            b"null"
+        } else {
+            response.body()
+        };
+        serde_json::from_slice(body)
+            .map(|answer| (answer, replayed))
+            .map_err(|e| Error::Decode {
+                status,
+                why: e.to_string(),
+            })
+    }
+
+    /// One request, its answer whole when it succeeded: a refusal is the
+    /// API's [`Error`]. `accept` is the media type asked for.
+    async fn respond(
+        &self,
+        method: Method,
+        call: Option<&Call<'_>>,
+        path: String,
+        idempotency_key: Option<&str>,
+        body: Option<&Value>,
+        accept: &'static str,
+    ) -> Result<http::Response<Vec<u8>>, Error> {
         let bytes = body.map_or_else(Vec::new, |body| body.to_string().into_bytes());
         let mut request = Request::builder()
             .method(method)
@@ -2357,7 +2461,7 @@ impl<T: Transport> Client<T> {
             })?;
         let headers = request.headers_mut();
         headers.extend(self.fixed.clone());
-        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+        headers.insert(ACCEPT, HeaderValue::from_static(accept));
         if body.is_some() {
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         }
@@ -2397,23 +2501,60 @@ impl<T: Transport> Client<T> {
         if !response.status().is_success() {
             return Err(api_error(status, response.headers(), response.body()));
         }
-        // `204 No Content` decodes as JSON `null`, so an `Option` answer
-        // reads it as `None` and any other type refuses it.
-        let replayed = response
-            .headers()
-            .get(IDEMPOTENCY_REPLAY)
-            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"true"));
-        let body: &[u8] = if status == 204 {
-            b"null"
-        } else {
-            response.body()
+        Ok(response)
+    }
+
+    /// A `POST` whose answer is a file, not JSON: its bytes, media type
+    /// and name as the API sent them.
+    async fn post_download(
+        &self,
+        call: &Call<'_>,
+        path: String,
+        body: &Value,
+    ) -> Result<Download, Error> {
+        let response = self
+            .respond(
+                Method::POST,
+                Some(call),
+                path,
+                None,
+                Some(body),
+                "application/octet-stream",
+            )
+            .await?;
+        let header = |name: http::header::HeaderName| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
         };
-        serde_json::from_slice(body)
-            .map(|answer| (answer, replayed))
-            .map_err(|e| Error::Decode {
-                status,
-                why: e.to_string(),
-            })
+        Ok(Download {
+            content_type: header(CONTENT_TYPE),
+            content_disposition: header(http::header::CONTENT_DISPOSITION),
+            bytes: response.body().clone(),
+        })
+    }
+
+    /// `POST /v2/workspaces/{workspace}/exports`: the workspace's subtree
+    /// as a signed bundle encrypted to `recipients`, the age file itself
+    /// (ADR-0084 d15). Each export is a new bundle and journals its own
+    /// `workspace.exported`, so the route takes no idempotency key.
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn export_workspace(
+        &self,
+        call: &Call<'_>,
+        workspace: &str,
+        recipients: &[String],
+    ) -> Result<Download, Error> {
+        self.post_download(
+            call,
+            format!("/v2/workspaces/{}/exports", encode(workspace)),
+            &serde_json::json!({ "mode": "history", "recipients": recipients }),
+        )
+        .await
     }
 
     /// `GET /.well-known/oauth-authorization-server`. No credential.
@@ -3134,8 +3275,10 @@ impl<T: Transport> Client<T> {
         .await
     }
 
-    /// `POST /v2/keys/{key}/binding`: `body` is `{binding, reason}`; an
-    /// admin narrows only (ADR-0085 d7, d12).
+    /// `POST /v2/keys/{key}/binding`: `body` is `{binding, reason,
+    /// expected}`, where `expected` is the binding the caller showed, refused
+    /// `changed_since` once the key holds another; an admin narrows only
+    /// (ADR-0085 d7, d12, note of 2026-12-04).
     ///
     /// # Errors
     /// The API's refusal, or no usable answer.
@@ -3547,10 +3690,31 @@ impl<T: Transport> Client<T> {
         key: &str,
         grace_seconds: Option<u32>,
     ) -> Result<RotatedKey, Error> {
-        let body = match grace_seconds {
+        self.rotate_key_with_reason(call, idempotency_key, key, grace_seconds, None)
+            .await
+    }
+
+    /// [`Self::rotate_key`] with the admin's reason, which a rotation of
+    /// another admin's key or a person's key requires outside `sole_admin`
+    /// (ADR-0097 d14, d26).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn rotate_key_with_reason(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        key: &str,
+        grace_seconds: Option<u32>,
+        reason: Option<&str>,
+    ) -> Result<RotatedKey, Error> {
+        let mut body = match grace_seconds {
             Some(grace) => serde_json::json!({ "grace_seconds": grace }),
             None => serde_json::json!({}),
         };
+        if let Some(reason) = reason {
+            body["reason"] = serde_json::json!(reason);
+        }
         self.post(
             call,
             format!("/v2/keys/{}/rotate", encode(key)),
@@ -3636,6 +3800,52 @@ impl<T: Transport> Client<T> {
             all.next_cursor = page.next_cursor;
         }
         Ok(all)
+    }
+
+    /// `GET /v2/admin/imports?reason=&workspace=&cursor=`: the tenant's
+    /// ended imports, newest first, read with a reason the server journals
+    /// (ADR-0089, note of 2026-12-04).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn admin_imports(
+        &self,
+        call: &Call<'_>,
+        reason: &str,
+        workspace: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut path = format!("/v2/admin/imports?reason={}", encode(reason));
+        if let Some(workspace) = workspace {
+            path.push_str(&format!("&workspace={}", encode(workspace)));
+        }
+        if let Some(cursor) = cursor {
+            path.push_str(&format!("&cursor={}", encode(cursor)));
+        }
+        self.get(Some(call), path).await
+    }
+
+    /// `GET /v2/admin/releases?reason=&workspace=&state=`: the tenant's
+    /// releases, read with a reason the server journals (ADR-0085 d13, A2
+    /// of 2026-11-30).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn admin_releases(
+        &self,
+        call: &Call<'_>,
+        reason: &str,
+        workspace: Option<&str>,
+        state: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut path = format!("/v2/admin/releases?reason={}", encode(reason));
+        if let Some(workspace) = workspace {
+            path.push_str(&format!("&workspace={}", encode(workspace)));
+        }
+        if let Some(state) = state {
+            path.push_str(&format!("&state={}", encode(state)));
+        }
+        self.get(Some(call), path).await
     }
 
     /// `POST /v2/admin/fixes`: `body` is `{act, target, reason, body?}`

@@ -436,11 +436,12 @@ pub(crate) fn kinds_nav(
             },
         );
     }
-    // The Releases view, on the Personal side (ADR-0085 d12; #417).
+    // The Releases view and Export, on the Personal side (ADR-0085 d12,
+    // #417; ADR-0084 d15, #465).
     if !admin {
         let _ = write!(
             out,
-            r#"<a href="{page}?workspace={encoded}&amp;kind=releases">Releases</a>"#
+            r#"<a href="{page}?workspace={encoded}&amp;kind=releases">Releases</a><a href="{page}?workspace={encoded}&amp;kind=export">Export</a>"#
         );
     }
     // The admin page's Fix tab (ADR-0096 d5).
@@ -527,6 +528,9 @@ fn decision(m: &Memory, kind: Kind) -> String {
     match &m.replaces {
         Some(r) if m.retirement => format!("Retirement of v{}", r.version),
         Some(r) => format!("Edit of v{}", r.version),
+        // The admin search marks a retirement without naming what it
+        // replaces (#496).
+        None if m.retirement => "Retirement".to_owned(),
         None => format!("New {}", kind.as_str()),
     }
 }
@@ -578,10 +582,10 @@ fn table(place: &Place, kind: Kind, claims: &[Vec<Row>], admin: bool) -> String 
     } else {
         r#"<table class="oml-stack t-items t-acts"><tr><th>Name</th><th>State</th>"#
     });
-    // The admin search serves no severity, rule or retirement mark: its
-    // guardrail rows draw the version columns rather than two that could
-    // only read "—" (the review of PR #494, 17).
-    let rule_columns = guardrail && !admin;
+    // The admin search serves the severity, the rule and the retirement
+    // mark, so both sides draw a guardrail's two columns (ADR-0083 d5;
+    // #496).
+    let rule_columns = guardrail;
     out.push_str(if rule_columns {
         "<th>Severity</th><th>Rule</th>"
     } else {
@@ -666,7 +670,11 @@ fn table(place: &Place, kind: Kind, claims: &[Vec<Row>], admin: bool) -> String 
                     Some(r) if m.retirement => format!("retires v{}", r.version),
                     Some(r) => format!("replaces v{}", r.version),
                     // The admin search serves no `replaces`: a later version
-                    // follows the one before it in the claim's ordinals.
+                    // follows the one before it in the claim's ordinals,
+                    // and a retirement says it is one (#496).
+                    None if m.retirement && m.version > 1 => {
+                        format!("retirement, follows v{}", m.version - 1)
+                    }
                     None if m.version > 1 => format!("follows v{}", m.version - 1),
                     None => "first version".to_owned(),
                 }
@@ -849,6 +857,9 @@ pub async fn user_page(
     }
     if fields.get("kind") == Some("releases") {
         return crate::releases::page(&web, &session, &calls, &fields, next).await;
+    }
+    if fields.get("kind") == Some("export") {
+        return crate::export::page(&web, &session, &calls, &fields, next).await;
     }
     let kind = match kind_field(&fields, &calls) {
         Ok(kind) => kind,
@@ -1187,6 +1198,9 @@ pub async fn admin_page(
                 "tip": m.state == "promoted", "workspace_id": view.id, "workspace_path": m.workspace_path,
                 "state": m.state, "principal": null, "created_at": m.created_at,
                 "promoted_at": m.promoted_at, "kind": kind.as_str(), "text": m.text,
+                // The retirement mark and a guardrail's severity and rule
+                // (ADR-0083 d5; #496).
+                "retirement": m.retirement, "severity": m.severity, "rule": m.rule,
             }))
             .ok()
         })

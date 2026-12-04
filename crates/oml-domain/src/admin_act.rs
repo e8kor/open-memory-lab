@@ -193,6 +193,10 @@ pub enum AdminActKind {
     /// A tenant federation policy that searches less: federation off, a
     /// narrower default or fewer sources (d3).
     NarrowFederationPolicy,
+    /// A tenant export policy that lets less leave: `allowed` to
+    /// `own_root` or `off`, `own_root` to `off` (ADR-0084 I9, the note of
+    /// 2026-12-03).
+    NarrowExportPolicy,
     /// Narrowing a key's binding toward older content: `tip` to `latest`
     /// or a pin, `latest` to a pin, a pin to an older label (ADR-0085 d7).
     NarrowBinding,
@@ -216,9 +220,20 @@ pub enum AdminActKind {
     WorkspacePublicSet,
     /// Accepting federation for a workspace (d5; ADR-0072 d5).
     AcceptFederation,
+    /// An admin's rotation of another admin person's key or of a key in a
+    /// person's root, whose new value the rotating admin would hold
+    /// (d14's note; amendment of 2026-12-03, answer 32).
+    RotateHeldKey,
     /// A tenant federation policy that searches more: federation on, the
     /// `wide` default or more sources (d5).
     WidenFederationPolicy,
+    /// A tenant export policy that lets more leave: `off` to `own_root` or
+    /// `allowed`, `own_root` to `allowed` (d5; ADR-0084 I9, the note of
+    /// 2026-12-03).
+    WidenExportPolicy,
+    /// An admin's allowance of one shared workspace's export under
+    /// `own_root`, whatever its `until` (d5; ADR-0084 d10).
+    AllowExport,
     // Consent (d7).
     /// Linking a key to a person, pending until that person accepts.
     LinkKey,
@@ -269,6 +284,7 @@ pub const ADMIN_ACT_KINDS: &[AdminActKind] = &[
     AdminActKind::WorkspacePublicClear,
     AdminActKind::DeclineFederation,
     AdminActKind::NarrowFederationPolicy,
+    AdminActKind::NarrowExportPolicy,
     AdminActKind::NarrowBinding,
     AdminActKind::Erase,
     AdminActKind::IssueKey,
@@ -278,7 +294,10 @@ pub const ADMIN_ACT_KINDS: &[AdminActKind] = &[
     AdminActKind::RaiseLimits,
     AdminActKind::WorkspacePublicSet,
     AdminActKind::AcceptFederation,
+    AdminActKind::RotateHeldKey,
     AdminActKind::WidenFederationPolicy,
+    AdminActKind::WidenExportPolicy,
+    AdminActKind::AllowExport,
     AdminActKind::LinkKey,
     AdminActKind::RevokeAdminKey,
     AdminActKind::UnflagAdmin,
@@ -316,6 +335,7 @@ impl AdminActKind {
             | K::WorkspacePublicClear
             | K::DeclineFederation
             | K::NarrowFederationPolicy
+            | K::NarrowExportPolicy
             | K::NarrowBinding => AdminActClass::Narrowing,
             K::Erase => AdminActClass::Erase,
             K::IssueKey
@@ -325,7 +345,10 @@ impl AdminActKind {
             | K::RaiseLimits
             | K::WorkspacePublicSet
             | K::AcceptFederation
-            | K::WidenFederationPolicy => AdminActClass::Widening,
+            | K::RotateHeldKey
+            | K::WidenFederationPolicy
+            | K::WidenExportPolicy
+            | K::AllowExport => AdminActClass::Widening,
             K::LinkKey => AdminActClass::Consent,
             K::RevokeAdminKey
             | K::UnflagAdmin
@@ -363,6 +386,7 @@ impl AdminActKind {
             K::WorkspacePublicClear => "workspace_public_clear",
             K::DeclineFederation => "decline_federation",
             K::NarrowFederationPolicy => "narrow_federation_policy",
+            K::NarrowExportPolicy => "narrow_export_policy",
             K::NarrowBinding => "narrow_binding",
             K::Erase => "erase",
             K::IssueKey => "issue_key",
@@ -372,7 +396,10 @@ impl AdminActKind {
             K::RaiseLimits => "raise_limits",
             K::WorkspacePublicSet => "workspace_public_set",
             K::AcceptFederation => "accept_federation",
+            K::RotateHeldKey => "rotate_held_key",
             K::WidenFederationPolicy => "widen_federation_policy",
+            K::WidenExportPolicy => "widen_export_policy",
+            K::AllowExport => "allow_export",
             K::LinkKey => "link_key",
             K::RevokeAdminKey => "revoke_admin_key",
             K::UnflagAdmin => "unflag_admin",
@@ -510,6 +537,9 @@ mod tests {
         assert_eq!(K::WidenFederationPolicy.class(), AdminActClass::Widening);
         assert_eq!(K::DeclineFederation.class(), AdminActClass::Narrowing);
         assert_eq!(K::NarrowFederationPolicy.class(), AdminActClass::Narrowing);
+        assert_eq!(K::WidenExportPolicy.class(), AdminActClass::Widening);
+        assert_eq!(K::AllowExport.class(), AdminActClass::Widening);
+        assert_eq!(K::NarrowExportPolicy.class(), AdminActClass::Narrowing);
     }
 
     #[test]

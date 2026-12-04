@@ -472,7 +472,7 @@ struct TenantState {
     /// each with its end (`tenants.export_policy`, `export_allowances`;
     /// ADR-0084 d10).
     export_policy: oml_domain::export::ExportPolicy,
-    export_allowances: BTreeMap<Uuid, Option<EventTime>>,
+    export_allowances: BTreeMap<Uuid, crate::types::ExportAllowance>,
     /// The profile an admin assigned each account (`account_profiles`;
     /// ADR-0071 d5).
     account_profiles: BTreeMap<Uuid, String>,
@@ -514,6 +514,9 @@ pub struct MemStore {
     /// When the authentication table was installed, deployment wide: the
     /// epoch until a test sets it (ADR-0097, answer 24).
     authentications_installed_at: Arc<Mutex<Option<EventTime>>>,
+    /// The days the server ran, deployment wide (0090; answer 35 of
+    /// 2026-12-03).
+    heartbeat_days: Arc<Mutex<BTreeSet<String>>>,
     /// Every authentication row write fails as a lost connection would,
     /// until disarmed (ADR-0097, answer 26 reading 2).
     fail_authentication_writes: Arc<AtomicBool>,
@@ -582,6 +585,10 @@ pub struct MemStore {
     /// by every handle, so a law can hold how often a request looks its
     /// account's limits up (ADR-0071 d3, d5).
     account_profile_reads: Arc<AtomicU64>,
+    /// How many whole release manifests `release_members` read, shared by
+    /// every handle, so a law can hold that a get by id reads one member
+    /// (ADR-0085 d6; #550).
+    manifest_reads: Arc<AtomicU64>,
     /// How many widen-signal reads the store answered: a held signal's
     /// query forms, read on a `scope` recall in place of any count
     /// (ADR-0072 d8, d12, as built by #244).
@@ -733,6 +740,12 @@ impl MemStore {
     #[must_use]
     pub fn account_profile_reads(&self) -> u64 {
         self.account_profile_reads.load(Ordering::SeqCst)
+    }
+
+    /// How many whole release manifests every handle of this store read.
+    #[must_use]
+    pub fn manifest_reads(&self) -> u64 {
+        self.manifest_reads.load(Ordering::SeqCst)
     }
 
     /// Makes the next vocabulary read yield once before it reads (#244).
@@ -1034,7 +1047,14 @@ impl MemStore {
             .lock()
             .expect("tenant lock")
             .export_allowances
-            .insert(workspace_id, until);
+            .insert(
+                workspace_id,
+                crate::types::ExportAllowance {
+                    workspace_id,
+                    until,
+                    set_by_key_id: Uuid::nil(),
+                },
+            );
     }
 
     fn tenant_existing(&self, tenant_id: Uuid) -> Option<Arc<Mutex<TenantState>>> {
@@ -1321,6 +1341,7 @@ fn fold_poc_event(
                     suspended: None,
                     issuer_person: None,
                     binding: oml_domain::binding::KeyBinding::default(),
+                    linked_person_disabled: false,
                 },
             );
         }
@@ -1890,7 +1911,8 @@ fn apply_fold(
         // The tenant's name is the deployment's, applied by the commit.
         MetadataFold::TenantGenesis { .. }
         | MetadataFold::VerdictRecorded { .. }
-        | MetadataFold::AdminRead => {}
+        | MetadataFold::AdminRead
+        | MetadataFold::SigningKeyRotated => {}
         MetadataFold::AdminMemoryRead {
             investigation_id,
             key_id,
@@ -1991,6 +2013,20 @@ fn apply_fold(
                 )));
             }
         },
+        MetadataFold::AdminActEffectKept { act_id, effect } => {
+            match state.admin_acts.get_mut(&act_id) {
+                Some(held)
+                    if held.state == oml_domain::admin_act::AdminActState::PendingConfirmation =>
+                {
+                    held.effect = effect;
+                }
+                _ => {
+                    return Err(StoreError::Backend(format!(
+                        "admin act {act_id} is not pending"
+                    )));
+                }
+            }
+        }
         MetadataFold::AdminAct(act) => {
             use oml_domain::admin_act::AdminActState as St;
             match state.admin_acts.get_mut(&act.act_id) {
@@ -2090,6 +2126,7 @@ fn apply_fold(
                 memory.approval = Some(Box::new(crate::types::Approval {
                     used_by: oml_domain::UsedBy::Person,
                     same_user: Some(false),
+                    person: Some(true),
                     at,
                     fix: Some(crate::types::FixMark {
                         fix_id: fix.fix_id,
@@ -2273,6 +2310,12 @@ fn apply_fold(
         }
         MetadataFold::SearchDefaultSet { pipeline } => state.search_default = pipeline,
         MetadataFold::FederationPolicySet(policy) => state.federation = policy,
+        MetadataFold::ExportPolicySet(policy) => state.export_policy = policy,
+        MetadataFold::ExportAllowanceSet(allowance) => {
+            state
+                .export_allowances
+                .insert(allowance.workspace_id, allowance);
+        }
         MetadataFold::WorkspaceFederationSet {
             workspace_id,
             accept_federated,
@@ -2336,6 +2379,18 @@ fn apply_fold(
             }
             state.web_entries.insert(hash, entry);
             fold_admin_standing(state, hash, at, false);
+        }
+        MetadataFold::WebEntryRestored {
+            fold,
+            email_hash,
+            admin_since,
+        } => {
+            apply_fold(state, tenant_id, *fold, seq, at)?;
+            // The restored flag keeps the acceptance the act took away
+            // (ADR-0097 d8, d11; #536).
+            if state.admin_since.contains_key(&email_hash.0) {
+                state.admin_since.insert(email_hash.0, admin_since);
+            }
         }
         MetadataFold::WebEmailChanged {
             entry,
@@ -3067,12 +3122,14 @@ fn apply_fold(
         MetadataFold::MemoryRejected { memory_id } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
                 memory.status = MemoryStatus::Rejected;
+                memory.decided_at = Some(at.clone());
             }
             state.queue.retain(|e| e.memory_id != memory_id);
         }
         MetadataFold::MemoryWithdrawn { memory_id } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
                 memory.status = MemoryStatus::Withdrawn;
+                memory.decided_at = Some(at.clone());
             }
             state.queue.retain(|e| e.memory_id != memory_id);
         }
@@ -3967,6 +4024,14 @@ fn account_usage(
             *r == root && day.as_str() >= from.as_str() && day.as_str() < until.as_str()
         })
         .fold((0, 0), |(w, r), (_, (dw, dr))| (w + dw, r + dr));
+    let test_runs = state
+        .test_run_meter
+        .iter()
+        .filter(|((r, day), _)| {
+            *r == root && day.as_str() >= from.as_str() && day.as_str() < until.as_str()
+        })
+        .map(|(_, n)| n)
+        .sum();
     let keys: Vec<Uuid> = state
         .keys
         .values()
@@ -3995,6 +4060,7 @@ fn account_usage(
         keys: keys.len() as u64,
         connections,
         workspaces,
+        test_runs,
     }
 }
 
@@ -4134,8 +4200,12 @@ impl Retriever for MemStore {
             if m.retirement || !HIT_KINDS.contains(&m.kind) || !scope.kinds.contains(&m.kind) {
                 return false;
             }
+            // An offered row decided since the core offered it is no
+            // candidate, as the store's statements read it (#497).
+            let live = matches!(m.status, MemoryStatus::Promoted | MemoryStatus::Held);
             if INSTRUCTION_HIT_KINDS.contains(&m.kind) {
                 return instructions.contains(&m.memory_id)
+                    && live
                     && (kind == RetrieverKind::KeywordAll
                         || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)));
             }
@@ -4143,8 +4213,9 @@ impl Retriever for MemStore {
             // store's by-id statement reads it before its own `LIMIT`,
             // whatever the claim's tip (ADR-0085 d6; B2 of 2026-11-30).
             if instructions.contains(&m.memory_id) {
-                return (kind == RetrieverKind::KeywordAll
-                    || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)))
+                return live
+                    && (kind == RetrieverKind::KeywordAll
+                        || !scope.expired_at.is_some_and(|now| m.valid.expired_at(now)))
                     && scope.anchor.admits_row(m.anchor.as_deref(), m.origin_kind);
             }
             if !node_kinds.contains(&m.kind) {
@@ -4998,33 +5069,22 @@ impl JournalStore for MemStore {
         before: Option<(&EventTime, Uuid)>,
         limit: usize,
     ) -> Result<Vec<crate::types::ImportRecord>, StoreError> {
-        let Some(state) = self.tenant_existing(tenant_id) else {
-            return Ok(Vec::new());
-        };
-        let state = state.lock().expect("tenant lock");
-        let before = before.map(|(at, id)| (at.as_str().to_owned(), id));
-        let mut imports: Vec<crate::types::ImportRecord> = state
-            .imports
-            .values()
-            .filter(|i| {
-                key_ids.contains(&i.importer_key_id)
-                    && state_named.is_none_or(|s| i.state == s)
-                    && before
-                        .as_ref()
-                        .is_none_or(|b| (i.created_at.as_str().to_owned(), i.import_id) < *b)
-            })
-            .cloned()
-            .collect();
-        imports.sort_by_key(|i| std::cmp::Reverse((i.created_at.as_str().to_owned(), i.import_id)));
-        imports.truncate(limit);
-        for import in &mut imports {
-            import.position = state
-                .import_versions
-                .iter()
-                .filter(|(id, _)| *id == import.import_id)
-                .count() as u64;
-        }
-        Ok(imports)
+        Ok(self.imports_where(tenant_id, before, limit, |i| {
+            key_ids.contains(&i.importer_key_id) && state_named.is_none_or(|s| i.state == s)
+        }))
+    }
+
+    async fn ended_imports(
+        &self,
+        tenant_id: Uuid,
+        workspace: Option<Uuid>,
+        before: Option<(&EventTime, Uuid)>,
+        limit: usize,
+    ) -> Result<Vec<crate::types::ImportRecord>, StoreError> {
+        Ok(self.imports_where(tenant_id, before, limit, |i| {
+            i.state != oml_domain::import::ImportState::Running
+                && workspace.is_none_or(|w| i.target_workspace_id == w)
+        }))
     }
 
     async fn import_stats(
@@ -5090,14 +5150,28 @@ impl JournalStore for MemStore {
             return Ok(false);
         };
         let state = state.lock().expect("tenant lock");
-        Ok(state
-            .export_allowances
-            .get(&workspace_id)
-            .is_some_and(|until| {
-                until
-                    .as_ref()
-                    .is_none_or(|u| u.unix_micros() > at.unix_micros())
-            }))
+        Ok(state.export_allowances.get(&workspace_id).is_some_and(|a| {
+            a.until
+                .as_ref()
+                .is_none_or(|u| u.unix_micros() > at.unix_micros())
+        }))
+    }
+
+    async fn export_allowances(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<crate::types::ExportAllowance>, StoreError> {
+        Ok(self
+            .tenant_existing(tenant_id)
+            .map(|s| {
+                s.lock()
+                    .expect("tenant lock")
+                    .export_allowances
+                    .values()
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     async fn export_versions(
@@ -5906,6 +5980,14 @@ impl JournalStore for MemStore {
         // The fixed-width timestamp orders as its string does; newest first.
         rows.sort_by_key(|m| std::cmp::Reverse(position(m)));
         rows.truncate(limit);
+        // A body-less listing carries no body, as PostgreSQL's selects
+        // none (#486).
+        if !filter.bodies {
+            for m in &mut rows {
+                m.body = String::new();
+                m.format.search_text = None;
+            }
+        }
         Ok(rows)
     }
 
@@ -6017,7 +6099,7 @@ impl JournalStore for MemStore {
                     && m.is_tip
                     && !m.retirement
                     && m.kind.class().needs_person()
-                    && m.approval.as_ref().map(|a| a.used_by) != Some(UsedBy::Person)
+                    && m.approval.as_ref().and_then(|a| a.person) != Some(true)
             })
             .count();
         Ok(crate::ports::ScanBacklog {
@@ -6249,24 +6331,14 @@ impl JournalStore for MemStore {
     async fn authentication_coverage(
         &self,
     ) -> Result<crate::types::AuthenticationCoverage, StoreError> {
-        let tenants: Vec<Arc<Mutex<TenantState>>> = self
-            .tenants
-            .lock()
-            .expect("tenants lock")
-            .values()
+        let held = self.heartbeat_days.lock().expect("heartbeat lock");
+        let keep = usize::try_from(crate::types::HEARTBEAT_DAYS_READ).unwrap_or(usize::MAX);
+        let heartbeat_days: Vec<String> = held
+            .iter()
+            .skip(held.len().saturating_sub(keep))
             .cloned()
             .collect();
-        let oldest_day = tenants
-            .iter()
-            .filter_map(|t| {
-                t.lock()
-                    .expect("tenant lock")
-                    .authentications
-                    .keys()
-                    .map(|(_, day)| day.clone())
-                    .min()
-            })
-            .min();
+        drop(held);
         let installed_at = self
             .authentications_installed_at
             .lock()
@@ -6280,9 +6352,17 @@ impl JournalStore for MemStore {
                 EventTime::parse(FIXED_CLOCK_START).expect("the fixed clock's start")
             });
         Ok(crate::types::AuthenticationCoverage {
-            oldest_day,
+            heartbeat_days,
             installed_at,
         })
+    }
+
+    async fn record_heartbeat(&self, day: &str) -> Result<(), StoreError> {
+        self.heartbeat_days
+            .lock()
+            .expect("heartbeat lock")
+            .insert(day.to_owned());
+        Ok(())
     }
 
     async fn purge_authentications(
@@ -6784,7 +6864,7 @@ impl JournalStore for MemStore {
                 if key.revoked_at.is_some() {
                     return Ok(None);
                 }
-                return Ok(Some(key.clone()));
+                return Ok(Some(served_key(&state, key)));
             }
         }
         Ok(None)
@@ -6812,7 +6892,7 @@ impl JournalStore for MemStore {
                     .keys
                     .get(key_id)
                     .filter(|k| k.revoked_at.is_none())
-                    .map(|k| (k.clone(), until.clone())));
+                    .map(|k| (served_key(&state, k), until.clone())));
             }
         }
         Ok(None)
@@ -6945,7 +7025,7 @@ impl JournalStore for MemStore {
             return Ok(None);
         };
         let state = tenant.lock().expect("tenant lock");
-        Ok(state.keys.get(&key_id).cloned())
+        Ok(state.keys.get(&key_id).map(|k| served_key(&state, k)))
     }
 
     async fn key_references(
@@ -7231,6 +7311,7 @@ impl JournalStore for MemStore {
         tenant_id: Uuid,
         release_id: Uuid,
     ) -> Result<Vec<oml_domain::release::ReleaseMember>, StoreError> {
+        self.manifest_reads.fetch_add(1, Ordering::SeqCst);
         let Some(tenant) = self.tenant_existing(tenant_id) else {
             return Ok(Vec::new());
         };
@@ -7240,6 +7321,64 @@ impl JournalStore for MemStore {
             .get(&release_id)
             .map(|(_, m)| m.clone())
             .unwrap_or_default())
+    }
+
+    async fn stranded_skills(
+        &self,
+        tenant_id: Uuid,
+        limit: usize,
+    ) -> Result<Vec<(Uuid, String)>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(Vec::new());
+        };
+        let state = tenant.lock().expect("tenant lock");
+        let tip_left = |m: &MemoryRecord| {
+            state.memories.values().any(|p| {
+                p.workspace_id == m.workspace_id
+                    && p.claim_key == m.claim_key
+                    && p.status == MemoryStatus::Promoted
+                    && p.is_tip
+            })
+        };
+        let named: BTreeSet<(Uuid, String)> = state
+            .memories
+            .values()
+            .filter(|m| {
+                m.status == MemoryStatus::Held
+                    && m.kind == MemoryKind::Skill
+                    && m.replaces.is_some_and(|r| {
+                        !state
+                            .memories
+                            .get(&r)
+                            .is_some_and(|t| t.status == MemoryStatus::Promoted && t.is_tip)
+                    })
+                    && !tip_left(m)
+            })
+            .filter_map(|m| match m.kind_fields.as_deref() {
+                Some(KindFields::Skill { name, .. }) => Some((m.workspace_id, name.clone())),
+                _ => None,
+            })
+            .collect();
+        Ok(named.into_iter().take(limit).collect())
+    }
+
+    async fn release_member(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        workspace_id: Uuid,
+        claim_key: &str,
+    ) -> Result<Option<oml_domain::release::ReleaseMember>, StoreError> {
+        let Some(tenant) = self.tenant_existing(tenant_id) else {
+            return Ok(None);
+        };
+        let state = tenant.lock().expect("tenant lock");
+        Ok(state.releases.get(&release_id).and_then(|(_, members)| {
+            members
+                .iter()
+                .find(|m| m.workspace_id == workspace_id && m.claim_key == claim_key)
+                .cloned()
+        }))
     }
 
     async fn latest_published(
@@ -7632,14 +7771,78 @@ impl JournalStore for MemStore {
 
 impl MemStore {
     /// The tenant's keys `keep` admits, in name order.
+    /// The tenant's imports `keep` holds, newest first by `created_at`,
+    /// then by id, strictly before `before`, at most `limit`, each with its
+    /// position, as the Postgres store reads them.
+    fn imports_where(
+        &self,
+        tenant_id: Uuid,
+        before: Option<(&EventTime, Uuid)>,
+        limit: usize,
+        keep: impl Fn(&crate::types::ImportRecord) -> bool,
+    ) -> Vec<crate::types::ImportRecord> {
+        let Some(state) = self.tenant_existing(tenant_id) else {
+            return Vec::new();
+        };
+        let state = state.lock().expect("tenant lock");
+        let before = before.map(|(at, id)| (at.as_str().to_owned(), id));
+        let mut imports: Vec<crate::types::ImportRecord> = state
+            .imports
+            .values()
+            .filter(|i| {
+                keep(i)
+                    && before
+                        .as_ref()
+                        .is_none_or(|b| (i.created_at.as_str().to_owned(), i.import_id) < *b)
+            })
+            .cloned()
+            .collect();
+        imports.sort_by_key(|i| std::cmp::Reverse((i.created_at.as_str().to_owned(), i.import_id)));
+        imports.truncate(limit);
+        for import in &mut imports {
+            import.position = state
+                .import_versions
+                .iter()
+                .filter(|(id, _)| *id == import.import_id)
+                .count() as u64;
+        }
+        imports
+    }
+
     fn tenant_keys(&self, tenant_id: Uuid, keep: impl Fn(&KeyRecord) -> bool) -> Vec<KeyRecord> {
         let Some(state) = self.tenant_existing(tenant_id) else {
             return Vec::new();
         };
         let state = state.lock().expect("tenant lock");
-        let mut keys: Vec<KeyRecord> = state.keys.values().filter(|k| keep(k)).cloned().collect();
+        let mut keys: Vec<KeyRecord> = state
+            .keys
+            .values()
+            .filter(|k| keep(k))
+            .map(|k| served_key(&state, k))
+            .collect();
         keys.sort_by(|a, b| a.name.cmp(&b.name));
         keys
+    }
+}
+
+/// `key` as a read serves it, with `linked_person_disabled` read off its
+/// linked user root's person, as the Postgres store reads it with the key
+/// (ADR-0085 R7 of 2026-12-03; #587).
+fn served_key(state: &TenantState, key: &KeyRecord) -> KeyRecord {
+    let linked_person_disabled = key
+        .linked_user
+        .filter(|_| key.user.is_none())
+        .and_then(|root| state.workspaces.get(&root))
+        .filter(|w| w.user_root)
+        .is_some_and(|w| {
+            state
+                .web_entries
+                .values()
+                .any(|e| e.user == w.name && e.disabled_at.is_some())
+        });
+    KeyRecord {
+        linked_person_disabled,
+        ..key.clone()
     }
 }
 
@@ -7882,6 +8085,12 @@ impl WebStore for MemStore {
             k.revoked_at.is_none()
                 && k.credential == crate::types::Credential::Bearer
                 && k.role != Role::Admin
+        }))
+    }
+
+    async fn live_keys(&self, tenant_id: Uuid) -> Result<Vec<KeyRecord>, StoreError> {
+        Ok(self.tenant_keys(tenant_id, |k| {
+            k.revoked_at.is_none() && k.role != Role::Admin
         }))
     }
 

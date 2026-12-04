@@ -384,6 +384,20 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn ended_imports(
+        &self,
+        tenant_id: Uuid,
+        workspace: Option<Uuid>,
+        before: Option<(&EventTime, Uuid)>,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<oml_app::types::ImportRecord>, StoreError>> + Send {
+        timed(
+            "ended_imports",
+            self.inner
+                .ended_imports(tenant_id, workspace, before, limit),
+        )
+    }
+
     fn import_stats(
         &self,
         tenant_id: Uuid,
@@ -413,6 +427,13 @@ impl<J: JournalStore> JournalStore for Timed<J> {
             "export_allowed",
             self.inner.export_allowed(tenant_id, workspace_id, at),
         )
+    }
+
+    fn export_allowances(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<oml_app::types::ExportAllowance>, StoreError>> + Send {
+        timed("export_allowances", self.inner.export_allowances(tenant_id))
     }
 
     fn export_versions(
@@ -645,6 +666,32 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         timed(
             "release_members",
             self.inner.release_members(tenant_id, release_id),
+        )
+    }
+
+    fn stranded_skills(
+        &self,
+        tenant_id: Uuid,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<(Uuid, String)>, StoreError>> + Send {
+        timed(
+            "stranded_skills",
+            self.inner.stranded_skills(tenant_id, limit),
+        )
+    }
+
+    fn release_member(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        workspace_id: Uuid,
+        claim_key: &str,
+    ) -> impl Future<Output = Result<Option<oml_app::domain::release::ReleaseMember>, StoreError>> + Send
+    {
+        timed(
+            "release_member",
+            self.inner
+                .release_member(tenant_id, release_id, workspace_id, claim_key),
         )
     }
 
@@ -1170,6 +1217,10 @@ impl<J: JournalStore> JournalStore for Timed<J> {
             "authentication_coverage",
             self.inner.authentication_coverage(),
         )
+    }
+
+    fn record_heartbeat(&self, day: &str) -> impl Future<Output = Result<(), StoreError>> + Send {
+        timed("record_heartbeat", self.inner.record_heartbeat(day))
     }
 
     fn purge_authentications(
@@ -1917,6 +1968,13 @@ impl<J: WebStore> WebStore for Timed<J> {
         tenant_id: Uuid,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send {
         timed("live_reading_keys", self.inner.live_reading_keys(tenant_id))
+    }
+
+    fn live_keys(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send {
+        timed("live_keys", self.inner.live_keys(tenant_id))
     }
 
     fn live_tip_agent_keys(

@@ -121,6 +121,11 @@ pub struct Config {
     /// tokens, 0600 in a 0700 directory; `oml-operator` when unset
     /// (ADR-0097 d19; answer 13).
     pub operator_token_dir: PathBuf,
+    /// `journal.previous_public_key` with `journal.previous_key_cross_sig`:
+    /// the journal key before the keyring's, whose chains the start
+    /// journals the rotation on (ADR-0002, the amendment of 2026-12-03,
+    /// d7c); `None` when unset.
+    pub previous_journal_key: Option<oml_app::app::PreviousJournalKey>,
     /// `mail.host`, `mail.port` and `mail.from`: the one local relay the
     /// recovery and settlement emails go to; `None` when unset, and doctor
     /// warns `notice.mail_unconfigured` (ADR-0097 d20; answer 14).
@@ -573,6 +578,8 @@ const KEY_SPARSE_MODEL_DIR: &str = "search.sparse.model_dir";
 const KEY_SPARSE_FETCH: &str = "search.sparse.fetch";
 const KEY_SPARSE_THREADS: &str = "search.sparse.threads";
 const KEY_OPERATOR_TOKEN_DIR: &str = "operator.token_dir";
+const KEY_JOURNAL_PREVIOUS_PUBLIC_KEY: &str = "journal.previous_public_key";
+const KEY_JOURNAL_PREVIOUS_KEY_CROSS_SIG: &str = "journal.previous_key_cross_sig";
 const KEY_MAIL_HOST: &str = "mail.host";
 const KEY_MAIL_PORT: &str = "mail.port";
 const KEY_MAIL_FROM: &str = "mail.from";
@@ -947,6 +954,7 @@ impl Config {
             .filter(|v| !v.trim().is_empty())
             .map_or_else(|| PathBuf::from("oml-operator"), PathBuf::from);
         let mail = mail_relay(&lookup)?;
+        let previous_journal_key = previous_journal_key(&lookup)?;
         // A value that is not exactly a public origin stops the start
         // (configuration.md, oauth.issuer; ADR-0031 d1).
         let oauth_issuer = lookup(KEY_OAUTH_ISSUER)
@@ -1278,6 +1286,7 @@ impl Config {
             sparse,
             uploads,
             operator_token_dir,
+            previous_journal_key,
             mail,
         })
     }
@@ -1491,6 +1500,61 @@ fn hex_encode(bytes: &[u8]) -> String {
         out.push_str(&format!("{b:02x}"));
     }
     out
+}
+
+/// `journal.previous_public_key` (64 hex characters) and
+/// `journal.previous_key_cross_sig` (128): a value that does not parse
+/// stops the start naming the setting, and a cross-signature without its
+/// key is refused, so neither is ever read as unset (ADR-0002, the
+/// amendment of 2026-12-03, d7c).
+fn previous_journal_key(
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<oml_app::app::PreviousJournalKey>, ConfigError> {
+    let set = |key: &str| lookup(key).filter(|v| !v.trim().is_empty());
+    let cross_sig = set(KEY_JOURNAL_PREVIOUS_KEY_CROSS_SIG)
+        .map(|v| {
+            hex_decode(v.trim())
+                .and_then(|b| Signature::from_slice(&b).ok())
+                .ok_or_else(|| {
+                    ConfigError::Invalid(format!(
+                        "{KEY_JOURNAL_PREVIOUS_KEY_CROSS_SIG} is not 128 hex characters"
+                    ))
+                })
+        })
+        .transpose()?;
+    let Some(public) = set(KEY_JOURNAL_PREVIOUS_PUBLIC_KEY) else {
+        return match cross_sig {
+            None => Ok(None),
+            Some(_) => Err(ConfigError::Invalid(format!(
+                "{KEY_JOURNAL_PREVIOUS_KEY_CROSS_SIG} is set without {KEY_JOURNAL_PREVIOUS_PUBLIC_KEY}"
+            ))),
+        };
+    };
+    let public_key = hex_decode32(public.trim())
+        .and_then(|b| VerifyingKey::from_bytes(&b).ok())
+        .ok_or_else(|| {
+            ConfigError::Invalid(format!(
+                "{KEY_JOURNAL_PREVIOUS_PUBLIC_KEY} is not an ed25519 public key in 64 hex characters"
+            ))
+        })?;
+    Ok(Some(oml_app::app::PreviousJournalKey {
+        public_key,
+        cross_sig,
+    }))
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    s.as_bytes()
+        .chunks(2)
+        .map(|c| {
+            let hi = (c[0] as char).to_digit(16)?;
+            let lo = (c[1] as char).to_digit(16)?;
+            u8::try_from(hi * 16 + lo).ok()
+        })
+        .collect()
 }
 
 fn hex_decode32(s: &str) -> Option<[u8; 32]> {
@@ -1745,6 +1809,55 @@ pub async fn enumerate_tenants(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> 
         .collect::<Result<_, _>>()
 }
 
+/// The start log's event for a changed journal key the start journalled no
+/// rotation for (ADR-0002, the amendment of 2026-12-03, d7d).
+pub const EVENT_JOURNAL_KEY_CHANGED: &str = "journal_key_changed";
+
+/// At the lead's start, each tenant's chain under `signing_key` (ADR-0002,
+/// the amendment of 2026-12-03, d7b to d7d): a head an earlier key signed
+/// gets `system.signing_key_rotated` from `previous`; the first chain that
+/// cannot is the refusal, with every such tenant named in the detail. A
+/// chain the store could not read is `previous_key_mismatch`'s kin and
+/// named so: nothing is journalled on it.
+///
+/// # Errors
+/// The refusal and its detail.
+pub async fn journal_key_at_start(
+    store: &PgStore,
+    signing_key: &SigningKey,
+    tenants: &[Uuid],
+    previous: Option<oml_app::app::PreviousJournalKey>,
+) -> Result<(), (oml_app::app::JournalKeyRefusal, String)> {
+    let app = lead_app(store, signing_key.clone());
+    let mut refused: Option<oml_app::app::JournalKeyRefusal> = None;
+    let mut details = Vec::new();
+    for tenant_id in tenants {
+        match app
+            .journal_key_at_start(*tenant_id, previous.as_ref())
+            .await
+        {
+            Ok(Ok(oml_app::app::JournalKeyOutcome::Rotated)) => tracing::warn!(
+                event = "journal_key_rotated",
+                tenant = %tenant_id,
+                "the journal key changed: system.signing_key_rotated journalled, cross-signed by the previous key"
+            ),
+            Ok(Ok(oml_app::app::JournalKeyOutcome::Current)) => {}
+            Ok(Err(refusal)) => {
+                refused.get_or_insert(refusal);
+                details.push(format!("tenant {tenant_id}: {}", refusal.as_str()));
+            }
+            Err(e) => {
+                refused.get_or_insert(oml_app::app::JournalKeyRefusal::PreviousKeyMismatch);
+                details.push(format!("tenant {tenant_id}: chain head unread: {e}"));
+            }
+        }
+    }
+    match refused {
+        None => Ok(()),
+        Some(refusal) => Err((refusal, details.join("; "))),
+    }
+}
+
 /// The ADR-0002 d7 startup fork check: every stored chain verifies against
 /// its stored head under the deployment key, or the lead refuses writes.
 pub async fn startup_fork_check(
@@ -1894,9 +2007,10 @@ async fn startup_names(
     startup_names_check(store, tenants).await?;
     // The upgrade window: every service admin key is converted to a
     // maintenance key, every other admin key with no accepted link and no
-    // link pending is suspended, and one suspended so past thirty days
-    // revoked, before the lead serves (ADR-0097 d21, the production
-    // migration; D27 of 2026-11-28).
+    // link pending is suspended, one suspended so past thirty days
+    // revoked, and every open investigation of a key that counts as no
+    // person closed, before the lead serves (ADR-0097 d16, d21, the
+    // production migration; D27 of 2026-11-28; #537).
     let sweep = app
         .suspend_unlinked_admin_keys(tenants)
         .await
@@ -1905,6 +2019,33 @@ async fn startup_names(
         eprintln!(
             "oml-server: {} service admin keys converted to maintenance keys at start (ADR-0097 d18)",
             sweep.converted
+        );
+    }
+    // Today is a day the server ran (ADR-0097 d19; answer 35 of
+    // 2026-12-03).
+    app.record_heartbeat()
+        .await
+        .map_err(|e| format!("auth.heartbeat: {e}"))?;
+    // The root-reach row: grants in another person's root wait on a
+    // pending act, and connections from admin-minted codes there end
+    // (ADR-0097, the production migration; amendment of 2026-12-03,
+    // answer 34).
+    let reach = app
+        .pend_root_reach(tenants)
+        .await
+        .map_err(|e| format!("admin.root_reach_upgrade: {e}"))?;
+    if reach.grants_pended + reach.connections_revoked > 0 {
+        eprintln!(
+            "oml-server: {} keys' grants in another person's root wait on a second admin person, \
+             and {} connections from admin-minted connect codes were revoked, at start (ADR-0097)",
+            reach.grants_pended, reach.connections_revoked
+        );
+    }
+    if sweep.investigations_closed > 0 {
+        eprintln!(
+            "oml-server: {} open investigations closed at start, their keys counting as no person \
+             (ADR-0097 d16)",
+            sweep.investigations_closed
         );
     }
     if sweep.suspended + sweep.revoked > 0 {
@@ -2049,6 +2190,9 @@ pub const RECOVERY_SWEEP_SECONDS: u64 = 60;
 pub const EVENT_RECOVERY_SWEEP: &str = "recovery_sweep";
 /// The `event` field of the log line a pass that failed in a tenant writes.
 pub const EVENT_RECOVERY_SWEEP_FAILED: &str = "recovery_sweep_failed";
+/// The `event` field of the log line the first pass that skipped its
+/// signing acts, the lead's writes being closed, writes (ADR-0002 d7f).
+pub const EVENT_RECOVERY_SWEEP_WRITES_CLOSED: &str = "recovery_sweep_writes_closed";
 
 /// Runs the recovery sweep at the lead's start and every
 /// [`RECOVERY_SWEEP_SECONDS`] after (ADR-0097 d19; answers 22, 24): over
@@ -2063,6 +2207,7 @@ pub fn spawn_recovery_sweep(state: LeadState, store: PgStore) -> tokio::task::Jo
         let mut ticks =
             tokio::time::interval(std::time::Duration::from_secs(RECOVERY_SWEEP_SECONDS));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut told_closed = false;
         loop {
             ticks.tick().await;
             let tenants = match enumerate_tenants(store.pool()).await {
@@ -2077,6 +2222,13 @@ pub fn spawn_recovery_sweep(state: LeadState, store: PgStore) -> tokio::task::Jo
                 }
             };
             let report = state.recovery_sweep(&tenants).await;
+            if report.writes_closed && !told_closed {
+                told_closed = true;
+                tracing::warn!(
+                    event = EVENT_RECOVERY_SWEEP_WRITES_CLOSED,
+                    "the lead's writes are closed: the recovery sweep purges and records the day, and cancels, completes and revokes nothing until a start whose journal checks pass (ADR-0002 d7f)"
+                );
+            }
             if report.completed + report.cancelled + report.purged + report.revoked_unlinked > 0 {
                 tracing::info!(
                     event = EVENT_RECOVERY_SWEEP,
@@ -2656,6 +2808,7 @@ pub async fn start_lead_with_models<F: DocumentFetcher + 'static>(
         profiles,
         uploads,
         host::HostVerbs::default(),
+        None,
     )
     .await
 }
@@ -2690,6 +2843,7 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
     profiles: Option<oml_app::types::QuotaProfiles>,
     uploads: Option<UploadSettings>,
     host: host::HostVerbs,
+    previous_key: Option<oml_app::app::PreviousJournalKey>,
 ) -> Result<LeadStart, String> {
     // The retrievers the database can run decide which pipelines may be
     // served: a configuration naming one it cannot run stops the start,
@@ -2733,8 +2887,24 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
     let tenants = enumerate_tenants(store.pool())
         .await
         .map_err(|e| format!("tenant enumeration: {e}"))?;
+    // A chain whose head an earlier key signed gets its rotation before the
+    // fork check reads it; one that cannot fails the check, named
+    // (ADR-0002, the amendment of 2026-12-03, d7b to d7d).
+    let journal_key = journal_key_at_start(store, &signing_key, &tenants, previous_key).await;
     let (fork_check, former_names) =
         startup_journal_checks(store, signing_key.verifying_key(), &tenants).await;
+    let fork_check = match &journal_key {
+        Ok(()) => fork_check,
+        Err((refusal, detail)) => {
+            tracing::error!(
+                event = EVENT_JOURNAL_KEY_CHANGED,
+                refusal = refusal.as_str(),
+                %detail,
+                "the journal key changed and no rotation was journalled: set journal.previous_public_key and journal.previous_key_cross_sig, or restore the previous key"
+            );
+            Err(format!("journal_key_changed: {detail}"))
+        }
+    };
     // A tenant whose default this lead does not serve gets the deployment's
     // default, marked in each answer; the start names it for the operator,
     // who alone can serve it again (ADR-0049 d15).
@@ -2843,7 +3013,9 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
     };
     // The naming signs, and the lead never signs on top of a fork (ADR-0002
     // d7): after a failed fork check the start only reads whether a row has
-    // no name.
+    // no name. The one writes-open state closes here, so nothing this start
+    // composes seals on a refused chain (d7f).
+    app.set_writes_open(fork_check.is_ok());
     let names = if fork_check.is_ok() {
         startup_names(&app, store, &tenants).await
     } else {
@@ -2912,6 +3084,7 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
         .with_web_client(web_client)
         .with_names_assigned(names.is_ok())
         .with_former_names(former_names.as_ref().err().cloned())
+        .with_journal_key(journal_key.as_ref().err().map(|(r, _)| r.as_str()))
         .into_router();
     Ok(LeadStart {
         tenants,

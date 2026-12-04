@@ -164,6 +164,10 @@ pub struct RecoverySweepReport {
     /// The tenants whose pass failed, each with its reason; the next pass
     /// runs them again.
     pub failed: Vec<String>,
+    /// The lead's writes are closed, so the pass skipped every act that
+    /// signs: no recovery was cancelled or completed and no key revoked
+    /// (ADR-0002 d7f).
+    pub writes_closed: bool,
 }
 
 /// A recovery as the route and the sweep answer it.
@@ -317,10 +321,21 @@ where
     /// finds the recovery settled, so a request completes once.
     pub async fn recovery_sweep(&self, tenants: &[Uuid]) -> RecoverySweepReport {
         let mut report = RecoverySweepReport::default();
+        // Today is a day the server ran, whether or not any key
+        // authenticates (ADR-0097 d19; answer 35 of 2026-12-03).
+        if let Err(e) = self.app.record_heartbeat().await {
+            report.failed.push(format!("heartbeat: {e}"));
+        }
         for &tenant in tenants {
             match self.app.purge_authentications(tenant).await {
                 Ok(n) => report.purged += n,
                 Err(e) => report.failed.push(format!("tenant {tenant} purge: {e}")),
+            }
+            // The acts below sign; with writes closed the pass seals nothing
+            // on a chain the start refused (ADR-0002 d7f).
+            if !self.fork_check_ok.load(Ordering::SeqCst) {
+                report.writes_closed = true;
+                continue;
             }
             match retry_chain(|| self.app.recovery_sweep(tenant)).await {
                 Ok(sweep) => {

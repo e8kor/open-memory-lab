@@ -135,7 +135,15 @@ pub(crate) fn admin_memory_json(m: &AdminMemory, full: bool) -> Value {
             .anchor
             .as_deref()
             .map_or(Value::Null, oml_app::domain::anchor::Anchor::to_json),
+        // The retirement mark, and a guardrail's severity and rule, so the
+        // admin tables draw them as the Personal ones do (ADR-0083 d5;
+        // #496).
+        "retirement": m.memory.retirement,
     });
+    if let (Some(g), Some(obj)) = (&m.memory.guardrail, out.as_object_mut()) {
+        obj.insert("severity".to_owned(), json!(g.severity.as_str()));
+        obj.insert("rule".to_owned(), g.rule.clone().unwrap_or(Value::Null));
+    }
     if full && let Some(obj) = out.as_object_mut() {
         obj.insert(
             "derives_from".to_owned(),
@@ -152,6 +160,11 @@ pub(crate) fn admin_memory_json(m: &AdminMemory, full: bool) -> Value {
             json!(m.memory.replaces.map(|r| r.to_string())),
         );
         obj.insert("plaintext_digest".to_owned(), json!(m.memory.body_digest));
+        // The workspace's review policy, as a workspace read serves it
+        // (#362; ADR-0070 d8).
+        if let Some(policy) = &m.policy {
+            obj.insert("policy".to_owned(), policy.clone());
+        }
         obj.insert(
             "verdicts".to_owned(),
             json!(

@@ -586,8 +586,9 @@ fn binding_mark(m: &Value) -> String {
 /// body, at most [`SKILL_INDEX_LINES`], then "and N more" with no partial
 /// line. A description is cut to [`SKILL_DESCRIPTION_CAP`] characters and a
 /// URI is never cut. A held skill's line begins `[unreviewed]` and ends
-/// "(unreviewed)". The lines fit in `room` UTF-16 units, the closing line
-/// included, so the whole context stays under [`CONTEXT_CAP`]; a line that
+/// "(unreviewed)"; any other skill's line carries the binding marks the
+/// server sent on it, as a brief or hit line does ([`binding_mark`]). The
+/// lines fit in `room` UTF-16 units, the closing line included, so the whole context stays under [`CONTEXT_CAP`]; a line that
 /// does not fit is counted in N. N counts the first page past the lines
 /// printed; a further page makes it "at least N more", since the hook makes
 /// one request. No section when nothing is offered or no line fits.
@@ -612,8 +613,9 @@ fn skill_index(r: &Rendered<'_>, set: &Value, room: usize, out: &mut Vec<String>
         } else {
             ("", "")
         };
+        let marks = binding_mark(s);
         let line = format!(
-            "- {lead}{name}: {} (read {}, or run /oml:{name}){trail}",
+            "- {lead}{marks}{name}: {} (read {}, or run /oml:{name}){trail}",
             cut(
                 printed(s["description"].as_str().unwrap_or("")),
                 SKILL_DESCRIPTION_CAP
@@ -2216,6 +2218,48 @@ mod tests {
             ),
             "{context}"
         );
+    }
+
+    /// An offered skill's index line carries the binding marks the server
+    /// sent on it, and a held skill keeps only its own mark (ADR-0085 d6,
+    /// D2, R4; issue 584).
+    #[test]
+    fn a_skill_index_line_carries_the_binding_marks_the_server_sent() {
+        let skills = json!([
+            { "name": "tipped", "description": "A.", "uri": "oml://w/skill/tipped",
+              "unreviewed": false, "binding_fallback": "tip" },
+            { "name": "gone", "description": "B.", "uri": "oml://w/skill/gone",
+              "unreviewed": false, "withdrawn": true },
+            { "name": "lapsed", "description": "C.", "uri": "oml://w/skill/lapsed",
+              "unreviewed": false, "reviewer_tip_lapsed": true },
+            { "name": "plain", "description": "D.", "uri": "oml://w/skill/plain",
+              "unreviewed": false },
+            { "name": "held", "description": "E.", "uri": "oml://w/skill/held",
+              "unreviewed": true, "binding_fallback": "tip" },
+        ]);
+        let set = json!({ "scope_path": "acme.metals", "skills": skills, "next_cursor": null });
+        let redact = |text: &str| text.to_owned();
+        let context = render(&Rendered {
+            server: "https://oml.example",
+            brief: &[],
+            skills: Some(&set),
+            own: &[],
+            steering: &[],
+            hits: &[],
+            budget: &Value::Null,
+            query: "x",
+            compacted: false,
+            redact: &redact,
+        });
+        for line in [
+            "- [tip, not a release] tipped: A. (read oml://w/skill/tipped, or run /oml:tipped)",
+            "- [withdrawn release] gone: B. (read oml://w/skill/gone, or run /oml:gone)",
+            "- [key reads latest] lapsed: C. (read oml://w/skill/lapsed, or run /oml:lapsed)",
+            "- plain: D. (read oml://w/skill/plain, or run /oml:plain)",
+            "- [unreviewed] held: E. (read oml://w/skill/held, or run /oml:held) (unreviewed)",
+        ] {
+            assert!(context.lines().any(|l| l == line), "{line}: {context}");
+        }
     }
 
     /// A release-bound key's marked items keep their marks in the session

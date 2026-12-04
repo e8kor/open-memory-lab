@@ -109,6 +109,22 @@ mod tests {
         assert_eq!(civil_from_days(20_756), (2026, 10, 30));
     }
 
+    /// The API reference's Instants convention (ADR-0079; #354): a day its
+    /// month does not hold is read as the day that many days on, not
+    /// refused.
+    #[test]
+    fn a_day_its_month_does_not_hold_is_read_as_the_day_that_many_days_on() {
+        let utc = |s: &str| parse_date_time(s).map(|t| t.as_str().to_owned());
+        assert_eq!(
+            utc("2026-11-31T23:59:59Z").as_deref(),
+            Some("2026-12-01T23:59:59.000000Z")
+        );
+        assert_eq!(
+            utc("2999-02-30T00:00:00Z").as_deref(),
+            Some("2999-03-02T00:00:00.000000Z")
+        );
+    }
+
     #[test]
     fn a_date_time_parameter_names_its_utc_instant() {
         let utc = |s: &str| parse_date_time(s).map(|t| t.as_str().to_owned());

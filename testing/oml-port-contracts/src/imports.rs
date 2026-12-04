@@ -1537,6 +1537,37 @@ async fn an_import_rollback_demotes_marks_confirms_and_reverts_on_the_store<
         .await
         .expect("members");
     assert_eq!(written.len(), 2, "{written:?}");
+    // The admin import read lists both ended imports newest first, into
+    // their target alone, a page at a time (ADR-0089, note of 2026-12-04;
+    // #555).
+    let ended = |workspace: Option<Uuid>, before: Option<(oml_app::domain::EventTime, Uuid)>| {
+        let store = &rig.store;
+        let tenant = rig.tenant_id;
+        async move {
+            store
+                .ended_imports(
+                    tenant,
+                    workspace,
+                    before.as_ref().map(|(at, id)| (at, *id)),
+                    50,
+                )
+                .await
+                .expect("the ended imports")
+                .into_iter()
+                .map(|i| i.import_id)
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(
+        ended(Some(second.target_workspace_id), None).await,
+        vec![second.import_id, first.import_id]
+    );
+    assert_eq!(
+        ended(None, Some((second.created_at.clone(), second.import_id))).await,
+        vec![first.import_id],
+        "strictly before the cursor"
+    );
+    assert!(ended(Some(Uuid::from_u128(0x555)), None).await.is_empty());
     let by_outcome = |outcome: &str| {
         written
             .iter()

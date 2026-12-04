@@ -15,9 +15,10 @@ use super::{App, require_admissible};
 use crate::ports::{Clock, IdGen, JournalStore, MetadataFold, Scanner, Signer};
 use crate::search::{MatchMode, Pipeline};
 use crate::telemetry::{
-    EXPLICIT_LABELS_PER_DAY, FEEDBACK_IDS_MAX, FEEDBACK_PER_KEY_PER_DAY, Feedback, FeedbackLabels,
-    Label, REPLAY_DEADLINE_SECS, REPLAY_QUERIES_MAX, RETENTION_DAYS, ReplayReport, ReplayScores,
-    StoredEvent, TelemetryItem, score_query,
+    EXPLICIT_LABELS_PER_DAY, EventKind, FEEDBACK_IDS_MAX, FEEDBACK_PER_KEY_PER_DAY, Feedback,
+    FeedbackLabels, Label, REPLAY_DEADLINE_SECS, REPLAY_QUERIES_MAX, RESOURCE_READ_PIPELINE,
+    RETENTION_DAYS, RecallEvent, ReplayReport, ReplayScores, StoredEvent, TelemetryItem,
+    score_query,
 };
 use crate::types::{AnchorFilter, AppError, Bearer, RecallRequest};
 
@@ -385,6 +386,51 @@ where
             window_days: RETENTION_DAYS,
             pipelines: scores,
         })
+    }
+
+    /// Records an MCP `resources/read` the caller was just served, of the
+    /// version `artifact_id`, as a `recall_events` row of kind
+    /// `resource_read` (#479; the operator's decision of 2026-12-03 in
+    /// ADR-0054): the version as its one hit, the URI's digest as its
+    /// `query_digest` and no query text whatever the tenant's opt-in, so the
+    /// 30-day purge and doctor's telemetry lines cover it. It labels no
+    /// recall. `workspace_id` is the served version's, which the caller
+    /// already holds, so the record reads no version again; it resolves the
+    /// credential once more (limits.md; review finding read-6). A
+    /// deployment that records nothing reads nothing here.
+    ///
+    /// # Errors
+    /// The caller's key.
+    pub async fn record_resource_read(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        uri: &str,
+        artifact_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<(), AppError> {
+        let Some(telemetry) = &self.telemetry else {
+            return Ok(());
+        };
+        let caller = self.authenticate_bearer(bearer.into()).await?;
+        let key = &caller.key;
+        telemetry.offer(TelemetryItem::Recall(Box::new(RecallEvent {
+            tenant_id: key.tenant_id,
+            recall_id: self.ids.new_id(),
+            created_at: self.clock.now(),
+            key_id: key.key_id,
+            principal: key.principal.clone(),
+            scope_workspace_id: workspace_id,
+            source_workspace_id: key.default_workspace,
+            pipeline: RESOURCE_READ_PIPELINE,
+            access: "none",
+            query_digest: oml_domain::sha256_digest_string(uri.as_bytes()),
+            query_text: String::new(),
+            hits: vec![(artifact_id, 1.0)],
+            federation: None,
+            release_id: None,
+            kind: EventKind::ResourceRead,
+        })));
+        Ok(())
     }
 
     /// Hands a committed act that may label the acting key's recent recall

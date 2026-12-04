@@ -1191,6 +1191,347 @@ async fn a_start_whose_fork_check_fails_names_nothing_and_serves_no_request() {
     drop_db(&db_name).await;
 }
 
+/// The lead's start under a new journal key with every argument `main`
+/// passes defaulted, and `previous` as the two journal settings give it.
+async fn start_rotated(
+    store: &PgStore,
+    key: SigningKey,
+    previous: Option<oml_app::app::PreviousJournalKey>,
+) -> oml_server_lead::LeadStart {
+    oml_server_lead::start_lead_hosted(
+        store,
+        key,
+        None,
+        oml_fetch::PinnedFetcher,
+        oml_transport_http::traffic::Traffic::default(),
+        None,
+        oml_app::domain::brief::BRIEF_MAX_TOKENS_DEFAULT,
+        None,
+        None,
+        None,
+        oml_transport_http::session::WebClient::default(),
+        false,
+        None,
+        None,
+        oml_server_lead::host::HostVerbs::default(),
+        previous,
+    )
+    .await
+    .expect("the start reads the store")
+}
+
+/// #466: a start under a changed journal key journals no rotation without
+/// the previous key and its cross-signature, refuses writes and names
+/// `journal_key` on `/readyz`; with them, it journals the rotation and the
+/// fork check passes under either key (ADR-0002, the amendment of
+/// 2026-12-03, d7a to d7d).
+#[tokio::test]
+async fn a_start_under_a_rotated_key_journals_the_rotation_only_from_its_cross_signed_previous_key()
+{
+    let old = SigningKey::from_bytes(&OsIds.new_secret());
+    let tenants = [(Uuid::from_u128(0xA466), Uuid::from_u128(0xB466), "oml")];
+    let Some((db_name, store)) = poc_chains_store(&old, &tenants).await else {
+        return;
+    };
+    let new = SigningKey::from_bytes(&OsIds.new_secret());
+    let refused = start_rotated(&store, new.clone(), None).await;
+    let failure = refused.fork_check.as_ref().expect_err("writes are refused");
+    assert!(failure.starts_with("journal_key_changed:"), "{failure}");
+    let (status, _, body) = send(&refused.router, "GET", "/readyz", Call::default()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["checks"]["journal_key"], "no_previous_key", "{body}");
+    let forged = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(oml_app::domain::keys::cross_sign_rotation(
+            &new,
+            &new.verifying_key(),
+        )),
+    };
+    let refused = start_rotated(&store, new.clone(), Some(forged)).await;
+    let (_, _, body) = send(&refused.router, "GET", "/readyz", Call::default()).await;
+    assert_eq!(body["checks"]["journal_key"], "cross_sig_invalid", "{body}");
+
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(oml_app::domain::keys::cross_sign_rotation(
+            &old,
+            &new.verifying_key(),
+        )),
+    };
+    let started = start_rotated(&store, new.clone(), Some(previous)).await;
+    started
+        .fork_check
+        .as_ref()
+        .expect("the rotated chain verifies");
+    let (_, _, body) = send(&started.router, "GET", "/readyz", Call::default()).await;
+    assert_eq!(body["checks"]["journal_key"], "ok", "{body}");
+    let ids = enumerate_tenants(store.pool()).await.expect("enumerate");
+    for key in [&old, &new] {
+        startup_fork_check(&store, key.verifying_key(), &ids)
+            .await
+            .expect("the cross-signature extends either key across the rotation");
+    }
+    // The next start finds every head under its key and journals nothing.
+    let again = start_rotated(&store, new, None).await;
+    again.fork_check.as_ref().expect("no rotation is due");
+    drop(store);
+    drop_db(&db_name).await;
+}
+
+/// Every unlinked suspension in `tenant` backdated past its 30 days, so
+/// the recovery sweep's pass revokes it (ADR-0097 d21, d22).
+async fn lapse_unlinked_suspensions(db_name: &str, tenant: Uuid) {
+    let mut owner = PgConnection::connect(&owner_url(db_name))
+        .await
+        .expect("the owner connects");
+    sqlx::query("SELECT set_config('oml.tenant_id', $1, false)")
+        .bind(tenant.to_string())
+        .execute(&mut owner)
+        .await
+        .expect("bind the tenant");
+    let lapsed = sqlx::query(
+        "UPDATE api_keys SET suspended_at = now() - interval '31 days' \
+         WHERE tenant_id = $1 AND suspended_cause = 'unlinked'",
+    )
+    .bind(tenant)
+    .execute(&mut owner)
+    .await
+    .expect("backdate the suspension")
+    .rows_affected();
+    assert!(
+        lapsed > 0,
+        "the first start suspended the unlinked admin key"
+    );
+    owner.close().await.expect("close");
+}
+
+/// Each tenant's chain head seq, in order.
+async fn head_seqs(store: &PgStore, tenants: &[Uuid]) -> Vec<u64> {
+    let mut seqs = Vec::new();
+    for tenant in tenants {
+        seqs.push(
+            store
+                .chain_head(*tenant)
+                .await
+                .expect("the head reads")
+                .map_or(0, |h| h.seq),
+        );
+    }
+    seqs
+}
+
+/// export-1: the recovery sweep reads the one writes-open state, so a
+/// state whose writes are closed sweeps and seals nothing, where the same
+/// sweep with writes open revokes the lapsed key (ADR-0002 d7f).
+#[tokio::test]
+async fn a_state_whose_writes_are_closed_sweeps_and_seals_nothing() {
+    let signing = SigningKey::from_bytes(&OsIds.new_secret());
+    let tenants = [(Uuid::from_u128(0xA5F1), Uuid::from_u128(0xB5F1), "oml")];
+    let Some((db_name, store)) = poc_chains_store(&signing, &tenants).await else {
+        return;
+    };
+    let first = start_lead(&store, signing.clone(), None)
+        .await
+        .expect("the start reads the store");
+    assert_eq!(first.fork_check, Ok(()));
+    drop(first);
+    lapse_unlinked_suspensions(&db_name, tenants[0].0).await;
+    let ids = enumerate_tenants(store.pool()).await.expect("enumerate");
+    let before = head_seqs(&store, &ids).await;
+
+    let closed = lead_state(
+        &store,
+        signing.clone(),
+        pg_ping(store.pool().clone()),
+        false,
+        None,
+    );
+    let report = closed.recovery_sweep(&ids).await;
+    assert_eq!(report.revoked_unlinked, 0, "{:?}", report.failed);
+    assert_eq!(head_seqs(&store, &ids).await, before, "nothing is sealed");
+
+    let open = lead_state(&store, signing, pg_ping(store.pool().clone()), true, None);
+    let report = open.recovery_sweep(&ids).await;
+    assert_eq!(report.revoked_unlinked, 1, "{:?}", report.failed);
+    drop(store);
+    drop_db(&db_name).await;
+}
+
+/// export-1: a start refused `journal_key_changed` whose recovery sweep
+/// runs journals nothing, so a later start with the previous key and its
+/// cross-signature still rotates and its fork check passes (ADR-0002 d7d,
+/// d7f).
+#[tokio::test]
+async fn a_start_refused_journal_key_changed_journals_nothing_and_a_later_start_still_rotates() {
+    let old = SigningKey::from_bytes(&OsIds.new_secret());
+    let tenants = [(Uuid::from_u128(0xA5F2), Uuid::from_u128(0xB5F2), "oml")];
+    let Some((db_name, store)) = poc_chains_store(&old, &tenants).await else {
+        return;
+    };
+    let first = start_lead(&store, old.clone(), None)
+        .await
+        .expect("the start reads the store");
+    assert_eq!(first.fork_check, Ok(()));
+    drop(first);
+    lapse_unlinked_suspensions(&db_name, tenants[0].0).await;
+    let ids = enumerate_tenants(store.pool()).await.expect("enumerate");
+    let before = head_seqs(&store, &ids).await;
+
+    let token_dir = std::env::temp_dir().join(format!("oml-export-1-{}", OsIds.new_id()));
+    let new = SigningKey::from_bytes(&OsIds.new_secret());
+    let refused = oml_server_lead::start_lead_hosted(
+        &store,
+        new.clone(),
+        None,
+        oml_fetch::PinnedFetcher,
+        oml_transport_http::traffic::Traffic::default(),
+        None,
+        oml_app::domain::brief::BRIEF_MAX_TOKENS_DEFAULT,
+        None,
+        None,
+        None,
+        oml_transport_http::session::WebClient::default(),
+        false,
+        None,
+        None,
+        oml_server_lead::host::HostVerbs {
+            token_dir: Some(token_dir.clone()),
+            mailer: None,
+        },
+        None,
+    )
+    .await
+    .expect("the start reads the store");
+    let failure = refused.fork_check.as_ref().expect_err("writes are refused");
+    assert!(failure.starts_with("journal_key_changed:"), "{failure}");
+    // The sweep's first pass runs at once; give it time to finish.
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert_eq!(
+        head_seqs(&store, &ids).await,
+        before,
+        "a refused start journals nothing"
+    );
+    drop(refused);
+    let _ = std::fs::remove_dir_all(&token_dir);
+
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(oml_app::domain::keys::cross_sign_rotation(
+            &old,
+            &new.verifying_key(),
+        )),
+    };
+    let started = start_rotated(&store, new, Some(previous)).await;
+    started
+        .fork_check
+        .as_ref()
+        .expect("the later start rotates and verifies");
+    drop(store);
+    drop_db(&db_name).await;
+}
+
+/// export-2: a journalled admin read is a write, so after a refused start
+/// the release and import reads answer `system.unavailable`
+/// `fork_check_failed` and seal nothing (ADR-0002 d7d, d7f).
+#[tokio::test]
+async fn the_admin_release_and_import_reads_are_refused_while_writes_are_closed() {
+    let Some(rig) = fresh_rig().await else {
+        return;
+    };
+    let (admin, tenant, _root) = bootstrap(&rig.router).await;
+    let before = head_seqs(&rig.store, &[tenant]).await;
+    let forked = lead_state(
+        &rig.store,
+        rig.signing.clone(),
+        pg_ping(rig.store.pool().clone()),
+        false,
+        None,
+    )
+    .into_router();
+    for path in [
+        "/v2/admin/imports?reason=checking".to_owned(),
+        "/v2/admin/releases?reason=checking".to_owned(),
+        format!("/v2/admin/releases/{}?reason=checking", OsIds.new_id()),
+    ] {
+        let (status, _, body) = send(&forked, "GET", &path, Call::auth(&admin)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+        assert_envelope(&body, "system.unavailable");
+        assert_eq!(
+            body["error"]["details"]["reason"], "fork_check_failed",
+            "{path}: {body}"
+        );
+    }
+    assert_eq!(
+        head_seqs(&rig.store, &[tenant]).await,
+        before,
+        "nothing is sealed"
+    );
+    drop_db(&rig.db_name).await;
+}
+
+/// export-3: a chain whose head the previous key signed but whose middle
+/// was tampered gets no rotation: the start refuses `journal_key_changed`
+/// naming `previous_chain_unverified` and the new key signs nothing on it
+/// (ADR-0002 d7, d7g).
+#[tokio::test]
+async fn a_tampered_chain_gets_no_rotation_from_a_cross_signed_previous_key() {
+    let old = SigningKey::from_bytes(&OsIds.new_secret());
+    let tenants = [(Uuid::from_u128(0xA5F3), Uuid::from_u128(0xB5F3), "oml")];
+    let Some((db_name, store)) = poc_chains_store(&old, &tenants).await else {
+        return;
+    };
+    let (head, _) = base_url()
+        .rsplit_once('/')
+        .map(|(h, p)| (h.to_owned(), p.to_owned()))
+        .expect("DATABASE_URL names a database path");
+    let mut superuser = PgConnection::connect(&format!("{head}/{db_name}"))
+        .await
+        .expect("the superuser connects");
+    superuser
+        .execute("SET session_replication_role = replica")
+        .await
+        .expect("past the append-only guard");
+    let tampered = sqlx::query(
+        "UPDATE journal SET sig = (SELECT sig FROM journal WHERE tenant_id = $1 AND seq = 3) \
+         WHERE tenant_id = $1 AND seq = 2",
+    )
+    .bind(tenants[0].0)
+    .execute(&mut superuser)
+    .await
+    .expect("tamper the middle event")
+    .rows_affected();
+    assert_eq!(tampered, 1);
+    superuser.close().await.expect("close");
+    let ids = enumerate_tenants(store.pool()).await.expect("enumerate");
+    let before = head_seqs(&store, &ids).await;
+
+    let new = SigningKey::from_bytes(&OsIds.new_secret());
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(oml_app::domain::keys::cross_sign_rotation(
+            &old,
+            &new.verifying_key(),
+        )),
+    };
+    let refused = start_rotated(&store, new, Some(previous)).await;
+    let failure = refused.fork_check.as_ref().expect_err("writes are refused");
+    assert!(failure.starts_with("journal_key_changed:"), "{failure}");
+    assert!(failure.contains("previous_chain_unverified"), "{failure}");
+    let (_, _, body) = send(&refused.router, "GET", "/readyz", Call::default()).await;
+    assert_eq!(
+        body["checks"]["journal_key"], "previous_chain_unverified",
+        "{body}"
+    );
+    assert_eq!(
+        head_seqs(&store, &ids).await,
+        before,
+        "no rotation on a tampered chain"
+    );
+    drop(refused);
+    drop(store);
+    drop_db(&db_name).await;
+}
+
 #[tokio::test]
 async fn auth_and_media_refusals() {
     let Some(rig) = fresh_rig().await else {
@@ -8377,8 +8718,8 @@ async fn the_served_openapi_document_declares_exactly_the_routed_operations_and_
     );
     assert_eq!(
         declared.len(),
-        151,
-        "the source check (ADR-0057 d5), the workspace mode (ADR-0030 d1), the rescan and its recording form (ADR-0065 d13, d15), the 42 routed operations, the bulk review pair among them (ADR-0055), whoami, the guardrail read, the users listing (ADR-0068 d11), the six OAuth operations, the four web routes the lead keeps (ADR-0045 d25; its two JSON routes are oml-web's, ADR-0070 d7 (b), and GET and POST /web/admin are deleted, ADR-0070 \"The old URLs deleted\"), open sign-up's one the lead keeps, POST /web/sign-up (ADR-0068 d10; the onboarding and users pages are oml-web's, ADR-0070 d7 (b)), the web console's ten (ADR-0070 d5), the sign-in page oml-web sends to (ADR-0070 d4) , federation's three (ADR-0072 d5), usage metering's six (ADR-0071 d5, d6), a key's limits (ADR-0079 d5), a key's link, unlink and acceptance (ADR-0085 d16), the withdrawal (ADR-0083 d13), the skill read (ADR-0080 d11), the five upload routes (ADR-0004 d3), the workspace export and the import and its status (ADR-0084 d15), the admin investigation's open, list and close (ADR-0089 d10, d15), the five fix routes, the admin's fix and list and a person's list, confirm and revert (ADR-0089 d15), a pending sign-in email's acceptance and removal by its person (ADR-0045 d2, the operator's decision of 2026-11-19), the imports listing and the brief proposals (ADR-0096 d6, d7), and the admin acts' list, confirm and decline, a key's revocation and an admin key's self-link (ADR-0097 d2, d14, d22), and a workspace's public flag (ADR-0098 d9), and ADR-0097 d8's contest and settle and the contest-only sign-in's POST /web/contest, and a person's admin-read count and notices, listed and dismissed (ADR-0097 d16, d20), and an admin key's conversion into a maintenance key (ADR-0097 d18), and the operator's host settlement and recovery (ADR-0097 d19), and a release's proposal, listing, read, ratification, withdrawal and acknowledgement (ADR-0085 d12), and a key's binding (ADR-0085 d7), and the admin release list and read (ADR-0085 d13; A2 of 2026-11-30), and a node's consumers and restore (ADR-0085 d8, d11; decisions 5 and 13 of 2026-11-29), and a release gate's override (ADR-0086 d6), and a test run and its read, the impact report, a gate list's read, proposal and ratification, and the Gate overrides group (ADR-0086 d2, d6; ADR-0087 d1; A7 of 2026-11-30), and the release and withdrawal review lists (A4 of 2026-11-30), and an import erasure notice's Keep (ADR-0084 d13), and a pending gate list's and ladder move's withdrawal and rejection (ADR-0086 F1-1)"
+        155,
+        "the source check (ADR-0057 d5), the workspace mode (ADR-0030 d1), the rescan and its recording form (ADR-0065 d13, d15), the 42 routed operations, the bulk review pair among them (ADR-0055), whoami, the guardrail read, the users listing (ADR-0068 d11), the six OAuth operations, the four web routes the lead keeps (ADR-0045 d25; its two JSON routes are oml-web's, ADR-0070 d7 (b), and GET and POST /web/admin are deleted, ADR-0070 \"The old URLs deleted\"), open sign-up's one the lead keeps, POST /web/sign-up (ADR-0068 d10; the onboarding and users pages are oml-web's, ADR-0070 d7 (b)), the web console's ten (ADR-0070 d5), the sign-in page oml-web sends to (ADR-0070 d4) , federation's three (ADR-0072 d5), usage metering's six (ADR-0071 d5, d6), a key's limits (ADR-0079 d5), a key's link, unlink and acceptance (ADR-0085 d16), the withdrawal (ADR-0083 d13), the skill read (ADR-0080 d11), the five upload routes (ADR-0004 d3), the workspace export and the import and its status (ADR-0084 d15), the admin investigation's open, list and close (ADR-0089 d10, d15), the five fix routes, the admin's fix and list and a person's list, confirm and revert (ADR-0089 d15), a pending sign-in email's acceptance and removal by its person (ADR-0045 d2, the operator's decision of 2026-11-19), the imports listing and the brief proposals (ADR-0096 d6, d7), and the admin acts' list, confirm and decline, a key's revocation and an admin key's self-link (ADR-0097 d2, d14, d22), and a workspace's public flag (ADR-0098 d9), and ADR-0097 d8's contest and settle and the contest-only sign-in's POST /web/contest, and a person's admin-read count and notices, listed and dismissed (ADR-0097 d16, d20), and an admin key's conversion into a maintenance key (ADR-0097 d18), and the operator's host settlement and recovery (ADR-0097 d19), and a release's proposal, listing, read, ratification, withdrawal and acknowledgement (ADR-0085 d12), and a key's binding (ADR-0085 d7), and the admin release list and read (ADR-0085 d13; A2 of 2026-11-30), and a node's consumers and restore (ADR-0085 d8, d11; decisions 5 and 13 of 2026-11-29), and a release gate's override (ADR-0086 d6), and a test run and its read, the impact report, a gate list's read, proposal and ratification, and the Gate overrides group (ADR-0086 d2, d6; ADR-0087 d1; A7 of 2026-11-30), and the release and withdrawal review lists (A4 of 2026-11-30), and an import erasure notice's Keep (ADR-0084 d13), and a pending gate list's and ladder move's withdrawal and rejection (ADR-0086 F1-1), and the tenant export policy's read and set and a workspace's export allowance (ADR-0084 d10, I9), and the admin import list (ADR-0089, note of 2026-12-04)"
     );
     assert_eq!(oauth.len(), 6, "the six OAuth operations");
 
@@ -12629,6 +12970,134 @@ async fn the_author_withdraws_its_held_version_over_http_and_the_route_refuses_b
     drop_db(&rig.db_name).await;
 }
 
+/// The author's own read serves the instant its version was rejected or
+/// withdrawn, as `rejected_at` or `withdrawn_at`, and names no reviewer; the
+/// reviewer's read and every other key's carry neither field (ADR-0083 d15;
+/// ADR-0077 d2; #487).
+#[tokio::test]
+async fn the_authors_own_read_serves_when_its_version_was_rejected_or_withdrawn_and_no_other_key_does()
+ {
+    let Some(fx) = fix_rig().await else {
+        return;
+    };
+    let router = &fx.rig.router;
+    let (writer, reviewer) = (fx.writer.clone(), fx.reviewer.clone());
+    // The fix rig's workspace, by name (ADR-0026 d1).
+    let crew = "fixes".to_owned();
+    let submit = |idem: &str, claim_key: &str| {
+        Call::auth(&writer)
+            .idem(idem)
+            .workspace(&crew)
+            .body(json!({"verb": "remember", "claim_key": claim_key, "kind": "memory", "body": format!("{claim_key} note")}))
+    };
+    let (status, _, rejected) = send(
+        router,
+        "POST",
+        "/v1/memories",
+        submit("d-1", "rejected-note"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{rejected}");
+    let rejected = rejected["artifact_id"].as_str().expect("id").to_owned();
+    let (status, _, serve) = send(
+        router,
+        "POST",
+        "/v2/review/next",
+        Call::auth(&reviewer).idem("d-r").body(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{serve}");
+    assert_eq!(serve["item"]["artifact_id"], json!(rejected));
+    let (status, _, verdict) = send(
+        router,
+        "POST",
+        "/v2/review/verdicts",
+        Call::auth(&reviewer).idem("d-v").body(
+            json!({"serve_id": serve["serve_id"], "verdict": "reject", "reason": "not a fact"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{verdict}");
+    let (status, _, withdrawn) = send(
+        router,
+        "POST",
+        "/v1/memories",
+        submit("d-2", "withdrawn-note"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{withdrawn}");
+    let withdrawn = withdrawn["artifact_id"].as_str().expect("id").to_owned();
+    let (status, _, receipt) = send(
+        router,
+        "POST",
+        &format!("/v1/memories/{withdrawn}/withdraw"),
+        Call::auth(&writer).idem("d-w"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+
+    // The author's own listing and one-memory read carry the instant.
+    let (status, _, page) = send(router, "GET", "/v1/memories?own=true", Call::auth(&writer)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let items: Vec<&Value> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter(|item| item["state"] == "rejected" || item["state"] == "withdrawn")
+        .collect();
+    assert_eq!(items.len(), 2, "{page}");
+    for item in items {
+        let (has, lacks) = if item["artifact_id"] == json!(rejected) {
+            ("rejected_at", "withdrawn_at")
+        } else {
+            ("withdrawn_at", "rejected_at")
+        };
+        let at = item[has]
+            .as_str()
+            .unwrap_or_else(|| panic!("{has}: {item}"));
+        assert!(EventTime::parse(at).is_ok(), "{item}");
+        assert!(item.get(lacks).is_none(), "{item}");
+    }
+    let (status, _, own) = send(
+        router,
+        "GET",
+        &format!("/v1/memories/{rejected}"),
+        Call::auth(&writer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert_eq!(own["state"], "rejected", "{own}");
+    assert!(own["rejected_at"].is_string(), "{own}");
+    // Never the reviewer: no key, principal or name of it on the author's
+    // read (ADR-0077 d2).
+    let text = own.to_string();
+    for word in ["fx/dana", "reviewer_key_id", "not a fact"] {
+        assert!(!text.contains(word), "{word} in {own}");
+    }
+
+    // No other key's read carries either field, the reviewer's included.
+    for other in [&reviewer, &fx.reader, &fx.agent, &fx.rig.admin] {
+        for id in [&rejected, &withdrawn] {
+            let (status, _, body) = send(
+                router,
+                "GET",
+                &format!("/v1/memories/{id}"),
+                Call::auth(other),
+            )
+            .await;
+            // A read, a not-found or the admin key's verb ceiling: none
+            // carries the instant.
+            assert!(
+                [StatusCode::OK, StatusCode::NOT_FOUND, StatusCode::FORBIDDEN].contains(&status),
+                "{status}: {body}"
+            );
+            assert!(body.get("rejected_at").is_none(), "{body}");
+            assert!(body.get("withdrawn_at").is_none(), "{body}");
+        }
+    }
+    drop_db(&fx.rig.db_name).await;
+}
+
 /// `GET /v2/admin/todo/counts` answers a person's `<user>-admin` session
 /// key alone: a tenant admin key shares its role, not its capacity, and is
 /// refused `access.verb_ceiling` with `session_key_only` (ADR-0083 d11; the
@@ -13199,13 +13668,14 @@ fn assert_rotation_refused(status: StatusCode, answer: &Value, reason: &str) {
     assert_eq!(answer["error"]["details"]["reason"], reason, "{answer}");
 }
 
-/// An admin rotates its own admin key and a tenant key naming no user; a
-/// key in a person's root and another admin's key are refused by name,
-/// `in_persons_root` and `not_admins_key`, and nothing rotates, until
-/// ADR-0097's confirmation lands in v0.8.6 (ADR-0096 d13, the operator's
-/// decision of 2026-11-25).
+/// An admin rotates its own admin key and a tenant key naming no user at
+/// once; a key in a person's root and another admin's key are rotated as
+/// the widening act `rotate_held_key`, at once and marked in a tenant that
+/// has only ever had one admin person, the answer carrying its `admin_act`
+/// (ADR-0096 d13; ADR-0097 d14, amendment of 2026-12-03, answer 32).
 #[tokio::test]
-async fn an_admin_rotates_its_own_and_tenant_keys_and_never_a_persons_or_another_admins() {
+async fn an_admin_rotates_its_own_and_tenant_keys_and_a_persons_or_another_admins_as_a_held_rotation()
+ {
     let Some(rig) = web_rig().await else {
         return;
     };
@@ -13222,24 +13692,7 @@ async fn an_admin_rotates_its_own_and_tenant_keys_and_never_a_persons_or_another
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{rotated}");
-    let (status, _, refused) = send(
-        &rig.router,
-        "POST",
-        "/v2/keys/alice-laptop/rotate",
-        rotate("persons"),
-    )
-    .await;
-    assert_rotation_refused(status, &refused, "in_persons_root");
-    assert_eq!(whoami_status(&rig, &laptop).await, StatusCode::OK);
-    let (status, _, refused) = send(
-        &rig.router,
-        "POST",
-        "/v2/keys/other-admin/rotate",
-        rotate("admins"),
-    )
-    .await;
-    assert_rotation_refused(status, &refused, "not_admins_key");
-    assert_eq!(whoami_status(&rig, &other).await, StatusCode::OK);
+    assert!(rotated.get("admin_act").is_none(), "{rotated}");
     let (status, _, own) = send(
         &rig.router,
         "POST",
@@ -13248,6 +13701,25 @@ async fn an_admin_rotates_its_own_and_tenant_keys_and_never_a_persons_or_another
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{own}");
+    let (status, _, held) = send(
+        &rig.router,
+        "POST",
+        "/v2/keys/alice-laptop/rotate",
+        rotate("persons"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{held}");
+    assert_eq!(held["admin_act"]["state"], "effective", "{held}");
+    assert_ne!(whoami_status(&rig, &laptop).await, StatusCode::OK);
+    let (status, _, held) = send(
+        &rig.router,
+        "POST",
+        "/v2/keys/other-admin/rotate",
+        rotate("admins"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{held}");
+    assert_eq!(held["admin_act"]["state"], "effective", "{held}");
     drop_db(&rig.db_name).await;
 }
 
@@ -13812,8 +14284,15 @@ async fn a_pending_ladder_move_and_gate_list_are_withdrawn_or_rejected_over_http
 /// key's bearer value is, with the same code: a label the workspace does
 /// not hold, and a frozen workspace, which writes nothing (ADR-0085 d11,
 /// d16, C2; review finding console-7 (c)).
+///
+/// It runs on the default test stack, the 2 MiB a lead's worker thread has,
+/// so a restore whose future outgrows it fails here (review finding data-2).
 #[tokio::test]
 async fn a_restore_through_the_acting_key_writes_as_that_key_and_is_refused_as_its_bearer_is() {
+    restore_through_the_acting_key().await;
+}
+
+async fn restore_through_the_acting_key() {
     let Some(rig) = web_rig().await else {
         return;
     };

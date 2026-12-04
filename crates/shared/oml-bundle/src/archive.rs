@@ -79,7 +79,7 @@ pub struct VerifiedBundle {
     pub authenticated: bool,
 }
 
-/// Writes `contents` as an `oml-bundle/1` tar to `out`, signs the manifest
+/// Writes `contents` as an `oml-bundle/2` tar to `out`, signs the manifest
 /// with `key`, and returns the signed manifest. The contents pass the same
 /// record checks a reader runs, so a writer cannot make what a reader
 /// refuses. The output is plaintext: encrypt it with [`crate::crypt`].
@@ -184,7 +184,7 @@ fn append<W: Write>(
     tar.append(&header, bytes).map_err(|e| BundleError::io(&e))
 }
 
-/// Reads and verifies an `oml-bundle/1` tar (decrypted) from `input`.
+/// Reads and verifies an `oml-bundle/2` tar (decrypted) from `input`.
 pub fn read_bundle<R: Read>(
     input: R,
     options: &VerifyOptions,
@@ -748,16 +748,43 @@ fn check_version_digests(c: &BundleContents) -> Result<(), BundleError> {
     Ok(())
 }
 
+/// The manifest's `event_keys` as intervals (ADR-0084 R4a, R4c of
+/// 2026-12-03): from seq 1, each following the last with no gap or overlap,
+/// one open interval last; anything else is `bundle.malformed` naming
+/// `event_keys`. The manifest's signature covers them.
+fn event_key_spans(
+    event_keys: &[crate::manifest::EventKey],
+) -> Result<Vec<(ed25519_dalek::VerifyingKey, u64, Option<u64>)>, BundleError> {
+    let bad =
+        |reason: &str| BundleError::malformed(crate::MANIFEST, 1, format!("event_keys: {reason}"));
+    let mut spans = Vec::with_capacity(event_keys.len());
+    let mut next = 1_u64;
+    for (i, k) in event_keys.iter().enumerate() {
+        let key =
+            parse_public_key(&k.public_key).ok_or_else(|| bad("a key is not 32 bytes of hex"))?;
+        if k.from_seq != next {
+            return Err(bad("the intervals do not follow one another from seq 1"));
+        }
+        let last = i + 1 == event_keys.len();
+        match (k.until_seq, last) {
+            (None, true) => {}
+            (Some(until), false) if until >= k.from_seq => {
+                next = until
+                    .checked_add(1)
+                    .ok_or_else(|| bad("an interval ends past the last seq there is"))?;
+            }
+            _ => return Err(bad("only the last interval is open, and none is empty")),
+        }
+        spans.push((key, k.from_seq, k.until_seq));
+    }
+    Ok(spans)
+}
+
+/// Each carried event under the key in force at its seq (ADR-0084 R4c of
+/// 2026-12-03): one outside every interval, or one that does not verify
+/// under that key, is `bundle.signature_invalid`.
 fn check_events(c: &BundleContents) -> Result<(), BundleError> {
-    let keys = c
-        .manifest
-        .event_keys
-        .iter()
-        .map(|k| {
-            parse_public_key(k)
-                .ok_or_else(|| BundleError::signature("an event key is not 32 bytes of hex"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let spans = event_key_spans(&c.manifest.event_keys)?;
     for event in &c.events {
         let at = format!("event {:?}", event.event_id);
         if event.tenant_id != c.manifest.source.tenant_id {
@@ -776,13 +803,48 @@ fn check_events(c: &BundleContents) -> Result<(), BundleError> {
         let sig = parse_signature(&event.sig).ok_or_else(|| {
             BundleError::signature(format!("{at}: sig is not ed25519: and 128 hex"))
         })?;
-        if !keys.iter().any(|k| k.verify_strict(&bytes, &sig).is_ok()) {
+        let key = spans
+            .iter()
+            .find(|(_, from, until)| *from <= event.seq && until.is_none_or(|u| event.seq <= u))
+            .map(|(k, _, _)| k)
+            .ok_or_else(|| {
+                BundleError::signature(format!("{at}: no event key is in force at its seq"))
+            })?;
+        if key.verify_strict(&bytes, &sig).is_err() {
             return Err(BundleError::signature(format!(
-                "{at}: signature verifies under no event key"
+                "{at}: signature does not verify under the key in force at its seq"
             )));
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod event_key_span_tests {
+    use super::event_key_spans;
+    use crate::manifest::EventKey;
+
+    fn span(seed: u8, from_seq: u64, until_seq: Option<u64>) -> EventKey {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
+        EventKey {
+            public_key: hex::encode(key.verifying_key().as_bytes()),
+            from_seq,
+            until_seq,
+        }
+    }
+
+    /// export-5: an interval that is not the last and ends at the last seq
+    /// there is overflows the next interval's start; it is malformed rather
+    /// than wrapping to seq 0 in a release build or panicking in a debug
+    /// one (ADR-0084 R4c). A signed manifest cannot carry such a seq, the
+    /// canonical form stopping at 2^53, so the reader is tested alone.
+    #[test]
+    fn an_interval_ending_at_the_last_seq_there_is_is_malformed_not_wrapped() {
+        let err =
+            event_key_spans(&[span(3, 1, Some(u64::MAX)), span(4, 0, None)]).expect_err("refused");
+        assert_eq!(err.code(), "bundle.malformed");
+        assert!(err.to_string().contains("event_keys"), "{err}");
+    }
 }
 
 #[cfg(test)]

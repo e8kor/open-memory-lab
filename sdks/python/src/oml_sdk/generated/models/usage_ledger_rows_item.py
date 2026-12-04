@@ -28,6 +28,8 @@ class UsageLedgerRowsItem:
         connections (int):
         workspaces (int | Unset): Live workspaces under the account's root when the day closed (ADR-0095 d4). Since
             v0.8.5.
+        test_runs (int | Unset): The account's test runs that UTC day; 0 on a day closed before v0.9.1 whose activity
+            had been dropped (ADR-0086 d5). Since v0.9.1.
     """
 
     day: datetime.date
@@ -41,6 +43,7 @@ class UsageLedgerRowsItem:
     keys: int
     connections: int
     workspaces: int | Unset = UNSET
+    test_runs: int | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         day = self.day.isoformat()
@@ -67,6 +70,8 @@ class UsageLedgerRowsItem:
 
         workspaces = self.workspaces
 
+        test_runs = self.test_runs
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -85,6 +90,8 @@ class UsageLedgerRowsItem:
         )
         if workspaces is not UNSET:
             field_dict["workspaces"] = workspaces
+        if test_runs is not UNSET:
+            field_dict["test_runs"] = test_runs
 
         return field_dict
 
@@ -123,6 +130,8 @@ class UsageLedgerRowsItem:
 
         workspaces = d.pop("workspaces", UNSET)
 
+        test_runs = d.pop("test_runs", UNSET)
+
         usage_ledger_rows_item = cls(
             day=day,
             account=account,
@@ -135,6 +144,7 @@ class UsageLedgerRowsItem:
             keys=keys,
             connections=connections,
             workspaces=workspaces,
+            test_runs=test_runs,
         )
 
         return usage_ledger_rows_item

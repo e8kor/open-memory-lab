@@ -353,7 +353,10 @@ async fn a_session_keys_read_resolves_its_caller_on_the_gates_access_once_and_a_
     assert_eq!(by_session.status, StatusCode::OK, "{}", by_session.body);
     // The admin read's person gate reads a linked key's person off its
     // user root, one call, and a session's off its user, none (ADR-0097
-    // d16).
+    // d16). A tenant key linked to a person and bound to `tip` also needs
+    // whether that person is disabled, so it reads as `latest` (ADR-0085
+    // R7; #563): the key's resolution reads it with the key, no call more
+    // (#587).
     assert_eq!(
         by_session.store_calls() + 1,
         by_value.store_calls(),
@@ -1516,4 +1519,104 @@ async fn the_rotate_act_costs_its_measured_store_calls() {
     // record, the name and key reads, the cut-off check, the head and the
     // commit.
     assert_eq!(rotated.store_calls(), 12, "{}", rotated.line);
+}
+
+/// The admin read of one memory serves the workspace's review policy, so
+/// the admin one-memory page spends no third round on `GET
+/// /v2/workspaces/{w}` (#362; ADR-0070 d8): the read grows by the policy's
+/// gate-list read, which the item asks for, and the page loses a request
+/// that cost more. Printed, so the count the report states is the one
+/// measured.
+#[tokio::test]
+async fn the_admin_read_of_one_memory_serves_the_policy_in_its_measured_store_calls() {
+    let rig = rig().await;
+    held_in_workspaces(&rig, 1).await;
+    let admin = web(&rig.alice, "admin");
+    let opened = send(
+        &rig.router,
+        Request::post("/v2/admin/investigations"),
+        r#"{"reason":"ticket 44: one memory's policy"}"#,
+        &admin,
+        true,
+    )
+    .await;
+    assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
+    let investigation = opened.body["investigation_id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let search = send(
+        &rig.router,
+        Request::post("/v2/admin/memories/search"),
+        &format!(r#"{{"investigation":"{investigation}","limit":1}}"#),
+        &admin,
+        true,
+    )
+    .await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.body);
+    let id = search.body["items"][0]["artifact_id"]
+        .as_str()
+        .expect("the held row")
+        .to_owned();
+    let read = get(
+        &rig.router,
+        &format!("/v2/admin/memories/{id}?investigation={investigation}"),
+        &admin,
+        true,
+    )
+    .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(read.body["policy"]["k"], 1, "{}", read.body);
+    // Measured 2026-12-03: 15, of which the policy is one, its gate-list
+    // read (`App::gate_list`); the page's dropped workspace read cost more.
+    println!(
+        "store calls: admin read of one memory {}",
+        read.store_calls()
+    );
+    assert_eq!(read.store_calls(), 15, "{}", read.line);
+}
+
+/// Two reads v0.9.1's console added, each recorded as measured (ADR-0083
+/// d6's rule; review round 1 of #594, console-4 and console-5): the Keys
+/// page's **Reads** form reads `GET /v2/workspaces/{w}/releases?
+/// state=published` once per workspace the key is granted, deduplicated,
+/// as the capacity that will act, so its calls are this count times the
+/// key's granted workspaces (ADR-0085, note of 2026-12-04); and every
+/// Personal To do reads `GET /v2/admin/acts?to_confirm=true` as
+/// `<user>-web`, concurrently with its other reads, unconditionally,
+/// since no count the page already reads says whether an act waits on the
+/// person as a reviewer (ADR-0097, note of 2026-12-04). Printed, so the
+/// counts the report states are the ones measured.
+#[tokio::test]
+async fn the_binding_forms_label_read_and_to_dos_reviewer_acts_read_cost_their_measured_store_calls()
+ {
+    let rig = rig().await;
+    let releases = get(
+        &rig.router,
+        "/v2/workspaces/alice/releases?state=published",
+        &web(&rig.alice, "web"),
+        true,
+    )
+    .await;
+    assert_eq!(releases.status, StatusCode::OK, "{}", releases.body);
+    let to_confirm = get(
+        &rig.router,
+        "/v2/admin/acts?to_confirm=true",
+        &web(&rig.bob, "web"),
+        true,
+    )
+    .await;
+    assert_eq!(to_confirm.status, StatusCode::OK, "{}", to_confirm.body);
+    println!(
+        "store calls: releases of one workspace {}, reviewer acts to confirm {}",
+        releases.store_calls(),
+        to_confirm.store_calls()
+    );
+    // Measured 2026-12-04: one workspace's published releases 5, the
+    // gate's call, the node's resolution and access, and the listing; the
+    // reviewer acts 2 with none pending, the gate's call and the pending
+    // acts' read, plus the reviewer nodes' read per pending act that
+    // reaches an in-progress workspace.
+    assert_eq!(releases.store_calls(), 5, "{}", releases.line);
+    assert_eq!(to_confirm.store_calls(), 2, "{}", to_confirm.line);
 }

@@ -1,5 +1,5 @@
 //! Workspace export (ADR-0084 d1-d5, d8, d10, d13, d15; #425, #543): a
-//! person's key writes a signed `oml-bundle/1` of one workspace's subtree,
+//! person's key writes a signed `oml-bundle/2` of one workspace's subtree,
 //! encrypted to the age recipients the request names, and the export is
 //! journalled as `workspace.exported` with its bytes counted on the
 //! `exports` meter. `history` mode carries the record; `release` mode, the
@@ -40,7 +40,7 @@ struct Released {
 
 /// A bundle assembled and signed, before it is encrypted or imported.
 pub(super) struct BuiltBundle {
-    /// The plain `oml-bundle/1` tar.
+    /// The plain `oml-bundle/2` tar.
     pub tar: Vec<u8>,
     pub manifest: Manifest,
     released: Option<Released>,
@@ -128,6 +128,23 @@ pub(super) fn export_mode(req: &ExportRequest, in_user_root: bool) -> Result<Mod
     Ok(mode)
 }
 
+/// A key linked to a disabled person reads published releases only, so it
+/// takes no `history` export, which carries every approved version
+/// (ADR-0085 R7; N14 of 2026-12-04): `request.validation`, `mode`,
+/// `person_disabled`.
+pub(super) fn refuse_disabled_history(
+    key: &crate::types::KeyRecord,
+    mode: Mode,
+) -> Result<(), AppError> {
+    if mode == Mode::History && key.linked_person_disabled {
+        return Err(AppError::ExportModeRefused {
+            field: "mode",
+            reason: "person_disabled",
+        });
+    }
+    Ok(())
+}
+
 /// Every recipient parses as an age X25519 public key, and there is at
 /// least one (d5), checked before anything is read.
 fn recipient_fingerprints(recipients: &[String]) -> Result<Vec<String>, AppError> {
@@ -209,6 +226,9 @@ fn hex_lower(bytes: &[u8]) -> String {
 struct JournalFacts {
     submissions: BTreeMap<Uuid, SignedEnvelope>,
     verdicts: Vec<SignedEnvelope>,
+    /// The chain's first event and its key rotations: what its key
+    /// schedule is built from (ADR-0084 R4a of 2026-12-03).
+    schedule_events: Vec<SignedEnvelope>,
 }
 
 impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
@@ -226,7 +246,9 @@ where
     /// `bundle.unencrypted`; `release`, `since` or a `release` mode in a
     /// user root, or `release` or `since` in `history` mode, are
     /// `request.validation` (`user_root`, `history_mode`); a workspace the key cannot
-    /// read is `access.not_found`; the tenant's policy is `export.disabled`;
+    /// read is `access.not_found`; a `history` export by a key linked to a
+    /// disabled person is `request.validation`, `person_disabled` (N14);
+    /// the tenant's policy is `export.disabled`;
     /// a node of the subtree the key cannot read is `export.not_readable`;
     /// in `release` mode a label the node never published is
     /// `access.not_found` and no published release `release.none_published`.
@@ -274,6 +296,7 @@ where
             .unwrap_or_default();
         let in_user_root = ancestry.iter().any(|w| w.user_root);
         let mode = export_mode(req, in_user_root)?;
+        refuse_disabled_history(&key, mode)?;
         match self.journal.export_policy(tenant_id).await? {
             ExportPolicy::Off => return Err(AppError::ExportDisabled { reason: None }),
             ExportPolicy::OwnRoot => {
@@ -649,7 +672,7 @@ where
                     .unwrap_or_default(),
                 exported_at: self.clock.now().as_str().to_owned(),
                 exporter_pseudonym,
-                event_keys: vec![hex_lower(public.as_bytes())],
+                event_keys: event_keys(&facts.schedule_events, &public)?,
                 files: Vec::new(),
                 signature: None,
             },
@@ -837,6 +860,9 @@ where
             let full = page.len() == EVENT_PAGE;
             for event in page {
                 let e = &event.envelope;
+                if e.seq == 1 || e.event_type == event_types::SYSTEM_SIGNING_KEY_ROTATED {
+                    facts.schedule_events.push(event.clone());
+                }
                 let Some(id) = e.payload["artifact_id"].as_str() else {
                     continue;
                 };
@@ -962,6 +988,31 @@ fn workspace_paths(
         paths.insert(w.workspace_id, parts.join("."));
     }
     paths
+}
+
+/// The manifest's `event_keys` (ADR-0084 R4a of 2026-12-03): the source
+/// chain's key schedule, from its first event and its rotations, confirmed
+/// by this server's key, each key with the seqs it was in force for.
+fn event_keys(
+    schedule_events: &[SignedEnvelope],
+    public: &ed25519_dalek::VerifyingKey,
+) -> Result<Vec<oml_bundle::EventKey>, AppError> {
+    let schedule =
+        oml_domain::KeySchedule::build(schedule_events, &oml_domain::KeySet::new(vec![*public]))
+            .map_err(|e| {
+                AppError::Store(crate::ports::StoreError::Backend(format!(
+                    "the journal's key schedule does not build: {e}"
+                )))
+            })?;
+    Ok(schedule
+        .spans()
+        .iter()
+        .map(|s| oml_bundle::EventKey {
+            public_key: hex_lower(s.key.as_bytes()),
+            from_seq: s.from_seq,
+            until_seq: s.until_seq,
+        })
+        .collect())
 }
 
 #[cfg(test)]

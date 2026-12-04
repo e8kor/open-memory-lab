@@ -458,6 +458,25 @@ where
         to: Binding,
         reason: Option<&str>,
     ) -> Result<KeyRecord, AppError> {
+        self.set_key_binding_expecting(bearer, key, to, reason, None)
+            .await
+    }
+
+    /// [`Self::set_key_binding`] with the binding the caller showed: a key
+    /// whose binding, read after the chain head, is not `expected` is
+    /// refused [`AppError::Binding`] `changed_since` and nothing is
+    /// journalled (ADR-0085, note of 2026-12-04; console-3).
+    ///
+    /// # Errors
+    /// As [`Self::set_key_binding`], and `changed_since`.
+    pub async fn set_key_binding_expecting(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        key: Reference,
+        to: Binding,
+        reason: Option<&str>,
+        expected: Option<&Binding>,
+    ) -> Result<KeyRecord, AppError> {
         let caller = self
             .key_act_caller(bearer.into(), "set_key_binding")
             .await?;
@@ -483,10 +502,29 @@ where
             });
         }
         let from = target.binding.binding.clone();
+        // The binding the caller showed, compared after the chain head, so
+        // the change applies to it or not at all (lesson (d); ADR-0085,
+        // note of 2026-12-04).
+        if expected.is_some_and(|e| *e != from) {
+            return Err(AppError::Binding {
+                reason: "changed_since",
+                message: "the key's binding changed since the caller read it".to_owned(),
+            });
+        }
         let actor = self.binding_actor(&caller, &target, &from, &to).await?;
         let widening_adds = self.widening_adds(tenant_id, &from, &to).await?;
         let direction =
             change_check_over(&from, &to, actor, &widening_adds).map_err(binding_refused)?;
+        // A person's widening, or an O7 pin move, counts the caller as a
+        // person: a key linked to a disabled person takes none; a narrowing
+        // stays open (ADR-0085 N19; review finding read-11).
+        if matches!(
+            actor,
+            BindingActor::Issuer | BindingActor::OwnPerson | BindingActor::PinReviewer
+        ) && direction != Direction::Narrow
+        {
+            super::refuse_disabled_person(&actor_key, "set_key_binding")?;
+        }
         self.check_pins(tenant_id, &from, &to).await?;
         let by_kind = match actor {
             BindingActor::Admin => "admin",
@@ -683,7 +721,11 @@ where
                 .insert(key.key_id);
         }
         if !d2_fallback.is_empty() {
-            self.observer.binding_fallback();
+            // One count a request, however many times the request resolves
+            // its binding (#565); the doctor's sets below are idempotent.
+            if caller.first_binding_fallback() {
+                self.observer.binding_fallback();
+            }
             let mut reads = self.binding_reads.lock().expect("binding reads");
             let reads = reads.entry(tenant_id).or_default();
             // A guardrail set served at the tip is decision 3's own line,
@@ -751,6 +793,21 @@ where
             out.extend(nodes.iter().copied());
             return Ok(out);
         }
+        out.extend(self.person_reviewer_nodes(tenant_id, person, nodes).await?);
+        Ok(out)
+    }
+
+    /// The nodes of `nodes` on which a live key of `person`'s, neither
+    /// revoked, expired nor suspended, that counts as them holds reviewer
+    /// effective access, on the node or an ancestor (R1 of 2026-12-01;
+    /// ADR-0097 d5's reviewer person, amendment of 2026-12-03, answer 33).
+    pub(crate) async fn person_reviewer_nodes(
+        &self,
+        tenant_id: Uuid,
+        person: &oml_domain::name::Name,
+        nodes: &[Uuid],
+    ) -> Result<BTreeSet<Uuid>, AppError> {
+        let mut out = BTreeSet::new();
         let now = self.clock.now();
         let mut reviewers = Vec::new();
         for r in self.journal.web_person_reviewers(tenant_id).await? {
@@ -791,6 +848,12 @@ where
     /// disabled. An issuer that counted as no person, or a key with no
     /// default workspace, never qualifies. `false` for every other key.
     pub(crate) async fn reviewer_tip_lapsed(&self, key: &KeyRecord) -> Result<bool, AppError> {
+        // A tenant key linked to a disabled person reads as `latest` too,
+        // its items marked as R4's are (R7 of 2026-12-03; #563); the store
+        // read the person's state with the key (#587).
+        if key.binding.binding == Binding::Tip && key.linked_person_disabled {
+            return Ok(true);
+        }
         if !key.binding.reviewer_tip || key.binding.binding != Binding::Tip {
             return Ok(false);
         }
@@ -939,6 +1002,88 @@ where
         Ok(out)
     }
 
+    /// Whether `memory` is served under `bound`: `None` when no release
+    /// serves its workspace, else whether the release serves this version,
+    /// by [`Self::release_rows`]'s rule read for its one claim (ADR-0085
+    /// d6; ADR-0089 d5): the member when it is the promoted tip or a
+    /// promoted version an unreverted admin fix does not overlay, the
+    /// fixing tip when one does, nothing for a retirement. A get by id
+    /// reads the one member of its claim, never the whole manifest (#550).
+    pub(crate) async fn release_serves(
+        &self,
+        caller: &Caller,
+        bound: &ServedBinding,
+        memory: &MemoryRecord,
+    ) -> Result<Option<bool>, AppError> {
+        let Some((_, release)) = bound
+            .released
+            .iter()
+            .find(|(w, _)| *w == memory.workspace_id)
+        else {
+            return Ok(None);
+        };
+        let tenant_id = caller.key().tenant_id;
+        let started = std::time::Instant::now();
+        let served = self
+            .release_served_of_claim(tenant_id, release.release_id, memory)
+            .await?;
+        self.observer
+            .release_read_join(started.elapsed().as_secs_f64());
+        Ok(Some(served == Some(memory.memory_id)))
+    }
+
+    /// The version `release_id` serves for `memory`'s claim, if any.
+    async fn release_served_of_claim(
+        &self,
+        tenant_id: Uuid,
+        release_id: Uuid,
+        memory: &MemoryRecord,
+    ) -> Result<Option<Uuid>, AppError> {
+        let Some(entry) = self
+            .journal
+            .release_member(
+                tenant_id,
+                release_id,
+                memory.workspace_id,
+                &memory.claim_key,
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let member = if entry.memory_id == memory.memory_id {
+            Some(memory.clone())
+        } else {
+            self.journal.memory(tenant_id, entry.memory_id).await?
+        };
+        let Some(member) = member else {
+            return Ok(None);
+        };
+        if member.status == MemoryStatus::Promoted && member.is_tip {
+            return Ok((!member.retirement).then_some(member.memory_id));
+        }
+        let tip = self
+            .journal
+            .claim_tip(tenant_id, member.workspace_id, &member.claim_key)
+            .await?;
+        Ok(match tip {
+            Some(tip)
+                if tip.memory_id != member.memory_id
+                    && tip
+                        .approval
+                        .as_ref()
+                        .and_then(|a| a.fix)
+                        .is_some_and(|f| !f.reverted) =>
+            {
+                (!tip.retirement).then_some(tip.memory_id)
+            }
+            _ if member.status == MemoryStatus::Promoted && !member.retirement => {
+                Some(member.memory_id)
+            }
+            _ => None,
+        })
+    }
+
     /// Whether the workspace's own promoted versions hold a claim (O2).
     async fn holds_approved(
         &self,
@@ -1020,7 +1165,10 @@ where
             .into_iter()
             .filter_map(|r| r.label.map(|label| (r.workspace_id, label)))
             .collect();
-        for key in self.journal.live_reading_keys(tenant_id).await? {
+        // One read of the tenant's reading keys serves the pin lines and
+        // R7's (#587; review finding read-7).
+        let reading = self.journal.live_reading_keys(tenant_id).await?;
+        for key in &reading {
             if let Binding::Pin(pins) = &key.binding.binding {
                 for (workspace, label) in pins {
                     if withdrawn.contains(&(*workspace, label.clone())) {
@@ -1036,6 +1184,19 @@ where
             .filter(|k| k.binding.one_person)
             .map(|k| k.key_id)
             .collect();
+        // R7 of 2026-12-03: a tenant key at `tip` linked to a disabled
+        // person reads as latest, named on R4's line (#563); each key
+        // carries its person's state from the one read of the keys (#587).
+        out.reviewer_tip_lapsed.extend(
+            reading
+                .iter()
+                .filter(|k| {
+                    k.binding.binding == Binding::Tip
+                        && !k.binding.reviewer_tip
+                        && k.linked_person_disabled
+                })
+                .map(|k| k.key_id),
+        );
         // R4 of 2026-12-01: a key whose issuer's person no longer
         // qualifies reads as latest, named on its own line.
         for key in tip_agents.iter().filter(|k| k.binding.reviewer_tip) {

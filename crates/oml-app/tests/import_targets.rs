@@ -364,7 +364,14 @@ impl Rig {
             )
             .await
             .expect("the view");
-        let ids: Vec<Uuid> = view.tips.iter().map(|t| t.memory_id).collect();
+        // A release's notes document is the target's own, not the import's
+        // (ADR-0085 O6).
+        let ids: Vec<Uuid> = view
+            .tips
+            .iter()
+            .filter(|t| !t.claim_key.starts_with("doc/releases/"))
+            .map(|t| t.memory_id)
+            .collect();
         for id in &ids {
             assert_eq!(self.status(*id).await, MemoryStatus::Held);
         }
@@ -692,8 +699,14 @@ impl Rig {
 
     /// A memory dan writes in `team` that alice approves.
     async fn team_fact(&self, idem: &str, body: &str) -> Uuid {
-        let id = self
-            .app
+        let id = self.team_held(idem, idem, body).await;
+        self.approve(&self.alice, id).await.expect("approve");
+        id
+    }
+
+    /// A memory dan writes in `team` under `claim_key`, left held.
+    async fn team_held(&self, idem: &str, claim_key: &str, body: &str) -> Uuid {
+        self.app
             .submit_memory(
                 self.importer.value.as_str(),
                 &oml_app::types::SubmitRequest {
@@ -701,7 +714,7 @@ impl Rig {
                     anchor: None,
                     origin: None,
                     idempotency_key: idem.to_owned(),
-                    claim_key: Some(idem.to_owned()),
+                    claim_key: Some(claim_key.to_owned()),
                     verb: None,
                     kind: oml_app::domain::MemoryKind::Memory,
                     body: body.to_owned(),
@@ -719,9 +732,7 @@ impl Rig {
             .await
             .expect("submit")
             .receipt
-            .memory_id;
-        self.approve(&self.alice, id).await.expect("approve");
-        id
+            .memory_id
     }
 }
 
@@ -1270,4 +1281,150 @@ async fn a_copy_of_a_release_leaves_out_a_member_demoted_since_the_cut_as_its_ex
     assert!(record.refusals.is_empty(), "no LineageUnknown: {record:?}");
     assert_eq!(record.counts.get("new"), None, "{record:?}");
     assert_eq!(record.position, 0, "nothing written");
+}
+
+/// `continues_demoted.fix_ids` names an import rollback by its own fix id
+/// when one of its members is on the claim: the rollback's members are
+/// settled with it and are not listed, and the rollback names no claim
+/// (ADR-0089 O8, the note of 2026-12-03; #503).
+#[tokio::test]
+async fn a_claim_an_import_rollback_demoted_lists_the_rollback_in_continues_demoted() {
+    let r = rig().await;
+    let (first, second) = two_imports(&r).await;
+    let before = r.written_by(&first).await["deploy-day"];
+    let ops = ops(&r).await;
+    let rollback = r.rollback(&ops, &second).await.expect("rolled back");
+    assert_eq!(outcome_of(&rollback, "deploy-day"), "demoted");
+    let demotion = r
+        .app
+        .admin_fix(
+            oml_app::types::Bearer::Session(&ops),
+            &oml_app::app::FixRequest {
+                act: oml_app::types::FixAct::Demote,
+                target: before,
+                reason: "ticket 91: the first day was wrong too".to_owned(),
+                body: None,
+                title: None,
+            },
+        )
+        .await
+        .expect("demoted")
+        .fix()
+        .cloned()
+        .expect("a demotion is a fix");
+    let back = r
+        .team_held("deploy-day-3", "deploy-day", "Deploys go out on Thursdays.")
+        .await;
+    let served = r
+        .app
+        .review_named(r.alice.value.as_str(), &[back])
+        .await
+        .expect("review named")
+        .pop()
+        .and_then(|(_, s)| s)
+        .expect("the new version is served");
+    let continues = served
+        .continues_demoted
+        .as_deref()
+        .expect("the reviewer is told");
+    assert_eq!(continues.versions, vec![1, 2]);
+    let mut listed = continues.fix_ids.clone();
+    listed.sort();
+    let mut every = vec![rollback.fix_id, demotion.fix_id];
+    every.sort();
+    assert_eq!(listed, every, "the rollback is named by its own fix id");
+}
+
+/// An admin lists the tenant's ended imports, newest first and into one
+/// workspace where it names one, only with a reason, and the read is
+/// journalled as one `memory.admin_read` naming the imports and the reason
+/// with no investigation; a key that is not an admin's is refused
+/// (ADR-0089, note of 2026-12-04; #555).
+#[tokio::test]
+async fn an_admin_lists_the_tenants_ended_imports_with_a_reason_and_the_read_is_journalled() {
+    use oml_app::types::Bearer;
+    let r = rig().await;
+    let (first, second) = two_imports(&r).await;
+    let ops = ops(&r).await;
+    let err = r
+        .app
+        .admin_imports(Bearer::Session(&ops), None, None, 50, None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::AdminField {
+                field: "reason",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    let listed = r
+        .app
+        .admin_imports(Bearer::Session(&ops), None, None, 50, Some("ticket 88"))
+        .await
+        .expect("the admin list");
+    let ids: Vec<Uuid> = listed.items.iter().map(|(i, _)| i.import_id).collect();
+    assert_eq!(ids, vec![second.import_id, first.import_id], "newest first");
+    assert!(listed.next.is_none());
+    let head = r
+        .store
+        .events_range(r.boot.tenant_id, 1, 100_000)
+        .await
+        .expect("read")
+        .pop()
+        .expect("a head");
+    assert_eq!(head.envelope.event_type, "memory.admin_read");
+    assert_eq!(head.envelope.payload["reason"], "ticket 88");
+    assert_eq!(
+        head.envelope.payload["import_ids"],
+        json!([second.import_id.to_string(), first.import_id.to_string()])
+    );
+    assert!(head.envelope.payload["investigation_id"].is_null());
+    // A page of one names the next; a workspace no import landed in lists
+    // none.
+    let page = r
+        .app
+        .admin_imports(Bearer::Session(&ops), None, None, 1, Some("ticket 88"))
+        .await
+        .expect("a page");
+    assert_eq!(page.items.len(), 1);
+    let rest = r
+        .app
+        .admin_imports(Bearer::Session(&ops), None, page.next, 1, Some("ticket 88"))
+        .await
+        .expect("the next page");
+    assert_eq!(rest.items[0].0.import_id, first.import_id);
+    let into_team = r
+        .app
+        .admin_imports(
+            Bearer::Session(&ops),
+            Some(Reference::parse("team").expect("a reference")),
+            None,
+            50,
+            Some("ticket 88"),
+        )
+        .await
+        .expect("into team");
+    assert_eq!(into_team.items.len(), 2);
+    let elsewhere = r
+        .app
+        .admin_imports(
+            Bearer::Session(&ops),
+            Some(Reference::parse("universe").expect("a reference")),
+            None,
+            50,
+            Some("ticket 88"),
+        )
+        .await
+        .expect("into universe");
+    assert!(elsewhere.items.is_empty());
+    let err = r
+        .app
+        .admin_imports(r.alice.value.as_str(), None, None, 50, Some("ticket 88"))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::VerbCeiling { .. }), "{err:?}");
 }

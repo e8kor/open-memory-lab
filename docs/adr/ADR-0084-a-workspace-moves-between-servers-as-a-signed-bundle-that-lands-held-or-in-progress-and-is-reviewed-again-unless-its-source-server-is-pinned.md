@@ -10,7 +10,7 @@ answers: what a workspace export carries and what it never carries; the bundle's
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its four questions decided at their
 recommendations and every other default as drafted · proposed the same day · the "unless its source server is
 pinned" of its file name is ADR-0088, which is deferred · the format built as the crate `oml-bundle`, with its readings and the
-operator's R1 decision of 2026-11-17 and the integration readings I1–I9 recorded at the end of this record; of d15, `history`-mode export (the route and `oml workspaces export`) is built (#425), and the import (`POST /v2/imports`, `GET /v2/imports/{id}`, `oml workspaces import`, the `imports` doctor line) is built (#426); the same-server copy of d14 is built (#471, with decision 10, C1 and lane E's readings at the end of this record); the rest is not built · amendment of d6 of 2026-11-18 (imports into any open or protected workspace, the operator's answer D4 to the lifecycle review; #429), accepted 2026-11-19 by the operator · amended by [ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md) (d15, 2026-11-24, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (erasure notices in the notices store, the same-server copy into any open workspace, release-mode export tracked as an issue, equivalence by format diff; I10 to I20 confirmed; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator (C1, C3, C5: the same-server copy's import row, equivalence by title and anchor, an erasure notice that is not dismissed; at the end of this record) · amended 2026-12-01 by the operator (E1: lane E's readings for the same-server copy accepted, the copy consulting no export policy; at the end of this record) · amended 2026-12-01 by the operator (G1 to G3: the v0.9.0 review's fix-round readings decided; at the end of this record)
+operator's R1 decision of 2026-11-17 and the integration readings I1–I9 recorded at the end of this record; of d15, `history`-mode export (the route and `oml workspaces export`) is built (#425), and the import (`POST /v2/imports`, `GET /v2/imports/{id}`, `oml workspaces import`, the `imports` doctor line) is built (#426); the same-server copy of d14 is built (#471, with decision 10, C1 and lane E's readings at the end of this record); the rest is not built · amendment of d6 of 2026-11-18 (imports into any open or protected workspace, the operator's answer D4 to the lifecycle review; #429), accepted 2026-11-19 by the operator · amended by [ADR-0096](ADR-0096-a-person-builds-a-key-in-the-console-with-grants-inside-the-own-root-and-a-rate-and-the-admin-reads-one-key-and-sets-its-limits.md) (d15, 2026-11-24, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (erasure notices in the notices store, the same-server copy into any open workspace, release-mode export tracked as an issue, equivalence by format diff; I10 to I20 confirmed; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator (C1, C3, C5: the same-server copy's import row, equivalence by title and anchor, an erasure notice that is not dismissed; at the end of this record) · amended 2026-12-01 by the operator (E1: lane E's readings for the same-server copy accepted, the copy consulting no export policy; at the end of this record) · amended 2026-12-01 by the operator (G1 to G3: the v0.9.0 review's fix-round readings decided; at the end of this record) · amended 2026-12-03 by the operator (R4: `event_keys` names each key with the seqs it was in force, and the bundle format is `oml-bundle/2`; #466), with the build's readings taken autonomously overnight, for operator confirmation (R11 unchanged; at the end of this record)
 
 **Release:** imports built in v0.8.3 (#426); built in v0.9.0: `release`-mode export of ADR-0085's
 release manifest and `--since` (d2, d8; #543), equivalence by format diff (#473), the targets and the
@@ -564,6 +564,21 @@ The coordinator confirmed these while history-mode export was built.
   default, `own_root`, until `PUT /v2/tenant/export-policy` and the allowance route are built; the
   migration adds the column, the allowance table and the `exports` meter, and the doctor names the
   policy.
+  *(Note of 2026-12-03, decided by the operator, #463: the routes are admin acts under ADR-0097.
+  `PUT /v2/tenant/export-policy {policy, reason?}` loosening the policy (`off` → `own_root` →
+  `allowed`) is widening, `widen_export_policy`: at once marked under `sole_admin`, otherwise
+  pending until a second admin person confirms it. Tightening is narrowing,
+  `narrow_export_policy`, and takes effect at once. `POST
+  /v2/workspaces/{workspace}/export-allowance {until?, reason?}` is widening,
+  `allow_export`, whatever its `until`. The effects are journalled as `tenant.export_policy_set
+  {policy, from, by_key_id, act_id}` and `export.allowance_set {workspace_id, until, from,
+  by_key_id, act_id}`, as `federation.policy_set` is. A confirmation applies exactly the policy or
+  allowance the act showed, and refuses `admin_act.changed_since` when the policy or the
+  workspace's allowance no longer equals what the act recorded as `from`. `GET
+  /v2/tenant/export-policy` answers the policy and the allowances to an admin or maintenance key,
+  and the doctor's `exports` line names the policy it serves. Rejected: tightening as a pending
+  act, which keeps an export path open while it waits; an allowance whose past `until` counts as
+  narrowing, which makes the class depend on the caller's clock.)*
 
 ### Fix readings of 2026-11-18 (the review of bulk B; for the operator's batch)
 
@@ -854,3 +869,36 @@ on 2026-12-01 (F2-1): each is **decided by the operator, 2026-12-01**.
   and skips each target version one already names: one open notice is enough, and a Keep stands
   through every later re-import that still carries the marker. *Rejected:* a fresh notice set on
   each re-import, which undid a Keep and multiplied open notices.
+
+## Amendment of 2026-12-03: `event_keys` names the seqs each journal key was in force (amends R4; #466)
+
+The operator decided on 2026-12-03 (the third round of lane B3's report) to build journal key
+rotation first (ADR-0002, the amendment of 2026-12-03): the export fills `event_keys` with
+`{public_key, from_seq, until_seq}`, the import verifies each event against the key in force at its
+seq, and the bundle format changes. The readings below the decision were taken that night, after
+the operator said, about 22:00, "Do things as autonomously as possible over this night"; each is
+marked **taken autonomously overnight, for operator confirmation**.
+
+- **R4a — `event_keys` (amends R4; decided by the operator, 2026-12-03).** `event_keys` lists, in
+  seq order, each journal public key of the source tenant's chain as `{public_key, from_seq,
+  until_seq}`: lowercase hex, and the first and last seq of that chain it was in force for, as the
+  chain's `system.signing_key_rotated` events bound them. The key in force at the export has
+  `until_seq: null`. Every key is listed, whether or not a carried event bears it.
+- **R4b — The format is `oml-bundle/2` (decided by the operator, 2026-12-03).** The manifest's
+  `format` and the signing prefix become `oml-bundle/2`. An import reads `oml-bundle/2` alone: an
+  `oml-bundle/1` bundle is refused `bundle.format_unknown`, and is exported again from a source on
+  this build. *Taken autonomously overnight, for operator confirmation:* reading `/1`'s list of
+  bare keys beside `/2`, which would keep the trial verification #466 replaces.
+- **R4c — The import's check (taken autonomously overnight, for operator confirmation).** The
+  intervals must start at seq 1, follow one another with no gap or overlap, and end with the one
+  open interval; anything else is `bundle.malformed` (`event_keys`). Each carried event is verified under the key whose interval holds its seq; an
+  event outside every interval, or one that does not verify under that key, is
+  `bundle.signature_invalid`. The bundle carries no rotation event (R12), so the earlier keys are
+  vouched for by the manifest's signature, under the key `--expect-key` or the source's pin
+  authenticates.
+- **R11 unchanged (taken autonomously overnight, for operator confirmation).** The pin stays on the
+  manifest's signing key. A source whose key rotated still reads as `import.source_key_changed`
+  against an existing ledger, and the remedy stays an import into a new target workspace, until a
+  re-pin act is designed. *Rejected:* re-pinning on a bundle whose `event_keys` lists the pinned key
+  as an earlier interval, which the decision did not extend R11 to.
+

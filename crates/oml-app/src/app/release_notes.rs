@@ -98,8 +98,9 @@ pub struct Restored {
     pub action: &'static str,
     pub artifact_id: Option<Uuid>,
     /// Why a key was skipped: `not_promoted` (its tip is not a promoted
-    /// version), `erased` (the release's version is erased) or
-    /// `vocabulary` (a term, mapping or vocabulary release, never retired);
+    /// version), `erased` (the release's version is erased),
+    /// `vocabulary` (a term, mapping or vocabulary release, never retired)
+    /// or `release_notes` (a release's notes document, never retired);
     /// `None` for a write.
     pub reason: Option<&'static str>,
 }
@@ -223,6 +224,7 @@ where
     ) -> Result<Vec<Restored>, AppError> {
         let bearer = bearer.into();
         let caller = self.authenticate_bearer(bearer).await?;
+        super::refuse_disabled_person(&caller.key, "restore_release")?;
         if caller.key.used_by != UsedBy::Person || caller.key.role == Role::Admin {
             return Err(AppError::VerbCeiling {
                 role: caller.key.role,
@@ -344,11 +346,20 @@ where
                 reason: None,
             });
         }
+        let notes = self.notes_documents(tenant_id).await?;
         for tip in tips.iter().filter(|t| {
             t.status == MemoryStatus::Promoted
                 && !t.retirement
                 && !in_release.contains(&(t.workspace_id, t.claim_key.as_str()))
         }) {
+            // A release's notes document describes a release that stays
+            // listed, so a restore never retires it (ADR-0085 O6; N7 of
+            // 2026-12-03); a person's version at its key is any claim (N7
+            // as amended 2026-12-04).
+            if is_notes_document(&notes, tip) {
+                out.push(skipped(tip.workspace_id, &tip.claim_key, "release_notes"));
+                continue;
+            }
             // A term, mapping or vocabulary release is never retired
             // (ADR-0025 d12), so it is named, not written.
             if matches!(
@@ -583,4 +594,351 @@ fn consumer_key(key: &KeyRecord, via_public: bool) -> ConsumerKey {
         binding: key.binding.binding.kind(),
         via_public,
     }
+}
+
+/// The claim key of a release's notes document (ADR-0085 O6).
+#[must_use]
+pub fn notes_claim_key(label: &str) -> String {
+    format!("doc/releases/{label}")
+}
+
+/// The notes document's body (ADR-0085 O6, N6 of 2026-12-03): a level-1
+/// heading `Release <label>`, then one line per note item in the notes'
+/// order, `added`, `changed` or `removed` (a retired or dropped key), the
+/// claim key and the version: the new one for an added or changed key, the
+/// baseline's for a removed one. Line diffs stay generated on read.
+#[must_use]
+pub fn notes_markdown(label: &str, items: &[NotedItem]) -> String {
+    use oml_domain::release::NoteChange;
+    let mut out = format!("# Release {label}\n");
+    if !items.is_empty() {
+        out.push('\n');
+    }
+    for noted in items {
+        let i = &noted.item;
+        let (word, version) = match i.change {
+            NoteChange::Added => ("added", i.version),
+            NoteChange::Changed => ("changed", i.version),
+            NoteChange::Retired | NoteChange::Dropped => ("removed", i.from_version),
+        };
+        let version = version.map_or_else(String::new, |v| format!(" version {v}"));
+        out.push_str(&format!("- {word} `{}`{version}\n", i.claim_key));
+    }
+    out
+}
+
+impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
+where
+    J: JournalStore,
+    S: Signer,
+    C: Clock,
+    I: IdGen,
+    Sc: Scanner,
+{
+    /// The version the publish writes `doc/releases/<label>` at, read after
+    /// the head (ADR-0085 O6): `None` in a frozen workspace, which gets no
+    /// document (N4 of 2026-12-03); the key's greatest version plus one, or
+    /// 1, when no held or approved version holds it (ADR-0089 d16); and
+    /// [`AppError::ReleaseNotesKeyTaken`], counted for the doctor, when one
+    /// does (N5).
+    ///
+    /// # Errors
+    /// The refusal above, and the store's.
+    pub(crate) async fn notes_document_version(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        claim_key: &str,
+    ) -> Result<Option<u32>, AppError> {
+        let frozen = self
+            .journal
+            .workspace(tenant_id, workspace_id)
+            .await?
+            .is_some_and(|w| {
+                oml_domain::ladder::frozen_refuses(w.status, oml_domain::ladder::FrozenOp::Write)
+            });
+        if frozen {
+            return Ok(None);
+        }
+        let state = self
+            .journal
+            .claim_key_state(tenant_id, workspace_id, claim_key)
+            .await?;
+        if state.live {
+            *self
+                .notes_key_taken
+                .lock()
+                .expect("notes key refusals")
+                .entry(tenant_id)
+                .or_default() += 1;
+            return Err(AppError::ReleaseNotesKeyTaken {
+                workspace: workspace_id,
+                claim_key: claim_key.to_owned(),
+            });
+        }
+        let version = state
+            .greatest_version
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| {
+                AppError::Store(crate::ports::StoreError::Backend(format!(
+                    "claim_key {claim_key:?} has no next ordinal"
+                )))
+            })?;
+        Ok(Some(version))
+    }
+
+    /// The notes document keys of `tenant_id`'s releases, each exempt only
+    /// where [`is_notes_document`] says the server wrote its tip:
+    /// `(workspace, doc/releases/<label>)` for each release that bound a
+    /// label (ADR-0085 O6).
+    ///
+    /// # Errors
+    /// The store's.
+    pub(crate) async fn notes_documents(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<BTreeSet<(Uuid, String)>, AppError> {
+        Ok(self
+            .journal
+            .releases(tenant_id, None, None)
+            .await?
+            .iter()
+            .filter_map(|r| {
+                r.label
+                    .as_deref()
+                    .map(|l| (r.workspace_id, notes_claim_key(l)))
+            })
+            .collect())
+    }
+
+    /// Publishes this process refused `release.notes_key_taken` in
+    /// `tenant_id` since it started (the doctor's line; N5 of 2026-12-03).
+    #[must_use]
+    pub fn notes_key_taken_refusals(&self, tenant_id: Uuid) -> u64 {
+        self.notes_key_taken
+            .lock()
+            .expect("notes key refusals")
+            .get(&tenant_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// The links that write `record`'s notes document at `version`, sealed
+    /// on `prev`, the publish's `workspace.release_ratified` (ADR-0085 O6;
+    /// N6 of 2026-12-03): the tenant's reserved server key's issuance the
+    /// first time, the document's `submission.remember` by that key
+    /// (`provenance: release_notes`), the publisher's `review.approve` and
+    /// `lifecycle.promote`, so the server is its author and the publishing
+    /// person its reviewer (R2).
+    ///
+    /// # Errors
+    /// R2 and the approval class against `publisher`, and the store's.
+    pub(crate) async fn notes_document_links(
+        &self,
+        publisher: &KeyRecord,
+        record: &ReleaseRecord,
+        version: u32,
+        prev: &oml_domain::SignedEnvelope,
+    ) -> Result<Vec<crate::ports::CommitRequest>, AppError> {
+        use super::{
+            claim_review_policy, commit_request, with_format_fields, with_kind_fields,
+            with_valid_time,
+        };
+        use crate::ports::MetadataFold;
+        use crate::types::{Approval, FormatFields, KindFields, MemoryRecord};
+        use oml_domain::origin::OriginKind;
+        use oml_domain::{MemoryKind, event_types, sha256_digest_string};
+        use serde_json::{Value, json};
+
+        let tenant_id = record.tenant_id;
+        let label = record.label.clone().unwrap_or_default();
+        let claim_key = notes_claim_key(&label);
+        let notes = self.notes_of(record).await?;
+        let body = notes_markdown(&label, &notes.items);
+        let (server, mut links) = self.server_key(tenant_id, Some(prev)).await?;
+        let last = links
+            .last()
+            .map_or_else(|| prev.clone(), |l| l.event.clone());
+        let kind_fields = KindFields::Document {
+            title: Some(format!("Release {label}")),
+        };
+        let doc = MemoryRecord {
+            decided_at: None,
+            memory_id: self.ids.new_id(),
+            tenant_id,
+            workspace_id: record.workspace_id,
+            claim_key: claim_key.clone(),
+            version,
+            kind: MemoryKind::Document,
+            body_bytes: body.len() as u64,
+            body_digest: sha256_digest_string(body.as_bytes()),
+            body,
+            status: MemoryStatus::Held,
+            is_tip: false,
+            promoted_at: None,
+            retirement: false,
+            replaces: None,
+            author_principal: server.principal.clone(),
+            author_key_id: server.key_id,
+            author_person: None,
+            derives_from: Vec::new(),
+            lineage_principals: vec![server.principal.clone()],
+            lineage_key_ids: vec![server.key_id],
+            scan_finding: None,
+            scanned_under: self.scanner.version().map(str::to_owned),
+            created_at: self.clock.now(),
+            guardrail: None,
+            kind_fields: Some(Box::new(kind_fields)),
+            valid: Box::default(),
+            anchor: None,
+            origin_kind: Some(OriginKind::Manual),
+            source_check: None,
+            approval: None,
+            format: Box::new(FormatFields {
+                media_type: "text/markdown".to_owned(),
+                ..FormatFields::default()
+            }),
+        };
+        // R2 and the class rule, as any verdict meets them (ADR-0085 O6).
+        oml_domain::check_reviewer(
+            publisher.role,
+            &publisher.principal,
+            publisher.key_id,
+            &doc.lineage_closure(),
+        )?;
+        let person = oml_domain::is_person_reviewer(
+            publisher.role,
+            publisher.used_by,
+            publisher.crew_id.is_some(),
+            publisher.profile.is_some(),
+        );
+        oml_domain::check_approval_class(
+            doc.kind,
+            publisher.role,
+            publisher.used_by,
+            publisher.crew_id.is_some(),
+            publisher.profile.is_some(),
+        )?;
+        let mut payload = json!({
+            "artifact_id": doc.memory_id.to_string(),
+            "workspace_id": doc.workspace_id.to_string(),
+            "claim_key": doc.claim_key,
+            "version": doc.version,
+            "kind": doc.kind.as_str(),
+            "plaintext_digest": doc.body_digest,
+            "body_bytes": doc.body_bytes,
+            "ciphertext_digest": Value::Null,
+            "attachments": [],
+            "derives_from": [],
+            "anchor": Value::Null,
+            "origin": OriginKind::Manual.to_json(),
+            "provenance": "release_notes",
+            "release_id": record.release_id.to_string(),
+            "simulation_id": Value::Null,
+            "replaces": Value::Null,
+            "retirement": false,
+            "scan": {
+                "result": "pass",
+                "scanner_version": self.scanner.version(),
+                "finding": Value::Null,
+            },
+        });
+        payload = with_kind_fields(payload, doc.kind_fields.as_deref());
+        with_valid_time(&mut payload, &doc.valid);
+        with_format_fields(&mut payload, &doc.format);
+        let submitted = self.seal(
+            Some(&last),
+            tenant_id,
+            event_types::SUBMISSION_REMEMBER,
+            &server.principal,
+            Some(server.key_id),
+            payload,
+        )?;
+        let verdict = self.seal(
+            Some(&submitted),
+            tenant_id,
+            event_types::REVIEW_APPROVE,
+            &publisher.principal,
+            Some(publisher.key_id),
+            json!({
+                "artifact_id": doc.memory_id.to_string(),
+                "verdict": "approve",
+                "reason": format!("notes of release {label}"),
+                "served_body_digest": doc.body_digest,
+                "format": doc.format.media_type,
+            }),
+        )?;
+        let promotion = self.seal(
+            Some(&verdict),
+            tenant_id,
+            event_types::LIFECYCLE_PROMOTE,
+            "oml-server",
+            None,
+            json!({
+                "artifact_id": doc.memory_id.to_string(),
+                "version": doc.version,
+                "workspace_id": doc.workspace_id.to_string(),
+                "claim_key": doc.claim_key,
+                "ratification_event_id": verdict.envelope.event_id.to_string(),
+                "previous_tip_version": Value::Null,
+                "self_signed": false,
+                "same_user": false,
+                "policy": claim_review_policy(doc.kind, None),
+            }),
+        )?;
+        let approval = Approval {
+            used_by: publisher.used_by,
+            same_user: Some(false),
+            person: Some(person),
+            at: verdict.envelope.at.clone(),
+            fix: None,
+        };
+        let memory_id = doc.memory_id;
+        let mut held = commit_request(
+            submitted,
+            MetadataFold::MemoryHeld {
+                memory: doc,
+                enqueue: true,
+                findings: Vec::new().into(),
+                imported: None,
+            },
+            None,
+        );
+        held.written = Some(crate::ports::Written {
+            author_account: None,
+            starts_chain: false,
+        });
+        links.push(held);
+        links.push(commit_request(
+            verdict,
+            MetadataFold::VerdictRecorded {
+                memory_id,
+                reviewer_key_id: publisher.key_id,
+            },
+            None,
+        ));
+        links.push(commit_request(
+            promotion,
+            MetadataFold::MemoryPromoted {
+                memory_id,
+                approval: Some(Box::new(approval)),
+            },
+            None,
+        ));
+        Ok(links)
+    }
+}
+
+/// Whether `tip` is a release's notes document: a version at one of the
+/// `notes` keys that the tenant's reserved server key wrote, as O6's
+/// publish writes it. A person's version at that key, written in a frozen
+/// workspace or superseding the server's document, is not (ADR-0085 O6;
+/// N7 as amended 2026-12-04; review finding export-6).
+pub(crate) fn is_notes_document(
+    notes: &BTreeSet<(Uuid, String)>,
+    tip: &crate::types::MemoryRecord,
+) -> bool {
+    tip.author_key_id == super::fixes::server_key_id(tip.tenant_id)
+        && notes.contains(&(tip.workspace_id, tip.claim_key.clone()))
 }

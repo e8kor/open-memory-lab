@@ -194,6 +194,22 @@ pub(crate) fn to_confirm(view: &ConfirmerView, act: &AdminActRecord, now: &Event
     if act.actor_person.as_ref() == Some(&view.person) {
         return false;
     }
+    // An act reaching an in-progress subtree that a second admin person
+    // already confirmed waits on its reviewer person alone, whom
+    // [`App::waits_on_admin_as_reviewer`] finds; one the person confirmed as its
+    // reviewer person waits on another admin person (ADR-0097 d5;
+    // amendment of 2026-12-03, answer 33; the note of 2026-12-04).
+    let confirmed_as = |role: &str| {
+        act.effect
+            .get("confirmations")
+            .and_then(|c| c.get(role))
+            .filter(|a| !a.is_null())
+    };
+    if confirmed_as("admin").is_some()
+        || confirmed_as("reviewer").and_then(Value::as_str) == Some(view.person.as_str())
+    {
+        return false;
+    }
     match act.state_at(now) {
         AdminActState::PendingConfirmation => counts_for_act(view.since, act.at.unix_micros()),
         // A time box counts for a person whose flag is seven days older
@@ -205,6 +221,26 @@ pub(crate) fn to_confirm(view: &ConfirmerView, act: &AdminActRecord, now: &Event
         }
         _ => false,
     }
+}
+
+/// Whether `key` is one a person uses themselves: `used_by: person`, in
+/// no crew and with no profile. Only such a key confirms an act as its
+/// reviewer person (answer 33; the note of 2026-12-04, N15).
+fn own_key_of_a_person(key: &KeyRecord) -> bool {
+    key.used_by == oml_domain::UsedBy::Person && key.crew_id.is_none() && key.profile.is_none()
+}
+
+/// The in-progress nodes an act's target names (ADR-0097 d5; amendment of
+/// 2026-12-03, answer 33).
+pub(crate) fn in_progress_of(act: &AdminActRecord) -> Vec<Uuid> {
+    act.target
+        .get("in_progress")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|v| v.as_str().and_then(|s| Uuid::parse_str(s).ok()))
+        .collect()
 }
 
 /// The `admin.act` payload of `record` (ADR-0097 d2).
@@ -431,33 +467,228 @@ where
         })
     }
 
-    /// Refuses an admin's grant on a node inside an in-progress subtree
-    /// (ADR-0097 d5; review finding core-9): d5 has a person holding
-    /// reviewer in that subtree confirm it too, which is not built, so no
-    /// second admin person alone confirms it. A `sole_admin` tenant takes it
-    /// at once, marked, as every widening act there (d10). A grant whose
-    /// node lies outside every in-progress subtree passes.
-    pub(crate) async fn refuse_in_progress_grants(
+    /// The in-progress nodes `grants` reach, each once, a grant given by
+    /// its node and what it covers: an admin's grant there waits on a
+    /// reviewer person of each as well as a second admin person, outside
+    /// `sole_admin`, and the act's target names them as `in_progress`
+    /// (ADR-0097 d5; amendment of 2026-12-03, answer 33; the note of
+    /// 2026-12-04, N16).
+    pub(crate) async fn in_progress_nodes(
         &self,
         tenant_id: Uuid,
-        nodes: &[Uuid],
-    ) -> Result<(), AppError> {
-        if self.journal.admin_standing(tenant_id).await?.sole_admin
-            && !self.act_against_admin_open(tenant_id).await?
-        {
-            return Ok(());
-        }
-        for &node in nodes {
-            if self
-                .journal
-                .workspace_ancestry(tenant_id, node)
-                .await?
-                .is_some_and(|a| a.iter().any(|w| w.in_progress))
-            {
-                return Err(AppError::AdminAct(AdminActRefusal::InProgressSubtree));
+        grants: &[(Uuid, Covers)],
+    ) -> Result<Vec<Uuid>, AppError> {
+        let mut found = Vec::new();
+        for &(node, covers) in grants {
+            for reached in self.in_progress_reached(tenant_id, node, covers).await? {
+                if !found.contains(&reached) {
+                    found.push(reached);
+                }
             }
         }
-        Ok(())
+        Ok(found)
+    }
+
+    /// The in-progress nodes `grants` reach, a grant on a workspace the
+    /// same act creates read at the nearest node that exists, the created
+    /// chain's parent, which has nothing below it yet (answer 33; the note
+    /// of 2026-12-04, N16; server-new-4).
+    pub(crate) async fn grants_in_progress(
+        &self,
+        tenant_id: Uuid,
+        grants: &[Grant],
+        created: &std::collections::HashMap<Uuid, Option<Uuid>>,
+    ) -> Result<Vec<Uuid>, AppError> {
+        let nodes: Vec<(Uuid, Covers)> = grants
+            .iter()
+            .map(|g| {
+                let mut node = g.node;
+                while let Some(Some(parent)) = created.get(&node) {
+                    node = *parent;
+                }
+                (
+                    node,
+                    if node == g.node {
+                        g.covers
+                    } else {
+                        Covers::Node
+                    },
+                )
+            })
+            .collect();
+        self.in_progress_nodes(tenant_id, &nodes).await
+    }
+
+    /// The in-progress nodes the grants an act adds reach now, read from
+    /// its effect as [`Self::grants_in_progress`] reads them at the act
+    /// (the note of 2026-12-04, N17).
+    async fn act_in_progress_now(
+        &self,
+        tenant_id: Uuid,
+        act: &AdminActRecord,
+    ) -> Result<Vec<Uuid>, AppError> {
+        let list = |field: &str| {
+            act.effect
+                .get(field)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let grants = list("grants")
+            .iter()
+            .map(grant_from_json)
+            .collect::<Result<Vec<_>, _>>()?;
+        let id = |w: &Value, field: &str| {
+            w.get(field)
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+        };
+        let created = list("workspaces")
+            .iter()
+            .filter_map(|w| id(w, "workspace_id").map(|c| (c, id(w, "parent_id"))))
+            .collect();
+        self.grants_in_progress(tenant_id, &grants, &created).await
+    }
+
+    /// The in-progress nodes one grant on `node` covering `covers` reaches:
+    /// the node when it lies inside an in-progress subtree, and under a
+    /// subtree grant each in-progress root below it. The one reach rule the
+    /// in-progress confirmation and d13's time-box check read (answer 33,
+    /// d13; the note of 2026-12-04, N16).
+    pub(crate) async fn in_progress_reached(
+        &self,
+        tenant_id: Uuid,
+        node: Uuid,
+        covers: Covers,
+    ) -> Result<Vec<Uuid>, AppError> {
+        let own = self.in_progress_root(tenant_id, node).await?;
+        let mut out = Vec::new();
+        if own.is_some() {
+            out.push(node);
+        }
+        if covers == Covers::Subtree {
+            for root in self
+                .subtree_roots(tenant_id, node)
+                .await?
+                .into_values()
+                .flatten()
+            {
+                if Some(root) != own && !out.contains(&root) {
+                    out.push(root);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether `person` may confirm an act reaching `nodes` as its reviewer
+    /// person: on each, a live key of theirs that counts as them holds
+    /// reviewer effective access, on the node or an ancestor, and they are
+    /// not disabled (ADR-0097 d5; amendment of 2026-12-03, answer 33).
+    pub(crate) async fn reviews_every(
+        &self,
+        tenant_id: Uuid,
+        person: &oml_domain::name::Name,
+        nodes: &[Uuid],
+    ) -> Result<bool, AppError> {
+        if nodes.is_empty() || self.journal.person_disabled(tenant_id, person).await? {
+            return Ok(false);
+        }
+        Ok(self
+            .person_reviewer_nodes(tenant_id, person, nodes)
+            .await?
+            .len()
+            == nodes.len())
+    }
+
+    /// The pending acts that wait on `caller`'s person as the reviewer
+    /// person of the in-progress subtree they reach (ADR-0097 d5; amendment
+    /// of 2026-12-03, answer 33): not taken by them, not confirmed by them
+    /// as the admin person, with no reviewer confirmation yet, and every
+    /// in-progress node one they review. A key that counts as no person has
+    /// none.
+    async fn acts_awaiting_reviewer(
+        &self,
+        caller: &KeyRecord,
+        filter: crate::types::AdminActsFilter,
+    ) -> Result<Vec<(AdminActRecord, bool)>, AppError> {
+        // Only a key the person uses themselves confirms as them, so no
+        // other key of theirs is offered the act (the note of 2026-12-04,
+        // N15).
+        if !own_key_of_a_person(caller) {
+            return Ok(Vec::new());
+        }
+        let Some(person) = self.counted_person_of(caller).await? else {
+            return Ok(Vec::new());
+        };
+        let tenant_id = caller.tenant_id;
+        let now = self.clock.now();
+        let pending = self
+            .journal
+            .admin_acts_filtered(
+                tenant_id,
+                crate::types::AdminActsFilter {
+                    state: Some(AdminActState::PendingConfirmation),
+                    ..filter
+                },
+            )
+            .await?;
+        let mut out = Vec::new();
+        for mut act in pending {
+            act.state = act.state_at(&now);
+            let nodes = in_progress_of(&act);
+            let by = |role: &str| {
+                act.effect
+                    .get("confirmations")
+                    .and_then(|c| c.get(role))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            };
+            if act.state != AdminActState::PendingConfirmation
+                || nodes.is_empty()
+                || act.actor_person.as_ref() == Some(&person)
+                || by("reviewer").is_some()
+                || by("admin").as_deref() == Some(person.as_str())
+                || !self.reviews_every(tenant_id, &person, &nodes).await?
+            {
+                continue;
+            }
+            out.push((act, true));
+        }
+        out.sort_by(|(a, _), (b, _)| (a.at.as_str(), a.act_id).cmp(&(b.at.as_str(), b.act_id)));
+        Ok(out)
+    }
+
+    /// Whether `act` waits on `admin`'s person, the admin person of `view`,
+    /// as its reviewer person, a second admin person having confirmed it:
+    /// what an admin person who reviews the subtree confirms in that role.
+    /// It reads the store only for such an act (answer 33; the note of
+    /// 2026-12-04; review finding admin-4).
+    pub(crate) async fn waits_on_admin_as_reviewer(
+        &self,
+        admin: &KeyRecord,
+        view: &ConfirmerView,
+        act: &AdminActRecord,
+        now: &EventTime,
+    ) -> Result<bool, AppError> {
+        let by = |role: &str| {
+            act.effect
+                .get("confirmations")
+                .and_then(|c| c.get(role))
+                .and_then(Value::as_str)
+        };
+        let nodes = in_progress_of(act);
+        if !own_key_of_a_person(admin)
+            || act.state_at(now) != AdminActState::PendingConfirmation
+            || nodes.is_empty()
+            || act.actor_person.as_ref() == Some(&view.person)
+            || by("reviewer").is_some()
+            || by("admin").is_none_or(|p| p == view.person.as_str())
+        {
+            return Ok(false);
+        }
+        self.reviews_every(admin.tenant_id, &view.person, &nodes)
+            .await
     }
 
     /// Whether an act against an admin is open in the tenant: then widening
@@ -534,6 +765,9 @@ where
         to_confirm_only: bool,
     ) -> Result<Vec<(AdminActRecord, bool)>, AppError> {
         let admin = self.authenticate_bearer(bearer.into()).await?;
+        if admin.key.role != Role::Admin && to_confirm_only {
+            return self.acts_awaiting_reviewer(&admin.key, filter).await;
+        }
         require_role(&admin, Role::Admin, "admin_acts")?;
         let view = self.confirmer_view(&admin.key).await?;
         let now = self.clock.now();
@@ -573,14 +807,25 @@ where
         if let Some(wanted) = wanted.filter(|_| !to_confirm_only) {
             acts.retain(|a| a.state == wanted);
         }
-        Ok(acts
-            .into_iter()
-            .map(|act| {
-                let flag = view.as_ref().is_some_and(|v| to_confirm(v, &act, &now));
-                (act, flag)
-            })
-            .filter(|(_, flag)| *flag || !to_confirm_only)
-            .collect())
+        let mut out = Vec::with_capacity(acts.len());
+        for act in acts {
+            // An admin person who is also the reviewer person of an act a
+            // second admin person confirmed confirms it as such (answer 33;
+            // the note of 2026-12-04; review finding admin-4).
+            let flag = match &view {
+                Some(v) => {
+                    to_confirm(v, &act, &now)
+                        || self
+                            .waits_on_admin_as_reviewer(&admin.key, v, &act, &now)
+                            .await?
+                }
+                None => false,
+            };
+            if flag || !to_confirm_only {
+                out.push((act, flag));
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -801,6 +1046,35 @@ where
                     })?;
                 }
             }
+            AdminActKind::RotateHeldKey => {
+                // The previous value comes back while the key still holds
+                // the act's new hash; otherwise the decline changes no key
+                // (amendment of 2026-12-03, answer 32 (a)).
+                let Some(key) = live else { return Ok(()) };
+                let (Some(new), Some(old)) = (
+                    effect.get("key_hash").and_then(Value::as_str),
+                    effect.get("previous_hash").and_then(Value::as_str),
+                ) else {
+                    return Ok(());
+                };
+                if key.key_hash.as_deref() != Some(new) {
+                    return Ok(());
+                }
+                let old = old.to_owned();
+                let payload = json!({
+                    "key_id": key.key_id.to_string(),
+                    "rotated_by_key_id": admin.key_id.to_string(),
+                    "previous_valid_until": null,
+                });
+                let key_id = key.key_id;
+                self.push_undo(undo, links, event_types::KEY_ROTATED, payload, |_| {
+                    MetadataFold::KeyRotated {
+                        key_id,
+                        key_hash: old,
+                        previous: None,
+                    }
+                })?;
+            }
             AdminActKind::MintConnectCode => {
                 let Some(key) = live else { return Ok(()) };
                 let Some(code_id) = effect.get("code").and_then(|c| uuid_at(c, "code_id")) else {
@@ -984,6 +1258,17 @@ where
                     links.push(self.policy_event(&prev, admin, policy, now, undo.decline_id)?);
                 }
             }
+            AdminActKind::WidenExportPolicy | AdminActKind::AllowExport => {
+                // Set back to the act's `from` while the act's own value
+                // still holds (ADR-0084 I9's note of 2026-12-03).
+                let prev = links.last().map(|(e, _)| e.clone()).expect("a link");
+                if let Some(link) = self
+                    .undone_export_effect(admin, act, &prev, undo.decline_id, &self.clock.now())
+                    .await?
+                {
+                    links.push(link);
+                }
+            }
             AdminActKind::AllowAdmin => {
                 let bad = || AppError::StoredResponse(format!("admin act {} entry", act.act_id));
                 let text = |field: &str| {
@@ -1017,6 +1302,9 @@ where
                         return Ok(());
                     };
                     let prev = links.last().map(|(e, _)| e.clone()).expect("a link");
+                    // The flag's acceptance, so a contest restores it
+                    // (ADR-0097 d8, d11; #536).
+                    let admin_since = self.admin_since_of(tenant_id, &entry.user).await?;
                     let unflag = self
                         .begin_admin_act(
                             admin,
@@ -1027,7 +1315,8 @@ where
                             undo.reason,
                             json!({
                                 "before": { "email": req.email.as_str(), "user": entry.user.as_str(),
-                                            "admin": true, "disabled": entry.disabled_at.is_some() },
+                                            "admin": true, "disabled": entry.disabled_at.is_some(),
+                                            "admin_since": admin_since.as_ref().map(oml_domain::EventTime::as_str) },
                                 "after": { "user": entry.user.as_str(), "admin": false },
                             }),
                             Some(&prev),
@@ -1088,7 +1377,9 @@ where
     /// never revives it), a key that counts as the act's own person
     /// (`own_act`), one that counts as no live admin person
     /// (`not_admin_person`), and an admin person whose flag was accepted
-    /// less than seven days before the act (`too_new`).
+    /// less than seven days before the act (`too_new`), and an act adding
+    /// grants whose in-progress reach moved since it was taken
+    /// (`changed_since`; the note of 2026-12-04, N17).
     ///
     /// # Errors
     /// The refusals above, an act the tenant does not hold, and the store's.
@@ -1098,11 +1389,12 @@ where
         act_id: Uuid,
         reason: Option<&str>,
     ) -> Result<AdminActRecord, AppError> {
-        let admin = self
-            .key_act_caller(bearer.into(), "confirm_admin_act")
-            .await?;
-        require_role(&admin, Role::Admin, "confirm_admin_act")?;
-        let admin = admin.key;
+        let bearer = bearer.into();
+        // An OAuth connection's access token is no key a person uses
+        // themselves (the note of 2026-12-04, N15).
+        let via_connection = matches!(bearer, Bearer::Connection(_));
+        let caller = self.approval_caller(bearer, "confirm_admin_act").await?;
+        let admin = caller.key.clone();
         let tenant_id = admin.tenant_id;
         // A confirmation requires a reason, stored with the act (ADR-0097
         // d26; amendment of 2026-11-27, answer 18).
@@ -1127,29 +1419,144 @@ where
             AdminActState::Expired => return Err(AppError::AdminAct(AdminActRefusal::Expired)),
             _ => return Err(AppError::AdminAct(AdminActRefusal::NotPending)),
         };
+        // An act reaching an in-progress subtree waits on a reviewer person
+        // of it as well as a second admin person, in either order (ADR-0097
+        // d5; amendment of 2026-12-03, answer 33).
+        let in_progress = if settles_box {
+            Vec::new()
+        } else {
+            in_progress_of(&act)
+        };
+        if in_progress.is_empty() {
+            require_role(&caller, Role::Admin, "confirm_admin_act")?;
+        }
         let Some(person) = self.counted_person_of(&admin).await? else {
             return Err(AppError::AdminAct(AdminActRefusal::NotAdminPerson));
         };
         if act.actor_person.as_ref() == Some(&person) {
             return Err(AppError::AdminAct(AdminActRefusal::OwnAct));
         }
-        let standing = self.journal.admin_standing(tenant_id).await?;
-        let Some(counted) = standing
-            .persons
-            .iter()
-            .find(|p| p.user == person && !p.disabled)
-        else {
-            return Err(AppError::AdminAct(AdminActRefusal::NotAdminPerson));
-        };
-        if !counts_for_act(counted.admin_since.unix_micros(), act.at.unix_micros()) {
-            return Err(AppError::AdminAct(AdminActRefusal::TooNew));
+        // The confirmation applies the reach the act showed: the in-progress
+        // subtrees its grants reach are read again after the chain head, and
+        // a set that moved since is refused (the note of 2026-12-04, N17).
+        if !settles_box && matches!(act.act, AdminActKind::IssueKey | AdminActKind::AddGrant) {
+            let now: std::collections::BTreeSet<Uuid> = self
+                .act_in_progress_now(tenant_id, &act)
+                .await?
+                .into_iter()
+                .collect();
+            if now != in_progress.iter().copied().collect() {
+                return Err(AppError::AdminAct(AdminActRefusal::ChangedSince));
+            }
         }
+        let mut confirmations = act
+            .effect
+            .get("confirmations")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let done = |role: &str| {
+            confirmations
+                .get(role)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let (admin_done, reviewer_done) = (done("admin"), done("reviewer"));
+        let as_reviewer = !in_progress.is_empty()
+            && !(admin.role == Role::Admin
+                && admin_done.is_none()
+                && reviewer_done.as_deref() != Some(person.as_str()));
+        if as_reviewer {
+            // Only a key the reviewer person uses themselves confirms as
+            // them: `used_by: person`, in no crew, with no profile, never
+            // over a connection, so the key a widened grant reaches never
+            // confirms it (answer 33; the note of 2026-12-04, N15).
+            if via_connection
+                || !own_key_of_a_person(&admin)
+                || reviewer_done.is_some()
+                || admin_done.as_deref() == Some(person.as_str())
+                || !self.reviews_every(tenant_id, &person, &in_progress).await?
+            {
+                return Err(AppError::AdminAct(
+                    if admin.role == Role::Admin && admin_done.is_some() && reviewer_done.is_none()
+                    {
+                        AdminActRefusal::ReviewerRequired
+                    } else {
+                        AdminActRefusal::NotAdminPerson
+                    },
+                ));
+            }
+        } else {
+            let standing = self.journal.admin_standing(tenant_id).await?;
+            let Some(counted) = standing
+                .persons
+                .iter()
+                .find(|p| p.user == person && !p.disabled)
+            else {
+                return Err(AppError::AdminAct(AdminActRefusal::NotAdminPerson));
+            };
+            if !counts_for_act(counted.admin_since.unix_micros(), act.at.unix_micros()) {
+                return Err(AppError::AdminAct(AdminActRefusal::TooNew));
+            }
+        }
+        let mut links = Vec::new();
+        let mut kept_prev = prev.clone();
+        if !in_progress.is_empty() {
+            let role = if as_reviewer { "reviewer" } else { "admin" };
+            confirmations[role] = json!(person.as_str());
+            confirmations[format!("{role}_reason")] = json!(reason);
+            act.effect["confirmations"] = confirmations;
+            // The confirmation kept in the act, journalled as `admin.act`
+            // with its state unchanged.
+            let kept = self.seal(
+                prev.as_ref(),
+                tenant_id,
+                event_types::ADMIN_ACT,
+                &admin.principal,
+                Some(admin.key_id),
+                {
+                    let mut payload = act_payload(&act);
+                    payload["confirmations"] = act.effect["confirmations"].clone();
+                    payload
+                },
+            )?;
+            kept_prev = Some(kept.clone());
+            links.push((
+                kept,
+                MetadataFold::AdminActEffectKept {
+                    act_id,
+                    effect: act.effect.clone(),
+                },
+            ));
+            let other_done = if as_reviewer {
+                admin_done.is_some()
+            } else {
+                reviewer_done.is_some()
+            };
+            if !other_done {
+                let reqs: Vec<_> = links
+                    .into_iter()
+                    .map(|(event, fold)| commit_request(event, fold, None))
+                    .collect();
+                self.commit_requests(reqs).await?;
+                return Ok(act);
+            }
+        }
+        // The admin person confirms; with a reviewer person who confirmed
+        // first, the act names the admin person who did.
+        let confirmer = match (as_reviewer, admin_done) {
+            (true, Some(admin_person)) => {
+                oml_domain::name::Name::parse(&admin_person).map_err(|_| {
+                    AppError::StoredResponse(format!("admin act {act_id} names no person"))
+                })?
+            }
+            _ => person,
+        };
         act.state = AdminActState::Confirmed;
-        act.confirmed_by_person = Some(person);
+        act.confirmed_by_person = Some(confirmer);
         act.confirm_reason = Some(reason.to_owned());
         act.settled_by_key_id = Some(admin.key_id);
         let event = self.seal(
-            prev.as_ref(),
+            kept_prev.as_ref(),
             tenant_id,
             event_types::ADMIN_ACT,
             &admin.principal,
@@ -1157,7 +1564,7 @@ where
             act_payload(&act),
         )?;
         let at = event.envelope.at.clone();
-        let mut links = vec![(event, MetadataFold::AdminAct(Box::new(act.clone())))];
+        links.push((event, MetadataFold::AdminAct(Box::new(act.clone()))));
         let mut ceilings = Vec::new();
         if !settles_box {
             self.confirmed_effect(&admin, &act, &mut links, &mut ceilings)
@@ -1273,6 +1680,12 @@ where
                         },
                     ));
                 }
+            }
+            AdminActKind::RotateHeldKey => {
+                let key_id = key_id.ok_or_else(|| {
+                    AppError::StoredResponse(format!("admin act {} names no key", act.act_id))
+                })?;
+                self.confirmed_rotation(admin, act, key_id, links).await?;
             }
             AdminActKind::MintConnectCode => {
                 let key_id = key_id.ok_or_else(|| {
@@ -1399,6 +1812,15 @@ where
                     links.push(self.policy_event(&prev, admin, policy, from, act.act_id)?);
                 }
             }
+            AdminActKind::WidenExportPolicy | AdminActKind::AllowExport => {
+                // Exactly what the act showed, refused changed_since when
+                // the policy or allowance moved (ADR-0084 I9's note of
+                // 2026-12-03).
+                let prev = last(links);
+                if let Some(link) = self.confirmed_export_effect(admin, act, &prev).await? {
+                    links.push(link);
+                }
+            }
             AdminActKind::Erase => {
                 let memory_id = effect
                     .get("memory_id")
@@ -1459,6 +1881,75 @@ where
     /// A workspace a pending issuance recorded, as its confirmation creates
     /// it: its recorded id and name under its parent as the parent stands
     /// now, checked as every create is (ADR-0097 d30).
+    /// A held rotation's confirmation (ADR-0097 d14; amendment of
+    /// 2026-12-03, answer 32): exactly what the act showed, refused
+    /// `changed_since` unless the key still holds the hash it held at the
+    /// act and still takes a new value; the grace runs from this commit's
+    /// instant, and the key's person is noticed in it.
+    async fn confirmed_rotation(
+        &self,
+        admin: &KeyRecord,
+        act: &AdminActRecord,
+        key_id: Uuid,
+        links: &mut Vec<(SignedEnvelope, MetadataFold)>,
+    ) -> Result<(), AppError> {
+        let effect = &act.effect;
+        let changed = || AppError::AdminAct(AdminActRefusal::ChangedSince);
+        let key = self
+            .journal
+            .key(admin.tenant_id, key_id)
+            .await?
+            .ok_or_else(changed)?;
+        if key.key_hash.as_deref() != effect.get("previous_hash").and_then(Value::as_str) {
+            return Err(changed());
+        }
+        if self.require_rotatable(&key).await.is_err() {
+            return Err(changed());
+        }
+        let hash = effect
+            .get("key_hash")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                AppError::StoredResponse(format!("admin act {} holds no hash", act.act_id))
+            })?
+            .to_owned();
+        let grace = effect
+            .get("grace_seconds")
+            .and_then(Value::as_u64)
+            .and_then(|g| u32::try_from(g).ok());
+        let prev = links
+            .last()
+            .map(|(e, _)| e.clone())
+            .expect("the act's own link");
+        let now = prev.envelope.at.clone();
+        let (event, fold, _) =
+            self.held_rotation_link(admin, &prev, act.act_id, &key, hash, grace, now)?;
+        links.push((event.clone(), fold));
+        let recipients: std::collections::BTreeSet<oml_domain::name::Name> = act
+            .target
+            .get("root_person")
+            .and_then(Value::as_str)
+            .and_then(|p| oml_domain::name::Name::parse(p).ok())
+            .into_iter()
+            .collect();
+        if !recipients.is_empty() {
+            links.push(self.notice_link(
+                &event,
+                Some(act.act_id),
+                super::notices::NoticeSpec {
+                    kind: oml_domain::notice::NoticeKind::RootReach,
+                    recipients,
+                    detail: json!({
+                        "act": act.act.as_str(),
+                        "target": act.target,
+                        "actor_person": act.actor_person.as_ref().map(oml_domain::name::Name::as_str),
+                    }),
+                },
+            )?);
+        }
+        Ok(())
+    }
+
     async fn confirmed_workspace(
         &self,
         admin: &KeyRecord,

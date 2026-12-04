@@ -354,6 +354,16 @@ Decided, not built.
       guard is not built. The law
       `a_claim_whose_approved_versions_are_all_demoted_takes_a_new_version_continuing_its_numbers`
       holds it over both stores, the meter included.
+      *(Note of 2026-12-03, decided by the operator, #503: a held version that continues such a
+      claim tells its reviewer so, on the review serve, the held listing and the named read, as
+      `continues_demoted {versions, fix_ids}`: the claim's demoted versions below it, and every
+      admin fix on that claim in that workspace, whichever version each names. Rejected: only
+      the fixes naming a demoted version, which hides an earlier edit or retirement of the claim
+      from the reviewer.)*
+      *(Note of 2026-12-03, decided by the operator, #503: an import rollback names no claim of
+      its own and its members are settled with it, so `fix_ids` lists the rollback's own fix id
+      when one of its members is a version of that claim. Rejected: listing the member fix ids,
+      which no person settles and no listing serves.)*
     - **Held successors of a demoted tip.** A version held as the successor of a tip that is
       later demoted can never be approved, since its target is no longer the served tip. `oml
       doctor` counts held versions whose target is no longer their claim's promoted tip
@@ -870,3 +880,76 @@ on 2026-12-01 (F2-1): each is **decided by the operator, 2026-12-01**.
   the import is still rolled back. A store failure or a moved head still refuses the act.
   *Rejected:* refusing the whole rollback, which decision 7 rejects because it blocks containment;
   building a retirement's demotion, which d16 does not have.
+
+## Note of 2026-12-03: the admin Fix tab rolls a release back (#555; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-03, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night", reading N3). The admin workspace page's Fix tab
+offered the four claim fixes alone; `release_withdraw` and `release_repoint` (A3 of 2026-11-30)
+were reachable from the API and the CLI only. #555 adds them to the tab.
+
+- **The choice.** The tab's **Roll a release back** form asks for the reason first, then lists the
+  workspace's published releases as radio choices, read through `GET /v2/admin/releases` with that
+  reason, `workspace` and `state=published`, which journals the read as A2 says. No release id is
+  typed. The act is withdraw or re-point; a review step names the release and the act, and the
+  post sends `POST /v2/admin/fixes` with the release as `target`, as `<user>-admin`.
+- **Import rollback is not offered yet.** N3 also lists the tenant's ended imports. No route serves
+  an admin the tenant's imports: `GET /v2/imports` lists a person's own imports to their web
+  session and a key's own to any other key (ADR-0096 d6). Adding that read is a widening of what
+  an admin sees and is left for the operator; `oml admin fix import-rollback <import>` stays the way to
+  roll an import back. The recommended reading is that `GET /v2/imports` as an admin key counting as a
+  person lists every import of the tenant, metadata only, journalling nothing, as the admin's key
+  listing of a person does.
+- **Rejected alternative.** An admin Releases view first (ADR-0083 d9), with the fixes on it.
+
+## Note of 2026-12-04: an admin lists the tenant's ended imports, and the Fix tab rolls one back (#555, reading N7; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-04, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night", reading N7). The note of 2026-12-03 left the import
+rollback off the Fix tab because no route lists the tenant's imports to an admin. N7 takes the
+conservative reading: a new admin read that takes a reason and journals itself, the A2 pattern of
+2026-11-30 that `GET /v2/admin/releases` follows.
+
+- **The read.** `GET /v2/admin/imports?reason=[&workspace=][&limit=][&cursor=]`, operation
+  `adminListImports`: the tenant's ended imports (`done` and `failed`), newest first by
+  `created_at` then id, into `workspace` where one is named, a page of 1 to 50 (default 50) with a
+  `next_cursor`. Each item is the import as `GET /v2/imports/{import}` serves it, with
+  `key.id`, the importing key; no key name is served, since naming each key would cost a read per
+  key. A `running` import is not listed: the rollback refuses it (`import_running`).
+- **The gate and the journal.** As A2: an admin key that counts as a person (ADR-0097 d16), a
+  reason of 1 to 1,024 bytes the scan does not veto, and one `memory.admin_read` naming the imports
+  served as `import_ids`, with the reason, no investigation and no artifact, since an import's row
+  holds no claim text. An empty page is journalled too.
+- **The tab.** The Fix tab's **Roll an import back** form asks for the reason first, lists the
+  imports that landed in the workspace as radio choices read through that route, and a review step
+  names the import and what the rollback does before `POST /v2/admin/fixes` with
+  `act: import_rollback` and the import as `target`, as `<user>-admin`. No id is typed.
+- **The read's cost (N13).** On PostgreSQL it scans the tenant's import rows for the ended ones,
+  because `imports` has no `(tenant_id, created_at)` index to order a tenant's imports by.
+  Accepted for an admin-only read that takes a reason and is journalled; the index is a follow-up
+  issue, and the read has a row in the bottleneck register
+  ([limits](../reference/limits.md)).
+- **Rejected alternative.** Opening `GET /v2/imports` to an admin key counting as a person with no
+  journal entry, the lane's recommendation of 2026-12-03: it widens what an admin reads without a
+  reason or a record, which the admin release read does not do.
+
+## Note of 2026-12-04: a rollback's review reads what it names (review round 1 of #594, console-1 and export-4; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-04, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night"). The notes of 2026-12-03 and 2026-12-04 had a
+choice carry its release's label, or its import's name, beside the id, and the review drew that
+text from the link, so an edited or forwarded link could name one release and post another.
+
+- **The review reads.** At `step=review_release` the tab reads `GET /v2/admin/releases` again with
+  the reason, the workspace and `state=published`; at `step=review_import`, `GET /v2/admin/imports`
+  with the reason and the workspace, page by page up to 20 pages. Each read is journalled as A2
+  says. The card's label, publication instant, source and end are drawn from the row whose id the
+  link names, and an id the read does not return in this workspace is refused by name
+  (`not a published release of this workspace`, `not an ended import of this workspace`) with no
+  form. A choice carries the id alone.
+- **Why the post names no workspace.** The target is bound to the workspace by the review's read
+  under the admin's reason, and a release or an import never moves workspace, so the posted id is
+  the one the card named. `POST /v2/admin/fixes` keeps its shape.
+- **Rejected alternatives.** Showing the id with no label: the person cannot tell releases apart by
+  id. A `workspace` member on `POST /v2/admin/fixes` refused when the target lies outside it: a
+  contract change every fix act and caller would take, for a binding the review read already makes.

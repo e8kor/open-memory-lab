@@ -6185,6 +6185,7 @@ async fn an_admin_key_reading_a_workspace_sees_no_claim_content() {
                 cursor: None,
                 author: None,
                 as_of: None,
+                bodies: true,
             },
         )
         .await
@@ -6653,6 +6654,7 @@ async fn operator_key(store: &MemStore, tenant: Uuid) -> String {
         suspended: None,
         issuer_person: None,
         binding: oml_domain::binding::KeyBinding::default(),
+        linked_person_disabled: false,
     };
     seal_onto(
         store,
@@ -17342,6 +17344,7 @@ async fn listed(app: &TestApp, key: &str, crew: &str) -> Vec<Uuid> {
             cursor: None,
             author: None,
             as_of: None,
+            bodies: true,
         },
     )
     .await
@@ -17489,6 +17492,126 @@ async fn demoting_the_only_promoted_version_serves_nothing_for_the_claim() {
             .await
             .expect("tip")
             .is_none()
+    );
+}
+
+/// A new write to a claim whose only approved version an admin demoted
+/// continues its numbers and replaces nothing; the reviewer it is served to
+/// is told which versions were demoted and by which fix, and the author's
+/// own read, which no reviewer reads from, is not (ADR-0089 O8; #503).
+#[tokio::test]
+async fn a_held_version_continuing_a_fully_demoted_claim_tells_its_reviewer_which_fix_demoted_it() {
+    let store = MemStore::new();
+    let app = app_over(store.clone());
+    let (boot, crew) = fix_tenant(&app).await;
+    let (writer, _reader, reviewer) = crew_keys(&app, &boot.admin_key.value, crew).await;
+    let only = promoted(
+        &app,
+        &writer.value,
+        &reviewer.value,
+        &submit_req("dm-back", "the pager rota starts monday"),
+    )
+    .await;
+    let demotion = demote(&app, &boot.admin_key.value, only)
+        .await
+        .expect("demote");
+    let mut again = submit_req("dm-back", "the pager rota starts tuesday");
+    again.idempotency_key = "dm-back-2".to_owned();
+    let back = app
+        .submit_memory(&writer.value, &again)
+        .await
+        .expect("a fully demoted claim is written again")
+        .receipt
+        .memory_id;
+    let served = app
+        .review_next(&reviewer.value)
+        .await
+        .expect("review next")
+        .expect("the new version is served");
+    assert_eq!(served.memory.memory_id, back);
+    assert_eq!(served.memory.version, 2, "it continues the claim's numbers");
+    assert_eq!(served.memory.replaces, None);
+    let continues = served
+        .continues_demoted
+        .as_deref()
+        .expect("the reviewer is told");
+    assert_eq!(continues.versions, vec![1]);
+    assert_eq!(continues.fix_ids, vec![demotion.fix_id]);
+    let own = app.get_memory(&writer.value, back).await.expect("own read");
+    assert_eq!(
+        own.continues_demoted, None,
+        "only the review surfaces say so"
+    );
+}
+
+/// `continues_demoted.fix_ids` lists every admin fix on the claim,
+/// whichever version it names: an edit that demoted nothing is listed
+/// beside the two demotions (ADR-0089 O8, the note of 2026-12-03; #503).
+#[tokio::test]
+async fn a_continued_claim_lists_every_admin_fix_on_it_not_only_the_fixes_that_demoted_its_versions()
+ {
+    use oml_app::types::FixAct;
+    let store = MemStore::new();
+    let app = app_over(store.clone());
+    let (boot, crew) = fix_tenant(&app).await;
+    let admin = boot.admin_key.value.as_str();
+    let (writer, _reader, reviewer) = crew_keys(&app, admin, crew).await;
+    let v1 = promoted(
+        &app,
+        &writer.value,
+        &reviewer.value,
+        &submit_req("dm-every", "the pager rota starts monday"),
+    )
+    .await;
+    let edit = app
+        .admin_fix(
+            admin,
+            &fix_req(
+                FixAct::Edit,
+                v1,
+                Some("the pager rota starts on monday at nine"),
+            ),
+        )
+        .await
+        .expect("an admin edit")
+        .fix()
+        .cloned()
+        .expect("an edit is a fix");
+    let v2 = edit.served_id.expect("an edit serves a version");
+    let tip_demotion = demote(&app, admin, v2).await.expect("demote the edit");
+    assert_eq!(
+        tip_demotion.served_id,
+        Some(v1),
+        "demoting the edit serves the version it named again"
+    );
+    let last_demotion = demote(&app, admin, v1).await.expect("demote the original");
+    let mut again = submit_req("dm-every", "the pager rota starts tuesday");
+    again.idempotency_key = "dm-every-3".to_owned();
+    let back = app
+        .submit_memory(&writer.value, &again)
+        .await
+        .expect("a fully demoted claim is written again")
+        .receipt
+        .memory_id;
+    let served = app
+        .review_next(&reviewer.value)
+        .await
+        .expect("review next")
+        .expect("the new version is served");
+    assert_eq!(served.memory.memory_id, back);
+    assert_eq!(served.memory.version, 3);
+    let continues = served
+        .continues_demoted
+        .as_deref()
+        .expect("the reviewer is told");
+    assert_eq!(continues.versions, vec![1, 2]);
+    let mut listed = continues.fix_ids.clone();
+    listed.sort();
+    let mut every = vec![edit.fix_id, tip_demotion.fix_id, last_demotion.fix_id];
+    every.sort();
+    assert_eq!(
+        listed, every,
+        "the edit, which demoted nothing, is listed too"
     );
 }
 
@@ -17879,6 +18002,7 @@ async fn an_agent_withdraws_its_own_held_version_and_it_leaves_the_review_queue(
                 anchor: oml_app::types::AnchorFilter::default(),
                 author: None,
                 as_of: None,
+                bodies: true,
             },
         )
         .await
@@ -18651,6 +18775,65 @@ async fn a_demoted_or_erased_skill_is_not_offered_and_the_erasure_keeps_its_name
     );
 }
 
+/// The rescan window names each skill whose bare command an unreviewed
+/// held successor of a demoted version takes, by workspace and name, for
+/// doctor's `skill.held_successor_stranded`; a held successor of a
+/// promoted tip is not named (ADR-0080 R21; #481).
+#[tokio::test]
+async fn the_rescan_names_a_skill_a_held_successor_of_a_demoted_version_serves_bare() {
+    let store = MemStore::new();
+    let app = app_over(store.clone());
+    let (boot, crew) = fix_tenant(&app).await;
+    let admin = &boot.admin_key.value;
+    let writer = agent(&app, admin, "wanda", crew).await;
+    let reviewer = issue(&app, admin, Role::Reviewer, "dana", crew).await;
+    let successor_of = |idem: &'static str, target: Uuid, name: &'static str| {
+        let app = &app;
+        let writer = writer.value.clone();
+        async move {
+            app.supersede(
+                &writer,
+                &SupersedeRequest {
+                    kind_fields: Some(skill_fields(name)),
+                    ..supersede_req(idem, target, "Run the revised script.")
+                },
+            )
+            .await
+            .expect("a held successor")
+            .receipt
+            .memory_id
+        }
+    };
+    let deploy = promoted(
+        &app,
+        &writer.value,
+        &reviewer.value,
+        &skill_named("s1", "deploy", "Run the deploy script.", crew),
+    )
+    .await;
+    let lint = promoted(
+        &app,
+        &writer.value,
+        &reviewer.value,
+        &skill_named("s2", "lint", "Run the linter.", crew),
+    )
+    .await;
+    successor_of("s1-v2", deploy, "deploy").await;
+    successor_of("s2-v2", lint, "lint").await;
+    demote(&app, admin.as_str(), deploy)
+        .await
+        .expect("the admin demotes the skill");
+    let report = app.rescan(admin.as_str(), 0, 10).await.expect("the window");
+    assert_eq!(report.held_successors_stranded, 1);
+    let named: Vec<&str> = report
+        .stranded_skills
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(named, ["deploy"], "lint's successor waits on its tip");
+    assert_eq!(report.stranded_skills[0].workspace, "universe.crew");
+}
+
 /// A skill whose row changed between the set's read and the body's read is
 /// not served: the body read must find the version the set offered, in the
 /// same state and still the tip it was (ADR-0080 d6, d11).
@@ -19193,6 +19376,28 @@ async fn each_admin_read_names_its_investigation() {
         app.investigations(admin, false).await.expect("list").len(),
         1
     );
+}
+
+/// The admin read of one memory serves its workspace's review policy, the
+/// object the workspace read serves, so the admin one-memory page needs no
+/// third round to read it (#362; ADR-0070 d8).
+#[tokio::test]
+async fn the_admin_read_of_one_memory_serves_its_workspaces_review_policy() {
+    let (_store, app, boot, _writer, _reader, _v1, v2) = two_promoted_versions().await;
+    let admin = boot.admin_key.value.as_str();
+    let opened = app
+        .open_investigation(admin, "ticket 43: the policy beside a version")
+        .await
+        .expect("open");
+    let read = app
+        .admin_read(admin, v2, Some(opened.investigation_id))
+        .await
+        .expect("read");
+    let info = app
+        .workspace_info(admin, Some(Reference::Id(read.memory.workspace_id)))
+        .await
+        .expect("the workspace read");
+    assert_eq!(read.policy.as_ref(), Some(&info.policy));
 }
 
 #[tokio::test]
@@ -20903,27 +21108,33 @@ async fn a_previous_value_in_its_grace_runs_no_key_act() {
         .expect("the new value admits an email");
 }
 
-/// An admin rotates its own admin key and a tenant key that names no user,
-/// and another admin's key is refused by name until ADR-0097's
-/// confirmation lands (ADR-0096 d13, the operator's decision of
-/// 2026-11-25).
+/// An admin rotates its own admin key and a tenant key that names no user
+/// at once, and another admin's key as the widening act `rotate_held_key`,
+/// at once and marked in a tenant that has only ever had one admin person
+/// (ADR-0096 d13; ADR-0097 d14, amendment of 2026-12-03, answer 32).
 #[tokio::test]
-async fn an_admin_rotates_its_own_key_and_a_tenant_key_and_never_another_admins_key() {
+async fn an_admin_rotates_its_own_key_and_a_tenant_key_and_another_admins_key_as_a_held_rotation() {
     let (app, _) = rotation_app(MemStore::new());
     let (boot, crew) = tenant(&app).await;
     let admin = boot.admin_key.value.as_str();
     let ana = agent(&app, admin, "ana", crew).await;
     let second = issue_with(&app, admin, Role::Admin, "second-admin", vec![]).await;
-    app.rotate_key(admin, ana.key_id.into(), None)
+    let plain = app
+        .rotate_key(admin, ana.key_id.into(), None)
         .await
         .expect("a tenant key");
-    match app.rotate_key(admin, second.key_id.into(), None).await {
-        Err(AppError::KeyRotation(refusal)) => assert_eq!(refusal.reason(), "not_admins_key"),
-        other => panic!("{other:?}"),
-    }
-    app.rotate_key(second.value.as_str(), second.key_id.into(), None)
+    assert_eq!(plain.admin_act, None, "a tenant key's rotation is neutral");
+    let own = app
+        .rotate_key(second.value.as_str(), second.key_id.into(), None)
         .await
         .expect("the second admin rotates its own key");
+    assert_eq!(own.admin_act, None);
+    let held = app
+        .rotate_key(admin, second.key_id.into(), None)
+        .await
+        .expect("another admin's key, at once under sole_admin");
+    let (_, state) = held.admin_act.expect("a held rotation is an admin act");
+    assert_eq!(state.as_str(), "effective");
     app.rotate_key(admin, boot.admin_key.key_id.into(), None)
         .await
         .expect("an admin rotates its own key");

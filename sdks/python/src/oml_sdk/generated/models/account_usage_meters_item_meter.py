@@ -6,6 +6,7 @@ class AccountUsageMetersItemMeter(StrEnum):
     KEYS = "keys"
     MEMORIES = "memories"
     RECALLS = "recalls"
+    TEST_RUNS = "test_runs"
     TEXT_BYTES = "text_bytes"
     WORKSPACES = "workspaces"
     WRITES = "writes"

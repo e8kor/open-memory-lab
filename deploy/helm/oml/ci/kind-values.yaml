@@ -22,6 +22,8 @@ ingress:
         - path: /
           pathType: Prefix
 web:
-  publicUrl: http://oml.test:8088
+  # The issuer's origin, so oml-web's same-origin check passes the forms the signed-in
+  # check posts (scripts/check_web_signed_in.sh; #383).
+  publicUrl: https://oml.test:8088
   clientSecret:
     existingSecret: oml-web-client

@@ -59,7 +59,8 @@ where
 {
     /// `against` resolved on `workspace_id` (d2, d5): `tip`; a published or
     /// withdrawn release by its label; a candidate by its id, which an
-    /// agent key never reads (ADR-0085 D3). A label or id the node does not
+    /// agent key never reads (ADR-0085 D3), nor a key linked to a disabled
+    /// person (`person_disabled`; N14). A label or id the node does not
     /// hold is absent; a candidate no longer `proposed` is
     /// `workspace.release_refused`, `state`.
     pub(crate) async fn run_target(
@@ -88,6 +89,15 @@ where
                     message: "agent_not_at_tip: a latest or pinned agent key runs against a release, never the tip, outside an in-progress workspace".to_owned(),
                 });
             }
+            // A key linked to a disabled person reads as `latest` and runs
+            // no test against the tip, whatever its binding (ADR-0085 R7
+            // of 2026-12-03; #563).
+            Against::Tip if caller.key.linked_person_disabled => {
+                return Err(AppError::AdminField {
+                    field: "against",
+                    message: "person_disabled: a key linked to a disabled person runs against a release, never the tip".to_owned(),
+                });
+            }
             Against::Tip => None,
             Against::Release(label) => Some(
                 self.journal
@@ -104,6 +114,7 @@ where
                 if !matches!(caller.key.used_by, UsedBy::Person | UsedBy::Service) {
                     return Err(AppError::NotFound);
                 }
+                super::releases::refuse_disabled_candidate(&caller.key, "against")?;
                 let r = self
                     .journal
                     .release(tenant_id, *id)

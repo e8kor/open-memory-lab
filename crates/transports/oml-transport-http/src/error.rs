@@ -127,6 +127,17 @@ impl ApiError {
         .with_details(json!({ "field": field, "renamed_to": renamed_to }))
     }
 
+    /// A body that repeats a member in one object: `request.validation`
+    /// naming the repeat's JSON Pointer in `details.field`, with
+    /// `details.reason: duplicate_member`, before the body is read (ADR-0079,
+    /// note of 2026-12-03; #354).
+    pub fn duplicate_member(pointer: &str) -> Self {
+        Self::validation(format!(
+            "the request body repeats the member {pointer}: send each member once"
+        ))
+        .with_details(json!({ "field": pointer, "reason": "duplicate_member" }))
+    }
+
     pub fn idempotency_key_required() -> Self {
         Self::new(
             StatusCode::BAD_REQUEST,
@@ -339,6 +350,20 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             ),
         )
         .with_details(json!({ "workspace": workspace.to_string(), "binding": binding })),
+        // The notes document's key is a claim already: the publish writes
+        // nothing (ADR-0085 O6, N5 of 2026-12-03; errors.md `release`).
+        AppError::ReleaseNotesKeyTaken {
+            workspace,
+            claim_key,
+        } => ApiError::new(
+            StatusCode::CONFLICT,
+            "release.notes_key_taken",
+            "A publish never supersedes a claim a person wrote with its notes (ADR-0085 O6).",
+            format!(
+                "{claim_key} is already a claim of workspace {workspace}; the release publishes once every version of it is rejected or demoted"
+            ),
+        )
+        .with_details(json!({ "workspace": workspace.to_string(), "claim_key": claim_key })),
         AppError::KeyLimits(refusal) => {
             let mut details = serde_json::Map::new();
             if let Some(field) = refusal.field() {
@@ -869,6 +894,13 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             ApiError::validation(reason.to_string()).with_details(json!({ "field": field.as_str() }))
         }
         // Bulk review is a person's act (ADR-0055 d1).
+        AppError::PersonDisabled { verb } => ApiError::new(
+            StatusCode::FORBIDDEN,
+            "access.verb_ceiling",
+            "R7: a key linked to a disabled person keeps reading as latest and reviews nothing (ADR-0085 N19).",
+            format!("a key linked to a disabled person cannot {verb}"),
+        )
+        .with_details(json!({ "reason": "person_disabled" })),
         AppError::BulkReviewHumanOnly { role, used_by } => ApiError::new(
             StatusCode::FORBIDDEN,
             "access.verb_ceiling",
@@ -1571,6 +1603,7 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
         // The lead's startup naming; no request reaches it, and a lead that
         // could not name its rows serves none (ADR-0026 d11).
         AppError::NamingRefused { .. } => ApiError::unavailable("names_assigned"),
+        AppError::WritesClosed => ApiError::unavailable("fork_check_failed"),
         // A stale or foreign pagination cursor (errors.md request.validation).
         AppError::Cursor(e) => ApiError::validation(e.to_string()),
         AppError::StoredResponse(e) => ApiError::internal(e),

@@ -69,8 +69,8 @@ fn entry_json(entry: &WebEntry) -> Value {
 }
 
 /// A person's counts as the users listing and whoami's `person` serve them
-/// (ADR-0068 d5; ADR-0071 d2; ADR-0095 d4): the stocks, and the versions
-/// submitted this UTC month.
+/// (ADR-0068 d5; ADR-0071 d2; ADR-0095 d4; ADR-0086 d5): the stocks, and the
+/// month's versions submitted, recalls and test runs.
 pub(crate) fn counts_json(usage: &oml_app::types::UserUsage) -> Value {
     json!({
         "memories": usage.memories,
@@ -81,6 +81,8 @@ pub(crate) fn counts_json(usage: &oml_app::types::UserUsage) -> Value {
         "keys": usage.keys,
         "connections": usage.connections,
         "workspaces": usage.workspaces,
+        // This month's test runs, a count with no limit (ADR-0086 d5).
+        "test_runs": usage.test_runs,
     })
 }
 

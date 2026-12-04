@@ -44,6 +44,7 @@ pub const USER_ACTIONS: &[&str] = &[
     "accept_link",
     "accept_email",
     "decline_email",
+    "set_binding",
 ];
 
 /// The admin page's acts: the cut-off, and a tenant key's link to the
@@ -197,6 +198,7 @@ fn notice(done: Option<&str>) -> Option<&'static str> {
         "email_accepted" => Some("accepted: the email signs in to this account"),
         "email_removed" => Some("removed: the email signs in to nothing"),
         "unlinked" => Some("unlinked: the console no longer acts with the key"),
+        "binding" => Some("set: the key reads through its new binding from its next request"),
         _ => None,
     }
 }
@@ -325,7 +327,29 @@ fn row(key: &ListedKey, side: Side, csrf: &str, user: &str, denied: Option<&str>
             if n == 1 { "request" } else { "requests" }
         );
     }
+    // What the key reads through, on the Personal page, where its person
+    // may change it (ADR-0085 d7, note of 2026-12-03).
+    if side == Side::User && key.credential != "session" {
+        let _ = write!(
+            limits,
+            r#"<br><span class="dim">Reads {}</span>"#,
+            reads(key.binding.as_ref())
+        );
+    }
     let mut acts = String::new();
+    if side == Side::User
+        && key.credential != "session"
+        && working
+        && denied.is_none()
+        && key.binding.is_some()
+    {
+        let _ = write!(
+            acts,
+            r#"<a href="{}?key={}&amp;op=binding">Reads</a> "#,
+            side.path(),
+            attr(&encode(name))
+        );
+    }
     if key.credential != "session" && working && denied.is_none() {
         if key.credential == "connection" && side == Side::User {
             if key.expired {
@@ -612,6 +636,7 @@ fn secret_card(secret: &Secret) -> (&'static str, String) {
             server,
             previous_valid_until,
             back,
+            waits_on,
         } => {
             let url = if server.is_empty() {
                 String::new()
@@ -619,7 +644,14 @@ fn secret_card(secret: &Secret) -> (&'static str, String) {
                 format!("OML_URL={}\n", attr(server))
             };
             let previous = previous_valid_until.as_deref().map_or_else(
-                || "The previous value stopped working now.".to_owned(),
+                || match waits_on {
+                    // A held rotation that waits (ADR-0097 d14).
+                    Some(act) => format!(
+                        r#"The rotation waits on another admin person: this value works only once they <a href="/web/admin/acts?act={}">confirm it</a>, and the previous value keeps working until then."#,
+                        attr(&oml_sdk::encode(act))
+                    ),
+                    None => "The previous value stopped working now.".to_owned(),
+                },
                 |at| {
                     format!(
                         "The previous value works until {} UTC, then stops.",
@@ -759,6 +791,14 @@ async fn user_view(
     };
     let (linked, pending, emails) = linked;
     let csrf = session.csrf();
+    if fields.given("op") == Some("binding")
+        && !denied(session)
+        && let Some(listed_key) = fields
+            .given("key")
+            .and_then(|k| listed.iter().find(|l| l.name.as_deref() == Some(k)))
+    {
+        return binding_view(web, session, calls, fields, listed_key, &listed).await;
+    }
     // For a session whose key carries a denial the page opens on the
     // sentence, above the table, and draws none of the three forms: the API
     // refuses each one for this session's key, now and for good.
@@ -1152,16 +1192,12 @@ async fn one_key(
                         enc = attr(&enc)
                     );
                 }
-                // Rotate where an admin may (ADR-0096 d13, the operator's
-                // decision of 2026-11-25): a live tenant bearer key that is
-                // not an admin key and names no person. The API refuses a
-                // key linked to a person by name, which the read serves no
-                // field for.
-                if record.credential == "bearer"
-                    && record.role != "admin"
-                    && record.user.is_none()
-                    && !record.expired
-                {
+                // Rotate on any live bearer key (ADR-0096 d13): another
+                // admin person's key or a person's key is the widening act
+                // `rotate_held_key`, which waits on a second admin person
+                // outside `sole_admin` (ADR-0097 d14; amendment of
+                // 2026-12-03, answer 32).
+                if record.credential == "bearer" && !record.expired {
                     body.push_str(&form(
                         ADMIN_KEYS_PATH,
                         "rotate_key",
@@ -1237,11 +1273,12 @@ fn limits_form(csrf: &str, key: &str) -> String {
     )
 }
 
-/// What a key reads through, as the one-key page names it (ADR-0085 d6): a
-/// server before bindings serves none, and its every key reads the tip.
+/// What a key reads through, as the one-key page names it (ADR-0085 d6):
+/// a binding the server does not report is unknown, never read as the tip
+/// (note of 2026-12-04, console-2).
 fn reads(binding: Option<&oml_sdk::KeyBinding>) -> String {
     let Some(b) = binding else {
-        return "today's approved claims (tip)".to_owned();
+        return "through a binding this server has not reported".to_owned();
     };
     let mut said = match b.kind.as_str() {
         "latest" => "each workspace's latest published release (latest)".to_owned(),
@@ -1301,6 +1338,301 @@ fn binding_sent(kind: &str, pin: Option<&str>) -> Result<serde_json::Value, &'st
             Ok(serde_json::json!({"kind": "pin", "pins": {workspace: label}}))
         }
         _ => Err("reads is latest or pin"),
+    }
+}
+
+/// A binding as the page carries it from the form it showed to the act:
+/// `tip`, `latest`, or `pin:` and each `workspace=label`, sorted. The act
+/// compares it with the key's binding as it reads it then, so a change
+/// applies to the binding the page showed or not at all. A binding the
+/// server does not report is `unknown`, which no change starts from
+/// (ADR-0085, note of 2026-12-04).
+fn binding_code(binding: Option<&oml_sdk::KeyBinding>) -> String {
+    match binding {
+        None => UNKNOWN_BINDING.to_owned(),
+        Some(b) if b.kind == "pin" => {
+            let pins: Vec<String> = b.pins.iter().map(|(w, l)| format!("{w}={l}")).collect();
+            format!("pin:{}", pins.join(";"))
+        }
+        Some(b) => b.kind.clone(),
+    }
+}
+
+/// The [`binding_code`] of a binding the listing does not report.
+const UNKNOWN_BINDING: &str = "unknown";
+
+/// The binding a [`binding_code`] names, as `POST /v2/keys/{key}/binding`
+/// takes it in `expected`; `None` for one that names no binding.
+fn expected_of(from: &str) -> Option<serde_json::Value> {
+    match from {
+        "tip" | "latest" => Some(serde_json::json!({ "kind": from })),
+        _ => {
+            let pins = from.strip_prefix("pin:")?;
+            let mut map = serde_json::Map::new();
+            for pin in pins.split(';') {
+                let (w, l) = pin.split_once('=')?;
+                map.insert(w.to_owned(), serde_json::Value::String(l.to_owned()));
+            }
+            Some(serde_json::json!({ "kind": "pin", "pins": map }))
+        }
+    }
+}
+
+/// Whether moving from `from` (a [`binding_code`]) to `kind` is plainly a
+/// narrowing, toward older content: tip to latest or to a pin, latest to
+/// a pin. Every other change is confirmed first (ADR-0085 d7, note of
+/// 2026-12-03); the API decides the direction and who may make it.
+fn plainly_narrows(from: &str, kind: &str) -> bool {
+    let from = from.split(':').next().unwrap_or(from);
+    matches!((from, kind), ("tip", "latest" | "pin") | ("latest", "pin"))
+}
+
+/// The binding the person's form sends: `tip`, `latest`, or one pin
+/// `workspace=label` chosen from the published labels the form listed.
+fn person_binding(kind: &str, pin: Option<&str>) -> Result<serde_json::Value, &'static str> {
+    match kind {
+        "tip" => Ok(serde_json::json!({"kind": "tip"})),
+        "latest" => Ok(serde_json::json!({"kind": "latest"})),
+        "pin" => {
+            let (workspace, label) = pin
+                .and_then(|p| p.split_once('='))
+                .filter(|(w, l)| !w.is_empty() && !l.is_empty())
+                .ok_or("a pin is one of the published labels listed")?;
+            Ok(serde_json::json!({"kind": "pin", "pins": {workspace: label}}))
+        }
+        _ => Err("reads is tip, latest or a pin"),
+    }
+}
+
+/// The session capacity that changes `key`'s binding: `<user>-web` when
+/// that key issued it, else `<user>-review`, the person's key d7 lets
+/// widen (ADR-0085 d7, note of 2026-12-03).
+fn binding_capacity(key: &ListedKey, listed: &[ListedKey], user: &str) -> Capacity {
+    let web_key = format!("{user}-web");
+    let issued_by_web = listed.iter().any(|l| {
+        l.credential == "session"
+            && l.name.as_deref() == Some(web_key.as_str())
+            && key.issued_by.as_deref() == Some(l.id.as_str())
+    });
+    if issued_by_web {
+        Capacity::Web
+    } else {
+        Capacity::Review
+    }
+}
+
+/// `op=binding`: what the key reads and the form that changes it. A pin is
+/// chosen from the published labels of each workspace the key is granted,
+/// read now as the capacity that will act; a workspace whose releases it
+/// cannot read offers no label (ADR-0085 d7, note of 2026-12-03).
+async fn binding_view(
+    web: &Web,
+    session: &Session,
+    calls: &PageCalls,
+    fields: &Fields,
+    key: &ListedKey,
+    listed: &[ListedKey],
+) -> Response {
+    if key.binding.is_none() {
+        return acts::invalid(BINDING_UNKNOWN, calls);
+    }
+    let user = session.whoami.user.as_ref().map_or("", |u| u.name.as_str());
+    let name = key.name.as_deref().unwrap_or("");
+    let capacity = binding_capacity(key, listed, user);
+    let credential = session.credential(capacity);
+    let mut workspaces: Vec<(&str, &str)> = key
+        .grants
+        .iter()
+        .map(|g| (g.workspace_id.as_str(), g.path.as_str()))
+        .collect();
+    workspaces.sort_unstable();
+    workspaces.dedup();
+    let mut options = String::new();
+    for (id, path) in workspaces {
+        let ids = calls.next_ids();
+        let Ok(page) = web
+            .api
+            .releases(&call(&credential, &ids), id, Some("published"))
+            .await
+        else {
+            continue;
+        };
+        let labels: Vec<&str> = page["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r["label"].as_str())
+            .collect();
+        if labels.is_empty() {
+            continue;
+        }
+        let _ = write!(options, r#"<optgroup label="{}">"#, attr(path));
+        for label in labels {
+            let _ = write!(
+                options,
+                r#"<option value="{}">{} at {}</option>"#,
+                attr(&format!("{id}={label}")),
+                text(path),
+                text(label)
+            );
+        }
+        options.push_str("</optgroup>");
+    }
+    let from = binding_code(key.binding.as_ref());
+    let pin = if options.is_empty() {
+        r#"<p class="desc">No workspace this key is granted has a published release, so no pin is offered.</p>"#.to_owned()
+    } else {
+        format!(r#"<label>Pinned release<select name="pin">{options}</select></label>"#)
+    };
+    let acting = match capacity {
+        Capacity::Web => format!("{user}-web, which issued the key"),
+        _ => format!("{user}-review"),
+    };
+    let mut body = format!(
+        r#"<p class="label"><a href="{USER_KEYS_PATH}">Keys</a> / {}</p><h1 class="mono">{}</h1><p class="desc">Reads {}.</p><p class="desc">Acting as <code>{}</code>. The key reads through the new binding from its next request. A change toward newer content is shown for confirmation first.</p>"#,
+        short(name),
+        short(name),
+        reads(key.binding.as_ref()),
+        text(&acting)
+    );
+    body.push_str(&form(
+        USER_KEYS_PATH,
+        "set_binding",
+        &session.csrf(),
+        &format!(
+            r#"{}{}<fieldset class="oml-radios"><legend>Reads</legend><label class="oml-check"><input type="radio" name="kind" value="tip"> Today's approved claims (tip)</label><label class="oml-check"><input type="radio" name="kind" value="latest" checked> Each workspace's latest published release (latest)</label><label class="oml-check"><input type="radio" name="kind" value="pin"> A pinned release</label></fieldset>{pin}{}"#,
+            hidden("key", name),
+            hidden("from", &from),
+            acts::nonce_field()
+        ),
+        "Set",
+        true,
+    ));
+    outcome::html(StatusCode::OK, user_shell(session, fields, &body))
+}
+
+/// The refusal of a change to a binding the server does not report.
+const BINDING_UNKNOWN: &str =
+    "binding_unknown: this server does not report the key's binding, so the page cannot change it";
+
+/// The binding's confirmation, which records nothing: the key, what it
+/// reads now and what it would read, and a form carrying `confirm=yes`,
+/// the binding the page showed and a fresh nonce (ADR-0085 d7, note of
+/// 2026-12-03).
+fn binding_confirmation(
+    session: &Session,
+    listed_key: &ListedKey,
+    from: &str,
+    kind: &str,
+    pin: Option<&str>,
+) -> Response {
+    let key = listed_key.name.as_deref().unwrap_or("");
+    let to = match (kind, pin.and_then(|p| p.split_once('='))) {
+        ("tip", _) => "today's approved claims (tip)".to_owned(),
+        ("latest", _) => "each workspace's latest published release (latest)".to_owned(),
+        (_, Some((w, l))) => format!(
+            "<code>{}</code> at {}",
+            text(&pin_path(listed_key, w)),
+            text(l)
+        ),
+        _ => "a pinned release".to_owned(),
+    };
+    let mut body = format!(
+        r#"<h1>Change what {} reads?</h1><p class="oml-consequence">From its next request the key reads {to}, in place of the binding <code>{}</code>.</p>"#,
+        short(key),
+        text(from)
+    );
+    let mut carried = format!(
+        "{}{}{}{}",
+        hidden("key", key),
+        hidden("kind", kind),
+        hidden("from", from),
+        hidden("confirm", "yes")
+    );
+    if let Some(pin) = pin {
+        carried.push_str(&hidden("pin", pin));
+    }
+    carried.push_str(&acts::nonce_field());
+    body.push_str(&form(
+        USER_KEYS_PATH,
+        "set_binding",
+        &session.csrf(),
+        &carried,
+        "Change it",
+        true,
+    ));
+    let _ = write!(body, r#"<p><a href="{USER_KEYS_PATH}">Keep it</a></p>"#);
+    outcome::html(
+        StatusCode::OK,
+        shell("Confirm", &session.personal(), USER_KEYS_PATH, None, &body),
+    )
+}
+
+/// The path the key's grant serves for workspace `id`, as the pin's select
+/// showed it, or the id where no grant names it (ADR-0085, note of
+/// 2026-12-04, console-7).
+fn pin_path(key: &ListedKey, id: &str) -> String {
+    key.grants
+        .iter()
+        .find(|g| g.workspace_id == id)
+        .map_or_else(|| id.to_owned(), |g| g.path.clone())
+}
+
+/// `set_binding`: the person's change to a key's binding, posted once to
+/// `POST /v2/keys/{key}/binding` as the capacity [`binding_capacity`]
+/// names. The key is read again first: a binding that moved since the page
+/// showed it is refused, and the change applies to the one it showed
+/// (lesson (d) of the v0.9.0 reviews).
+async fn set_binding(web: &Web, session: &Session, calls: &PageCalls, fields: &Fields) -> Response {
+    let name = fields.given("key").unwrap_or_default();
+    let kind = fields.given("kind").unwrap_or_default();
+    let from = fields.given("from").unwrap_or_default();
+    let pin = fields.given("pin").filter(|_| kind == "pin");
+    let binding = match person_binding(kind, pin) {
+        Ok(binding) => binding,
+        Err(message) => return acts::invalid(message, calls),
+    };
+    let user = session.whoami.user.as_ref().map_or("", |u| u.name.as_str());
+    let web_credential = session.credential(Capacity::Web);
+    let listed = match keys(web, &web_credential, calls, None, USER_KEYS_PATH).await {
+        Ok(listed) => listed,
+        Err(response) => return *response,
+    };
+    let Some(listed_key) = listed.iter().find(|l| l.name.as_deref() == Some(name)) else {
+        return acts::invalid("key names none of this account's keys", calls);
+    };
+    let Some(expected) = listed_key.binding.as_ref().and_then(|_| expected_of(from)) else {
+        return acts::invalid(BINDING_UNKNOWN, calls);
+    };
+    if binding_code(listed_key.binding.as_ref()) != from {
+        return acts::invalid(
+            "the key's binding changed since the page showed it; open Reads again",
+            calls,
+        );
+    }
+    if !plainly_narrows(from, kind) && fields.given("confirm") != Some("yes") {
+        return binding_confirmation(session, listed_key, from, kind, pin);
+    }
+    let idempotency = match acts::key(session, fields, calls) {
+        Ok(key) => key,
+        Err(refusal) => return *refusal,
+    };
+    let _in_flight = acts::hold(&idempotency).await;
+    let credential = session.credential(binding_capacity(listed_key, &listed, user));
+    let ids = calls.next_ids();
+    let back = format!("{USER_KEYS_PATH}?key={}&op=binding", encode(name));
+    match web
+        .api
+        .set_key_binding(
+            &call(&credential, &ids),
+            &idempotency,
+            name,
+            &serde_json::json!({ "binding": binding, "expected": expected }),
+        )
+        .await
+    {
+        Ok(_) => acts::see_other(&format!("{USER_KEYS_PATH}?done=binding"), &[]),
+        Err(e) => outcome::page(&e, calls, &back),
     }
 }
 
@@ -1392,13 +1724,15 @@ fn defined(side: Side, action: &str, name: &str) -> bool {
         "build_key" => crate::builder::defined(name),
         "cut_off" => matches!(name, "key" | "confirm") || (side == Side::Admin && name == "user"),
         "rotate_key" => {
-            matches!(name, "key" | "confirm" | "grace") || (side == Side::Admin && name == "user")
+            matches!(name, "key" | "confirm" | "grace")
+                || (side == Side::Admin && matches!(name, "user" | "reason"))
         }
         "link_key" => matches!(name, "key" | "user" | "reason"),
         "unlink_key" => matches!(name, "key" | "user"),
         "set_limits" => matches!(name, "key" | "expires" | "no_expiry" | "rate" | "no_rate"),
         "deny_on" => matches!(name, "key" | "workspace" | "reason"),
         "narrow_binding" => matches!(name, "key" | "kind" | "pin" | "reason"),
+        "set_binding" => matches!(name, "key" | "kind" | "pin" | "from" | "confirm"),
         "accept_email" => matches!(name, "email" | "admin"),
         "decline_email" => name == "email",
         _ => name == "key",
@@ -1461,12 +1795,21 @@ fn rotate_confirmation(session: &Session, side: Side, key: &str, user: Option<&s
         r#"<h1>Rotate {}?</h1><p class="oml-consequence">The key gets a new value, shown once. Its name, grants and limits stay. Every client that holds the previous value needs the new one.</p>"#,
         short(key)
     );
+    // An admin's rotation of another admin person's key or a person's key
+    // waits on another admin person, and requires a reason outside a
+    // tenant that has only ever had one admin person (ADR-0097 d14, d26).
+    let reason = if side == Side::Admin {
+        body.push_str(r#"<p class="desc">For another admin person's key or a person's key, the rotation waits on another admin person, and the new value works only once they confirm it.</p>"#);
+        input("reason", "Reason", "", false)
+    } else {
+        String::new()
+    };
     body.push_str(&form(
         page,
         "rotate_key",
         &session.csrf(),
         &format!(
-            "{}{listed}{}{}{}",
+            "{}{listed}{reason}{}{}{}",
             hidden("key", key),
             select(
                 "grace",
@@ -1555,6 +1898,7 @@ async fn act(
         "link_key" => &["key", "user", "reason"],
         "deny_on" => &["key", "workspace", "reason"],
         "narrow_binding" => &["key", "kind", "reason"],
+        "set_binding" => &["key", "kind", "from"],
         "accept_email" => &["email", "admin"],
         "decline_email" => &["email"],
         _ => &["key"],
@@ -1579,6 +1923,9 @@ async fn act(
             fields.given("key").unwrap_or_default(),
             fields.given("user"),
         );
+    }
+    if action == "set_binding" {
+        return set_binding(&web, &session, &calls, &fields).await;
     }
     let key = match acts::key(&session, &fields, &calls) {
         Ok(key) => key,
@@ -1730,7 +2077,12 @@ async fn act(
                 g @ ("3600" | "86400") => g.parse().ok(),
                 _ => return acts::invalid("grace is 0, 3600 or 86400 seconds", &calls),
             };
-            match web.api.rotate_key(&call, &key, name, grace).await {
+            let reason = fields.given("reason").filter(|_| side == Side::Admin);
+            match web
+                .api
+                .rotate_key_with_reason(&call, &key, name, grace, reason)
+                .await
+            {
                 Ok(rotated) => match rotated.value {
                     Some(value) => Secret::Rotated {
                         name: name.to_owned(),
@@ -1738,6 +2090,10 @@ async fn act(
                         server: server(&web).await,
                         previous_valid_until: rotated.previous_valid_until,
                         back: rotated_back(side, name, fields.given("user")),
+                        waits_on: rotated
+                            .admin_act
+                            .filter(|a| a.state == "pending_confirmation")
+                            .map(|a| a.act_id),
                     },
                     // A replay, which shows no value: as for an issue.
                     None => return acts::see_other(page, &[]),
@@ -1904,6 +2260,44 @@ pub async fn admin_act(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A key the listing serves with no `binding` reads as unknown, never
+    /// as `tip`, so no move from it passes as a narrowing (ADR-0085, note
+    /// of 2026-12-04; review round 1 of #594, console-2).
+    #[test]
+    fn the_expected_binding_sent_is_the_one_the_page_showed() {
+        assert_eq!(expected_of("tip"), Some(serde_json::json!({"kind": "tip"})));
+        assert_eq!(
+            expected_of("pin:a=v1;b=v2"),
+            Some(serde_json::json!({"kind": "pin", "pins": {"a": "v1", "b": "v2"}}))
+        );
+        assert_eq!(expected_of(UNKNOWN_BINDING), None);
+    }
+
+    /// The confirmation names a pin's workspace by the path the key's grant
+    /// serves, as the select showed it (ADR-0085, note of 2026-12-04;
+    /// console-7).
+    #[test]
+    fn a_pins_confirmation_names_its_workspace_by_path() {
+        let key: ListedKey = serde_json::from_value(serde_json::json!({
+            "id": "k", "name": "alice-laptop", "role": "reader", "used_by": "agent",
+            "credential": "bearer", "revoked": false, "cut_off": false,
+            "grants": [{"role": "reader", "workspace_id": "6f1c2d4e-0000-4000-8000-000000000001", "path": "team/notes"}],
+        }))
+        .expect("a listed key");
+        assert_eq!(
+            pin_path(&key, "6f1c2d4e-0000-4000-8000-000000000001"),
+            "team/notes"
+        );
+    }
+
+    #[test]
+    fn a_key_whose_binding_the_server_does_not_report_is_unknown_never_tip() {
+        assert!(!reads(None).contains("tip"), "{}", reads(None));
+        assert!(reads(None).contains("not reported"), "{}", reads(None));
+        assert_ne!(binding_code(None), "tip");
+        assert!(!plainly_narrows(&binding_code(None), "latest"));
+    }
 
     #[test]
     fn an_instant_sent_in_a_query_reads_back_as_the_same_unix_second() {

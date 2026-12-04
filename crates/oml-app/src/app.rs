@@ -11,12 +11,15 @@ mod auth;
 mod bindings;
 pub mod busy;
 pub use against_admin::{Freeze, OPERATOR_PRINCIPAL, OPERATOR_SETTLE_AFTER_US, UpgradeSweep};
+pub use root_reach::{RootReachSweep, UserRootWriters};
 mod emails;
+mod export_policy;
 mod exports;
 mod federation;
 mod fixes;
 mod imports;
 mod investigations;
+mod journal_key;
 mod key_limits;
 mod linked_keys;
 mod maintenance;
@@ -28,6 +31,7 @@ mod release_fixes;
 mod release_notes;
 mod release_todo;
 mod releases;
+pub use journal_key::{JournalKeyOutcome, JournalKeyRefusal, PreviousJournalKey};
 pub use release_fixes::RELEASE_READ_REASON_MAX_BYTES;
 pub use release_notes::{BindingCounts, ConsumerKey, Consumers, NotedItem, ReleaseNotes, Restored};
 pub use releases::ReleaseView;
@@ -35,6 +39,7 @@ mod gates;
 mod impact;
 mod rescan;
 mod revocation;
+mod root_reach;
 mod rotation;
 mod search;
 mod signup;
@@ -65,7 +70,9 @@ pub use pages::{
 };
 pub use public::{PublicNodeStats, PublicStats};
 pub use release_todo::{RELEASE_TODO_MAX, ReleaseTodo, UnreleasedRow};
-pub use rescan::{RESCAN_MAX_EVENTS, RescanHit, RescanReport};
+pub use rescan::{
+    RESCAN_MAX_EVENTS, RescanHit, RescanReport, STRANDED_SKILLS_NAMED, StrandedSkill,
+};
 pub use search::SearchSettings;
 pub use signup::{
     DRAWS_MAX, PendingEmail, Person, PersonAsk, SignupState, StartStatus, UserDisabled, UserRow,
@@ -149,6 +156,7 @@ use crate::ports::{
     ScanFinding, ScanOutcome, Scanner, Signer, SparseEncoder, StoreError, SubjectRow, TailEvent,
 };
 use crate::telemetry::{HITS_STORED, Label, RecallEvent, Remembered, Telemetry, TelemetryItem};
+use crate::types::ActShown;
 use crate::types::AdminActRefusal;
 use crate::types::{
     AdminTodoCounts, BULK_VERDICT_MAX, BriefProposal, BriefProposalPage, BulkItem,
@@ -384,6 +392,15 @@ pub struct App<J, S, C, I, Sc> {
     /// `(scope, rate, cap)`, the doctor's `gate.run_scope_insufficient` and
     /// `test_run.refused` lines (ADR-0086 d2; decision 15).
     run_refusals: std::sync::Mutex<BTreeMap<Uuid, (u64, u64, u64)>>,
+    /// Per tenant, the publishes this process refused
+    /// `release.notes_key_taken`: the doctor's line (ADR-0085 O6, N5 of
+    /// 2026-12-03).
+    notes_key_taken: std::sync::Mutex<BTreeMap<Uuid, u64>>,
+    /// The one writes-open state (ADR-0002 d7f): closed after a start whose
+    /// fork check failed or whose journal key changed with no rotation it
+    /// could journal, and then every seal is refused before anything is
+    /// written, whatever asked for it.
+    writes_open: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The authenticated key and what its effective access is computed from,
@@ -443,6 +460,9 @@ pub struct Caller {
     /// resolves its hits and its skill offer apart, and counts one read
     /// (ADR-0085 R4 reading (4); finding r3-new-3).
     reviewer_tip_counted: std::sync::atomic::AtomicBool,
+    /// Whether this request's D2 fallback is counted already in
+    /// `oml_binding_fallback_total`, for the same reason (#565).
+    fallback_counted: std::sync::atomic::AtomicBool,
 }
 
 impl Caller {
@@ -455,6 +475,7 @@ impl Caller {
             return Caller {
                 run_at_tip: false,
                 reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+                fallback_counted: std::sync::atomic::AtomicBool::new(false),
                 key,
                 grants: Vec::new(),
                 denials: Vec::new(),
@@ -493,6 +514,7 @@ impl Caller {
             public,
             run_at_tip: false,
             reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+            fallback_counted: std::sync::atomic::AtomicBool::new(false),
             key,
             denials: access.denials.into_iter().map(|d| d.denial).collect(),
             own_keys: Vec::new(),
@@ -514,6 +536,7 @@ impl Caller {
             key: self.key.clone(),
             run_at_tip: true,
             reviewer_tip_counted: std::sync::atomic::AtomicBool::new(false),
+            fallback_counted: std::sync::atomic::AtomicBool::new(false),
             grants: self.grants.clone(),
             denials: self.denials.clone(),
             reach: self.reach.clone(),
@@ -569,6 +592,15 @@ impl Caller {
     pub(crate) fn first_reviewer_tip_read(&self) -> bool {
         !self
             .reviewer_tip_counted
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether this is the request's first D2 fallback, which alone is
+    /// counted in `oml_binding_fallback_total`: a recall resolves its hits
+    /// and its skill offer apart (#565).
+    pub(crate) fn first_binding_fallback(&self) -> bool {
+        !self
+            .fallback_counted
             .swap(true, std::sync::atomic::Ordering::Relaxed)
     }
 
@@ -1016,13 +1048,23 @@ const BULK_CHAIN_RETRIES: usize = 16;
 /// an agent, whose crew reviews one serve at a time.
 fn require_person_reviewer(key: &KeyRecord) -> Result<(), AppError> {
     if key.role == Role::Reviewer && key.used_by == UsedBy::Person {
-        Ok(())
+        refuse_disabled_person(key, "review")
     } else {
         Err(AppError::BulkReviewHumanOnly {
             role: key.role,
             used_by: key.used_by,
         })
     }
+}
+
+/// A key linked to a disabled person reviews and approves nothing, whatever
+/// its role and user: every act a person counts for refuses it (ADR-0085
+/// R7, N19 of 2026-12-04; review findings read-8, read-10).
+fn refuse_disabled_person(key: &KeyRecord, verb: &'static str) -> Result<(), AppError> {
+    if key.linked_person_disabled {
+        return Err(AppError::PersonDisabled { verb });
+    }
+    Ok(())
 }
 
 /// The rows a review read serves `key` under `needs`: a key that cannot
@@ -2285,7 +2327,29 @@ where
             exports_busy: busy::BusyGate::new(busy::EXPORTS_AT_ONCE),
             binding_reads: std::sync::Mutex::new(BTreeMap::new()),
             run_refusals: std::sync::Mutex::new(BTreeMap::new()),
+            notes_key_taken: std::sync::Mutex::new(BTreeMap::new()),
+            writes_open: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
+    }
+
+    /// Opens or closes this app's writes (ADR-0002 d7f): the lead's start
+    /// closes them when its journal checks fail, and every seal then answers
+    /// [`AppError::WritesClosed`].
+    pub fn set_writes_open(&self, open: bool) {
+        self.writes_open.store(open, Ordering::SeqCst);
+    }
+
+    /// Whether this app may seal an event (ADR-0002 d7f).
+    #[must_use]
+    pub fn writes_open(&self) -> bool {
+        self.writes_open.load(Ordering::SeqCst)
+    }
+
+    /// The writes-open state itself, which the transport's readiness and
+    /// its write refusals read, so the two cannot disagree (ADR-0002 d7f).
+    #[must_use]
+    pub fn writes_gate(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.writes_open)
     }
 
     /// The app that serves `formats`, the compiled-in adapters of ADR-0056
@@ -2467,6 +2531,19 @@ where
     ) -> Result<Caller, AppError> {
         let caller = self.authenticate_bearer(bearer).await?;
         caller.require_current_value(verb)?;
+        Ok(caller)
+    }
+
+    /// The caller an approval runs as, an act a person counts for: a
+    /// [`Self::key_act_caller`] whose key is not linked to a disabled
+    /// person (ADR-0085 N19; review finding read-10).
+    async fn approval_caller(
+        &self,
+        bearer: Bearer<'_>,
+        verb: &'static str,
+    ) -> Result<Caller, AppError> {
+        let caller = self.key_act_caller(bearer, verb).await?;
+        refuse_disabled_person(&caller.key, verb)?;
         Ok(caller)
     }
 
@@ -3136,6 +3213,12 @@ where
             // (ADR-0077 d4).
             memory.approval = None;
         }
+        // The instant a version was rejected or withdrawn is its author's
+        // alone: the own key set reads it, no other key ever does, and it
+        // never names who decided (ADR-0083 d15; ADR-0077 d2; #487).
+        if !caller.owns(memory.author_key_id) {
+            memory.decided_at = None;
+        }
         let load_warning = match (memory.kind, memory.status) {
             (MemoryKind::Guardrail, MemoryStatus::Held) => Some(LOAD_WARNING),
             (MemoryKind::Skill, MemoryStatus::Held) => Some(oml_domain::skills::SKILL_LOAD_WARNING),
@@ -3154,6 +3237,7 @@ where
             release_withdrawn: false,
             reviewer_tip_lapsed: false,
             import_provenance: None,
+            continues_demoted: None,
         })
     }
 
@@ -3486,6 +3570,12 @@ where
         payload: Value,
         at: EventTime,
     ) -> Result<SignedEnvelope, AppError> {
+        // The lead never signs on top of a chain its start refused, whoever
+        // asks: a request, a journalled read or a background sweep
+        // (ADR-0002 d7, d7f).
+        if !self.writes_open() {
+            return Err(AppError::WritesClosed);
+        }
         let draft = EventDraft {
             tenant_id,
             event_id: self.ids.new_id(),
@@ -3635,6 +3725,7 @@ where
             suspended: None,
             issuer_person: None,
             binding: oml_domain::binding::KeyBinding::default(),
+            linked_person_disabled: false,
         };
         (record, value)
     }
@@ -3788,6 +3879,7 @@ where
             code: Some(symbols.grouped()),
             expires_at: code.expires_at.clone(),
             connector_url: oauth.resource().to_owned(),
+            admin_act: None,
         };
         (code, shown)
     }
@@ -3896,25 +3988,18 @@ where
     ) -> Result<IssuedKey, AppError> {
         let tenant_id = issuer.tenant_id;
         let key_id = record.key_id;
-        // An admin's grant into an in-progress subtree waits on its reviewer
-        // person too, not built: refused by name (ADR-0097 d5; core-9). A
-        // grant on a workspace this issuance creates is read at the nearest
-        // node that exists, the created chain's parent (server-new-4).
+        // An admin's grant into an in-progress subtree waits on a reviewer
+        // person of it too, and the act names its nodes (ADR-0097 d5;
+        // amendment of 2026-12-03, answer 33). A grant on a workspace this
+        // issuance creates is read at the nearest node that exists, the
+        // created chain's parent (server-new-4).
         let created: std::collections::HashMap<Uuid, Option<Uuid>> = creations
             .iter()
             .map(|w| (w.workspace_id, w.parent_id))
             .collect();
-        let nodes: Vec<Uuid> = grants
-            .iter()
-            .map(|g| {
-                let mut node = g.node;
-                while let Some(Some(parent)) = created.get(&node) {
-                    node = *parent;
-                }
-                node
-            })
-            .collect();
-        self.refuse_in_progress_grants(tenant_id, &nodes).await?;
+        let in_progress = self
+            .grants_in_progress(tenant_id, &grants, &created)
+            .await?;
         // The confirm screen flags a principal spelled as a person's name:
         // a user root holds it (ADR-0097 d23).
         let principal_names_person = match Name::parse_reference(&req.principal) {
@@ -3948,6 +4033,9 @@ where
             "until": timebox.and(record.expiry.as_ref()).map(EventTime::as_str),
             "timebox_nodes": timebox.map(|t| t.nodes.clone()),
             "renewal": timebox.is_some_and(|t| t.renewal),
+            // The in-progress nodes whose reviewer person confirms too
+            // (ADR-0097 d5; amendment of 2026-12-03, answer 33).
+            "in_progress": in_progress.iter().map(Uuid::to_string).collect::<Vec<_>>(),
             // The workspaces the issuance creates, which the confirm screen
             // names (ADR-0097 d30).
             "create_workspaces": creations
@@ -4743,13 +4831,10 @@ where
                     .workspace(tenant_id, node)
                     .await?
                     .is_some_and(|w| w.user_root)
-                || self.in_progress_root(tenant_id, node).await?.is_some()
-                || (g.covers == oml_domain::access::Covers::Subtree
-                    && self
-                        .subtree_roots(tenant_id, node)
-                        .await?
-                        .values()
-                        .any(Option::is_some))
+                || !self
+                    .in_progress_reached(tenant_id, node, g.covers)
+                    .await?
+                    .is_empty()
             {
                 return refused(TimeboxRefusal::NotShared);
             }
@@ -7286,7 +7371,7 @@ where
         reason: Option<&str>,
     ) -> Result<TransitionRecord, AppError> {
         const VERB: &str = "propose_transition";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let key = &caller.key;
         if key.role != Role::Admin {
             require_admissible(key, Role::Reviewer, VERB)?;
@@ -7421,7 +7506,7 @@ where
         transition_id: Uuid,
     ) -> Result<WorkspaceRecord, AppError> {
         const VERB: &str = "ratify_transition";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let key = &caller.key;
         if key.role != Role::Admin {
             require_admissible(key, Role::Reviewer, VERB)?;
@@ -8067,6 +8152,7 @@ where
             anchor: req.anchor.clone(),
             author: req.author,
             as_of: req.as_of.clone(),
+            bodies: req.bodies,
         };
         // One row past the page says whether another page exists.
         let mut rows = self
@@ -8797,6 +8883,7 @@ where
         let body_digest = sha256_digest_string(body.as_bytes());
         let body_bytes = body.len() as u64;
         let memory = MemoryRecord {
+            decided_at: None,
             memory_id,
             tenant_id: key.tenant_id,
             workspace_id,
@@ -8972,6 +9059,8 @@ where
             Some(memory) => {
                 let mut served = self.served(&caller, memory).await?;
                 self.with_findings(key.tenant_id, &mut [&mut served])
+                    .await?;
+                self.with_continues_demoted(key.tenant_id, &mut [&mut served])
                     .await?;
                 Ok(Some(served))
             }
@@ -9213,6 +9302,7 @@ where
         let mut served: Vec<&mut ServedMemory> = items.iter_mut().map(|i| &mut i.served).collect();
         self.with_findings(tenant_id, &mut served).await?;
         self.with_import_provenance(tenant_id, &mut served).await?;
+        self.with_continues_demoted(tenant_id, &mut served).await?;
         // The lane's count per author key, beside its page (ADR-0074 d19).
         let lane_authors = if lane == ReviewLane::Person {
             Some(
@@ -9601,13 +9691,22 @@ where
             {
                 continue;
             }
-            count += self
+            for act in self
                 .journal
                 .admin_acts(admin.tenant_id, Some(state))
                 .await?
-                .iter()
-                .filter(|a| admin_acts::to_confirm(&view, a, &now))
-                .count() as u64;
+            {
+                // And an act that waits on them as its reviewer person, a
+                // second admin person having confirmed it (answer 33; the
+                // note of 2026-12-04; review finding admin-4).
+                if admin_acts::to_confirm(&view, &act, &now)
+                    || self
+                        .waits_on_admin_as_reviewer(admin, &view, &act, &now)
+                        .await?
+                {
+                    count += 1;
+                }
+            }
         }
         Ok(count)
     }
@@ -9770,7 +9869,64 @@ where
         self.with_findings(key.tenant_id, &mut served).await?;
         self.with_import_provenance(key.tenant_id, &mut served)
             .await?;
+        self.with_continues_demoted(key.tenant_id, &mut served)
+            .await?;
         Ok(named)
+    }
+
+    /// Sets `continues_demoted` on each served held version that replaces
+    /// nothing yet is not its claim's first: the claim's demoted versions
+    /// below it and every admin fix on the claim, an import rollback by its
+    /// own id, so the reviewer is told
+    /// the claim was taken out of service before (ADR-0089 O8; #503). Reads
+    /// the claim's versions per such row, and the tenant's fixes once when
+    /// any row continues a demoted claim.
+    async fn with_continues_demoted(
+        &self,
+        tenant_id: Uuid,
+        served: &mut [&mut ServedMemory],
+    ) -> Result<(), AppError> {
+        let mut fixes: Option<Vec<crate::types::FixRecord>> = None;
+        for s in served.iter_mut() {
+            let m = &s.memory;
+            if m.status != MemoryStatus::Held || m.replaces.is_some() || m.version <= 1 {
+                continue;
+            }
+            let versions = self
+                .journal
+                .claim_versions(tenant_id, m.workspace_id, &m.claim_key)
+                .await?;
+            let on_claim: BTreeSet<Uuid> = versions.iter().map(|v| v.memory_id).collect();
+            let demoted: Vec<MemoryRecord> = versions
+                .into_iter()
+                .filter(|v| v.status == MemoryStatus::Demoted && v.version < m.version)
+                .collect();
+            if demoted.is_empty() {
+                continue;
+            }
+            if fixes.is_none() {
+                fixes = Some(self.journal.fixes(tenant_id, false).await?);
+            }
+            let fix_ids = fixes
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                // Every admin fix on the claim, whichever version it names;
+                // an import rollback, which names no claim and lists its
+                // members in itself, by its own id when one of its members
+                // is a version of the claim (the operator, 2026-12-03).
+                .filter(|f| {
+                    (f.workspace_id == m.workspace_id && f.claim_key == m.claim_key)
+                        || f.members.iter().any(|x| on_claim.contains(&x.memory_id))
+                })
+                .map(|f| f.fix_id)
+                .collect();
+            s.continues_demoted = Some(Box::new(crate::types::ContinuesDemoted {
+                versions: demoted.iter().map(|v| v.version).collect(),
+                fix_ids,
+            }));
+        }
+        Ok(())
     }
 
     /// Sets each served held version's `import_provenance`, read in one
@@ -9920,6 +10076,7 @@ where
         attests: bool,
         recording: Option<VerdictRecording>,
     ) -> Result<VerdictOutcome, AppError> {
+        refuse_disabled_person(&caller.key, "verdict")?;
         let curator = caller.key.profile == Some(KeyProfile::Curator);
         // A curator never approves, inside or out: it narrows and never
         // widens (ADR-0030 d9).
@@ -10157,6 +10314,12 @@ where
                 let approval = Some(Box::new(Approval {
                     used_by: key.used_by,
                     same_user: Some(same_user),
+                    person: Some(oml_domain::is_person_reviewer(
+                        key.role,
+                        key.used_by,
+                        key.crew_id.is_some(),
+                        key.profile.is_some(),
+                    )),
                     at: verdict_event.envelope.at.clone(),
                     fix: None,
                 }));
@@ -10420,6 +10583,7 @@ where
                     .take(HITS_STORED)
                     .map(|h| (h.served.memory.memory_id, h.score))
                     .collect(),
+                kind: crate::telemetry::EventKind::Recall,
             })));
         }
         Ok(result)
@@ -10496,11 +10660,24 @@ where
         let steering_requested = req.kinds.is_empty() || req.kinds.contains(&MemoryKind::Steering);
         let hits_requested =
             req.kinds.is_empty() || req.kinds.iter().any(|k| *k != MemoryKind::Steering);
+        // The steering list's nodes: the applicable chain and, read live,
+        // the nodes below the scope inside an in-progress subtree, a union
+        // (ADR-0080 d16, the note of 2026-12-03; #458).
+        let steering_below: Vec<Uuid> = if steering_requested && req.as_of.is_none() {
+            self.in_progress_below(caller, scope)
+                .await?
+                .into_iter()
+                .map(|(_, a)| a[0].workspace_id)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let steering_nodes: Vec<Uuid> = applicable.iter().chain(&steering_below).copied().collect();
         let steering_rows = match &req.as_of {
             _ if !steering_requested => Vec::new(),
             None => {
                 self.journal
-                    .steering_in_force(key.tenant_id, &applicable)
+                    .steering_in_force(key.tenant_id, &steering_nodes)
                     .await?
             }
             Some(at) => {
@@ -10531,7 +10708,7 @@ where
                         m.is_tip
                     })
                     && !m.retirement
-                    && applicable.contains(&m.workspace_id)
+                    && steering_nodes.contains(&m.workspace_id)
             })
             .collect();
 
@@ -10548,15 +10725,16 @@ where
             inside,
         } = self.served_nodes(caller, scope).await?;
         let include_unreviewed = req.include_unreviewed.unwrap_or(!inside.is_empty());
-        if steering_requested {
+        // Never at an instant (ADR-0059 d18).
+        if steering_requested && req.as_of.is_none() {
             steering.extend(
                 self.held_steering(
                     caller,
                     &scope_ancestry,
                     &applicable,
+                    &steering_below,
                     include_unreviewed,
                     own_everywhere,
-                    req,
                 )
                 .await?,
             );
@@ -11309,6 +11487,16 @@ where
                 nodes.insert(ids[i], (depth, reads, served_path(caller, &chain[i..])));
             }
         }
+        // Below the scope node inside an in-progress subtree, a union with
+        // the chain's rules (ADR-0080 d16, the note of 2026-12-03; #458).
+        let below = self.in_progress_below(caller, scope_node).await?;
+        for (_, ancestry) in &below {
+            let depth = u32::try_from(ancestry.len() - 1).unwrap_or(u32::MAX);
+            nodes.insert(
+                ancestry[0].workspace_id,
+                (depth, true, served_path(caller, ancestry)),
+            );
+        }
         let listed: Vec<Uuid> = nodes.keys().copied().collect();
         // The set under the key's binding: exempt from D2's refusal, a
         // workspace with no published release serves its promoted
@@ -11323,6 +11511,7 @@ where
             .filter(|&i| nodes.get(&ids[i]).is_some_and(|n| n.1))
             .filter(|&i| caller.serves_others_held() && in_progress_root_in(&chain[i..]).is_some())
             .map(|i| ids[i])
+            .chain(below.iter().map(|(_, a)| a[0].workspace_id))
             .collect();
         let rows = self
             .journal
@@ -11548,9 +11737,21 @@ where
             GuardrailScope::Workspace => ids.len().min(1),
             GuardrailScope::Ancestors => ids.len(),
         };
+        // Below the scope node inside an in-progress subtree, a union with
+        // the chain's (ADR-0080 d16, the note of 2026-12-03; #458).
+        let below: Vec<Uuid> = match chain.first() {
+            Some(scope) => self
+                .in_progress_below(caller, scope.workspace_id)
+                .await?
+                .into_iter()
+                .map(|(_, a)| a[0].workspace_id)
+                .collect(),
+            None => Vec::new(),
+        };
         let listed: Vec<Uuid> = (0..bound)
             .filter(|&i| caller.effective(&ids[i..]).contains(&Role::Reader))
             .map(|i| ids[i])
+            .chain(below.iter().copied())
             .collect();
         found.guardrail_nodes.clone_from(&listed);
         if listed.is_empty() {
@@ -11560,6 +11761,7 @@ where
             .filter(|&i| listed.contains(&ids[i]))
             .filter(|&i| caller.serves_others_held() && in_progress_root_in(&chain[i..]).is_some())
             .map(|i| ids[i])
+            .chain(below.iter().copied())
             .collect();
         let rows = self
             .journal
@@ -11593,6 +11795,44 @@ where
             if served {
                 found.ids.push((m.memory_id, MemoryKind::Guardrail));
             }
+        }
+        Ok(found)
+    }
+
+    /// The nodes below `scope_node` that lie inside an in-progress subtree
+    /// and that the caller reads, each with its distance below the scope
+    /// node and its ancestry, node to root: the downward reach of a `tip`
+    /// key whose `guardrail_scope` is `ancestors` (ADR-0080 d4, d16). A
+    /// `latest` or pinned key reads the release and never another key's
+    /// held item, and a `workspace` key keeps its own node alone, so both
+    /// reach nothing below (ADR-0085 d6). Skills, guardrails and steering
+    /// take it alike, a union with what the scope offers upward (ADR-0080
+    /// d16, the operator's note of 2026-12-03; #458).
+    async fn in_progress_below(
+        &self,
+        caller: &Caller,
+        scope_node: Uuid,
+    ) -> Result<Vec<(u32, Vec<WorkspaceRecord>)>, AppError> {
+        if caller.key.guardrail_scope != GuardrailScope::Ancestors || !caller.serves_others_held() {
+            return Ok(Vec::new());
+        }
+        let mut walked = BTreeMap::new();
+        let below = self
+            .nodes_walked(caller, scope_node, Role::Reader, Some(&mut walked))
+            .await?;
+        let roots = self.subtree_roots(caller.key.tenant_id, scope_node).await?;
+        let mut found = Vec::new();
+        for node in below {
+            if node == scope_node || roots.get(&node).copied().flatten().is_none() {
+                continue;
+            }
+            let Some(ancestry) = ancestry_of(&walked, node) else {
+                continue;
+            };
+            let Some(distance) = ancestry.iter().position(|w| w.workspace_id == scope_node) else {
+                continue;
+            };
+            found.push((u32::try_from(distance).unwrap_or(u32::MAX), ancestry));
         }
         Ok(found)
     }
@@ -11665,34 +11905,18 @@ where
         // Reach below the scope node is the in-progress view, a `tip` key's
         // alone: a `latest` or pinned key reads the release and never
         // another key's held item (ADR-0085 d6).
-        if guardrail_scope == GuardrailScope::Ancestors && caller.serves_others_held() {
-            let mut walked = BTreeMap::new();
-            let below = self
-                .nodes_walked(caller, scope_node, Role::Reader, Some(&mut walked))
-                .await?;
-            let roots = self.subtree_roots(tenant_id, scope_node).await?;
-            for node in below {
-                if node == scope_node || roots.get(&node).copied().flatten().is_none() {
-                    continue;
-                }
-                let Some(ancestry) = ancestry_of(&walked, node) else {
-                    continue;
-                };
-                let Some(distance) = ancestry.iter().position(|w| w.workspace_id == scope_node)
-                else {
-                    continue;
-                };
-                nodes.insert(
-                    node,
-                    (
-                        u32::try_from(distance).unwrap_or(u32::MAX),
-                        false,
-                        ancestry[0].name.as_str().to_owned(),
-                        served_path(caller, &ancestry),
-                    ),
-                );
-                inside.push(node);
-            }
+        for (distance, ancestry) in self.in_progress_below(caller, scope_node).await? {
+            let node = ancestry[0].workspace_id;
+            nodes.insert(
+                node,
+                (
+                    distance,
+                    false,
+                    ancestry[0].name.as_str().to_owned(),
+                    served_path(caller, &ancestry),
+                ),
+            );
+            inside.push(node);
         }
         let listed: Vec<Uuid> = nodes.keys().copied().collect();
         let rows = self
@@ -11944,9 +12168,10 @@ where
     /// The held steering a recall's steering list carries after the
     /// promoted rows, marked held (ADR-0080 d10, d14, d16): the key's own on
     /// the applicable nodes under `include_unreviewed`, and every author's
-    /// on an applicable node inside an in-progress subtree; never a
-    /// retirement, never one the scan held or has not scanned, and never at
-    /// an instant. Nearest the root first, then oldest first, as the
+    /// on an applicable node inside an in-progress subtree, and on `below`,
+    /// the nodes below the scope inside one; never a retirement, never one
+    /// the scan held or has not scanned; never called at an instant. Nearest
+    /// the root first, then oldest first, as the
     /// promoted rows. At most two listing reads, each only when it can
     /// serve a row.
     async fn held_steering(
@@ -11954,13 +12179,10 @@ where
         caller: &Caller,
         scope_ancestry: &[WorkspaceRecord],
         applicable: &[Uuid],
+        below: &[Uuid],
         include_unreviewed: bool,
         own_everywhere: bool,
-        req: &RecallRequest,
     ) -> Result<Vec<MemoryRecord>, AppError> {
-        if req.as_of.is_some() {
-            return Ok(Vec::new());
-        }
         let tenant_id = caller.key.tenant_id;
         let inside: Vec<Uuid> = (0..scope_ancestry.len())
             .filter(|&i| applicable.contains(&scope_ancestry[i].workspace_id))
@@ -11968,10 +12190,12 @@ where
                 caller.serves_others_held() && in_progress_root_in(&scope_ancestry[i..]).is_some()
             })
             .map(|i| scope_ancestry[i].workspace_id)
+            .chain(below.iter().copied())
             .collect();
+        let nodes: Vec<Uuid> = applicable.iter().chain(below).copied().collect();
         let filter = |scope: ListingScope| ListingFilter {
             scope,
-            subtree: Some(applicable.to_vec()),
+            subtree: Some(nodes.clone()),
             states: vec![StateClause::status(MemoryStatus::Held)],
             kinds: vec![MemoryKind::Steering],
             claim_key: None,
@@ -11981,6 +12205,7 @@ where
             anchor: crate::types::AnchorFilter::default(),
             author: None,
             as_of: None,
+            bodies: true,
         };
         let current = self.scanner.version().map(str::to_owned);
         let mut rows = Vec::new();
@@ -12026,12 +12251,12 @@ where
             .filter(|m| {
                 m.kind == MemoryKind::Steering
                     && served_unreviewed(m, self.scanner.version())
-                    && applicable.contains(&m.workspace_id)
+                    && nodes.contains(&m.workspace_id)
                     && seen.insert(m.memory_id)
             })
             .collect();
         held.sort_by(|a, b| {
-            let depth = |m: &MemoryRecord| applicable.iter().position(|n| *n == m.workspace_id);
+            let depth = |m: &MemoryRecord| nodes.iter().position(|n| *n == m.workspace_id);
             depth(a)
                 .cmp(&depth(b))
                 .then_with(|| a.created_at.as_str().cmp(b.created_at.as_str()))
@@ -12350,11 +12575,9 @@ where
                         ReadKind::Ordinary,
                     )
                     .await?;
-                // A released workspace serves its members alone (d6).
-                let released = self.release_rows(&caller, &bound, &[]).await?;
-                if released.workspaces.contains(&memory.workspace_id)
-                    && !released.ids.contains(&memory.memory_id)
-                {
+                // A released workspace serves its members alone (d6),
+                // read for this one claim (#550).
+                if self.release_serves(&caller, &bound, &memory).await? == Some(false) {
                     return Err(AppError::NotFound);
                 }
                 (
@@ -13488,6 +13711,7 @@ where
             version: target.version,
         };
         let successor = MemoryRecord {
+            decided_at: None,
             memory_id: successor_id,
             tenant_id: key.tenant_id,
             workspace_id: target.workspace_id,
@@ -13990,6 +14214,7 @@ where
         const VERB: &str = "brief_edge.ratify";
         let caller = self.authenticate_bearer(bearer).await?;
         let key = &caller.key;
+        refuse_disabled_person(key, VERB)?;
         require_admissible(key, Role::Reviewer, VERB)?;
         refuse_service(key, VERB)?;
         let request_digest = claim_edge_ratify_request_digest(edge_id)?;
@@ -14262,6 +14487,7 @@ where
         const VERB: &str = "claim_edge.ratify";
         let caller = self.authenticate_bearer(bearer).await?;
         let key = &caller.key;
+        refuse_disabled_person(key, VERB)?;
         require_admissible(key, Role::Reviewer, VERB)?;
         refuse_service(key, VERB)?;
 
@@ -14895,7 +15121,7 @@ where
         if target.pending_act.is_some() {
             return Err(AppError::AdminAct(AdminActRefusal::KeyPending));
         }
-        let (code, shown) = self.new_connect_code(oauth, key_id, ttl_secs);
+        let (code, mut shown) = self.new_connect_code(oauth, key_id, ttl_secs);
         let prev = self.head_at(tenant_id, head).await?;
         // An admin's mint is widening (ADR-0097 d5, d6): pending, the code
         // is shown once and voids, opens and lives nothing until a second
@@ -14927,6 +15153,12 @@ where
                     prev.as_ref(),
                 )
                 .await?;
+            // The answer names the act, so no caller reads a pending code
+            // as live or the key's earlier code as voided (#576).
+            shown.admin_act = Some(ActShown {
+                act_id: act.act_id(),
+                state: act.record.state,
+            });
             if act.pending() {
                 self.commit_with_act(Some(act), Vec::new()).await?;
                 return Ok(shown);
@@ -16146,6 +16378,7 @@ mod offered_instruction_tests {
 
     fn skill(status: MemoryStatus, is_tip: bool) -> MemoryRecord {
         MemoryRecord {
+            decided_at: None,
             memory_id: Uuid::from_u128(1),
             tenant_id: Uuid::from_u128(2),
             workspace_id: Uuid::from_u128(3),
