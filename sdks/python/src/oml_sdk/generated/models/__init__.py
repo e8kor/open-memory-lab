@@ -74,6 +74,8 @@ from .brief_edge_state import BriefEdgeState
 from .brief_proposal import BriefProposal
 from .brief_proposal_proposed_by import BriefProposalProposedBy
 from .brief_proposal_workspace import BriefProposalWorkspace
+from .brief_skipped_item import BriefSkippedItem
+from .brief_skipped_item_reason import BriefSkippedItemReason
 from .build import Build
 from .build_profile import BuildProfile
 from .bulk_verdict_request import BulkVerdictRequest
@@ -686,6 +688,8 @@ __all__ = (
     "BriefProposal",
     "BriefProposalProposedBy",
     "BriefProposalWorkspace",
+    "BriefSkippedItem",
+    "BriefSkippedItemReason",
     "Build",
     "BuildProfile",
     "BulkVerdictRequest",

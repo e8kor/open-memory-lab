@@ -488,10 +488,10 @@ Requires: a key used_by person that is not an admin key and carries no profile, 
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `mode` | `history` \| `release` | no | history is the default in a user root; release is refused until releases are built. |
+| `mode` | `history` \| `release` | no | history is the default in a user root and release elsewhere; release mode in a user root is request.validation, details.reason user_root. |
 | `recipients` | array of string | yes | At least one; the bundle is encrypted to each. |
-| `release` | string | no | A release label; refused until releases are built. |
-| `since` | string | no | A base release label; refused until releases are built. |
+| `release` | string | no | Release mode: the published release label to carry, the newest published release when absent. |
+| `since` | string | no | Release mode: a base release label; the bundle carries only the members that differ from it and the claim keys the release dropped. |
 
 **Responses.** `200` The encrypted bundle.; `415` 415 request.unsupported_media — the request body's media type is not the application/json the operation declares; not retryable as sent.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 

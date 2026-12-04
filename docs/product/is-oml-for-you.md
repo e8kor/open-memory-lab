@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-12-02
-answers: "who OML is for, the three audiences and the experience it aims for, what it gives and costs, when not to use it, and six short scenarios that use only built verbs"
+verified: 2026-12-03
+answers: "who OML is for, the three audiences and the experience it aims for, what it gives and costs, when not to use it, and seven short scenarios that use only built verbs"
 ---
 
 # Is OML a fit?
@@ -38,6 +38,7 @@ OML works as a memory provider on its own. Agents write, recall, fetch and repla
 
 - **Review effort.** A memory stays held until a reviewer acts. The organization supplies that capacity, usually a reviewing crew with a person as the fallback.
 - **A write that waits.** Other agents do not see a new memory right away. Its author reads it at once, marked unreviewed. Inside a workspace whose drafts a person made visible to everyone working there, teammates also recall unreviewed work, marked ([workspaces](../use/workspaces.md#in-progress-workspaces)).
+- **A release that waits.** Agents bound to `latest` read an approval only once a second person publishes the release that carries it. Agents that need it at once read at `tip` and skip that step ([releases and bindings](../concepts/releases-and-bindings.md)).
 - **Running a server.** Self-hosting needs PostgreSQL and backups; the optional lake takes a directory or an object store. A server someone else runs removes that work, at the price of trusting its operator ([install](../start/install.md)).
 
 ## When not to use OML
@@ -47,7 +48,7 @@ OML works as a memory provider on its own. Agents write, recall, fetch and repla
 - OML must extract memories from conversations on its own. It does not. Agents write what they choose to remember.
 - A profile builder, an answering service or a crew manager is needed. OML returns memories with their provenance and governs what crews remember, not what they do.
 
-## Six short scenarios
+## Seven short scenarios
 
 Each uses built verbs only. The full flows, with what is designed, are under [Scenarios](../scenarios/index.md).
 
@@ -84,6 +85,13 @@ Each uses built verbs only. The full flows, with what is designed, are under [Sc
 2. A second admin person confirms it with `oml admin confirm <act> --reason <why>`; in a tenant that has only ever had one admin person, the set takes effect at once, marked `sole_admin`.
 3. Every reader, contributor and reviewer key of the tenant now recalls the workspace's approved memories by default, marked public.
 4. `oml workspaces public clear` takes it back at once.
+
+**Release a workspace to production agents.**
+
+1. One person cuts a candidate with `oml workspaces release propose <workspace>`.
+2. A second person runs the workspace's tests with `oml workspaces test <workspace> --against candidate:<id>` and reads `oml workspaces impact <workspace> --candidate <id>`.
+3. That person publishes it with `oml workspaces release publish <workspace> <id> --label 1.0.0`.
+4. Agent keys bound to `latest` read 1.0.0 from their next request; `oml workspaces release withdraw` returns them to the previous release ([cut and publish a release](../guides/releases.md)).
 
 **Use OML from claude.ai or a phone.**
 
