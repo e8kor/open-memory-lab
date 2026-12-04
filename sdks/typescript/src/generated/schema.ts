@@ -8049,7 +8049,7 @@ export interface operations {
                              * @description The held write; null when skipped.
                              */
                             artifact_id: string | null;
-                            /** @description Why a key was skipped, not_promoted, erased, vocabulary or release_notes (a release's notes document, never retired; since v0.9.1); null for a write. */
+                            /** @description Why a key was skipped, not_promoted, erased, vocabulary or release_notes (a release's notes document the server wrote, never retired; a person's version at its key is retired like any claim; since v0.9.1); null for a write. */
                             reason: string | null;
                         }[];
                     };

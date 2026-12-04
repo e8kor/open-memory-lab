@@ -1478,7 +1478,7 @@ paths:
                         claim_key: { type: string }
                         action: { type: string, enum: [superseded, retired, skipped] }
                         artifact_id: { type: [string, 'null'], format: uuid, description: The held write; null when skipped. }
-                        reason: { type: [string, 'null'], description: 'Why a key was skipped, not_promoted, erased, vocabulary or release_notes (a release''s notes document, never retired; since v0.9.1); null for a write.' }
+                        reason: { type: [string, 'null'], description: 'Why a key was skipped, not_promoted, erased, vocabulary or release_notes (a release''s notes document the server wrote, never retired; a person''s version at its key is retired like any claim; since v0.9.1); null for a write.' }
         default: { $ref: '#/components/responses/Error' }
   /v2/workspaces/{workspace}/test-runs:
     post:
