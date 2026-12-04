@@ -91,7 +91,7 @@ where
             // A key linked to a disabled person reads as `latest` and runs
             // no test against the tip, whatever its binding (ADR-0085 R7
             // of 2026-12-03; #563).
-            Against::Tip if self.linked_person_disabled(&caller.key).await? => {
+            Against::Tip if caller.key.linked_person_disabled => {
                 return Err(AppError::AdminField {
                     field: "against",
                     message: "person_disabled: a key linked to a disabled person runs against a release, never the tip".to_owned(),

@@ -803,26 +803,6 @@ where
         Ok(out)
     }
 
-    /// Whether `key` is a tenant key whose accepted link names a person who
-    /// is disabled now: it reads as `latest` and runs no test against the
-    /// tip (ADR-0085 R7 of 2026-12-03; #563). `false` for a user key, whose
-    /// person's disable cuts it off, and for a key with no accepted link.
-    pub(crate) async fn linked_person_disabled(&self, key: &KeyRecord) -> Result<bool, AppError> {
-        let Some(root) = key.linked_user.filter(|_| key.user.is_none()) else {
-            return Ok(false);
-        };
-        let Some(person) = self
-            .journal
-            .workspace(key.tenant_id, root)
-            .await?
-            .filter(|w| w.user_root)
-            .map(|w| w.name)
-        else {
-            return Ok(false);
-        };
-        Ok(self.journal.person_disabled(key.tenant_id, &person).await?)
-    }
-
     /// Whether `key`, marked `reviewer_tip` and at `tip`, reads as `latest`
     /// because its issuer's person no longer qualifies (R4 of 2026-12-01):
     /// that person, `issuer_person`, is neither a live admin person nor
@@ -831,8 +811,9 @@ where
     /// default workspace, never qualifies. `false` for every other key.
     pub(crate) async fn reviewer_tip_lapsed(&self, key: &KeyRecord) -> Result<bool, AppError> {
         // A tenant key linked to a disabled person reads as `latest` too,
-        // its items marked as R4's are (R7 of 2026-12-03; #563).
-        if key.binding.binding == Binding::Tip && self.linked_person_disabled(key).await? {
+        // its items marked as R4's are (R7 of 2026-12-03; #563); the store
+        // read the person's state with the key (#587).
+        if key.binding.binding == Binding::Tip && key.linked_person_disabled {
             return Ok(true);
         }
         if !key.binding.reviewer_tip || key.binding.binding != Binding::Tip {
@@ -1163,15 +1144,20 @@ where
             .map(|k| k.key_id)
             .collect();
         // R7 of 2026-12-03: a tenant key at `tip` linked to a disabled
-        // person reads as latest, named on R4's line (#563).
-        for key in self.journal.live_reading_keys(tenant_id).await? {
-            if key.binding.binding == Binding::Tip
-                && !key.binding.reviewer_tip
-                && self.linked_person_disabled(&key).await?
-            {
-                out.reviewer_tip_lapsed.push(key.key_id);
-            }
-        }
+        // person reads as latest, named on R4's line (#563); each key
+        // carries its person's state from the one read of the keys (#587).
+        out.reviewer_tip_lapsed.extend(
+            self.journal
+                .live_reading_keys(tenant_id)
+                .await?
+                .iter()
+                .filter(|k| {
+                    k.binding.binding == Binding::Tip
+                        && !k.binding.reviewer_tip
+                        && k.linked_person_disabled
+                })
+                .map(|k| k.key_id),
+        );
         // R4 of 2026-12-01: a key whose issuer's person no longer
         // qualifies reads as latest, named on its own line.
         for key in tip_agents.iter().filter(|k| k.binding.reviewer_tip) {

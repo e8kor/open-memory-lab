@@ -1334,6 +1334,7 @@ fn fold_poc_event(
                     suspended: None,
                     issuer_person: None,
                     binding: oml_domain::binding::KeyBinding::default(),
+                    linked_person_disabled: false,
                 },
             );
         }
@@ -6843,7 +6844,7 @@ impl JournalStore for MemStore {
                 if key.revoked_at.is_some() {
                     return Ok(None);
                 }
-                return Ok(Some(key.clone()));
+                return Ok(Some(served_key(&state, key)));
             }
         }
         Ok(None)
@@ -6871,7 +6872,7 @@ impl JournalStore for MemStore {
                     .keys
                     .get(key_id)
                     .filter(|k| k.revoked_at.is_none())
-                    .map(|k| (k.clone(), until.clone())));
+                    .map(|k| (served_key(&state, k), until.clone())));
             }
         }
         Ok(None)
@@ -7004,7 +7005,7 @@ impl JournalStore for MemStore {
             return Ok(None);
         };
         let state = tenant.lock().expect("tenant lock");
-        Ok(state.keys.get(&key_id).cloned())
+        Ok(state.keys.get(&key_id).map(|k| served_key(&state, k)))
     }
 
     async fn key_references(
@@ -7755,9 +7756,35 @@ impl MemStore {
             return Vec::new();
         };
         let state = state.lock().expect("tenant lock");
-        let mut keys: Vec<KeyRecord> = state.keys.values().filter(|k| keep(k)).cloned().collect();
+        let mut keys: Vec<KeyRecord> = state
+            .keys
+            .values()
+            .filter(|k| keep(k))
+            .map(|k| served_key(&state, k))
+            .collect();
         keys.sort_by(|a, b| a.name.cmp(&b.name));
         keys
+    }
+}
+
+/// `key` as a read serves it, with `linked_person_disabled` read off its
+/// linked user root's person, as the Postgres store reads it with the key
+/// (ADR-0085 R7 of 2026-12-03; #587).
+fn served_key(state: &TenantState, key: &KeyRecord) -> KeyRecord {
+    let linked_person_disabled = key
+        .linked_user
+        .filter(|_| key.user.is_none())
+        .and_then(|root| state.workspaces.get(&root))
+        .filter(|w| w.user_root)
+        .is_some_and(|w| {
+            state
+                .web_entries
+                .values()
+                .any(|e| e.user == w.name && e.disabled_at.is_some())
+        });
+    KeyRecord {
+        linked_person_disabled,
+        ..key.clone()
     }
 }
 

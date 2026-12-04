@@ -824,6 +824,7 @@ pub fn key_record(tenant_id: Uuid, key_id: Uuid, role: Role, issued_by: Option<U
         suspended: None,
         issuer_person: None,
         binding: oml_app::domain::binding::KeyBinding::default(),
+        linked_person_disabled: false,
     }
 }
 
@@ -3132,6 +3133,7 @@ pub async fn journal_key_lookup_by_hash<S: JournalStore>(store: &S) {
         suspended: None,
         issuer_person: None,
         binding: oml_app::domain::binding::KeyBinding::default(),
+        linked_person_disabled: false,
     };
     rig.commit(
         store,
@@ -11430,6 +11432,109 @@ pub async fn a_public_set_folds_the_flag_and_every_access_read_names_the_public_
     );
 }
 
+/// A tenant key linked to a person reads with that person's disabled state
+/// on a key read, by id and by its value.
+/// It reads `false` while the person is enabled and once enabled again, so
+/// resolving the key answers ADR-0085 R7 with no call more (#587).
+pub async fn a_linked_tenant_key_reads_with_its_persons_disabled_state<S: JournalStore>(
+    store: &S,
+) {
+    use oml_app::types::WebEntry;
+    let mut rig = ChainRig::new(587);
+    rig.seed_chain(store, 0).await;
+    let t = rig.tenant_id;
+    let universe = workspace_record(t, Uuid::from_u128(0x5870), None, "universe");
+    let pat = WorkspaceRecord {
+        user_root: true,
+        ..workspace_record(
+            t,
+            Uuid::from_u128(0x5871),
+            Some(universe.workspace_id),
+            "pat",
+        )
+    };
+    for w in [universe, pat.clone()] {
+        rig.create_workspace(store, w).await;
+    }
+    rig.commit(
+        store,
+        event_types::WEB_EMAIL_ALLOWED,
+        json!({ "user": "pat", "admin": false }),
+        MetadataFold::WebEmailAllowed(WebEntry {
+            tenant_id: t,
+            email: oml_app::domain::web::Email::parse("pat@example.com").expect("an email"),
+            user: name("pat"),
+            admin: false,
+            google_subject: None,
+            github_subject: None,
+            added_by: Uuid::from_u128(0x5872),
+            terms_version: None,
+            disabled_at: None,
+            pending: false,
+        }),
+        None,
+    )
+    .await
+    .expect("pat's entry");
+    let key = KeyRecord {
+        used_by: UsedBy::Person,
+        ..key_record(t, Uuid::from_u128(0x5873), Role::Reader, None)
+    };
+    rig.issue_key(store, key.clone()).await;
+    rig.commit(
+        store,
+        event_types::KEY_LINKED_PERSON,
+        json!({ "key_id": key.key_id.to_string() }),
+        MetadataFold::KeyLinked {
+            key_id: key.key_id,
+            user_root: Some(pat.workspace_id),
+            accepted: false,
+        },
+        None,
+    )
+    .await
+    .expect("the pending link");
+    rig.commit(
+        store,
+        event_types::KEY_LINK_ACCEPTED,
+        json!({ "key_id": key.key_id.to_string() }),
+        MetadataFold::KeyLinkAccepted {
+            key_id: key.key_id,
+            user_root: pat.workspace_id,
+        },
+        None,
+    )
+    .await
+    .expect("pat accepts");
+    let hash = key.key_hash.clone().expect("a bearer key's hash");
+    let reads = || async {
+        let by_id = store.key(t, key.key_id).await.expect("read").expect("key");
+        let by_value = store.key_by_hash(&hash).await.expect("read").expect("key");
+        [by_id.linked_person_disabled, by_value.linked_person_disabled]
+    };
+    assert_eq!(reads().await, [false; 2], "pat is enabled");
+    rig.commit(
+        store,
+        event_types::WEB_USER_DISABLED,
+        json!({ "user": "pat" }),
+        MetadataFold::UserDisabled { user: name("pat") },
+        None,
+    )
+    .await
+    .expect("pat is disabled");
+    assert_eq!(reads().await, [true; 2], "pat is disabled");
+    rig.commit(
+        store,
+        event_types::WEB_USER_ENABLED,
+        json!({ "user": "pat" }),
+        MetadataFold::UserEnabled { user: name("pat") },
+        None,
+    )
+    .await
+    .expect("pat is enabled");
+    assert_eq!(reads().await, [false; 2], "pat is enabled again");
+}
+
 /// A contest's restoration of an admin entry, un-flagged or removed, keeps
 /// the `admin_since` the act took away rather than the restoration's time,
 /// on both the change and the re-insertion (ADR-0097 d8, d11; #536).
@@ -11888,6 +11993,10 @@ where
     )
     .await;
     Box::pin(a_console_link_waits_on_its_persons_acceptance(
+        &new_store().await,
+    ))
+    .await;
+    Box::pin(a_linked_tenant_key_reads_with_its_persons_disabled_state(
         &new_store().await,
     ))
     .await;

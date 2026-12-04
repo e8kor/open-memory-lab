@@ -353,13 +353,12 @@ async fn a_session_keys_read_resolves_its_caller_on_the_gates_access_once_and_a_
     assert_eq!(by_session.status, StatusCode::OK, "{}", by_session.body);
     // The admin read's person gate reads a linked key's person off its
     // user root, one call, and a session's off its user, none (ADR-0097
-    // d16). A tenant key linked to a person and bound to `tip` also asks
+    // d16). A tenant key linked to a person and bound to `tip` also needs
     // whether that person is disabled, so it reads as `latest` (ADR-0085
-    // R7; #563): its user root and the person's state, two calls more; a
-    // session key is the person's own and asks nothing. Folding that into
-    // the key's resolution is #587.
+    // R7; #563): the key's resolution reads it with the key, no call more
+    // (#587).
     assert_eq!(
-        by_session.store_calls() + 3,
+        by_session.store_calls() + 1,
         by_value.store_calls(),
         "{} / {}",
         by_session.line,

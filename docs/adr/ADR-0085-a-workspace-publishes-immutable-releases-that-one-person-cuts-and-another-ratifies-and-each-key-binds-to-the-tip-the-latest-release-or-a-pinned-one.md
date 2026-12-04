@@ -1228,6 +1228,17 @@ keys as ADR-0097 does for admin keys.
     refused `agent_not_at_tip` (ADR-0086 d2). (3) A user key under the person's own root is
     already cut off by the disable (ADR-0068 d8) and is not read here.
   - **Cost.** A linked tenant key's request reads its person's root and disabled state, two store
-    reads that only linked keys pay.
+    reads that only linked keys pay. *Superseded by the note of 2026-12-04 below (#587):* the
+    store reads the state with the key, at no call more.
   - *Rejected:* suspending the keys, the recommendation, which ends reads that `latest` still
     serves.
+
+## Note of 2026-12-04: R7's person state is read with the key (#587)
+
+A build note, no new decision: R7's reading stands, and where it is read moves. The key read that
+loads `linked_user` also reads whether that root's person is disabled, and the key record carries
+it as `linked_person_disabled`, never stored. Resolving a key by its value, by id or in a listing
+therefore costs no store call more than before R7, and the doctor's `binding.reviewer_tip_lapsed`
+reads the flag off the one read of the tenant's reading keys. On PostgreSQL the key is resolved
+by its hash before the tenant is set, when row security hides the person's root and entry, so a
+linked tenant key's state is read again under its tenant inside the same store call.
