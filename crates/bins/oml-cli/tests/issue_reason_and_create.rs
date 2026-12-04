@@ -1,5 +1,5 @@
 //! `--reason` and `--create` on `oml keys issue-agent`, and `--reason` on
-//! `oml keys issue`, through the real binary (ADR-0097 d26, d31): each
+//! `oml keys issue` and `oml keys connect-code`, through the real binary (ADR-0097 d26, d31): each
 //! verb sends the reason it is given in the issuance body, and with stdin
 //! not a terminal and no reason it sends none and asks for nothing. The
 //! fixture records the body and answers a canned pending issuance.
@@ -49,8 +49,40 @@ async fn fixture() -> (String, Seen) {
             })),
         )
     }
+    /// `POST /v2/keys/{key}/connect-codes` as a tenant with two admin
+    /// persons answers it: a mint without a reason is refused by name, and
+    /// one with a reason is shown its code, which waits on the second
+    /// admin person (ADR-0097 d5, d6, d26).
+    async fn connect_codes(
+        State(seen): State<Seen>,
+        Json(body): Json<Value>,
+    ) -> (StatusCode, Json<Value>) {
+        seen.lock().expect("lock").push(body.clone());
+        if body.get("reason").is_none() {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({
+                    "error": {
+                        "code": "request.validation",
+                        "message": "this admin act waits on a second admin person, and requires a reason",
+                        "details": { "field": "/reason", "reason": "required" },
+                    }
+                })),
+            );
+        }
+        (
+            StatusCode::CREATED,
+            Json(json!({
+                "code_id": "00000000-0000-4000-8000-0000000000c0",
+                "code": "7KQ2-M9XD-4TPA",
+                "expires_at": "2026-12-03T14:13:00Z",
+                "connector_url": "https://oml.example.com/mcp",
+            })),
+        )
+    }
     let router = axum::Router::new()
         .route("/v2/keys", post(keys))
+        .route("/v2/keys/{key}/connect-codes", post(connect_codes))
         .with_state(seen.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -209,5 +241,45 @@ async fn issue_agent_refuses_create_on_a_reader_key_and_sends_nothing() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("--create needs a write grant"), "{stderr}");
     assert!(seen.lock().expect("lock").is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// On a tenant with two admin persons an admin's connect code waits on the
+/// second and requires a reason: `oml keys connect-code --reason` sends it
+/// and prints the code, and without one, off a terminal, it sends none and
+/// the refusal names the missing reason (ADR-0097 d26; #569).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keys_connect_code_sends_its_reason_on_a_two_admin_tenant() {
+    let (url, seen) = fixture().await;
+    let dir = scratch("connect-code-reason");
+    let out = oml(
+        &url,
+        &dir,
+        &[
+            "keys",
+            "connect-code",
+            "claude-mobile",
+            "--reason",
+            "a new phone",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("7KQ2-M9XD-4TPA"),
+        "{stderr}"
+    );
+    let out = oml(&url, &dir, &["keys", "connect-code", "claude-mobile"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        !stderr.contains("Reason for"),
+        "no prompt off a terminal: {stderr}"
+    );
+    assert!(stderr.contains("reason"), "{stderr}");
+    let sent = seen.lock().expect("lock").clone();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0]["reason"], "a new phone", "{}", sent[0]);
+    assert!(sent[1].get("reason").is_none(), "{}", sent[1]);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -6185,6 +6185,7 @@ async fn an_admin_key_reading_a_workspace_sees_no_claim_content() {
                 cursor: None,
                 author: None,
                 as_of: None,
+                bodies: true,
             },
         )
         .await
@@ -17342,6 +17343,7 @@ async fn listed(app: &TestApp, key: &str, crew: &str) -> Vec<Uuid> {
             cursor: None,
             author: None,
             as_of: None,
+            bodies: true,
         },
     )
     .await
@@ -17999,6 +18001,7 @@ async fn an_agent_withdraws_its_own_held_version_and_it_leaves_the_review_queue(
                 anchor: oml_app::types::AnchorFilter::default(),
                 author: None,
                 as_of: None,
+                bodies: true,
             },
         )
         .await
@@ -18769,6 +18772,65 @@ async fn a_demoted_or_erased_skill_is_not_offered_and_the_erasure_keeps_its_name
         Some(&skill_fields("lint")),
         "the name and description stay"
     );
+}
+
+/// The rescan window names each skill whose bare command an unreviewed
+/// held successor of a demoted version takes, by workspace and name, for
+/// doctor's `skill.held_successor_stranded`; a held successor of a
+/// promoted tip is not named (ADR-0080 R21; #481).
+#[tokio::test]
+async fn the_rescan_names_a_skill_a_held_successor_of_a_demoted_version_serves_bare() {
+    let store = MemStore::new();
+    let app = app_over(store.clone());
+    let (boot, crew) = fix_tenant(&app).await;
+    let admin = &boot.admin_key.value;
+    let writer = agent(&app, admin, "wanda", crew).await;
+    let reviewer = issue(&app, admin, Role::Reviewer, "dana", crew).await;
+    let successor_of = |idem: &'static str, target: Uuid, name: &'static str| {
+        let app = &app;
+        let writer = writer.value.clone();
+        async move {
+            app.supersede(
+                &writer,
+                &SupersedeRequest {
+                    kind_fields: Some(skill_fields(name)),
+                    ..supersede_req(idem, target, "Run the revised script.")
+                },
+            )
+            .await
+            .expect("a held successor")
+            .receipt
+            .memory_id
+        }
+    };
+    let deploy = promoted(
+        &app,
+        &writer.value,
+        &reviewer.value,
+        &skill_named("s1", "deploy", "Run the deploy script.", crew),
+    )
+    .await;
+    let lint = promoted(
+        &app,
+        &writer.value,
+        &reviewer.value,
+        &skill_named("s2", "lint", "Run the linter.", crew),
+    )
+    .await;
+    successor_of("s1-v2", deploy, "deploy").await;
+    successor_of("s2-v2", lint, "lint").await;
+    demote(&app, admin.as_str(), deploy)
+        .await
+        .expect("the admin demotes the skill");
+    let report = app.rescan(admin.as_str(), 0, 10).await.expect("the window");
+    assert_eq!(report.held_successors_stranded, 1);
+    let named: Vec<&str> = report
+        .stranded_skills
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(named, ["deploy"], "lint's successor waits on its tip");
+    assert_eq!(report.stranded_skills[0].workspace, "universe.crew");
 }
 
 /// A skill whose row changed between the set's read and the body's read is
@@ -21023,27 +21085,33 @@ async fn a_previous_value_in_its_grace_runs_no_key_act() {
         .expect("the new value admits an email");
 }
 
-/// An admin rotates its own admin key and a tenant key that names no user,
-/// and another admin's key is refused by name until ADR-0097's
-/// confirmation lands (ADR-0096 d13, the operator's decision of
-/// 2026-11-25).
+/// An admin rotates its own admin key and a tenant key that names no user
+/// at once, and another admin's key as the widening act `rotate_held_key`,
+/// at once and marked in a tenant that has only ever had one admin person
+/// (ADR-0096 d13; ADR-0097 d14, amendment of 2026-12-03, answer 32).
 #[tokio::test]
-async fn an_admin_rotates_its_own_key_and_a_tenant_key_and_never_another_admins_key() {
+async fn an_admin_rotates_its_own_key_and_a_tenant_key_and_another_admins_key_as_a_held_rotation() {
     let (app, _) = rotation_app(MemStore::new());
     let (boot, crew) = tenant(&app).await;
     let admin = boot.admin_key.value.as_str();
     let ana = agent(&app, admin, "ana", crew).await;
     let second = issue_with(&app, admin, Role::Admin, "second-admin", vec![]).await;
-    app.rotate_key(admin, ana.key_id.into(), None)
+    let plain = app
+        .rotate_key(admin, ana.key_id.into(), None)
         .await
         .expect("a tenant key");
-    match app.rotate_key(admin, second.key_id.into(), None).await {
-        Err(AppError::KeyRotation(refusal)) => assert_eq!(refusal.reason(), "not_admins_key"),
-        other => panic!("{other:?}"),
-    }
-    app.rotate_key(second.value.as_str(), second.key_id.into(), None)
+    assert_eq!(plain.admin_act, None, "a tenant key's rotation is neutral");
+    let own = app
+        .rotate_key(second.value.as_str(), second.key_id.into(), None)
         .await
         .expect("the second admin rotates its own key");
+    assert_eq!(own.admin_act, None);
+    let held = app
+        .rotate_key(admin, second.key_id.into(), None)
+        .await
+        .expect("another admin's key, at once under sole_admin");
+    let (_, state) = held.admin_act.expect("a held rotation is an admin act");
+    assert_eq!(state.as_str(), "effective");
     app.rotate_key(admin, boot.admin_key.key_id.into(), None)
         .await
         .expect("an admin rotates its own key");

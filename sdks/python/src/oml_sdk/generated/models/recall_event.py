@@ -7,6 +7,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 
 from ..models.recall_event_access import RecallEventAccess
+from ..models.recall_event_kind import RecallEventKind
 
 if TYPE_CHECKING:
     from ..models.recall_event_hits_item import RecallEventHitsItem
@@ -18,9 +19,12 @@ T = TypeVar("T", bound="RecallEvent")
 
 @_attrs_define
 class RecallEvent:
-    """One recall as recorded (ADR-0054 d2).
+    """One recall, or one MCP resources/read, as recorded (ADR-0054 d2;
 
     Attributes:
+        kind (RecallEventKind): recall, or resource_read for an MCP resources/read of a document or a skill: its
+            pipeline is resources-read, its access none, its query_digest the URI's, its one hit the version served, its
+            query_text always null, and it takes no label (#479). Since v0.9.1.
         recall_id (UUID):
         created_at (str):
         key_id (UUID):
@@ -34,6 +38,7 @@ class RecallEvent:
         labels (list[RecallEventLabelsItem]):
     """
 
+    kind: RecallEventKind
     recall_id: UUID
     created_at: str
     key_id: UUID
@@ -47,6 +52,8 @@ class RecallEvent:
     labels: list[RecallEventLabelsItem]
 
     def to_dict(self) -> dict[str, Any]:
+        kind = self.kind.value
+
         recall_id = str(self.recall_id)
 
         created_at = self.created_at
@@ -80,6 +87,7 @@ class RecallEvent:
 
         field_dict.update(
             {
+                "kind": kind,
                 "recall_id": recall_id,
                 "created_at": created_at,
                 "key_id": key_id,
@@ -102,6 +110,8 @@ class RecallEvent:
         from ..models.recall_event_labels_item import RecallEventLabelsItem
 
         d = dict(src_dict)
+        kind = RecallEventKind(d.pop("kind"))
+
         recall_id = UUID(d.pop("recall_id"))
 
         created_at = d.pop("created_at")
@@ -140,6 +150,7 @@ class RecallEvent:
             labels.append(labels_item)
 
         recall_event = cls(
+            kind=kind,
             recall_id=recall_id,
             created_at=created_at,
             key_id=key_id,

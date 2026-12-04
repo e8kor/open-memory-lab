@@ -1894,9 +1894,10 @@ async fn startup_names(
     startup_names_check(store, tenants).await?;
     // The upgrade window: every service admin key is converted to a
     // maintenance key, every other admin key with no accepted link and no
-    // link pending is suspended, and one suspended so past thirty days
-    // revoked, before the lead serves (ADR-0097 d21, the production
-    // migration; D27 of 2026-11-28).
+    // link pending is suspended, one suspended so past thirty days
+    // revoked, and every open investigation of a key that counts as no
+    // person closed, before the lead serves (ADR-0097 d16, d21, the
+    // production migration; D27 of 2026-11-28; #537).
     let sweep = app
         .suspend_unlinked_admin_keys(tenants)
         .await
@@ -1905,6 +1906,33 @@ async fn startup_names(
         eprintln!(
             "oml-server: {} service admin keys converted to maintenance keys at start (ADR-0097 d18)",
             sweep.converted
+        );
+    }
+    // Today is a day the server ran (ADR-0097 d19; answer 35 of
+    // 2026-12-03).
+    app.record_heartbeat()
+        .await
+        .map_err(|e| format!("auth.heartbeat: {e}"))?;
+    // The root-reach row: grants in another person's root wait on a
+    // pending act, and connections from admin-minted codes there end
+    // (ADR-0097, the production migration; amendment of 2026-12-03,
+    // answer 34).
+    let reach = app
+        .pend_root_reach(tenants)
+        .await
+        .map_err(|e| format!("admin.root_reach_upgrade: {e}"))?;
+    if reach.grants_pended + reach.connections_revoked > 0 {
+        eprintln!(
+            "oml-server: {} keys' grants in another person's root wait on a second admin person, \
+             and {} connections from admin-minted connect codes were revoked, at start (ADR-0097)",
+            reach.grants_pended, reach.connections_revoked
+        );
+    }
+    if sweep.investigations_closed > 0 {
+        eprintln!(
+            "oml-server: {} open investigations closed at start, their keys counting as no person \
+             (ADR-0097 d16)",
+            sweep.investigations_closed
         );
     }
     if sweep.suspended + sweep.revoked > 0 {

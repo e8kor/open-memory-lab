@@ -237,7 +237,7 @@ export interface paths {
         };
         /**
          * One node — id, parent, derived path, status, crew record — with the calling key's view of it.
-         * @description Requires: reader effective access (access.not_found otherwise), or the admin key role, which reads the structure of every workspace in its tenant without grants and never claim content — for an admin key every child and edge is present and my_effective_verbs is empty (docs/architecture/roles-and-keys.md, permission matrix footnote 6; ADR-0026 d15). children, my_effective_verbs and permission_epoch are relative to the calling key: children (ordered by path_leaf, then id) and edges (ordered by edge_id) outside read access are absent; my_effective_verbs is the union over the grant roles effective on the node (the effective-verbs table in docs/architecture/roles-and-keys.md), with remember for a person's session reviewer key where it holds reviewer and reader outside its person's own root (ADR-0082 d11, d10), create_workspace for a contributor key that names a user on a node inside that user's root where it holds submitter, and propose_brief for a contributor key holding submitter or a reviewer key holding reviewer (ADR-0095 d8; since v0.8.5); permission_epoch is the calling key's permission epoch as declared in docs/architecture/workspaces.md (ADR-0025 d14). One call carries all of it.
+         * @description Requires: reader effective access (access.not_found otherwise), or the admin key role, which reads the structure of every workspace in its tenant without grants and never claim content — for an admin key every child and edge is present and my_effective_verbs is empty (docs/architecture/roles-and-keys.md, permission matrix footnote 6; ADR-0026 d15). children, my_effective_verbs and permission_epoch are relative to the calling key: children (ordered by path_leaf, then id) and edges (ordered by edge_id) outside read access are absent; my_effective_verbs is the union over the grant roles effective on the node (the effective-verbs table in docs/architecture/roles-and-keys.md), with remember for a person's session reviewer key where it holds reviewer and reader outside its person's own root (ADR-0082 d11, d10), create_workspace for a contributor key that names a user on a node inside that user's root where it holds submitter, and propose_brief for a contributor key holding submitter or a reviewer key holding reviewer (ADR-0095 d8; since v0.8.5); permission_epoch is the calling key's permission epoch as declared in docs/architecture/workspaces.md (ADR-0025 d14). One call carries all of it. A latest or pinned key reads the brief through its binding: a brief member in a protected or frozen workspace of the key's scope with approved content and no published release refuses the whole read with 409 release.none_published, as recall does there (ADR-0085 d6, D2; since v0.9.0).
          */
         get: operations["getWorkspace"];
         put?: never;
@@ -1219,7 +1219,7 @@ export interface paths {
         put?: never;
         /**
          * Give a bearer key a new value; the previous one stops at once or after a grace of at most 24 hours.
-         * @description Requires: the key itself, so an agent rolls its own secret; an admin key role in the key's tenant, a person's <user>-admin session key included, for its own admin key and for a tenant key that is not an admin key and names no person, neither as a user key nor by a link; or a person's <user>-web session key for that person's own contributor, reader and submitter keys. An admin naming another admin's key is request.validation with details.reason not_admins_key, and naming a key of a person in_persons_root, until v0.8.6 adds ADR-0097's confirmation; a person's session naming a reviewer or curator key of theirs is not_persons_role (the operator's decision of 2026-11-25). A <user>-web session key that carries a denial rotates nothing: access.verb_ceiling with details.reason session_key_denied (ADR-0070 d2). A caller that authenticated with a key's previous value, inside its grace, rotates nothing: access.verb_ceiling with details.reason previous_value, so whoever holds an old value cannot outlive its grace. Any other caller is access.verb_ceiling, and a person's session naming another person's key is access.not_found. The key keeps its id, name, grants, denials, limits, links, crew and history; only its value changes. grace_seconds, 0 to 86400, keeps the previous value authenticating until previous_valid_until; omitted or 0, it stops at once, and a later rotation ends any earlier grace. A session key, a connector key (mint a new connect code instead), a revoked key, a cut-off key and an expired key are request.validation with details.field key and details.reason session_key, connector_key, revoked, cut_off or expired; rotated_at is the key.rotated event's instant and previous_valid_until that instant plus the grace; a longer grace is details.field /grace_seconds, details.reason grace_too_long. The value is answered once: the Idempotency-Key is claimed for the caller before the rotation, so a resubmission under it answers the recorded response without value, with Idempotency-Replay: true, and rotates nothing again. Journalled as key.rotated with the key, the rotating key and previous_valid_until, never a value or a hash. While a grace is open, the key's whoami serves rotation_grace_until and oml doctor prints key.rotation_grace_open (ADR-0096 d13, the operator's decision of 2026-11-25). Since v0.8.5.
+         * @description Requires: the key itself, so an agent rolls its own secret; an admin key role in the key's tenant, a person's <user>-admin session key included, for its own admin key and for a tenant key that is not an admin key and names no person, neither as a user key nor by a link; or a person's <user>-web session key for that person's own contributor, reader and submitter keys. An admin naming another admin person's key, or a key of a person (a user key, or one linked or with a link pending), takes the widening admin act rotate_held_key (ADR-0097 d14; amendment of 2026-12-03, answer 32; since v0.9.1): outside sole_admin it requires reason and waits on a second admin person who counts, the key's own person among them; the answer then carries admin_act {act_id, state: pending_confirmation}, and its value, shown once here, authenticates nothing until confirmed, while the key's own value keeps working. The confirmation applies the rotation, its grace running from the confirmation, and is refused request.validation with details.reason changed_since once the key has a new value since or no longer takes one; the key's person gets a root_reach notice when the rotation takes effect. Under sole_admin it takes effect at once, marked, and a decline restores the previous value while the key still holds the new one. A person's session naming a reviewer or curator key of theirs is not_persons_role (the operator's decision of 2026-11-25). A <user>-web session key that carries a denial rotates nothing: access.verb_ceiling with details.reason session_key_denied (ADR-0070 d2). A caller that authenticated with a key's previous value, inside its grace, rotates nothing: access.verb_ceiling with details.reason previous_value, so whoever holds an old value cannot outlive its grace. Any other caller is access.verb_ceiling, and a person's session naming another person's key is access.not_found. The key keeps its id, name, grants, denials, limits, links, crew and history; only its value changes. grace_seconds, 0 to 86400, keeps the previous value authenticating until previous_valid_until; omitted or 0, it stops at once, and a later rotation ends any earlier grace. A session key, a connector key (mint a new connect code instead), a revoked key, a cut-off key and an expired key are request.validation with details.field key and details.reason session_key, connector_key, revoked, cut_off or expired; rotated_at is the key.rotated event's instant and previous_valid_until that instant plus the grace; a longer grace is details.field /grace_seconds, details.reason grace_too_long. The value is answered once: the Idempotency-Key is claimed for the caller before the rotation, so a resubmission under it answers the recorded response without value, with Idempotency-Replay: true, and rotates nothing again. Journalled as key.rotated with the key, the rotating key and previous_valid_until, never a value or a hash. While a grace is open, the key's whoami serves rotation_grace_until and oml doctor prints key.rotation_grace_open (ADR-0096 d13, the operator's decision of 2026-11-25). Since v0.8.5.
          */
         post: operations["rotateKey"];
         delete?: never;
@@ -2309,7 +2309,7 @@ export interface paths {
         put?: never;
         /**
          * A second admin person confirms a pending widening act, which takes effect in this commit.
-         * @description Requires: admin key role, a key that counts as a live admin person of the tenant: a <user>-admin session key, or an admin key linked to its person (ADR-0097 d5, d11). The act's effect applies in the confirmation's commit: a pending key's grants and connect code, a grant, a raised limit. Refused with request.validation, details.field act and details.reason: not_pending (the act took effect or was settled), expired (pending seven days; a late confirm never revives it), own_act (the key counts as the person who took the act), not_admin_person (the key counts as no live admin person) or too_new (that person's admin flag was accepted less than seven days before the act). reason is required and scanned, and the act keeps it as confirm_reason; a confirmation without one is refused request.validation with details.field /reason and details.reason required (ADR-0097 d26; amendment of 2026-11-27, answer 18). An act the tenant does not hold is access.not_found. Journalled as admin.act with state confirmed, confirmed_by_person and confirm_reason. Since v0.8.6.
+         * @description Requires: admin key role, a key that counts as a live admin person of the tenant: a <user>-admin session key, or an admin key linked to its person (ADR-0097 d5, d11); or, for an act whose target names in_progress nodes, any key that counts as a person holding reviewer on each of them, on the node or an ancestor, who is neither the actor nor the admin person who confirmed it (ADR-0097 d5, amendment of 2026-12-03; since v0.9.1). Such an act waits on both confirmations, in either order: the first is journalled as admin.act with the state unchanged and kept in effect.confirmations, and the act applies at the second; an admin person who would confirm it after a second admin person already has is refused request.validation, details.reason reviewer_required. GET /v2/admin/acts?to_confirm=true answers such a reviewer person the acts that wait on them. The act's effect applies in the confirmation's commit: a pending key's grants and connect code, a grant, a raised limit. Refused with request.validation, details.field act and details.reason: not_pending (the act took effect or was settled), expired (pending seven days; a late confirm never revives it), own_act (the key counts as the person who took the act), not_admin_person (the key counts as no live admin person) or too_new (that person's admin flag was accepted less than seven days before the act). reason is required and scanned, and the act keeps it as confirm_reason; a confirmation without one is refused request.validation with details.field /reason and details.reason required (ADR-0097 d26; amendment of 2026-11-27, answer 18). An act the tenant does not hold is access.not_found. Journalled as admin.act with state confirmed, confirmed_by_person and confirm_reason. Since v0.8.6.
          */
         post: operations["confirmAdminAct"];
         delete?: never;
@@ -3316,15 +3316,15 @@ export interface components {
         ErrorCode: "auth.missing" | "auth.invalid" | "access.verb_ceiling" | "admin.investigation_required" | "admin.read_requires_person" | "admin.fix_requires_person" | "gate.override_not_ratifier" | "gate.run_scope_insufficient" | "admin.fix_target_not_promoted" | "admin.fix_held_by_scan" | "admin.fix_superseded" | "admin.fix_not_revertible" | "admin.fix_settled" | "access.grant_refused" | "access.not_found" | "access.author_only" | "access.issuer_ceiling" | "access.role_exclusive" | "access.banned" | "request.validation" | "request.idempotency_key_required" | "request.payload_too_large" | "request.workspace_unresolved" | "request.unsupported_media" | "oauth.client_invalid" | "oauth.redirect_refused" | "oauth.pkce_required" | "oauth.resource_mismatch" | "oauth.authorization_expired" | "oauth.connect_code_invalid" | "oauth.authorization_code_invalid" | "oauth.refresh_invalid" | "oauth.origin_refused" | "oauth.attach_refused" | "oauth.connect_refused" | "idempotency.in_progress" | "idempotency.digest_mismatch" | "submission.scan_veto" | "submission.format_invalid" | "submission.attachment_missing" | "submission.simulation_id_required" | "submission.lineage_required" | "submission.tip_conflict" | "submission.version_conflict" | "submission.claim_key_conflict" | "submission.similar_exists" | "submission.universe_refused" | "submission.user_root_refused" | "workspace.frozen" | "workspace.in_progress_refused" | "workspace.held_remaining" | "workspace.admin_key_under_root" | "workspace.public_refused" | "workspace.release_refused" | "operator.recover_refused" | "workspace.transition_refused" | "review.author_in_lineage" | "review.person_required" | "review.ratifier_is_proposer" | "review.serve_invalid" | "release.none_published" | "simulation.audience_refused" | "simulation.ended" | "simulation.taint_refused" | "simulation.tip_refused" | "vocab.cycle_refused" | "vocab.prefix_conflict" | "vocab.unknown_curie" | "vocab.inactive_curie" | "upload.session_invalid" | "upload.digest_mismatch" | "upload.expired" | "upload.too_large" | "upload.part_size" | "upload.part_number" | "upload.incomplete" | "upload.session_limit" | "upload.tenant_limit" | "upload.storage_failed" | "bundle.format_unknown" | "bundle.layout" | "bundle.path_unsafe" | "bundle.too_large" | "bundle.line_too_long" | "bundle.depth" | "bundle.duplicate" | "bundle.unreferenced_body" | "bundle.malformed" | "bundle.digest_mismatch" | "bundle.signature_invalid" | "bundle.signature_unexpected" | "bundle.unencrypted" | "bundle.decrypt_failed" | "bundle.io" | "import.target_frozen" | "import.copy_target_protected" | "import.over_quota" | "import.bundle_older" | "import.since_mismatch" | "import.source_key_changed" | "import.busy" | "export.disabled" | "export.not_readable" | "export.busy" | "export.too_large" | "memory.not_held" | "lifecycle.erased" | "name.taken" | "limit.rate" | "limit.quota" | "proposal.pending" | "export.not_ready" | "settings.retired_key" | "settings.invalid" | "system.internal" | "system.unavailable";
         ExportRequest: {
             /**
-             * @description history is the default in a user root; release is refused until releases are built.
+             * @description history is the default in a user root and release elsewhere; release mode in a user root is request.validation, details.reason user_root.
              * @enum {string}
              */
             mode?: "history" | "release";
             /** @description At least one; the bundle is encrypted to each. */
             recipients: string[];
-            /** @description A release label; refused until releases are built. */
+            /** @description Release mode: the published release label to carry, the newest published release when absent. With mode history, request.validation, details.reason history_mode; in a user root, details.reason user_root. Since v0.9.0. */
             release?: string;
-            /** @description A base release label; refused until releases are built. */
+            /** @description Release mode: a base release label; the bundle carries only the members that differ from it and the claim keys the release dropped. With mode history, request.validation, details.reason history_mode; in a user root, details.reason user_root. Since v0.9.0. */
             since?: string;
         };
         ErrorEnvelope: {
@@ -4037,8 +4037,13 @@ export interface components {
             /** @description How long an event and its labels are kept: 30. */
             retention_days: number;
         };
-        /** @description One recall as recorded (ADR-0054 d2). */
+        /** @description One recall, or one MCP resources/read, as recorded (ADR-0054 d2; */
         RecallEvent: {
+            /**
+             * @description recall, or resource_read for an MCP resources/read of a document or a skill: its pipeline is resources-read, its access none, its query_digest the URI's, its one hit the version served, its query_text always null, and it takes no label (#479). Since v0.9.1.
+             * @enum {string}
+             */
+            kind: "recall" | "resource_read";
             /** Format: uuid */
             recall_id: string;
             created_at: string;
@@ -4448,10 +4453,17 @@ export interface components {
             /** @description True until a ratified proposal sets the list. Since v0.9.0. */
             gates_default?: boolean;
         };
-        /** @description The workspace's ratified brief as this key reads it, in ratification order, cut by brief.max_tokens; empty for an admin key (ADR-0046 d8, d9). */
+        /** @description The workspace's ratified brief as this key reads it, in ratification order, cut by brief.max_tokens; empty for an admin key (ADR-0046 d8, d9). A latest or pinned key reads each member through its binding, as recall does: from a released workspace the version of the member's claim its release serves, an admin fix overlaid, and nothing where the release holds none; from an open workspace with no published release the promoted tip, each item marked binding_fallback: tip (ADR-0085 d6, D2). Since v0.9.0. */
         Brief: {
             items: components["schemas"]["Memory"][];
             budget: components["schemas"]["RecallBudget"];
+            /** @description For a latest or pinned key, the public nodes outside its scope whose members it was not served because they have no published release, reason none_published, as recall names them; absent when none is (ADR-0085 d6; decision 2 of 2026-11-29). Since v0.9.0. */
+            skipped?: {
+                workspace_id: string;
+                workspace_path: string;
+                /** @enum {string} */
+                reason: "none_published";
+            }[];
         };
         ClaimEdgeProposal: {
             /**
@@ -5767,6 +5779,11 @@ export interface components {
             withdrawn_in_queue?: number;
             /** @description Held successors of a version that is no longer its claim's promoted tip, so no verdict can approve them: doctor's memory.held_successor_stranded (ADR-0089 d16). */
             held_successors_stranded?: number;
+            /** @description Skills whose bare command an unreviewed held successor of a demoted version takes, the claim holding no promoted tip, by workspace path and name, at most 100: doctor's skill.held_successor_stranded (ADR-0080 R21, #481). Empty to a maintenance key, which names nothing (ADR-0097 d18). Since v0.9.1. */
+            stranded_skills?: {
+                workspace: string;
+                name: string;
+            }[];
             /** @description Erased versions whose data key is still live, which the erase's own transaction and the lake writer's fold rule out: doctor's lake.erased_key_live (ADR-0005 d2). */
             erased_keys_live?: number;
             /** @description Admin investigations open for more than seven days: doctor's admin.investigation_open_long (ADR-0089 d10). */
@@ -5824,6 +5841,12 @@ export interface components {
             binding_reviewer_tip_lapsed_keys?: string[];
             /** @description Person's keys this process served a workspace's tip because their person is an admin person or reviews it, marked binding_fallback, since it started; counted apart from binding_fallback_keys: doctor's binding.reviewer_tip_reads (ADR-0085 R1 of 2026-12-01). Since v0.9.0. */
             binding_reviewer_tip_read_keys?: number;
+            /** @description Each tenant key, by name or id, that writes (a contributor or a submitter acting for no person) with a submitter grant on a node inside a person's root, where its new memories are refused: doctor's user_root.tenant_writers; empty to a maintenance key (ADR-0044 d16, note of 2026-12-03; #345). Since v0.9.1. */
+            user_root_write_keys?: string[];
+            /** @description How many such keys. Since v0.9.1. */
+            user_root_write_key_count?: number;
+            /** @description Tenant writer keys whose submitter grant covers universe's subtree, which reaches every person's root, and that user_root_write_keys does not list: doctor's user_root.universe_writers. Since v0.9.1. */
+            user_root_universe_write_key_count?: number;
             /** @description The tenant's persons, its user roots (B4 of 2026-11-30): a one_person key is one to narrow once it passes one. Since v0.9.0. */
             tenant_persons?: number;
             /** @description Live agent and service keys at tip outside a user root whose scope lies outside every in-progress workspace: doctor's binding.tip_agent_key (ADR-0085 d7, d12; decision 4 of 2026-11-29). Since v0.9.0. */
@@ -9570,6 +9593,8 @@ export interface operations {
                 "application/json": {
                     /** @description How long the previous value keeps authenticating; omitted or 0, it stops at once. */
                     grace_seconds?: number;
+                    /** @description The admin's reason, scanned and journalled in a rotation of another admin's key or a person's key, which requires it outside sole_admin (ADR-0097 d26); ignored otherwise. Since v0.9.1. */
+                    reason?: string;
                 };
             };
         };
@@ -9601,10 +9626,15 @@ export interface operations {
                         rotated_at: string;
                         /**
                          * Format: date-time
-                         * @description When the previous value stops authenticating; null where it stopped at once.
+                         * @description When the previous value stops authenticating; null where it stopped at once, or where the rotation waits on a second admin person.
                          */
                         previous_valid_until: string | null;
                         journal_seq: number;
+                        /** @description The rotate_held_key act of a rotation of another admin's key or a person's key, and its state; pending_confirmation while it waits on a second admin person. Since v0.9.1. */
+                        admin_act?: {
+                            act_id: string;
+                            state: string;
+                        };
                     };
                 };
             };

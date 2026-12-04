@@ -2540,6 +2540,7 @@ pub async fn a_latest_key_reads_the_published_member_not_the_newer_tip<
                         anchor: AnchorFilter::default(),
                         author: None,
                         as_of: None,
+                        bodies: true,
                     },
                 )
                 .await

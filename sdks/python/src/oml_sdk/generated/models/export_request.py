@@ -16,10 +16,14 @@ class ExportRequest:
     """
     Attributes:
         recipients (list[str]): At least one; the bundle is encrypted to each.
-        mode (ExportRequestMode | Unset): history is the default in a user root; release is refused until releases are
-            built.
-        release (str | Unset): A release label; refused until releases are built.
-        since (str | Unset): A base release label; refused until releases are built.
+        mode (ExportRequestMode | Unset): history is the default in a user root and release elsewhere; release mode in a
+            user root is request.validation, details.reason user_root.
+        release (str | Unset): Release mode: the published release label to carry, the newest published release when
+            absent. With mode history, request.validation, details.reason history_mode; in a user root, details.reason
+            user_root. Since v0.9.0.
+        since (str | Unset): Release mode: a base release label; the bundle carries only the members that differ from it
+            and the claim keys the release dropped. With mode history, request.validation, details.reason history_mode; in a
+            user root, details.reason user_root. Since v0.9.0.
     """
 
     recipients: list[str]

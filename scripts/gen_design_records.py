@@ -64,8 +64,8 @@ PARTLY = {
     81: "escaping hidden characters in a document's text, and files, PDFs and binary documents",
     83: "the Gate overrides group of the To do page, and the release and import rollback acts on the "
         "console's Fix form",
-    85: "the binding shown and changed on the personal Keys page, the key bindings gauge, release "
-        "notes written as a document at publish, and the SDK helpers for releases and bindings",
+    85: "the binding shown and changed on the personal Keys page, and release notes written as a "
+        "document at publish",
     86: "the test runs meter in the usage reads, the ledger and the console",
     89: "the release and import rollback acts on the console's Fix form, which the API and the CLI "
         "take",

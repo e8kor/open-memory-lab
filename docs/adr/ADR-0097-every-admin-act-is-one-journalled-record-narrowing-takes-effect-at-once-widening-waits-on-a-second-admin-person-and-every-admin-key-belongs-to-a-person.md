@@ -1391,3 +1391,99 @@ decision 19, **decided by the operator, 2026-11-29**.
     light lane beside it.
   - *Rejected:* adding two admin acts on the pattern #539 fixes, which would copy its fault into
     both.
+
+## Note of 2026-12-03: deferrals built in v0.9.1
+
+Each is built as this record and its amendments already decide it; no rule changes.
+
+- **A contest keeps the restored admin's original `admin_since` (d8, d11; #536).** An un-flag, a
+  removal and the decline of an accepted `sole_admin` flag record the target's `admin_since` in
+  the act's `before`, and a contest's restoration, or a settlement that reverses the act, puts
+  it back with the flag, so the restored admin person counts as a second admin person as before
+  the act and the seven-day count does not restart. The restoration's `web.email_allowed` or
+  `web.email_changed` carries `admin_since`. An act taken before v0.9.1 recorded none, and its
+  restoration still starts the count at the restoration.
+- **The ADR-named test of d6's connect code is added (d6, d23; #538).**
+  `an_admin_connect_code_for_a_key_in_a_persons_root_voids_nothing_until_confirmed` runs an admin's
+  mint for a connector key in a person's root on a tenant with two admin persons, over the
+  authorization page: the pending code voids no earlier code and redeems nothing, and once a second
+  admin person confirms it twenty minutes after the mint, its ten minutes run from the confirmation.
+- **The investigation row of the production migration is built (d16; answer 27; #537, in
+  part).** At each start, before the lead serves, the server closes every open investigation whose
+  opening key counts as no person, or is no admin key now (a `maintenance` key included), as
+  `admin.investigation_closed {cause: upgrade}` sealed by `oml-server` with no key, in the same
+  per-tenant chain as the unlinked admin key sweep, its chain head read before the investigations.
+  A revoked key's investigation is left as it stands. The root-reach row was deferred here
+  until the operator decided it the same day (amendment of 2026-12-03, answer 34).
+
+## Amendment of 2026-12-03: the v0.9.1 lane's questions (decided by the operator)
+
+Decided by the operator on 2026-12-03, answering the questions lane B1a of v0.9.1 left (PR #575).
+Each answer is **decided by the operator, 2026-12-03**, and is recorded here before the code that
+takes it. Readings the build takes beyond the answers are marked **reading**.
+
+32. **d14's rotation by another admin waits on a second admin person (#534).** An admin's rotation
+    of another admin person's key, or of a key in a person's root (a user key, or a key linked or
+    with a link pending to a person), is the widening act `rotate_held_key`. The new value is shown
+    once at the act and authenticates nothing until a second admin person who counts (d11)
+    confirms it; the key's own value keeps working until then.
+    - (a) Declining a rotation that took effect under `sole_admin` restores the key's previous
+      value: the key's hash is set back, with no grace, while the key still holds the act's new
+      hash; otherwise the decline changes no key.
+    - (b) The grace runs from the confirmation.
+    - (c) The key's person gets a To do notice when the rotation takes effect, at the confirmation
+      or at once under `sole_admin`.
+    - (d) The target admin may confirm the rotation of their own key when they count (d11).
+    - **Readings.** The confirmation applies exactly what the act showed: it is refused
+      `request.validation` with `details.reason: changed_since` unless the key still holds the
+      hash it held at the act and is still rotatable (not revoked, cut off or expired), and the act
+      then waits until it is declined or expires (amendment of 2026-11-28, fourth, as for a profile
+      raise). The notice is a `root_reach` notice, the kind a reach into a person's root already
+      writes, so no notice kind is added. The rotation answers `admin_act {act_id, state}` beside
+      the value, as an issuance does.
+33. **d5's in-progress reviewer confirmation (#535).** An admin's grant, or an issuance's grant or
+    created workspace, inside an in-progress subtree, outside `sole_admin`, waits on two
+    confirmations: a second admin person who counts, and a reviewer person of that subtree. The
+    `in_progress_subtree` refusal is removed.
+    - The reviewer person is a person a live key of theirs that counts as them holds reviewer
+      effective access for, on the node or an ancestor; no seven-day age is required. They must
+      differ from the actor and from the second admin person.
+    - They confirm from their own To do through the existing confirm route; an admin person who is
+      also such a reviewer confirms in one role per act.
+    - With no such person, the act waits until it expires.
+    - `sole_admin` still takes the act at once, marked, with no reviewer confirmation.
+    - **Readings.** The act's target names the in-progress nodes it reaches (`in_progress`), and the
+      reviewer person must hold reviewer on every one. The two confirmations come in either order;
+      the act stays `pending_confirmation` until both are recorded and applies at the second. The
+      first is journalled as `admin.act` with the state unchanged and kept in the act's effect
+      (`confirmations`), not as a state. A key that is not an admin key confirms only as such a
+      reviewer person, and otherwise is refused `not_admin_person` as before; the reviewer's
+      confirmation also carries a reason (answer 18). `GET /v2/admin/acts?to_confirm=true` answers
+      such a reviewer person the acts that wait on them, and nothing else.
+34. **The root-reach row of the production migration (#537).** At the first start of a tenant
+    that is not `sole_admin`, an existing grant or capacity an admin key added on a node in another
+    person's root is revoked into a pending `add_grant` act's effect, `grant.revoked` naming the act,
+    and re-issued at that act's confirmation. A connection opened from a connect code an admin
+    minted for a key in a person's root is revoked, `connection.revoked {cause: upgrade}`.
+    - **Readings.** The acts are the server's, sealed under `oml-server` with no key acting and
+      `cause: upgrade`; a revoked connection is journalled `connection.revoked` with `cause:
+      admin`, naming the act, since its cause column admits no other. The row reads every start
+      but touches only what predates admin acts: a grant whose `grant.issued`, or a code whose
+      `connection.code_issued`, names an act (one an admin act issued since v0.8.6, this row's
+      own re-issue among them) is left as it is, so a later start finds nothing. The re-issued
+      grants take new ids. The admin-issued keys of the row are not changed: a key already
+      authenticating is not made pending, since the answer names grants and connections only. A
+      `sole_admin` tenant changes nothing, as the migration table says.
+35. **Recovery coverage counts heartbeat days (#531; amends answer 24).** The server writes one
+    heartbeat row per UTC day it runs, deployment wide, and records an install marker. A day with a
+    heartbeat counts as covered whether or not any key authenticated that day; coverage is the
+    contiguous run of heartbeat days ending today, bounded below by the install marker, and
+    `log_too_short` is answered only when that run is under 30 days. A day with no heartbeat, the
+    server down all day, is a gap and still shortens coverage, failing closed.
+    - **Readings.** The run may end yesterday as well as today, so a read just after midnight,
+      before the minute sweep writes the new day, is not a gap. The heartbeat is written at each
+      start and at each pass of the minute sweep, an insert that is a no-op once the day is held.
+      Migration 0090 fills the table with every day `key_authentications` holds, each tenant's
+      rows read under its own row security, since a day a key authenticated was a day the server
+      ran. The coverage read takes the newest 64 days, so doctor's `auth.log_coverage` reports at
+      most 63 days.

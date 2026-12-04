@@ -19,7 +19,7 @@ A personal root stays under development rules for good. It is capped at `develop
 3. In a terminal: `oml setup claude-code --url <server> --key-file ~/.config/oml/keys/laptop` installs the plugin with that key ([Claude Code](../guides/claude-code.md)).
 4. On **Start**, Dana chooses "claude.ai, Desktop or phone". The page issues a connector key and shows its connect code once. The server goes into claude.ai as a custom connector, and the code is entered once. The phone app, signed in to the same account, has the same three tools ([claude.ai and a phone](../guides/claude-ai-and-mobile.md)).
 
-Each agent has its own key. Each key reads and writes in `universe.dana` and nowhere else. Designed (ADR-0085 d7): every key scoped in a user root is bound to `tip` by default, so release binding never hides the person's own development work.
+Each agent has its own key. Each key reads and writes in `universe.dana` and nowhere else. Every key scoped in a user root is bound to `tip` (ADR-0085 d7), and no release is cut in a user root, so a release never stands between the person and their own approved work.
 
 ## 2. Capture
 
@@ -57,7 +57,7 @@ Built ([ADR-0083](../adr/ADR-0083-the-memories-page-is-one-cockpit-with-approved
 - A key with `--user dana` reaches `universe.dana` and the `universe` node, nothing else. It never reads another person's root or a shared workspace ([workspaces](../architecture/workspaces.md)).
 - Team work happens in a shared workspace, such as `payments.dev`, under tenant keys an admin issues to Dana ([engineering teams](engineering-teams.md)). Those keys never write into the root: a new memory there from a key that is not the person's is refused `submission.user_root_refused`.
 - Moving a personal fact into a team workspace is a new write there, reviewed by the team. The console's export, `GET /v2/web/export`, downloads everything in the root as one JSON file.
-- Designed ([ADR-0084](../adr/ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md) d2, d14): a personal workspace moves as a whole. On the same server, `oml workspaces import --from dana.project --into payments.dev` streams its approved versions from its history into an in-progress team workspace, where they land held and are reviewed again by the team. To another server, `oml workspaces export dana.project --recipient age1… --out dana-project.oml` writes a bundle in `history` mode, the default in a user root; release mode and `--since` are refused there, since a personal root never has a release ([import and export](import-export.md)).
+- Built in v0.9.0 ([ADR-0084](../adr/ADR-0084-a-workspace-moves-between-servers-as-a-signed-bundle-that-lands-held-or-in-progress-and-is-reviewed-again-unless-its-source-server-is-pinned.md) d2, d14): a personal workspace moves as a whole. On the same server, `oml workspaces import --from dana.project --into payments.dev` streams its approved versions from its history into an open team workspace, where they land held and are reviewed again by the team. To another server, `oml workspaces export dana.project --recipient age1… --out dana-project.oml` writes a bundle in `history` mode, the default in a user root; release mode and `--since` are refused there, since a personal root never has a release ([import and export](import-export.md)).
 - Designed: in a shared workspace the console acts with a tenant key an admin links to Dana's sign-in, named on the page for each act (ADR-0085 d16).
 
 ## What it costs
