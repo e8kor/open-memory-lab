@@ -83,10 +83,16 @@ where
                     let Some(root) = self.root_of(tenant_id, g.grant.node).await? else {
                         continue;
                     };
-                    // Only a grant that predates admin acts is the row's:
-                    // one an admin act issued, a confirmed one or this row's
-                    // own re-issue among them, names its act.
-                    if Some(root.0) == own || self.names_an_act(tenant_id, g.epoch).await? {
+                    // Only a grant an admin key added before admin acts is
+                    // the row's: one an admin act issued, a confirmed one or
+                    // this row's own re-issue among them, names its act, and
+                    // one no admin key sealed, a d31 child's among them, is
+                    // no admin's (the note of 2026-12-04, R-34a).
+                    if Some(root.0) == own
+                        || !self
+                            .admin_added_before_acts(tenant_id, key.key_id, g.epoch)
+                            .await?
+                    {
                         continue;
                     }
                     persons.insert(root.1.as_str().to_owned());
@@ -327,6 +333,48 @@ where
             .first()
             .and_then(|e| e.envelope.payload.get("act_id"))
             .is_some_and(|a| !a.is_null()))
+    }
+
+    /// Whether the `grant.issued` at `seq`, a grant of `holder`, is one an
+    /// admin key added before admin acts (answer 34; the note of
+    /// 2026-12-04, R-34a): it names no act, and was sealed by an admin key,
+    /// or a key d18 converted to `maintenance`, other than `holder`, or by
+    /// no key at all. Every admin key's grant names its act since v0.8.6,
+    /// so a later start reads the same answer.
+    async fn admin_added_before_acts(
+        &self,
+        tenant_id: Uuid,
+        holder: Uuid,
+        seq: u64,
+    ) -> Result<bool, AppError> {
+        let Some(issued) = self
+            .journal
+            .events_range(tenant_id, seq, 1)
+            .await?
+            .into_iter()
+            .next()
+        else {
+            return Ok(false);
+        };
+        if issued
+            .envelope
+            .payload
+            .get("act_id")
+            .is_some_and(|a| !a.is_null())
+        {
+            return Ok(false);
+        }
+        let Some(issuer) = issued.envelope.api_key_id else {
+            return Ok(true);
+        };
+        if issuer == holder {
+            return Ok(false);
+        }
+        Ok(self
+            .journal
+            .key(tenant_id, issuer)
+            .await?
+            .is_some_and(|k| matches!(k.role, Role::Admin | Role::Maintenance)))
     }
 
     /// The root of the person `key` acts for: a user key's root, the root

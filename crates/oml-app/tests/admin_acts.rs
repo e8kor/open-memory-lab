@@ -6859,6 +6859,74 @@ async fn the_first_start_pends_a_legacy_grant_in_another_persons_root_until_a_se
     assert_eq!(after.grants_pended, 0, "a re-issued grant names its act");
 }
 
+/// A child a key creates under a confirmed `create` grant in another
+/// person's root carries the grant its own create journals, sealed by the
+/// key itself and by no admin key: neither the next start nor any later
+/// one pends it (ADR-0097 answer 34, d31; the note of 2026-12-04, R-34a;
+/// review finding admin-1).
+#[tokio::test]
+async fn a_start_leaves_the_child_grant_a_confirmed_create_grant_in_another_persons_root_wrote() {
+    let r = two_admins().await;
+    let (carol, _) = r
+        .app
+        .allow_web_email(r.admin(), &entry_of("carol", false))
+        .await
+        .expect("carol's entry");
+    r.app.web_ensure_keys(&carol).await.expect("carol's keys");
+    let mut req = flagged_req(Covers::Node);
+    for grant in &mut req.grants {
+        grant.node = by_name("carol");
+    }
+    let issued = r
+        .app
+        .issue_key_with_reason(r.admin(), &req, Some("carol's builder"))
+        .await
+        .expect("a pending issuance");
+    let alice = r.admin_session("alice").await;
+    r.app
+        .confirm_admin_act(
+            Bearer::Session(&alice),
+            issued.pending_act.expect("pending"),
+            Some("confirmed"),
+        )
+        .await
+        .expect("alice confirms");
+    r.app
+        .create_workspace(
+            issued.value.as_str(),
+            &name("carol-c1"),
+            Some(by_name("carol")),
+            None,
+        )
+        .await
+        .expect("the flag admits the child");
+    let grants = |r: &Rig| {
+        let store = r.store.clone();
+        let tenant = r.boot.tenant_id;
+        let key = issued.key_id;
+        async move {
+            store
+                .key_access(tenant, key)
+                .await
+                .expect("a read")
+                .expect("access")
+                .grants
+                .len()
+        }
+    };
+    let held = grants(&r).await;
+    assert_eq!(held, 3, "two confirmed grants and the child's");
+    for start in ["the next start", "a later start"] {
+        let sweep = r
+            .app
+            .pend_root_reach(&[r.boot.tenant_id])
+            .await
+            .expect(start);
+        assert_eq!(sweep.grants_pended, 0, "{start}: {sweep:?}");
+        assert_eq!(grants(&r).await, held, "{start} revokes nothing");
+    }
+}
+
 /// The admin doctor's user-root read names the tenant keys that write with
 /// a submitter grant on a node inside a person's root, and counts apart
 /// those whose submitter grant covers `universe`'s subtree; a person's own
