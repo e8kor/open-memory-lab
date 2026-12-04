@@ -257,3 +257,22 @@ Decided by the operator on 2026-11-25 (the break-glass and key-access questions)
   waits on a second admin person, except in a `sole_admin` tenant. Lowering takes effect at once
   (ADR-0097 d15). "An admin key that is not the key itself" is no longer the only condition. A
   limit on an admin key stays refused.
+
+## Note of 2026-12-03: a duplicate JSON member is refused (#354; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-03, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night", reading N1). #354 found that a body repeating a
+member was read last-wins, so `{"expiry": <past>, "expiry": <future>}` issued a key with the later
+date while a reader of the body could see the earlier one.
+
+- **Reading.** Every JSON body the HTTP transport parses refuses a member its object already holds,
+  at any depth, before the body is read as the operation's shape. On `/v2` the refusal is
+  `request.validation` with `details.field` the repeated member's JSON Pointer (`/expiry`,
+  `/grants/0/role`) and `details.reason: duplicate_member`. Nothing is journalled. At `/mcp` the
+  message is answered JSON-RPC `-32600` with `data` carrying the same `code`, `field` and
+  `reason`, since the message is refused before its `id` or tool is read. `POST /oauth/register`
+  answers RFC 7591's `invalid_client_metadata`, its description naming the member. A form body
+  is not JSON and keeps the form rules it has.
+- **Rejected alternative.** Keep last-wins and state it in the API reference. Two readers of one
+  body would read two different requests, the fault ADR-0056 d6 already refuses in a claim's JSON
+  as `json.duplicate_key`.

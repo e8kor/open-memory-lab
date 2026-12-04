@@ -3002,6 +3002,8 @@ export interface components {
                 connections?: number;
                 /** @description Live workspaces under the account's root, the root excluded (ADR-0095 d4). Since v0.8.5. */
                 workspaces?: number;
+                /** @description Test runs this UTC month by the account's keys, a count with no limit (ADR-0086 d5). Since v0.9.1. */
+                test_runs?: number;
             };
             quotas: {
                 memories?: number;
@@ -5322,6 +5324,8 @@ export interface components {
                 connections?: number;
                 /** @description Live workspaces under the account's root, the root excluded (ADR-0095 d4). Since v0.8.5. */
                 workspaces?: number;
+                /** @description Test runs this UTC month by the account's keys, a count with no limit (ADR-0086 d5). Since v0.9.1. */
+                test_runs?: number;
             } | null;
             quotas: {
                 memories?: number;
@@ -5408,6 +5412,13 @@ export interface components {
             requests_per_minute?: number | null;
             /** @description Whether the key is a contributor without recall: a contributor key holding a submitter grant on a node that no reader grant of it reaches, before its deny masks, never a session key the server holds for a person; the console marks it no recall (ADR-0093 d3, as read on 2026-11-20; since v0.8.4). */
             without_recall: boolean;
+            /** @description What the key reads through; a client reads an answer without it, from a server before v0.9.1, as unknown (ADR-0085 d7, note of 2026-12-03). Since v0.9.1. */
+            binding?: components["schemas"]["KeyBinding"];
+            /**
+             * Format: uuid
+             * @description The id of the key that issued the key; null for a key the server issued itself, such as a session key. The Personal Keys page acts as the <user>-web session key on a key it issued, and as <user>-review otherwise (ADR-0085 d7, note of 2026-12-03). Since v0.9.1.
+             */
+            issued_by?: string | null;
             grants: {
                 role: components["schemas"]["Role"];
                 /** Format: uuid */
@@ -5668,8 +5679,11 @@ export interface components {
             /** @description The UTC month the flows count, YYYY-MM. */
             period: string;
             meters: {
-                /** @enum {string} */
-                meter: "memories" | "text_bytes" | "writes" | "recalls" | "keys" | "connections" | "workspaces";
+                /**
+                 * @description test_runs is a flow with no limit, added last (ADR-0086 d5). Since v0.9.1.
+                 * @enum {string}
+                 */
+                meter: "memories" | "text_bytes" | "writes" | "recalls" | "keys" | "connections" | "workspaces" | "test_runs";
                 used: number;
                 limit: number | null;
                 percent: number | null;
@@ -5710,6 +5724,8 @@ export interface components {
                 connections: number;
                 /** @description Live workspaces under the account's root when the day closed (ADR-0095 d4). Since v0.8.5. */
                 workspaces?: number;
+                /** @description The account's test runs that UTC day; 0 on a day closed before v0.9.1 whose activity had been dropped (ADR-0086 d5). Since v0.9.1. */
+                test_runs?: number;
             }[];
         };
         UsageDrift: {

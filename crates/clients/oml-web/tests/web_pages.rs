@@ -13269,3 +13269,193 @@ async fn the_workspace_page_exports_the_subtree_to_named_age_recipients_after_a_
         .count();
     assert_eq!(exported, 1, "one export, journalled");
 }
+
+/// The Personal Keys page names what each key reads and opens a form that
+/// changes it (ADR-0085 d7, note of 2026-12-03; #549): as `<user>-web`,
+/// which issued the key; a narrowing (tip to latest) runs at once; a
+/// widening (latest to tip) is confirmed first; and a change posted from a
+/// page that showed a binding the key no longer has is refused by name and
+/// changes nothing.
+#[tokio::test]
+async fn the_keys_page_shows_a_keys_binding_and_its_person_narrows_it_at_once_and_widens_it_after_confirming()
+ {
+    let rig = rig().await;
+    let (cookie, _) = person_with_agent(&rig, "sub-1", EMAIL).await;
+    let (_, _, keys) = send(&rig.router, get("/web/keys", Some(&cookie))).await;
+    assert!(
+        keys.contains("Reads today&#x27;s approved claims (tip)")
+            || keys.contains("Reads today's approved claims (tip)"),
+        "{keys}"
+    );
+    assert!(
+        keys.contains(r#"href="/web/keys?key=alice-laptop&amp;op=binding">Reads</a>"#),
+        "{keys}"
+    );
+    let (status, _, form) = send(
+        &rig.router,
+        get("/web/keys?key=alice-laptop&op=binding", Some(&cookie)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    assert!(form.contains(r#"value="set_binding""#), "{form}");
+    assert!(
+        form.contains("Acting as <code>alice-web, which issued the key</code>"),
+        "{form}"
+    );
+    assert!(
+        form.contains(
+            "No workspace this key is granted has a published release, so no pin is offered."
+        ),
+        "{form}"
+    );
+    assert!(form.contains(r#"name="from" value="tip""#), "{form}");
+
+    // tip to latest narrows: it runs at once.
+    let (status, headers, _) = act(
+        &rig,
+        &cookie,
+        "/web/keys",
+        &[
+            ("action", "set_binding"),
+            ("key", "alice-laptop"),
+            ("kind", "latest"),
+            ("from", "tip"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/web/keys?done=binding");
+    assert_eq!(
+        key_named(&rig, "alice-laptop").await.binding.to_json()["kind"],
+        "latest"
+    );
+
+    // latest to tip widens: confirmed first, nothing changed until then.
+    let (status, _, ask) = act(
+        &rig,
+        &cookie,
+        "/web/keys",
+        &[
+            ("action", "set_binding"),
+            ("key", "alice-laptop"),
+            ("kind", "tip"),
+            ("from", "latest"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ask}");
+    assert!(ask.contains("Change what alice-laptop reads?"), "{ask}");
+    assert!(ask.contains(r#"name="confirm" value="yes""#), "{ask}");
+    assert_eq!(
+        key_named(&rig, "alice-laptop").await.binding.to_json()["kind"],
+        "latest"
+    );
+    let (status, _, _) = act(
+        &rig,
+        &cookie,
+        "/web/keys",
+        &[
+            ("action", "set_binding"),
+            ("key", "alice-laptop"),
+            ("kind", "tip"),
+            ("from", "latest"),
+            ("confirm", "yes"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        key_named(&rig, "alice-laptop").await.binding.to_json()["kind"],
+        "tip"
+    );
+
+    // A page that showed latest, posted after the key moved back to tip.
+    let (status, _, stale) = act(
+        &rig,
+        &cookie,
+        "/web/keys",
+        &[
+            ("action", "set_binding"),
+            ("key", "alice-laptop"),
+            ("kind", "pin"),
+            ("pin", "x=v1"),
+            ("from", "latest"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{stale}");
+    assert!(
+        stale.contains("changed since the page showed it"),
+        "{stale}"
+    );
+    assert_eq!(
+        key_named(&rig, "alice-laptop").await.binding.to_json()["kind"],
+        "tip"
+    );
+}
+
+/// The Fix tab rolls a release back without a typed id (ADR-0089, note of
+/// 2026-12-03; #555): it asks for the reason first, then lists the
+/// workspace's published releases read with that reason, here none; a
+/// chosen release's review names it and the act and posts it as its
+/// target; and the post reaches `POST /v2/admin/fixes`, whose refusal of
+/// a release that is not published is drawn, never refused by the page.
+#[tokio::test]
+async fn the_fix_tab_lists_published_releases_after_a_reason_and_reviews_a_release_rollback() {
+    let rig = rig().await;
+    rig.allow("boss@example.com", "boss", true).await;
+    let boss = signed_in(&rig, "sub-boss", "boss@example.com").await;
+    let tab = "/web/admin/workspace?workspace=universe&view=fix";
+    let (status, _, page) = send(&rig.router, get(tab, Some(&boss))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Roll a release back"), "{page}");
+    assert!(page.contains(r#"name="release_reason""#), "{page}");
+    assert!(page.contains("List published releases"), "{page}");
+    let (status, _, listed) = send(
+        &rig.router,
+        get(&format!("{tab}&release_reason=ticket+41"), Some(&boss)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert!(listed.contains("No published release here."), "{listed}");
+    let release = "00000000-0000-4000-8000-0000000005a1";
+    let (_, _, review) = send(
+        &rig.router,
+        get(
+            &format!(
+                "{tab}&release_reason=ticket+41&release={release}%7Cv1&act=release_withdraw&step=review_release"
+            ),
+            Some(&boss),
+        ),
+    )
+    .await;
+    assert!(review.contains("Withdraw release v1?"), "{review}");
+    assert!(
+        review.contains(&format!(r#"name="target" value="{release}""#)),
+        "{review}"
+    );
+    assert!(
+        review.contains(r#"name="act" value="release_withdraw""#),
+        "{review}"
+    );
+    let (_, _, fresh) = send(&rig.router, get(tab, Some(&boss))).await;
+    let csrf = csrf_of(&fresh);
+    let (status, _, answer) = send(
+        &rig.router,
+        post(
+            "/web/admin/fixes",
+            &[
+                ("csrf_token", &csrf),
+                ("action", "fix"),
+                ("workspace", "universe"),
+                ("act", "release_withdraw"),
+                ("target", release),
+                ("reason", "ticket 41"),
+            ],
+            Some(&boss),
+        ),
+    )
+    .await;
+    assert_ne!(status, StatusCode::SEE_OTHER, "{answer}");
+    assert!(!answer.contains("act is demote"), "{answer}");
+}

@@ -1281,6 +1281,10 @@ pub struct Usage {
     /// Absent from an API before the `workspaces` meter (ADR-0095 d4).
     #[serde(default)]
     pub workspaces: Option<u64>,
+    /// This month's test runs, a count with no limit; absent from an API
+    /// before v0.9.1 (ADR-0086 d5).
+    #[serde(default)]
+    pub test_runs: Option<u64>,
 }
 
 /// A person's limits, each `None` where the quota is unlimited (the API
@@ -2060,6 +2064,14 @@ pub struct ListedKey {
     /// a node no reader grant of it reaches (ADR-0093 d3).
     #[serde(default)]
     pub without_recall: bool,
+    /// What the key reads through; `None` from a server before v0.9.1
+    /// (ADR-0085 d7, note of 2026-12-03).
+    #[serde(default)]
+    pub binding: Option<KeyBinding>,
+    /// The id of the key that issued the key; `None` for one the server
+    /// issued itself, and from a server before v0.9.1.
+    #[serde(default)]
+    pub issued_by: Option<String>,
     pub grants: Vec<ListedGrant>,
 }
 
@@ -3786,6 +3798,29 @@ impl<T: Transport> Client<T> {
             all.next_cursor = page.next_cursor;
         }
         Ok(all)
+    }
+
+    /// `GET /v2/admin/releases?reason=&workspace=&state=`: the tenant's
+    /// releases, read with a reason the server journals (ADR-0085 d13, A2
+    /// of 2026-11-30).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn admin_releases(
+        &self,
+        call: &Call<'_>,
+        reason: &str,
+        workspace: Option<&str>,
+        state: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut path = format!("/v2/admin/releases?reason={}", encode(reason));
+        if let Some(workspace) = workspace {
+            path.push_str(&format!("&workspace={}", encode(workspace)));
+        }
+        if let Some(state) = state {
+            path.push_str(&format!("&state={}", encode(state)));
+        }
+        self.get(Some(call), path).await
     }
 
     /// `POST /v2/admin/fixes`: `body` is `{act, target, reason, body?}`

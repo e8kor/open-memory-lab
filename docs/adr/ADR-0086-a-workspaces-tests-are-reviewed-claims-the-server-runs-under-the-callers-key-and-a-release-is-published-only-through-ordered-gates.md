@@ -390,3 +390,27 @@ operator, 2026-12-01**.
     never deleted (a revocation keeps it), the journal event that ended the proposal names the key,
     and the row is derived from that event (ADR-0090 d18), so the column adds no check a foreign
     key would make. `gate_lists.proposer_key_id` carries none either.
+
+## Note of 2026-12-03: the test_runs meter on the usage reads, the ledger and the console (#554; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-03, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night"). The meter decision above left the usage reads, the
+ledger and the console without the `test_runs` meter; #554 shows it. Where this record and
+[ADR-0071](ADR-0071-every-account-is-metered-by-counters-the-write-updates-in-its-own-transaction-and-named-quota-profiles-set-its-limits.md)
+are silent, the readings follow the `recalls` meter, the other flow with no limit:
+
+- **The eighth meter.** `test_runs` is a flow counted in the UTC month, listed last, after
+  `workspaces`. It has no quota and no limit, since the runs are already capped per workspace and
+  per suite (decision 15); its `limit`, `percent` are null and its state is `ok`.
+- **The usage reads** (the person's and the admin's account list) answer it among the meters, as
+  the month's sum of `account_activity.test_runs`. The drift report leaves it out, as it leaves
+  `recalls` out: no other row counts it for the 62 days `account_activity` keeps.
+- **The ledger.** Migration 0097 adds `usage_daily.test_runs`. The day's rollup copies the day's
+  `account_activity.test_runs`, and the CSV gains a last column, `test_runs`. The migration fills
+  the column, per tenant under its row security, for the ledger rows already appended whose day
+  `account_activity` still holds. This is the one write to an appended ledger row, made once by
+  the migration: those rows recorded no count because the column did not exist. Older rows read 0.
+- **The console.** The usage card of the Start and Keys pages shows the month's test runs as a
+  count with no limit, last, from the `usage` that whoami's `person` and the users listing serve,
+  which gain `test_runs`. The console draws no ledger: the ledger routes take an admin key, not a
+  session (ADR-0070 d2).

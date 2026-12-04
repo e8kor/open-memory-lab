@@ -965,6 +965,76 @@ pub async fn one_member_is_read_by_its_claim_as_the_manifest_holds_it<S: Journal
 }
 
 /// Every release port law, each over a fresh store from `make`.
+/// An advisory run by a key of an account counts once on that account's
+/// `test_runs` meter, which the account's usage read answers for the UTC
+/// month of the run; a run by a key of no account counts on none (ADR-0086
+/// d5, note of 2026-12-03; #554).
+pub async fn a_test_run_counts_on_its_accounts_usage_in_its_month<S: JournalStore>(store: S) {
+    use oml_app::domain::test_case::Outcome;
+    use oml_app::types::{CaseOutcome, TestRunRecord};
+    let mut t = tree(&store, 0x7E55).await;
+    let (tenant_id, team) = (t.tenant_id, t.team);
+    let account = Uuid::from_u128(0xACC0_7E55);
+    let run = |n: u128, user_root: Option<Uuid>| TestRunRecord {
+        run_id: Uuid::from_u128(0x7E55_0000 + n),
+        tenant_id,
+        workspace_id: team,
+        key_id: Uuid::from_u128(0xC2),
+        user_root,
+        against: "tip".to_owned(),
+        release_id: None,
+        target_digest: "sha256:00".to_owned(),
+        scope_digest: "sha256:00".to_owned(),
+        server_version: "0.9.1".to_owned(),
+        gate: false,
+        cases: vec![CaseOutcome {
+            claim_key: "test/a".to_owned(),
+            artifact_id: Uuid::from_u128(0xCA5E),
+            version: 1,
+            outcome: Outcome::Pass,
+        }],
+        results: json!({ "cases": [] }),
+        created_at: EventTime::parse("2026-10-29T13:00:00.000000Z").expect("time"),
+    };
+    for (n, user_root) in [(1, Some(account)), (2, Some(account)), (3, None)] {
+        t.rig
+            .commit(
+                &store,
+                oml_app::domain::event_types::WORKSPACE_TEST_RUN,
+                json!({}),
+                MetadataFold::TestRunRecorded(Box::new((run(n, user_root), None))),
+                None,
+            )
+            .await
+            .expect("an advisory run");
+    }
+    // The rig's clock: every event of this chain is on 2026-10-29.
+    let october = EventTime::parse("2026-10-31T23:59:59.000000Z").expect("time");
+    let usage = store
+        .user_usage(tenant_id, account, &october)
+        .await
+        .expect("usage");
+    assert_eq!(
+        usage.test_runs, 2,
+        "the account's two runs, the third is no one's"
+    );
+    assert_eq!(
+        usage.meter(oml_app::domain::usage::Meter::TestRuns),
+        2,
+        "the meter reads the same count"
+    );
+    let november = EventTime::parse("2026-11-01T00:00:00.000000Z").expect("time");
+    assert_eq!(
+        store
+            .user_usage(tenant_id, account, &november)
+            .await
+            .expect("usage")
+            .test_runs,
+        0,
+        "a flow counts in its own month alone"
+    );
+}
+
 pub async fn run_release_suite<S, F, Fut>(make: F)
 where
     S: JournalStore,
@@ -981,6 +1051,10 @@ where
     ))
     .await;
     Box::pin(gate_records_runs_reports_and_gate_lists_read_back(
+        make().await,
+    ))
+    .await;
+    Box::pin(a_test_run_counts_on_its_accounts_usage_in_its_month(
         make().await,
     ))
     .await;

@@ -1,12 +1,12 @@
-//! Per-account usage metering's pure rules (ADR-0071): the seven meters, the
+//! Per-account usage metering's pure rules (ADR-0071): the eight meters, the
 //! quota each is held to, a meter's state against its limit, and the UTC
 //! month a flow counts in. The counters and the ledger are the store's.
 
 use crate::envelope::EventTime;
 use crate::signup::{Quota, near_quota};
 
-/// One of the seven meters (ADR-0071 d2; ADR-0095 d4), in the order the
-/// endpoints and the pages list them.
+/// One of the eight meters (ADR-0071 d2; ADR-0095 d4; ADR-0086 d5), in the
+/// order the endpoints and the pages list them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Meter {
     Memories,
@@ -18,10 +18,14 @@ pub enum Meter {
     /// A stock: the live workspaces under the account's root, the root
     /// excluded, whoever created them (ADR-0095 d4).
     Workspaces,
+    /// A flow with no quota: the account's test runs in the month, each
+    /// counted once by its run's own commit (ADR-0086 d5, note of
+    /// 2026-12-03).
+    TestRuns,
 }
 
 impl Meter {
-    pub const ALL: [Meter; 7] = [
+    pub const ALL: [Meter; 8] = [
         Meter::Memories,
         Meter::TextBytes,
         Meter::Writes,
@@ -29,6 +33,7 @@ impl Meter {
         Meter::Keys,
         Meter::Connections,
         Meter::Workspaces,
+        Meter::TestRuns,
     ];
 
     #[must_use]
@@ -41,18 +46,20 @@ impl Meter {
             Meter::Keys => "keys",
             Meter::Connections => "connections",
             Meter::Workspaces => "workspaces",
+            Meter::TestRuns => "test_runs",
         }
     }
 
     /// The quota that limits this meter; `recalls` has none, since reading
-    /// never blocks (ADR-0071 d5).
+    /// never blocks (ADR-0071 d5), and `test_runs` none, since runs are
+    /// capped per workspace and per suite (ADR-0086, decision 15).
     #[must_use]
     pub fn quota(self) -> Option<Quota> {
         match self {
             Meter::Memories => Some(Quota::Memories),
             Meter::TextBytes => Some(Quota::TextBytes),
             Meter::Writes => Some(Quota::WritesPerMonth),
-            Meter::Recalls => None,
+            Meter::Recalls | Meter::TestRuns => None,
             Meter::Keys => Some(Quota::Keys),
             Meter::Connections => Some(Quota::Connections),
             Meter::Workspaces => Some(Quota::Workspaces),
@@ -63,7 +70,7 @@ impl Meter {
     /// held now (a stock).
     #[must_use]
     pub fn is_flow(self) -> bool {
-        matches!(self, Meter::Writes | Meter::Recalls)
+        matches!(self, Meter::Writes | Meter::Recalls | Meter::TestRuns)
     }
 }
 
@@ -187,12 +194,20 @@ mod tests {
     use crate::signup::UNLIMITED;
 
     #[test]
-    fn every_meter_but_recalls_has_a_quota() {
+    fn every_meter_but_recalls_and_test_runs_has_a_quota() {
         let limited: Vec<_> = Meter::ALL.iter().filter(|m| m.quota().is_some()).collect();
         assert_eq!(limited.len(), 6);
         assert_eq!(Meter::Recalls.quota(), None);
+        assert_eq!(Meter::TestRuns.quota(), None);
         assert!(Meter::Writes.is_flow() && Meter::Recalls.is_flow());
         assert!(!Meter::Memories.is_flow());
+    }
+
+    #[test]
+    fn the_test_runs_meter_is_a_flow_listed_last() {
+        assert_eq!(Meter::ALL.last(), Some(&Meter::TestRuns));
+        assert_eq!(Meter::TestRuns.as_str(), "test_runs");
+        assert!(Meter::TestRuns.is_flow());
     }
 
     #[test]

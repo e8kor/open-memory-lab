@@ -122,6 +122,7 @@ pub(crate) async fn tab(
         body.push_str("</ul>");
     }
     body.push_str(&new_fix(session, &view.id, &view.status, fields));
+    body.push_str(&release_rollback(web, session, calls, &view.id, fields).await);
     outcome::html(
         StatusCode::OK,
         shell(
@@ -235,6 +236,148 @@ fn new_fix(session: &Session, workspace: &str, status: &str, fields: &Fields) ->
     out
 }
 
+/// The release acts of `POST /v2/admin/fixes` (ADR-0085 d13; A3 of
+/// 2026-11-30), as the tab offers them.
+const RELEASE_ACTS: [(&str, &str); 2] = [
+    (
+        "release_withdraw",
+        "withdraw: readers of latest return to the release before it",
+    ),
+    (
+        "release_repoint",
+        "re-point: latest serves this earlier release until a person's next publish here",
+    ),
+];
+
+/// **Roll a release back** (ADR-0089, note of 2026-12-03; #555): a reason
+/// first; then the workspace's published releases as radio choices, read
+/// through `GET /v2/admin/releases` with that reason, which the server
+/// journals; then with `step=review_release` its confirmation. No id is
+/// typed.
+async fn release_rollback(
+    web: &Web,
+    session: &Session,
+    calls: &PageCalls,
+    workspace: &str,
+    fields: &Fields,
+) -> String {
+    let mut out = String::from(
+        r#"<h2>Roll a release back</h2><p class="desc">Withdraw a published release, or re-point latest to an earlier one. The fix is served at once and waits for a person with reviewer on the workspace, other than this admin's own person, to confirm or revert it.</p>"#,
+    );
+    let reason = fields.given("release_reason").unwrap_or("");
+    let back_fields = format!(
+        "{}{}",
+        hidden("workspace", workspace),
+        hidden("view", "fix")
+    );
+    if reason.is_empty() {
+        let _ = write!(
+            out,
+            r#"<form class="oml-form" method="get" action="{ADMIN_WORKSPACE_PATH}">{back_fields}<label>Reason<input name="release_reason" required></label><p class="desc">Listing the releases is an admin read: the server journals it with this reason.</p><button type="submit">List published releases</button></form>"#
+        );
+        return out;
+    }
+    let act = fields
+        .given("act")
+        .filter(|a| RELEASE_ACTS.iter().any(|(o, _)| o == a));
+    // A choice carries the release's id and its label, so the review names
+    // the release it posts.
+    let release = fields
+        .given("release")
+        .and_then(|r| r.split_once('|'))
+        .filter(|(id, _)| is_id(id));
+    if let (Some("review_release"), Some(act), Some((release, label))) =
+        (fields.given("step"), act, release)
+    {
+        let consequence = if act == "release_withdraw" {
+            "The release is withdrawn at once; readers of latest return to the release before it."
+        } else {
+            "Latest serves this release at once, until a person's next publish here."
+        };
+        let _ = write!(
+            out,
+            r#"<section class="card"><h3>{} release {}?</h3><p class="oml-consequence">{consequence} The fix waits for a person with reviewer on the workspace to confirm or revert it.</p><p class="desc">Reason: {}</p>{}</section>"#,
+            if act == "release_withdraw" {
+                "Withdraw"
+            } else {
+                "Re-point latest to"
+            },
+            text(label),
+            text(reason),
+            form(
+                FIXES_PATH,
+                "fix",
+                &session.csrf(),
+                &format!(
+                    "{}{}{}{}{}",
+                    hidden("workspace", workspace),
+                    hidden("act", act),
+                    hidden("target", release),
+                    hidden("reason", reason),
+                    acts::nonce_field()
+                ),
+                "Fix",
+                true,
+            )
+        );
+        return out;
+    }
+    let admin = session.credential(Capacity::Admin);
+    let ids = calls.next_ids();
+    let listed = match web
+        .api
+        .admin_releases(
+            &call(&admin, &ids),
+            reason,
+            Some(workspace),
+            Some("published"),
+        )
+        .await
+    {
+        Ok(listed) => listed,
+        Err(e) => {
+            let _ = write!(
+                out,
+                r#"<p class="error" role="status">The releases could not be read: {}</p>"#,
+                text(&e.to_string())
+            );
+            return out;
+        }
+    };
+    let mut choices = String::new();
+    for r in listed["items"].as_array().into_iter().flatten() {
+        let (Some(id), Some(label)) = (r["release_id"].as_str(), r["label"].as_str()) else {
+            continue;
+        };
+        let _ = write!(
+            choices,
+            r#"<label class="oml-check"><input type="radio" name="release" value="{}" required> {} · published {}</label>"#,
+            attr(&format!("{id}|{label}")),
+            text(label),
+            r["published_at"].as_str().map(instant).unwrap_or_default()
+        );
+    }
+    if choices.is_empty() {
+        out.push_str(r#"<p class="desc">No published release here.</p>"#);
+        return out;
+    }
+    let mut acts_radios = String::new();
+    for (value, label) in RELEASE_ACTS {
+        let _ = write!(
+            acts_radios,
+            r#"<label class="oml-check"><input type="radio" name="act" value="{value}" required> {}</label>"#,
+            text(label)
+        );
+    }
+    let _ = write!(
+        out,
+        r#"<form class="oml-form" method="get" action="{ADMIN_WORKSPACE_PATH}">{back_fields}{}<fieldset class="oml-radios"><legend>Release</legend>{choices}</fieldset><fieldset class="oml-radios"><legend>Act</legend>{acts_radios}</fieldset><p class="desc">Reason: {}</p><button type="submit" class="primary" name="step" value="review_release">Review fix</button></form>"#,
+        hidden("release_reason", reason),
+        text(reason)
+    );
+    out
+}
+
 /// `POST /web/admin/fixes`: the reviewed fix, posted once to `POST
 /// /v2/admin/fixes` as `<user>-admin`, back to the tab with its notice; a
 /// refusal (`admin.fix_held_by_scan`, `admin.fix_target_not_promoted`,
@@ -270,8 +413,14 @@ pub async fn act(
     ) else {
         return acts::invalid("workspace, act, target and reason are required", &calls);
     };
-    if !matches!(fix, "demote" | "edit" | "retire" | "erase") {
-        return acts::invalid("act is demote, edit, retire or erase", &calls);
+    if !matches!(
+        fix,
+        "demote" | "edit" | "retire" | "erase" | "release_withdraw" | "release_repoint"
+    ) {
+        return acts::invalid(
+            "act is demote, edit, retire, erase, release_withdraw or release_repoint",
+            &calls,
+        );
     }
     let mut request = json!({"act": fix, "target": target, "reason": reason});
     if let Some(body) = fields.given("body").filter(|_| fix == "edit") {

@@ -13,8 +13,8 @@ recommendations and every other default as drafted · proposed the same day · a
 **Release:** built in v0.9.0 (#414 to #418, #489, #491): the cut, the publish, the withdrawal and
 restore, the bindings and their read path, the consumers read, the release fixes and the Releases
 view, with the decisions of 2026-11-29 to 2026-12-01 recorded below; built in v0.9.1: O6's release
-notes written as a document at publish (#551, N4 to N7); not built: the binding shown and changed on
-the personal Keys page.
+notes written as a document at publish (#551, N4 to N7), and the binding shown and changed on the
+personal Keys page (#549, the note of 2026-12-03).
 The first record of the workspace lifecycle
 ([review](https://github.com/e8kor/open-memory-lab/blob/main/design/workspace-lifecycle.md)), before
 ADR-0086, ADR-0087 and ADR-0084, with ADR-0089
@@ -1287,3 +1287,24 @@ confirmation**. The build of #551 follows them.
   publisher's `review.approve`, and `lifecycle.promote`. Its author is the server and its reviewer the
   publishing person, so R2 holds.
 
+## Note of 2026-12-03: the personal Keys page widens and narrows a key's binding (#549; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-03, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night", reading N2). d7 lets the key's issuer or its own
+person widen a binding; the console offered no way to. #549 adds one to the Personal Keys page.
+
+- **What the page shows.** Each key's row names what it reads: tip, latest, or its pins. The key
+  listing, `GET /v2/keys`, serves each key's `binding` and `issued_by` (the issuing key's id), read
+  off the key row the listing already reads, so the page spends no call on them.
+- **Who acts.** The act is `POST /v2/keys/{key}/binding`, run as the `<user>-web` session key when
+  that key issued the key, and as `<user>-review` otherwise, the person's key that d7 lets widen.
+  It is a person's act: no `admin.act`, and no reason is asked.
+- **The form.** A key's **Reads** link opens the form: tip, latest, or a pin. A pin is chosen from
+  a select of the published labels of each workspace the key is granted, read when the form
+  opens; no label is typed. A key on no granted workspace with a published release offers no pin.
+- **Confirmation.** A change that is not plainly a narrowing (tip to latest, tip to a pin, latest
+  to a pin) is shown first as a confirmation that names the old and the new binding. A move between
+  pins is confirmed, since the page does not order labels. The API classifies and refuses as d7
+  says; the page decides nothing the API does not.
+- **Rejected alternative.** A typed `workspace=label` pin, as the admin narrowing form takes: a
+  label no published release holds is refused only after the post.

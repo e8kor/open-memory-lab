@@ -4359,8 +4359,8 @@ pub struct SignupPolicy {
     pub quotas: oml_domain::signup::Quotas,
 }
 
-/// One account's seven meters (ADR-0071 d2; ADR-0095 d4): the five stocks
-/// now and the two flows of one UTC month.
+/// One account's eight meters (ADR-0071 d2; ADR-0095 d4; ADR-0086 d5): the
+/// five stocks now and the three flows of one UTC month.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UserUsage {
     /// Live chains the account started.
@@ -4378,6 +4378,9 @@ pub struct UserUsage {
     /// Live workspaces under the account's root, the root excluded
     /// (ADR-0095 d4).
     pub workspaces: u64,
+    /// Test runs by the account's keys in the month (ADR-0086 d5, note of
+    /// 2026-12-03).
+    pub test_runs: u64,
 }
 
 impl UserUsage {
@@ -4407,6 +4410,7 @@ impl UserUsage {
             Meter::Keys => self.keys,
             Meter::Connections => self.connections,
             Meter::Workspaces => self.workspaces,
+            Meter::TestRuns => self.test_runs,
         }
     }
 }

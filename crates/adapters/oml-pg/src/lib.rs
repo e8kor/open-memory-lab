@@ -7078,13 +7078,14 @@ async fn fold_connection_revoked(
 // ---------------------------------------------------------------------------
 
 /// An account's counters as `usage_accounts` reads them: root, profile and
-/// seven counts.
-type CounterRow = (Uuid, Option<String>, i64, i64, i64, i64, i64, i64, i64);
-/// A ledger row as read: root, day, profile and seven counts.
+/// eight counts.
+type CounterRow = (Uuid, Option<String>, i64, i64, i64, i64, i64, i64, i64, i64);
+/// A ledger row as read: root, day, profile and eight counts.
 type LedgerTuple = (
     Uuid,
     String,
     Option<String>,
+    i64,
     i64,
     i64,
     i64,
@@ -7109,13 +7110,13 @@ type DriftRow = (
     i64,
     i64,
 );
-/// Seven counts in [`Meter::ALL`]'s order.
-type Counts = (i64, i64, i64, i64, i64, i64, i64);
+/// Eight counts in [`Meter::ALL`]'s order.
+type Counts = (i64, i64, i64, i64, i64, i64, i64, i64);
 
-/// Seven counts in [`Meter::ALL`]'s order as a usage; a negative count,
+/// Eight counts in [`Meter::ALL`]'s order as a usage; a negative count,
 /// which only a drifted counter holds, reads as zero.
 fn usage_of(
-    (memories, text_bytes, writes, recalls, keys, connections, workspaces): Counts,
+    (memories, text_bytes, writes, recalls, keys, connections, workspaces, test_runs): Counts,
 ) -> oml_app::types::UserUsage {
     let n = |v: i64| u64::try_from(v).unwrap_or(0);
     oml_app::types::UserUsage {
@@ -7126,6 +7127,7 @@ fn usage_of(
         keys: n(keys),
         connections: n(connections),
         workspaces: n(workspaces),
+        test_runs: n(test_runs),
     }
 }
 
@@ -7547,6 +7549,7 @@ async fn apply_meters(
             Meter::Connections => 4,
             Meter::Workspaces => 5,
             Meter::Recalls => unreachable!("no fold counts a recall"),
+            Meter::TestRuns => unreachable!("a test run is counted by its own fold"),
         };
         accounts.entry(root).or_default()[slot] += delta;
     }
@@ -7799,11 +7802,12 @@ impl PgStore {
         let appended = sqlx::query(
             "INSERT INTO usage_daily (tenant_id, user_root, day, profile, memories, text_bytes, \
                                       writes, recalls, keys, connections, exports, workspaces, \
-                                      recorded_at) \
+                                      test_runs, recorded_at) \
              SELECT m.tenant_id, m.user_root, d.day::date, coalesce(p.profile, $5), \
                     m.memories, m.text_bytes, \
                     coalesce(a.writes, 0), coalesce(a.recalls, 0), m.keys, m.connections, \
-                    coalesce(a.exports, 0), m.workspaces, ($3)::timestamptz \
+                    coalesce(a.exports, 0), m.workspaces, coalesce(a.test_runs, 0), \
+                    ($3)::timestamptz \
                FROM account_meters m \
                CROSS JOIN LATERAL generate_series( \
                    greatest(coalesce((SELECT max(u.day) + 1 FROM usage_daily u \
@@ -10624,10 +10628,11 @@ impl JournalStore for PgStore {
             "SELECT coalesce(m.memories, 0), coalesce(m.text_bytes, 0), \
                     coalesce(a.writes, 0), coalesce(a.recalls, 0), \
                     coalesce(m.keys, 0), coalesce(m.connections, 0), \
-                    coalesce(m.workspaces, 0) \
+                    coalesce(m.workspaces, 0), coalesce(a.test_runs, 0) \
                FROM (SELECT 1) one \
                LEFT JOIN account_meters m ON m.tenant_id = $1 AND m.user_root = $2 \
-               LEFT JOIN (SELECT sum(writes)::bigint AS writes, sum(recalls)::bigint AS recalls \
+               LEFT JOIN (SELECT sum(writes)::bigint AS writes, sum(recalls)::bigint AS recalls, \
+                                 sum(test_runs)::bigint AS test_runs \
                             FROM account_activity \
                            WHERE tenant_id = $1 AND user_root = $2 \
                              AND day >= ($3)::date AND day < ($4)::date) a ON true",
@@ -10707,12 +10712,13 @@ impl JournalStore for PgStore {
         let rows: Vec<CounterRow> = sqlx::query_as(
             "SELECT m.user_root, p.profile, m.memories, m.text_bytes, \
                     coalesce(a.writes, 0), coalesce(a.recalls, 0), m.keys, m.connections, \
-                    m.workspaces \
+                    m.workspaces, coalesce(a.test_runs, 0) \
                FROM account_meters m \
                LEFT JOIN account_profiles p \
                  ON p.tenant_id = m.tenant_id AND p.user_root = m.user_root \
                LEFT JOIN (SELECT user_root, sum(writes)::bigint AS writes, \
-                                 sum(recalls)::bigint AS recalls \
+                                 sum(recalls)::bigint AS recalls, \
+                                 sum(test_runs)::bigint AS test_runs \
                             FROM account_activity \
                            WHERE tenant_id = $1 AND day >= ($2)::date AND day < ($3)::date \
                            GROUP BY user_root) a ON a.user_root = m.user_root \
@@ -10728,10 +10734,10 @@ impl JournalStore for PgStore {
         Ok(rows
             .into_iter()
             .map(
-                |(user_root, profile, a, b, c, d, e, f, g)| oml_app::types::AccountCounters {
+                |(user_root, profile, a, b, c, d, e, f, g, h)| oml_app::types::AccountCounters {
                     user_root,
                     profile,
-                    usage: usage_of((a, b, c, d, e, f, g)),
+                    usage: usage_of((a, b, c, d, e, f, g, h)),
                 },
             )
             .collect())
@@ -10746,7 +10752,7 @@ impl JournalStore for PgStore {
         set_tenant(&mut tx, tenant_id).await?;
         let rows: Vec<LedgerTuple> = sqlx::query_as(
             "SELECT user_root, day::text, profile, memories, text_bytes, writes, recalls, \
-                        keys, connections, workspaces \
+                        keys, connections, workspaces, test_runs \
                    FROM usage_daily \
                   WHERE tenant_id = $1 AND day >= ($2)::date AND day < ($3)::date \
                   ORDER BY day, user_root",
@@ -10761,11 +10767,11 @@ impl JournalStore for PgStore {
         Ok(rows
             .into_iter()
             .map(
-                |(user_root, day, profile, a, b, c, d, e, f, g)| oml_app::types::LedgerRow {
+                |(user_root, day, profile, a, b, c, d, e, f, g, h)| oml_app::types::LedgerRow {
                     user_root,
                     day,
                     profile,
-                    usage: usage_of((a, b, c, d, e, f, g)),
+                    usage: usage_of((a, b, c, d, e, f, g, h)),
                 },
             )
             .collect())
