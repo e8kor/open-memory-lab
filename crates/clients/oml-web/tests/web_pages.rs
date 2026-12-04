@@ -13429,13 +13429,10 @@ async fn the_fix_tab_lists_published_releases_after_a_reason_and_reviews_a_relea
         ),
     )
     .await;
-    assert!(review.contains("Withdraw release v1?"), "{review}");
+    // The workspace publishes no release, so the review's read refuses the
+    // id (ADR-0089, note of 2026-12-04).
     assert!(
-        review.contains(&format!(r#"name="target" value="{release}""#)),
-        "{review}"
-    );
-    assert!(
-        review.contains(r#"name="act" value="release_withdraw""#),
+        review.contains("not a published release of this workspace"),
         "{review}"
     );
     let (_, _, fresh) = send(&rig.router, get(tab, Some(&boss))).await;
@@ -13496,16 +13493,10 @@ async fn the_fix_tab_lists_ended_imports_after_a_reason_and_reviews_an_import_ro
         ),
     )
     .await;
+    // No import ended in the workspace, so the review's read refuses the id
+    // (ADR-0089, note of 2026-12-04).
     assert!(
-        review.contains("Roll back the import from prod?"),
-        "{review}"
-    );
-    assert!(
-        review.contains(&format!(r#"name="target" value="{import}""#)),
-        "{review}"
-    );
-    assert!(
-        review.contains(r#"name="act" value="import_rollback""#),
+        review.contains("not an ended import of this workspace"),
         "{review}"
     );
     let (_, _, fresh) = send(&rig.router, get(tab, Some(&boss))).await;
@@ -13528,4 +13519,54 @@ async fn the_fix_tab_lists_ended_imports_after_a_reason_and_reviews_an_import_ro
     .await;
     assert_ne!(status, StatusCode::SEE_OTHER, "{answer}");
     assert!(!answer.contains("act is demote"), "{answer}");
+}
+
+/// A rollback's review reads what it names (ADR-0089, note of 2026-12-04;
+/// review round 1 of #594, console-1 and export-4): a link that carries a
+/// label or an import's name beside an id the workspace's read does not
+/// return is refused by name, shows none of the link's text and draws no
+/// form, so a crafted link cannot show one release and post another.
+#[tokio::test]
+async fn a_rollback_review_shows_no_label_from_the_link_and_refuses_an_id_the_workspace_does_not_return()
+ {
+    let rig = rig().await;
+    rig.allow("boss@example.com", "boss", true).await;
+    let boss = signed_in(&rig, "sub-boss", "boss@example.com").await;
+    let tab = "/web/admin/workspace?workspace=universe&view=fix";
+    let release = "00000000-0000-4000-8000-0000000005a1";
+    let (status, _, review) = send(
+        &rig.router,
+        get(
+            &format!(
+                "{tab}&release_reason=ticket+41&release={release}%7Cforged-label&act=release_withdraw&step=review_release"
+            ),
+            Some(&boss),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(!review.contains("forged-label"), "{review}");
+    assert!(
+        review.contains("not a published release of this workspace"),
+        "{review}"
+    );
+    assert!(!review.contains(r#"name="target""#), "{review}");
+    let import = "00000000-0000-4000-8000-0000000000bb";
+    let (status, _, review) = send(
+        &rig.router,
+        get(
+            &format!(
+                "{tab}&import_reason=ticket+88&import={import}%7Cforged-name&step=review_import"
+            ),
+            Some(&boss),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(!review.contains("forged-name"), "{review}");
+    assert!(
+        review.contains("not an ended import of this workspace"),
+        "{review}"
+    );
+    assert!(!review.contains(r#"name="target""#), "{review}");
 }
