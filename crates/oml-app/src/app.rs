@@ -3974,17 +3974,9 @@ where
             .iter()
             .map(|w| (w.workspace_id, w.parent_id))
             .collect();
-        let nodes: Vec<Uuid> = grants
-            .iter()
-            .map(|g| {
-                let mut node = g.node;
-                while let Some(Some(parent)) = created.get(&node) {
-                    node = *parent;
-                }
-                node
-            })
-            .collect();
-        let in_progress = self.in_progress_nodes(tenant_id, &nodes).await?;
+        let in_progress = self
+            .grants_in_progress(tenant_id, &grants, &created)
+            .await?;
         // The confirm screen flags a principal spelled as a person's name:
         // a user root holds it (ADR-0097 d23).
         let principal_names_person = match Name::parse_reference(&req.principal) {
@@ -4816,13 +4808,10 @@ where
                     .workspace(tenant_id, node)
                     .await?
                     .is_some_and(|w| w.user_root)
-                || self.in_progress_root(tenant_id, node).await?.is_some()
-                || (g.covers == oml_domain::access::Covers::Subtree
-                    && self
-                        .subtree_roots(tenant_id, node)
-                        .await?
-                        .values()
-                        .any(Option::is_some))
+                || !self
+                    .in_progress_reached(tenant_id, node, g.covers)
+                    .await?
+                    .is_empty()
             {
                 return refused(TimeboxRefusal::NotShared);
             }
@@ -9679,13 +9668,22 @@ where
             {
                 continue;
             }
-            count += self
+            for act in self
                 .journal
                 .admin_acts(admin.tenant_id, Some(state))
                 .await?
-                .iter()
-                .filter(|a| admin_acts::to_confirm(&view, a, &now))
-                .count() as u64;
+            {
+                // And an act that waits on them as its reviewer person, a
+                // second admin person having confirmed it (answer 33; the
+                // note of 2026-12-04; review finding admin-4).
+                if admin_acts::to_confirm(&view, &act, &now)
+                    || self
+                        .waits_on_admin_as_reviewer(admin, &view, &act, &now)
+                        .await?
+                {
+                    count += 1;
+                }
+            }
         }
         Ok(count)
     }
