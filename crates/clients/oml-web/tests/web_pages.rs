@@ -13418,7 +13418,7 @@ async fn the_fix_tab_lists_published_releases_after_a_reason_and_reviews_a_relea
     .await;
     assert_eq!(status, StatusCode::OK, "{listed}");
     assert!(listed.contains("No published release here."), "{listed}");
-    let release = "00000000-0000-4000-8000-0000000000aa";
+    let release = "00000000-0000-4000-8000-0000000005a1";
     let (_, _, review) = send(
         &rig.router,
         get(
