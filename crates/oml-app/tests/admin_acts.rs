@@ -7582,6 +7582,31 @@ async fn an_export_policy_sent_while_another_admin_tightens_it_is_classed_agains
     );
 }
 
+/// An export allowance on a workspace inside a person's root names that
+/// person as its act's `root_person`, so the confirm screen names them,
+/// and under `sole_admin` the act at once sends them the d6 `root_reach`
+/// notice (ADR-0084 d10, I9's note of 2026-12-03; ADR-0097 d6; the note of
+/// 2026-12-04, N18; review finding admin-8).
+#[tokio::test]
+async fn an_export_allowance_in_a_persons_root_names_the_person_and_notifies_them() {
+    let r = rig().await;
+    r.admin_person("alice").await;
+    let (carol, _) = r
+        .app
+        .allow_web_email(r.admin(), &entry_of("carol", false))
+        .await
+        .expect("carol's entry");
+    r.app.web_ensure_keys(&carol).await.expect("carol's keys");
+    let alice = r.admin_session("alice").await;
+    r.app
+        .set_export_allowance(Bearer::Session(&alice), by_name("carol"), None, None)
+        .await
+        .expect("at once under sole_admin");
+    let act = last_act(&r, "allow_export").await;
+    assert_eq!(act.target["root_person"], "carol", "{}", act.target);
+    assert_eq!(reach_notices(&r, "carol", act.act_id).await, 1);
+}
+
 /// An export allowance is widening whatever its `until`: it waits on a
 /// second admin person, applies at the confirmation journalled
 /// `export.allowance_set` naming the act, and a confirmation over an
