@@ -11436,9 +11436,7 @@ pub async fn a_public_set_folds_the_flag_and_every_access_read_names_the_public_
 /// on a key read, by id and by its value.
 /// It reads `false` while the person is enabled and once enabled again, so
 /// resolving the key answers ADR-0085 R7 with no call more (#587).
-pub async fn a_linked_tenant_key_reads_with_its_persons_disabled_state<S: JournalStore>(
-    store: &S,
-) {
+pub async fn a_linked_tenant_key_reads_with_its_persons_disabled_state<S: JournalStore>(store: &S) {
     use oml_app::types::WebEntry;
     let mut rig = ChainRig::new(587);
     rig.seed_chain(store, 0).await;
@@ -11510,7 +11508,10 @@ pub async fn a_linked_tenant_key_reads_with_its_persons_disabled_state<S: Journa
     let reads = || async {
         let by_id = store.key(t, key.key_id).await.expect("read").expect("key");
         let by_value = store.key_by_hash(&hash).await.expect("read").expect("key");
-        [by_id.linked_person_disabled, by_value.linked_person_disabled]
+        [
+            by_id.linked_person_disabled,
+            by_value.linked_person_disabled,
+        ]
     };
     assert_eq!(reads().await, [false; 2], "pat is enabled");
     rig.commit(
