@@ -2553,7 +2553,7 @@ paths:
       tags: [keys]
       operationId: setKeyBinding
       summary: Set what a key reads through, tip, latest or a pin per workspace.
-      description: 'Requires: a key that is not the key itself. The key''s issuer, when it is a person''s key, or a key of the person the key belongs to with reviewer on every workspace the change affects, widens or narrows it; a person''s reviewer key with reviewer on a pinned workspace moves that pin to a newer published label (O7); an admin key narrows only, as an admin.act narrow_binding of class narrowing, at once (ADR-0097 d3). Widening is toward newer content: latest or a pin to tip, a pin to latest or to a newer label. Refusals are request.validation with details.field binding and details.reason own_binding (the key itself), admin_widens, not_widener, not_pin_move, unchanged, pin_unpublished (a pin names a label no published release of that workspace holds; a candidate never has one), revoked or session_key; a binding that is not one is unknown_kind or malformed_pin. Journalled as key.binding_set {key_id, from, to, by_kind}. The binding holds from the key''s next request (ADR-0085 d7, d12; since v0.9.0).'
+      description: 'Requires: a key that is not the key itself. The key''s issuer, when it is a person''s key, or a key of the person the key belongs to with reviewer on every workspace the change affects, widens or narrows it; a person''s reviewer key with reviewer on a pinned workspace moves that pin to a newer published label (O7); an admin key narrows only, as an admin.act narrow_binding of class narrowing, at once (ADR-0097 d3). Widening is toward newer content: latest or a pin to tip, a pin to latest or to a newer label. Refusals are request.validation with details.field binding and details.reason own_binding (the key itself), admin_widens, not_widener, not_pin_move, unchanged, pin_unpublished (a pin names a label no published release of that workspace holds; a candidate never has one), revoked or session_key; a binding that is not one is unknown_kind or malformed_pin; an expected binding the key no longer holds is changed_since (since v0.9.1). Journalled as key.binding_set {key_id, from, to, by_kind}. The binding holds from the key''s next request (ADR-0085 d7, d12; since v0.9.0).'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
@@ -8132,6 +8132,7 @@ components:
       properties:
         binding: { $ref: '#/components/schemas/KeyBinding' }
         reason: { type: string, description: "The admin's reason, journalled in a narrowing's admin.act." }
+        expected: { $ref: '#/components/schemas/KeyBinding', description: "The binding the caller showed; a key whose binding differs, read after the chain head, is refused changed_since and nothing is journalled (ADR-0085, note of 2026-12-04; since v0.9.1)." }
 
     KeyBindingAnswer:
       type: object

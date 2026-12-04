@@ -1350,3 +1350,27 @@ autonomously overnight, for operator confirmation**.
   and counted like any other claim.
   - *Rejected:* recording the notes document's id on its release, which adds a column for a
     property the version's author already carries.
+
+## Note of 2026-12-04: the Keys page's binding form, after review round 1 of #594 (console-2, -3, -4, -7; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-04, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night"). It amends the note of 2026-12-03 (#549).
+
+- **An unreported binding is unknown (console-2).** A key the listing serves with no `binding` (a
+  server before v0.9.0) reads as unknown, never as `tip`: its row says the binding is not reported,
+  it offers no **Reads** link, and a change to it is refused by name (`binding_unknown`) before any
+  post. *Rejected:* reading it as `tip`, which let a widening pass as a narrowing with no
+  confirmation.
+- **The expected binding (console-3).** `POST /v2/keys/{key}/binding` takes an optional
+  `expected`, the binding the caller showed. Read after the chain head, as the change is classed, a
+  key whose binding differs is refused `request.validation`, `details.field: binding`,
+  `details.reason: changed_since`, and nothing is journalled. The Keys page sends the binding its
+  form showed, so a change that lands between the page's read and the post never turns into a
+  wider move than the one confirmed. Without `expected` the route acts as before. *Rejected:* the
+  console's own read before the post alone, which a change between that read and the post passes.
+- **The pin's workspace by path (console-7).** The confirmation names a pin's workspace by the path
+  the key's grant serves, as the select showed it, never by a shortened id.
+- **The labels' reads (console-4).** Opening **Reads** reads `GET /v2/workspaces/{w}/releases?
+  state=published` once per workspace the key is granted, deduplicated, as the capacity that will
+  act; each is measured in `web_console_reads.rs`, and a key's grants are few. *Rejected:* one read
+  of every label by key, a new route for a form a person opens rarely.
