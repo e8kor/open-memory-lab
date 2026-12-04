@@ -319,6 +319,7 @@ oml keys connect-code [OPTIONS] <KEY>
 | Option | Meaning |
 |---|---|
 | `--ttl <DURATION>` | Code lifetime, such as 90s, 45m, 12h, or 7d, up to 30d; defaults to 10m. Longer than 10m requires a key granted on exactly one non-universe workspace |
+| `--reason <REASON>` | Why the code is minted; scanned and journalled with the mint. Outside a tenant that has only ever had one admin person an admin's mint waits on a second admin person and requires it; on a terminal the CLI asks for one when it is not given |
 
 ### `oml keys bind`
 
@@ -373,6 +374,7 @@ oml keys rotate [OPTIONS] <KEY>
 |---|---|
 | `--grace <DURATION>` | How long the previous value keeps working, such as 1h or 24h, at most 24h; omitted, it stops at once |
 | `--out <FILE>` | Write the new value to this new file, owner-only (0600), and print no value |
+| `--reason <REASON>` | Why the key is rotated; scanned and journalled. An admin's rotation of another admin's key or a person's key waits on a second admin person and requires it outside a tenant that has only ever had one admin person |
 
 ### `oml keys revoke`
 

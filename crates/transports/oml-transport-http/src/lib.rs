@@ -922,17 +922,19 @@ where
     /// and `resources/read` (ADR-0081 d6): `params` as `GET /v1/memories`
     /// takes them, `kind` set here, the rows as the app serves them, so a
     /// resource's size is its body's bytes and no text crosses the ring
-    /// as JSON.
+    /// as JSON. `bodies` false reads no body, for `resources/list` (#486).
     pub(crate) async fn documents_inner(
         st: &Self,
         params: &[(String, String)],
         headers: &HeaderMap,
         connection: Option<&Caller>,
+        bodies: bool,
     ) -> Result<oml_app::types::MemoryPage, ApiError> {
         let acting = acting(headers, connection)?;
         let mut params = params.to_vec();
         params.push(("kinds".to_owned(), "document".to_owned()));
-        let req = list_request(&params)?;
+        let mut req = list_request(&params)?;
+        req.bodies = bodies;
         st.app
             .list_memories(acting.bearer(), &req)
             .await
@@ -2457,8 +2459,12 @@ where
         claim
             .run(async move {
                 let rotated = retry_chain(|| {
-                    st.app
-                        .rotate_key(acting.bearer(), key.clone(), req.grace_seconds)
+                    st.app.rotate_key_with_reason(
+                        acting.bearer(),
+                        key.clone(),
+                        req.grace_seconds,
+                        req.reason.as_deref(),
+                    )
                 })
                 .await
                 .map_err(|e| console::ActFailure::first(map_app_error(e, ErrorContext::Write)))?;
@@ -2470,6 +2476,13 @@ where
                     "previous_valid_until": rotated.previous_valid_until.as_ref().map(|t| t.as_str()),
                     "journal_seq": rotated.journal_seq,
                 });
+                let mut answer = answer;
+                // A rotation of another admin's key or a person's key is an
+                // admin act; pending, its value authenticates nothing until
+                // a second admin person confirms it (ADR-0097 d14).
+                if let Some((act_id, state)) = &rotated.admin_act {
+                    answer["admin_act"] = json!({ "act_id": act_id, "state": state.as_str() });
+                }
                 let kept = console::without_secrets(&answer);
                 Ok(console::Acted {
                     status: StatusCode::OK,
@@ -4677,6 +4690,11 @@ struct VerdictBody {
 struct RotateBody {
     #[serde(default)]
     grace_seconds: Option<u32>,
+    /// The admin's reason, which a rotation of another admin's key or a
+    /// person's key requires outside `sole_admin` (ADR-0097 d26;
+    /// amendment of 2026-12-03, answer 32).
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -5753,6 +5771,7 @@ fn list_request(params: &[(String, String)]) -> Result<ListRequest, ApiError> {
         anchor: AnchorFilter::default(),
         author: None,
         as_of: None,
+        bodies: true,
     };
     let mut anchor_repo = None;
     let mut anchor_path_prefix = None;
@@ -7036,18 +7055,37 @@ pub fn workspace_view_json(info: &WorkspaceInfo) -> Value {
                 .map(transition_json)
                 .collect(),
         );
-        obj.insert(
-            "brief".to_owned(),
-            json!({
-                "items": info
-                    .brief
-                    .items
+        let mut brief = json!({
+            "items": info
+                .brief
+                .items
+                .iter()
+                .map(|m| memory_json(m, true))
+                .collect::<Vec<_>>(),
+            "budget": budget_json(&info.brief.budget),
+        });
+        // A `latest` or pinned key's members skipped in a public node with
+        // no published release, each named, as recall names them (ADR-0085
+        // d6; decision 2 of 2026-11-29); absent when none is.
+        if !info.brief.skipped.is_empty()
+            && let Some(obj) = brief.as_object_mut()
+        {
+            obj.insert(
+                "skipped".to_owned(),
+                info.brief
+                    .skipped
                     .iter()
-                    .map(|m| memory_json(m, true))
-                    .collect::<Vec<_>>(),
-                "budget": budget_json(&info.brief.budget),
-            }),
-        );
+                    .map(|s| {
+                        json!({
+                            "workspace_id": s.workspace_id,
+                            "workspace_path": s.workspace_path,
+                            "reason": s.reason,
+                        })
+                    })
+                    .collect(),
+            );
+        }
+        obj.insert("brief".to_owned(), brief);
     }
     value
 }

@@ -63,7 +63,10 @@ class WorkspaceView:
             pending_transitions (list[Transition]): The node's live proposals in proposal order, the pending rows whose from
                 is the node's status (ADR-0039 d9; ADR-0046 d3).
             brief (Brief): The workspace's ratified brief as this key reads it, in ratification order, cut by
-                brief.max_tokens; empty for an admin key (ADR-0046 d8, d9).
+                brief.max_tokens; empty for an admin key (ADR-0046 d8, d9). A latest or pinned key reads each member through its
+                binding, as recall does: from a released workspace the version of the member's claim its release serves, an
+                admin fix overlaid, and nothing where the release holds none; from an open workspace with no published release
+                the promoted tip, each item marked binding_fallback: tip (ADR-0085 d6, D2). Since v0.9.0.
             crew (Crew | None | Unset): The crew record the workspace names, or null.
             user_root (bool | Unset): Whether the node is a user root, universe.<user>, which only the issuance of the first
                 key naming its user creates (ADR-0044 d1, d11).

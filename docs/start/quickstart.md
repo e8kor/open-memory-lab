@@ -28,14 +28,14 @@ The result is a server, a workspace `crew`, an agent key, a second agent key cal
       -c "CREATE DATABASE oml OWNER oml_owner"
     ```
 
-    Download the server and the CLI, verify both with cosign and unpack them, as in [install the server archive](../operations/deployment.md#install-the-server-archive) (`oml-server-lead-0.8.7-x86_64-unknown-linux-gnu` and `oml-cli-0.8.7-x86_64-unknown-linux-musl`). Then start the server. It prints a single-use enrollment token in its log.
+    Download the server and the CLI, verify both with cosign and unpack them, as in [install the server archive](../operations/deployment.md#install-the-server-archive) (`oml-server-lead-0.9.0-x86_64-unknown-linux-gnu` and `oml-cli-0.9.0-x86_64-unknown-linux-musl`). Then start the server. It prints a single-use enrollment token in its log.
 
     ```sh
     mkdir -p oml/srv oml/keys && chmod 700 oml/keys && umask 077
     cd oml/srv
     OML_POSTGRES__OWNER_URL=postgres://oml_owner:${OWNER_PW}@127.0.0.1:54329/oml \
       OML_POSTGRES__URL=postgres://oml_server:${SERVER_PW}@127.0.0.1:54329/oml \
-      ../../oml-server-lead-0.8.7-x86_64-unknown-linux-gnu/oml-server-lead > ../server.log 2>&1 &
+      ../../oml-server-lead-0.9.0-x86_64-unknown-linux-gnu/oml-server-lead > ../server.log 2>&1 &
     echo $! > ../server.pid; cd ../..
     ```
 
@@ -185,6 +185,8 @@ OML_API_KEY=$C oml read --query "deploy Friday"
 ```
 
 The memory is now `promoted`, and every key with read access to `crew` finds it, with no flag.
+
+Both agent keys read through the binding `latest`, the default for an agent key outside a user root. `crew` is an open workspace with no published release, so they read its promoted tip, and the `--json` answer marks each hit `binding_fallback: "tip"`. Once a second person publishes a release of a workspace, `latest` keys read that release and nothing newer ([releases and bindings](../concepts/releases-and-bindings.md)).
 
 ## What the run showed
 

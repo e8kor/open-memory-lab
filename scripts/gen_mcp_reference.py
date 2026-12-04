@@ -64,7 +64,7 @@ PROMPTS = (
     "`oml://workspace/<workspace>/doc/<path>` with its title, format, size and a description naming its workspace and "
     "approval as data to check; then the same skills as resources at `oml://workspace/<workspace>/skill/<name>`, "
     "`text/markdown`. One `cursor` pages both lists, its prefix naming which it continues. `resources/templates/list` serves "
-    "`oml://workspace/{workspace}/doc{/path*}{?version,passage}` and the skill template. A document is listed once: its approved version, a held edit named beside it, or a held-only document marked with its `?version=<n>` URI; a retired document is not listed. `resources/read` answers a document's approved body "
+    "`oml://workspace/{workspace}/doc{/path*}{?version,passage}` and the skill template. A document is listed once across every page: its approved version, a held edit named beside it, or a held-only document marked with its `?version=<n>` URI, on the page that holds its newest row; a retired document is not listed. The listing reads no document body, only each one's size. `resources/read` answers a document's approved body "
     "byte for byte, with `?version=<n>` a version the key may read, or with `?passage=<fragment>` or `?passage=L<n>-L<m>` that passage's lines, and a skill's header and body as one text content, "
     "with the artifact id, version, approval and `unreviewed` in `_meta.oml`. A URI segment holding `%` or a reserved "
     "character is `-32602`; any other URI not served, a skill shadowed out of reach and a passage the document does not "

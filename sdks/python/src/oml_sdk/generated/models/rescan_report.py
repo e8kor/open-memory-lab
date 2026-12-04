@@ -24,6 +24,9 @@ if TYPE_CHECKING:
         RescanReportPublicWorkspacesItem,
     )
     from ..models.rescan_report_scanned_by_origin import RescanReportScannedByOrigin
+    from ..models.rescan_report_stranded_skills_item import (
+        RescanReportStrandedSkillsItem,
+    )
 
 
 T = TypeVar("T", bound="RescanReport")
@@ -71,6 +74,10 @@ class RescanReport:
             withdrawal's own transaction rules out: doctor's memory.withdrawn_in_queue (ADR-0083 d13).
         held_successors_stranded (int | Unset): Held successors of a version that is no longer its claim's promoted tip,
             so no verdict can approve them: doctor's memory.held_successor_stranded (ADR-0089 d16).
+        stranded_skills (list[RescanReportStrandedSkillsItem] | Unset): Skills whose bare command an unreviewed held
+            successor of a demoted version takes, the claim holding no promoted tip, by workspace path and name, at most
+            100: doctor's skill.held_successor_stranded (ADR-0080 R21, #481). Empty to a maintenance key, which names
+            nothing (ADR-0097 d18). Since v0.9.1.
         erased_keys_live (int | Unset): Erased versions whose data key is still live, which the erase's own transaction
             and the lake writer's fold rule out: doctor's lake.erased_key_live (ADR-0005 d2).
         investigations_open_long (int | Unset): Admin investigations open for more than seven days: doctor's
@@ -119,6 +126,14 @@ class RescanReport:
         binding_reviewer_tip_read_keys (int | Unset): Person's keys this process served a workspace's tip because their
             person is an admin person or reviews it, marked binding_fallback, since it started; counted apart from
             binding_fallback_keys: doctor's binding.reviewer_tip_reads (ADR-0085 R1 of 2026-12-01). Since v0.9.0.
+        user_root_write_keys (list[str] | Unset): Each tenant key, by name or id, that writes (a contributor or a
+            submitter acting for no person) with a submitter grant on a node inside a person's root, where its new memories
+            are refused: doctor's user_root.tenant_writers; empty to a maintenance key (ADR-0044 d16, note of 2026-12-03;
+            #345). Since v0.9.1.
+        user_root_write_key_count (int | Unset): How many such keys. Since v0.9.1.
+        user_root_universe_write_key_count (int | Unset): Tenant writer keys whose submitter grant covers universe's
+            subtree, which reaches every person's root, and that user_root_write_keys does not list: doctor's
+            user_root.universe_writers. Since v0.9.1.
         tenant_persons (int | Unset): The tenant's persons, its user roots (B4 of 2026-11-30): a one_person key is one
             to narrow once it passes one. Since v0.9.0.
         binding_tip_agent_keys (int | Unset): Live agent and service keys at tip outside a user root whose scope lies
@@ -194,6 +209,7 @@ class RescanReport:
     instructions_without_person_approval: int | Unset = UNSET
     withdrawn_in_queue: int | Unset = UNSET
     held_successors_stranded: int | Unset = UNSET
+    stranded_skills: list[RescanReportStrandedSkillsItem] | Unset = UNSET
     erased_keys_live: int | Unset = UNSET
     investigations_open_long: int | Unset = UNSET
     investigations_past_pages: int | Unset = UNSET
@@ -219,6 +235,9 @@ class RescanReport:
     binding_reviewer_tip_lapsed_key_count: int | Unset = UNSET
     binding_reviewer_tip_lapsed_keys: list[UUID] | Unset = UNSET
     binding_reviewer_tip_read_keys: int | Unset = UNSET
+    user_root_write_keys: list[str] | Unset = UNSET
+    user_root_write_key_count: int | Unset = UNSET
+    user_root_universe_write_key_count: int | Unset = UNSET
     tenant_persons: int | Unset = UNSET
     binding_tip_agent_keys: int | Unset = UNSET
     release_none_published_refusals: int | Unset = UNSET
@@ -307,6 +326,13 @@ class RescanReport:
 
         held_successors_stranded = self.held_successors_stranded
 
+        stranded_skills: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.stranded_skills, Unset):
+            stranded_skills = []
+            for stranded_skills_item_data in self.stranded_skills:
+                stranded_skills_item = stranded_skills_item_data.to_dict()
+                stranded_skills.append(stranded_skills_item)
+
         erased_keys_live = self.erased_keys_live
 
         investigations_open_long = self.investigations_open_long
@@ -391,6 +417,14 @@ class RescanReport:
                 )
 
         binding_reviewer_tip_read_keys = self.binding_reviewer_tip_read_keys
+
+        user_root_write_keys: list[str] | Unset = UNSET
+        if not isinstance(self.user_root_write_keys, Unset):
+            user_root_write_keys = self.user_root_write_keys
+
+        user_root_write_key_count = self.user_root_write_key_count
+
+        user_root_universe_write_key_count = self.user_root_universe_write_key_count
 
         tenant_persons = self.tenant_persons
 
@@ -484,6 +518,8 @@ class RescanReport:
             field_dict["withdrawn_in_queue"] = withdrawn_in_queue
         if held_successors_stranded is not UNSET:
             field_dict["held_successors_stranded"] = held_successors_stranded
+        if stranded_skills is not UNSET:
+            field_dict["stranded_skills"] = stranded_skills
         if erased_keys_live is not UNSET:
             field_dict["erased_keys_live"] = erased_keys_live
         if investigations_open_long is not UNSET:
@@ -541,6 +577,14 @@ class RescanReport:
         if binding_reviewer_tip_read_keys is not UNSET:
             field_dict["binding_reviewer_tip_read_keys"] = (
                 binding_reviewer_tip_read_keys
+            )
+        if user_root_write_keys is not UNSET:
+            field_dict["user_root_write_keys"] = user_root_write_keys
+        if user_root_write_key_count is not UNSET:
+            field_dict["user_root_write_key_count"] = user_root_write_key_count
+        if user_root_universe_write_key_count is not UNSET:
+            field_dict["user_root_universe_write_key_count"] = (
+                user_root_universe_write_key_count
             )
         if tenant_persons is not UNSET:
             field_dict["tenant_persons"] = tenant_persons
@@ -624,6 +668,9 @@ class RescanReport:
             RescanReportPublicWorkspacesItem,
         )
         from ..models.rescan_report_scanned_by_origin import RescanReportScannedByOrigin
+        from ..models.rescan_report_stranded_skills_item import (
+            RescanReportStrandedSkillsItem,
+        )
 
         d = dict(src_dict)
 
@@ -714,6 +761,17 @@ class RescanReport:
         withdrawn_in_queue = d.pop("withdrawn_in_queue", UNSET)
 
         held_successors_stranded = d.pop("held_successors_stranded", UNSET)
+
+        _stranded_skills = d.pop("stranded_skills", UNSET)
+        stranded_skills: list[RescanReportStrandedSkillsItem] | Unset = UNSET
+        if _stranded_skills is not UNSET:
+            stranded_skills = []
+            for stranded_skills_item_data in _stranded_skills:
+                stranded_skills_item = RescanReportStrandedSkillsItem.from_dict(
+                    stranded_skills_item_data
+                )
+
+                stranded_skills.append(stranded_skills_item)
 
         erased_keys_live = d.pop("erased_keys_live", UNSET)
 
@@ -822,6 +880,14 @@ class RescanReport:
 
         binding_reviewer_tip_read_keys = d.pop("binding_reviewer_tip_read_keys", UNSET)
 
+        user_root_write_keys = cast(list[str], d.pop("user_root_write_keys", UNSET))
+
+        user_root_write_key_count = d.pop("user_root_write_key_count", UNSET)
+
+        user_root_universe_write_key_count = d.pop(
+            "user_root_universe_write_key_count", UNSET
+        )
+
         tenant_persons = d.pop("tenant_persons", UNSET)
 
         binding_tip_agent_keys = d.pop("binding_tip_agent_keys", UNSET)
@@ -909,6 +975,7 @@ class RescanReport:
             instructions_without_person_approval=instructions_without_person_approval,
             withdrawn_in_queue=withdrawn_in_queue,
             held_successors_stranded=held_successors_stranded,
+            stranded_skills=stranded_skills,
             erased_keys_live=erased_keys_live,
             investigations_open_long=investigations_open_long,
             investigations_past_pages=investigations_past_pages,
@@ -932,6 +999,9 @@ class RescanReport:
             binding_reviewer_tip_lapsed_key_count=binding_reviewer_tip_lapsed_key_count,
             binding_reviewer_tip_lapsed_keys=binding_reviewer_tip_lapsed_keys,
             binding_reviewer_tip_read_keys=binding_reviewer_tip_read_keys,
+            user_root_write_keys=user_root_write_keys,
+            user_root_write_key_count=user_root_write_key_count,
+            user_root_universe_write_key_count=user_root_universe_write_key_count,
             tenant_persons=tenant_persons,
             binding_tip_agent_keys=binding_tip_agent_keys,
             release_none_published_refusals=release_none_published_refusals,

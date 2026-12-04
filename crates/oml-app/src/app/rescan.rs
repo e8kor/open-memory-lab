@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 
 use oml_domain::anchor as anchor_grammar;
-use oml_domain::{MemoryStatus, event_types};
+use oml_domain::{MemoryStatus, Role, event_types};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -25,6 +25,19 @@ use crate::types::{AppError, Bearer, FoundBy, MemoryRecord, VersionFinding};
 
 /// The most journal events one rescan call reads.
 pub const RESCAN_MAX_EVENTS: usize = 1000;
+
+/// The most skills doctor's `skill.held_successor_stranded` names in one
+/// read (#481): chosen, not measured; the count of every stranded held
+/// version stays `memory.held_successor_stranded`'s.
+pub const STRANDED_SKILLS_NAMED: usize = 100;
+
+/// A skill whose bare command an unreviewed held successor of a demoted
+/// version takes (ADR-0080 R21; #481): its workspace's path and its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrandedSkill {
+    pub workspace: String,
+    pub name: String,
+}
 
 /// One version a finding fired on: its ids, version and state, and the
 /// finding. No text, claim key or anchor value.
@@ -98,6 +111,11 @@ pub struct RescanReport {
     /// [`crate::types::INVESTIGATION_PAGES_WARN`] pages: doctor's
     /// `admin.investigation_pages` (ADR-0097 d16).
     pub investigations_past_pages: u64,
+    /// The skills a held successor of a demoted version serves under their
+    /// bare command, at most [`STRANDED_SKILLS_NAMED`], to an admin key; a
+    /// maintenance key, which names nothing, reads none (ADR-0080 R21;
+    /// ADR-0097 d18; #481).
+    pub stranded_skills: Vec<StrandedSkill>,
 }
 
 /// A finding as a version's `scan_finding` carries it, as admission's
@@ -387,6 +405,24 @@ where
         )
         .unwrap_or(u64::MAX);
         let investigations_open_long = u64::try_from(investigations_open_long).unwrap_or(u64::MAX);
+        let mut stranded_skills = Vec::new();
+        if admin.role != Role::Maintenance {
+            for (workspace_id, name) in self
+                .journal
+                .stranded_skills(tenant_id, STRANDED_SKILLS_NAMED)
+                .await?
+            {
+                stranded_skills.push(StrandedSkill {
+                    workspace: self
+                        .journal
+                        .workspace_ancestry(tenant_id, workspace_id)
+                        .await?
+                        .map(|a| super::derived_path(&a))
+                        .unwrap_or_default(),
+                    name,
+                });
+            }
+        }
         Ok(RescanReport {
             scanner_version: self.scanner.version(),
             scanned,
@@ -408,6 +444,7 @@ where
             erased_keys_live: backlog.erased_keys_live,
             investigations_open_long,
             investigations_past_pages,
+            stranded_skills,
         })
     }
 }

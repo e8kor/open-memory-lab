@@ -233,7 +233,7 @@ Each entry carries its kind, workspace, version, state and approval, and its kin
 | `document` | `title`, `uri`, `size` in body bytes |
 | `memory`, `derived_fact` | `description`, a preview of at most 160 characters marked `preview: true` |
 
-The catalog serves exactly the rows the scoped listing serves, so it never widens what a key reads. A skill or guardrail outside the key's offered set is listed as a row of its workspace, and `prompt` or `in_force` says whether it applies here. Held versions appear only to their author and, inside an in-progress workspace, to keys in its subtree and at its ancestors, marked `unreviewed`; a held instruction also carries `needs_person: true`. The `binding` field, naming the release a key reads, waits on releases, which are not built: every key reads tips.
+The catalog serves exactly the rows the scoped listing serves, so it never widens what a key reads. A skill or guardrail outside the key's offered set is listed as a row of its workspace, and `prompt` or `in_force` says whether it applies here. Held versions appear only to their author and, inside an in-progress workspace, to keys in its subtree and at its ancestors, marked `unreviewed`; a held instruction also carries `needs_person: true`. Since v0.9.0 a `latest` or pinned key's catalog lists its releases' members and its own held rows, and a `tip` key's lists tips; the `binding` field naming the release read per workspace is not built yet.
 
 ## What search does not do
 

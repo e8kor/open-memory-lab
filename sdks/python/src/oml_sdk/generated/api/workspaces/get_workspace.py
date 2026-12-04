@@ -89,7 +89,10 @@ def sync_detailed(
     inside that user's root where it holds submitter, and propose_brief for a contributor key holding
     submitter or a reviewer key holding reviewer (ADR-0095 d8; since v0.8.5); permission_epoch is the
     calling key's permission epoch as declared in docs/architecture/workspaces.md (ADR-0025 d14). One
-    call carries all of it.
+    call carries all of it. A latest or pinned key reads the brief through its binding: a brief member
+    in a protected or frozen workspace of the key's scope with approved content and no published release
+    refuses the whole read with 409 release.none_published, as recall does there (ADR-0085 d6, D2; since
+    v0.9.0).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -146,7 +149,10 @@ def sync(
     inside that user's root where it holds submitter, and propose_brief for a contributor key holding
     submitter or a reviewer key holding reviewer (ADR-0095 d8; since v0.8.5); permission_epoch is the
     calling key's permission epoch as declared in docs/architecture/workspaces.md (ADR-0025 d14). One
-    call carries all of it.
+    call carries all of it. A latest or pinned key reads the brief through its binding: a brief member
+    in a protected or frozen workspace of the key's scope with approved content and no published release
+    refuses the whole read with 409 release.none_published, as recall does there (ADR-0085 d6, D2; since
+    v0.9.0).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -198,7 +204,10 @@ async def asyncio_detailed(
     inside that user's root where it holds submitter, and propose_brief for a contributor key holding
     submitter or a reviewer key holding reviewer (ADR-0095 d8; since v0.8.5); permission_epoch is the
     calling key's permission epoch as declared in docs/architecture/workspaces.md (ADR-0025 d14). One
-    call carries all of it.
+    call carries all of it. A latest or pinned key reads the brief through its binding: a brief member
+    in a protected or frozen workspace of the key's scope with approved content and no published release
+    refuses the whole read with 409 release.none_published, as recall does there (ADR-0085 d6, D2; since
+    v0.9.0).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -253,7 +262,10 @@ async def asyncio(
     inside that user's root where it holds submitter, and propose_brief for a contributor key holding
     submitter or a reviewer key holding reviewer (ADR-0095 d8; since v0.8.5); permission_epoch is the
     calling key's permission epoch as declared in docs/architecture/workspaces.md (ADR-0025 d14). One
-    call carries all of it.
+    call carries all of it. A latest or pinned key reads the brief through its binding: a brief member
+    in a protected or frozen workspace of the key's scope with approved content and no published release
+    refuses the whole read with 409 release.none_published, as recall does there (ADR-0085 d6, D2; since
+    v0.9.0).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
