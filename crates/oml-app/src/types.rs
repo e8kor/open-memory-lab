@@ -1906,6 +1906,12 @@ pub struct MemoryRecord {
     pub is_tip: bool,
     /// The `at` of the event that promoted this version; `None` until then.
     pub promoted_at: Option<EventTime>,
+    /// The `at` of the `review.reject` or `memory.withdrawn` that ended this
+    /// held version; `None` on every other state, and on a version ended
+    /// before migration 0094 whose event the journal does not hold. Served
+    /// to the author's own key set alone, never naming who decided
+    /// (ADR-0083 d15; ADR-0077 d2; #487).
+    pub decided_at: Option<EventTime>,
     /// A retirement version: ratified as tip, it retires the claim (ADR-0025
     /// d11).
     pub retirement: bool,
@@ -2064,6 +2070,12 @@ pub struct Approval {
     /// as the promotion's event marks it (ADR-0055 d7); `None` on a version
     /// ratified before the mark.
     pub same_user: Option<bool>,
+    /// Whether the approving key was a person's reviewer key at the
+    /// verdict: reviewer, used by a person, no crew, no profile
+    /// ([`oml_domain::is_person_reviewer`]); `None` on a row promoted
+    /// before migration 0095 whose verdict the journal does not name
+    /// (ADR-0080 d16; #460).
+    pub person: Option<bool>,
     /// The verdict's `at`.
     pub at: EventTime,
     /// The admin fix the version is served because of: `approver.act` is
@@ -2320,6 +2332,24 @@ pub struct ServedMemory {
     /// held listing and the named read only (ADR-0084 d4; ADR-0083 d11;
     /// ADR-0055 d2); `None` elsewhere and on a version no import wrote.
     pub import_provenance: Option<Box<serde_json::Value>>,
+    /// A held version that continues a claim whose earlier versions were
+    /// all demoted (ADR-0089 O8): those versions and the fixes that demoted
+    /// them, on the surfaces a reviewer judges from (the review serve, the
+    /// held listing and the named read); `None` elsewhere and on every
+    /// other version (#503).
+    pub continues_demoted: Option<Box<ContinuesDemoted>>,
+}
+
+/// What a reviewer is told of a held version that continues a claim whose
+/// approved versions were all demoted: it replaces nothing, yet its claim
+/// had versions before it (ADR-0089 O8; #503).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContinuesDemoted {
+    /// The claim's demoted versions below this one, ascending.
+    pub versions: Vec<u32>,
+    /// Every admin fix on the claim in its workspace, whichever version
+    /// it names, oldest first (the operator, 2026-12-03).
+    pub fix_ids: Vec<Uuid>,
 }
 
 impl ServedMemory {

@@ -2117,6 +2117,7 @@ fn apply_fold(
                 memory.approval = Some(Box::new(crate::types::Approval {
                     used_by: oml_domain::UsedBy::Person,
                     same_user: Some(false),
+                    person: Some(true),
                     at,
                     fix: Some(crate::types::FixMark {
                         fix_id: fix.fix_id,
@@ -3106,12 +3107,14 @@ fn apply_fold(
         MetadataFold::MemoryRejected { memory_id } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
                 memory.status = MemoryStatus::Rejected;
+                memory.decided_at = Some(at.clone());
             }
             state.queue.retain(|e| e.memory_id != memory_id);
         }
         MetadataFold::MemoryWithdrawn { memory_id } => {
             if let Some(memory) = state.memories.get_mut(&memory_id) {
                 memory.status = MemoryStatus::Withdrawn;
+                memory.decided_at = Some(at.clone());
             }
             state.queue.retain(|e| e.memory_id != memory_id);
         }
@@ -6069,7 +6072,7 @@ impl JournalStore for MemStore {
                     && m.is_tip
                     && !m.retirement
                     && m.kind.class().needs_person()
-                    && m.approval.as_ref().map(|a| a.used_by) != Some(UsedBy::Person)
+                    && m.approval.as_ref().and_then(|a| a.person) != Some(true)
             })
             .count();
         Ok(crate::ports::ScanBacklog {

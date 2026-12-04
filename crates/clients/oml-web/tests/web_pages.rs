@@ -9345,13 +9345,15 @@ async fn submitted_leads_each_of_the_persons_rows_with_a_sentence_and_offers_wit
         .to_owned()
     };
     assert_eq!(lead(held), "Waiting for review.");
+    // The author's own read serves the day of a rejection or a withdrawal
+    // (ADR-0083 d15; #487).
     assert_eq!(
         lead(rejected),
-        "Rejected. The text is kept and never served."
+        "Rejected 2026-10-29. The text is kept and never served."
     );
     assert_eq!(
         lead(withdrawn),
-        "Withdrawn. The text is kept and never served."
+        "Withdrawn 2026-10-29. The text is kept and never served."
     );
     let withdraw = |id: uuid::Uuid| format!("/web/memory?id={id}&amp;act=withdraw");
     assert!(page.contains(&withdraw(held)), "{page}");

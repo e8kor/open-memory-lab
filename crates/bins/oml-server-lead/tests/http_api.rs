@@ -12629,6 +12629,134 @@ async fn the_author_withdraws_its_held_version_over_http_and_the_route_refuses_b
     drop_db(&rig.db_name).await;
 }
 
+/// The author's own read serves the instant its version was rejected or
+/// withdrawn, as `rejected_at` or `withdrawn_at`, and names no reviewer; the
+/// reviewer's read and every other key's carry neither field (ADR-0083 d15;
+/// ADR-0077 d2; #487).
+#[tokio::test]
+async fn the_authors_own_read_serves_when_its_version_was_rejected_or_withdrawn_and_no_other_key_does()
+ {
+    let Some(fx) = fix_rig().await else {
+        return;
+    };
+    let router = &fx.rig.router;
+    let (writer, reviewer) = (fx.writer.clone(), fx.reviewer.clone());
+    // The fix rig's workspace, by name (ADR-0026 d1).
+    let crew = "fixes".to_owned();
+    let submit = |idem: &str, claim_key: &str| {
+        Call::auth(&writer)
+            .idem(idem)
+            .workspace(&crew)
+            .body(json!({"verb": "remember", "claim_key": claim_key, "kind": "memory", "body": format!("{claim_key} note")}))
+    };
+    let (status, _, rejected) = send(
+        router,
+        "POST",
+        "/v1/memories",
+        submit("d-1", "rejected-note"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{rejected}");
+    let rejected = rejected["artifact_id"].as_str().expect("id").to_owned();
+    let (status, _, serve) = send(
+        router,
+        "POST",
+        "/v2/review/next",
+        Call::auth(&reviewer).idem("d-r").body(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{serve}");
+    assert_eq!(serve["item"]["artifact_id"], json!(rejected));
+    let (status, _, verdict) = send(
+        router,
+        "POST",
+        "/v2/review/verdicts",
+        Call::auth(&reviewer).idem("d-v").body(
+            json!({"serve_id": serve["serve_id"], "verdict": "reject", "reason": "not a fact"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{verdict}");
+    let (status, _, withdrawn) = send(
+        router,
+        "POST",
+        "/v1/memories",
+        submit("d-2", "withdrawn-note"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{withdrawn}");
+    let withdrawn = withdrawn["artifact_id"].as_str().expect("id").to_owned();
+    let (status, _, receipt) = send(
+        router,
+        "POST",
+        &format!("/v1/memories/{withdrawn}/withdraw"),
+        Call::auth(&writer).idem("d-w"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+
+    // The author's own listing and one-memory read carry the instant.
+    let (status, _, page) = send(router, "GET", "/v1/memories?own=true", Call::auth(&writer)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let items: Vec<&Value> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter(|item| item["state"] == "rejected" || item["state"] == "withdrawn")
+        .collect();
+    assert_eq!(items.len(), 2, "{page}");
+    for item in items {
+        let (has, lacks) = if item["artifact_id"] == json!(rejected) {
+            ("rejected_at", "withdrawn_at")
+        } else {
+            ("withdrawn_at", "rejected_at")
+        };
+        let at = item[has]
+            .as_str()
+            .unwrap_or_else(|| panic!("{has}: {item}"));
+        assert!(EventTime::parse(at).is_ok(), "{item}");
+        assert!(item.get(lacks).is_none(), "{item}");
+    }
+    let (status, _, own) = send(
+        router,
+        "GET",
+        &format!("/v1/memories/{rejected}"),
+        Call::auth(&writer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert_eq!(own["state"], "rejected", "{own}");
+    assert!(own["rejected_at"].is_string(), "{own}");
+    // Never the reviewer: no key, principal or name of it on the author's
+    // read (ADR-0077 d2).
+    let text = own.to_string();
+    for word in ["fx/dana", "reviewer_key_id", "not a fact"] {
+        assert!(!text.contains(word), "{word} in {own}");
+    }
+
+    // No other key's read carries either field, the reviewer's included.
+    for other in [&reviewer, &fx.reader, &fx.agent, &fx.rig.admin] {
+        for id in [&rejected, &withdrawn] {
+            let (status, _, body) = send(
+                router,
+                "GET",
+                &format!("/v1/memories/{id}"),
+                Call::auth(other),
+            )
+            .await;
+            // A read, a not-found or the admin key's verb ceiling: none
+            // carries the instant.
+            assert!(
+                [StatusCode::OK, StatusCode::NOT_FOUND, StatusCode::FORBIDDEN].contains(&status),
+                "{status}: {body}"
+            );
+            assert!(body.get("rejected_at").is_none(), "{body}");
+            assert!(body.get("withdrawn_at").is_none(), "{body}");
+        }
+    }
+    drop_db(&fx.rig.db_name).await;
+}
+
 /// `GET /v2/admin/todo/counts` answers a person's `<user>-admin` session
 /// key alone: a tenant admin key shares its role, not its capacity, and is
 /// refused `access.verb_ceiling` with `session_key_only` (ADR-0083 d11; the
@@ -13815,8 +13943,28 @@ async fn a_pending_ladder_move_and_gate_list_are_withdrawn_or_rejected_over_http
 /// key's bearer value is, with the same code: a label the workspace does
 /// not hold, and a frozen workspace, which writes nothing (ADR-0085 d11,
 /// d16, C2; review finding console-7 (c)).
-#[tokio::test]
-async fn a_restore_through_the_acting_key_writes_as_that_key_and_is_refused_as_its_bearer_is() {
+///
+/// It runs on its own thread with a 64 MiB stack: polling the restore in a
+/// debug build outgrows the 2 MiB a test thread gets, which aborts the whole
+/// binary with a stack overflow rather than failing one test.
+#[test]
+fn a_restore_through_the_acting_key_writes_as_that_key_and_is_refused_as_its_bearer_is() {
+    std::thread::Builder::new()
+        .name("restore_through_the_acting_key".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime for the test")
+                .block_on(restore_through_the_acting_key());
+        })
+        .expect("the test's thread starts")
+        .join()
+        .expect("the test passes");
+}
+
+async fn restore_through_the_acting_key() {
     let Some(rig) = web_rig().await else {
         return;
     };
