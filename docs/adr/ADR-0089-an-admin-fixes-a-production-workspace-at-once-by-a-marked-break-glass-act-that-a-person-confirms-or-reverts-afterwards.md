@@ -927,3 +927,24 @@ conservative reading: a new admin read that takes a reason and journals itself, 
 - **Rejected alternative.** Opening `GET /v2/imports` to an admin key counting as a person with no
   journal entry, the lane's recommendation of 2026-12-03: it widens what an admin reads without a
   reason or a record, which the admin release read does not do.
+
+## Note of 2026-12-04: a rollback's review reads what it names (review round 1 of #594, console-1 and export-4; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-04, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night"). The notes of 2026-12-03 and 2026-12-04 had a
+choice carry its release's label, or its import's name, beside the id, and the review drew that
+text from the link, so an edited or forwarded link could name one release and post another.
+
+- **The review reads.** At `step=review_release` the tab reads `GET /v2/admin/releases` again with
+  the reason, the workspace and `state=published`; at `step=review_import`, `GET /v2/admin/imports`
+  with the reason and the workspace, page by page up to 20 pages. Each read is journalled as A2
+  says. The card's label, publication instant, source and end are drawn from the row whose id the
+  link names, and an id the read does not return in this workspace is refused by name
+  (`not a published release of this workspace`, `not an ended import of this workspace`) with no
+  form. A choice carries the id alone.
+- **Why the post names no workspace.** The target is bound to the workspace by the review's read
+  under the admin's reason, and a release or an import never moves workspace, so the posted id is
+  the one the card named. `POST /v2/admin/fixes` keeps its shape.
+- **Rejected alternatives.** Showing the id with no label: the person cannot tell releases apart by
+  id. A `workspace` member on `POST /v2/admin/fixes` refused when the target lies outside it: a
+  contract change every fix act and caller would take, for a binding the review read already makes.
