@@ -4748,11 +4748,7 @@ async fn a_subtree_grant_above_an_in_progress_root_waits_on_its_reviewer_person(
         .expect("lab");
     let issued = r
         .app
-        .issue_key_with_reason(
-            r.admin(),
-            &agent_req(),
-            Some("an agent over the crew"),
-        )
+        .issue_key_with_reason(r.admin(), &agent_req(), Some("an agent over the crew"))
         .await
         .expect("a pending issuance");
     let act = last_act(&r, "issue_key").await;
@@ -4780,6 +4776,79 @@ async fn a_subtree_grant_above_an_in_progress_root_waits_on_its_reviewer_person(
         .await
         .expect("rhea confirms");
     assert_eq!(done.state, AdminActState::Confirmed);
+}
+
+/// The in-progress subtrees an act reaches are read again at its
+/// confirmation: a grant on a shared workspace that its people switch into
+/// in-progress mode after the act is refused `changed_since` at a second
+/// admin person's confirmation, and the act still waits (ADR-0097 answer
+/// 33; the note of 2026-12-04, N17; review finding admin-5).
+#[tokio::test]
+async fn a_confirmation_refuses_an_act_whose_in_progress_reach_moved_since() {
+    let r = rig().await;
+    r.app
+        .create_workspace(r.admin(), &name("w"), Some(by_name("universe")), None)
+        .await
+        .expect("w");
+    let on_w = |role: Role| GrantRequest {
+        node: by_name("w"),
+        role,
+        deny: Vec::new(),
+        covers: Covers::Subtree,
+        create: false,
+    };
+    let reviewer = r
+        .app
+        .issue_key(
+            r.admin(),
+            &IssueKeyRequest {
+                role: Role::Reviewer,
+                used_by: Some(UsedBy::Person),
+                grants: vec![on_w(Role::Reviewer), on_w(Role::Reader)],
+                ..agent_req()
+            },
+        )
+        .await
+        .expect("w's reviewer");
+    r.admin_person("alice").await;
+    r.admin_person("bob").await;
+    r.clock.advance(8 * DAY);
+    r.app
+        .issue_key_with_reason(
+            r.admin(),
+            &IssueKeyRequest {
+                grants: vec![on_w(Role::Reader), on_w(Role::Submitter)],
+                ..agent_req()
+            },
+            Some("an agent in w"),
+        )
+        .await
+        .expect("a pending issuance");
+    let act = last_act(&r, "issue_key").await;
+    assert_eq!(act.target["in_progress"], serde_json::json!([]));
+    r.app
+        .set_workspace_mode(
+            reviewer.value.as_str(),
+            by_name("w"),
+            oml_app::domain::in_progress::WorkspaceMode::InProgress,
+        )
+        .await
+        .expect("w in progress");
+    let bob = r.admin_session("bob").await;
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("confirmed"))
+        .await
+        .expect_err("the act no longer shows what it reaches");
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::ChangedSince)),
+        "{err:?}"
+    );
+    assert_eq!(
+        last_act(&r, "issue_key").await.state,
+        AdminActState::PendingConfirmation,
+        "the act still waits"
+    );
 }
 
 /// The reviewer person may confirm first, and the second admin person's
@@ -7176,7 +7245,10 @@ async fn the_first_start_revokes_a_legacy_admin_minted_connection_in_a_persons_r
                 .count()
         }
     };
-    assert_eq!((open(by_admin.key_id).await, open(by_carol.key_id).await), (1, 1));
+    assert_eq!(
+        (open(by_admin.key_id).await, open(by_carol.key_id).await),
+        (1, 1)
+    );
     r.admin_person("bob").await;
     r.clock.advance(8 * DAY);
     let sweep = r

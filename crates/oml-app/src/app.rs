@@ -3942,19 +3942,9 @@ where
             .iter()
             .map(|w| (w.workspace_id, w.parent_id))
             .collect();
-        let nodes: Vec<(Uuid, Covers)> = grants
-            .iter()
-            .map(|g| {
-                let mut node = g.node;
-                while let Some(Some(parent)) = created.get(&node) {
-                    node = *parent;
-                }
-                // A created node has nothing below it yet: its grant reaches
-                // the parent's node alone (N16).
-                (node, if node == g.node { g.covers } else { Covers::Node })
-            })
-            .collect();
-        let in_progress = self.in_progress_nodes(tenant_id, &nodes).await?;
+        let in_progress = self
+            .grants_in_progress(tenant_id, &grants, &created)
+            .await?;
         // The confirm screen flags a principal spelled as a person's name:
         // a user root holds it (ADR-0097 d23).
         let principal_names_person = match Name::parse_reference(&req.principal) {

@@ -484,6 +484,67 @@ where
         Ok(found)
     }
 
+    /// The in-progress nodes `grants` reach, a grant on a workspace the
+    /// same act creates read at the nearest node that exists, the created
+    /// chain's parent, which has nothing below it yet (answer 33; the note
+    /// of 2026-12-04, N16; server-new-4).
+    pub(crate) async fn grants_in_progress(
+        &self,
+        tenant_id: Uuid,
+        grants: &[Grant],
+        created: &std::collections::HashMap<Uuid, Option<Uuid>>,
+    ) -> Result<Vec<Uuid>, AppError> {
+        let nodes: Vec<(Uuid, Covers)> = grants
+            .iter()
+            .map(|g| {
+                let mut node = g.node;
+                while let Some(Some(parent)) = created.get(&node) {
+                    node = *parent;
+                }
+                (
+                    node,
+                    if node == g.node {
+                        g.covers
+                    } else {
+                        Covers::Node
+                    },
+                )
+            })
+            .collect();
+        self.in_progress_nodes(tenant_id, &nodes).await
+    }
+
+    /// The in-progress nodes the grants an act adds reach now, read from
+    /// its effect as [`Self::grants_in_progress`] reads them at the act
+    /// (the note of 2026-12-04, N17).
+    async fn act_in_progress_now(
+        &self,
+        tenant_id: Uuid,
+        act: &AdminActRecord,
+    ) -> Result<Vec<Uuid>, AppError> {
+        let list = |field: &str| {
+            act.effect
+                .get(field)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let grants = list("grants")
+            .iter()
+            .map(grant_from_json)
+            .collect::<Result<Vec<_>, _>>()?;
+        let id = |w: &Value, field: &str| {
+            w.get(field)
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+        };
+        let created = list("workspaces")
+            .iter()
+            .filter_map(|w| id(w, "workspace_id").map(|c| (c, id(w, "parent_id"))))
+            .collect();
+        self.grants_in_progress(tenant_id, &grants, &created).await
+    }
+
     /// The in-progress nodes one grant on `node` covering `covers` reaches:
     /// the node when it lies inside an in-progress subtree, and under a
     /// subtree grant each in-progress root below it. The one reach rule the
@@ -1268,7 +1329,9 @@ where
     /// never revives it), a key that counts as the act's own person
     /// (`own_act`), one that counts as no live admin person
     /// (`not_admin_person`), and an admin person whose flag was accepted
-    /// less than seven days before the act (`too_new`).
+    /// less than seven days before the act (`too_new`), and an act adding
+    /// grants whose in-progress reach moved since it was taken
+    /// (`changed_since`; the note of 2026-12-04, N17).
     ///
     /// # Errors
     /// The refusals above, an act the tenant does not hold, and the store's.
@@ -1324,6 +1387,19 @@ where
         };
         if act.actor_person.as_ref() == Some(&person) {
             return Err(AppError::AdminAct(AdminActRefusal::OwnAct));
+        }
+        // The confirmation applies the reach the act showed: the in-progress
+        // subtrees its grants reach are read again after the chain head, and
+        // a set that moved since is refused (the note of 2026-12-04, N17).
+        if !settles_box && matches!(act.act, AdminActKind::IssueKey | AdminActKind::AddGrant) {
+            let now: std::collections::BTreeSet<Uuid> = self
+                .act_in_progress_now(tenant_id, &act)
+                .await?
+                .into_iter()
+                .collect();
+            if now != in_progress.iter().copied().collect() {
+                return Err(AppError::AdminAct(AdminActRefusal::ChangedSince));
+            }
         }
         let mut confirmations = act
             .effect
