@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# The read-only production counts before the v0.8.6 upgrade (ADR-0097 d27
-# item 1). The operator runs it on the database host, never a lane:
+# The read-only production counts before an upgrade: the v0.8.6 upgrade's
+# (ADR-0097 d27 item 1) and the v0.9.0 upgrade's (ADR-0085 O3), run from the
+# v0.9.0 tag against a v0.8.7 database, since the SQL reads no table v0.9.0
+# adds. The operator runs it on the database host, never a lane:
 #
 #   PGPASSFILE=~/.pgpass \
 #   OML_COUNTS_DATABASE_URL=postgres://<owner role>@<host>/<db> \
@@ -20,6 +22,9 @@
 #   admin_minted_user_keys, admin_minted_connect_codes, open_investigations,
 #   admin_persons_ever (the users 0077 counted),
 #   sole_admin_after_upgrade (1: the tenant stays in sole_admin, 0079's replay).
+#   federation_sources_without_release (the v0.9.0 upgrade: protected or frozen
+#   sources other than universe that stop serving federated recall until they
+#   publish a release).
 # It exits non-zero, printing nothing on stdout, when the role sees no
 # tenant: a count of nothing would read as a clean tenant.
 # The HTTP API serves no tenant-wide key or grant listing to an admin key,
