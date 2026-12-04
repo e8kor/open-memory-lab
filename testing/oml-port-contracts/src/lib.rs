@@ -518,6 +518,7 @@ pub fn held_memory(
     body: &str,
 ) -> MemoryRecord {
     MemoryRecord {
+        decided_at: None,
         memory_id,
         tenant_id,
         workspace_id,
@@ -557,6 +558,7 @@ pub fn held_memory(
 #[must_use]
 pub fn fixture_approval() -> Box<Approval> {
     Box::new(Approval {
+        person: Some(true),
         used_by: UsedBy::Person,
         same_user: Some(false),
         at: EventTime::parse("2026-10-29T14:00:00.000000Z").expect("fixture time"),
@@ -10181,6 +10183,7 @@ pub async fn the_scan_backlog_counts_promoted_instructions_whose_approver_is_not
         store: &S,
         m: MemoryRecord,
         used_by: UsedBy,
+        person: bool,
     ) {
         let id = m.memory_id;
         hold(rig, store, m).await.expect("hold");
@@ -10192,6 +10195,7 @@ pub async fn the_scan_backlog_counts_promoted_instructions_whose_approver_is_not
                 memory_id: id,
                 approval: Some(Box::new(Approval {
                     used_by,
+                    person: Some(person),
                     ..*fixture_approval()
                 })),
             },
@@ -10205,15 +10209,19 @@ pub async fn the_scan_backlog_counts_promoted_instructions_whose_approver_is_not
     let by_service = version(0x4363, MemoryKind::Steering, "cite the runbook");
     let knowledge = version(0x4364, MemoryKind::Memory, "the crane lifts ten tonnes");
     let waiting = version(0x4365, MemoryKind::Steering, "never deploy on Friday");
-    promote_by(&mut rig, store, by_person.clone(), UsedBy::Person).await;
-    promote_by(&mut rig, store, by_agent.clone(), UsedBy::Agent).await;
-    promote_by(&mut rig, store, by_service.clone(), UsedBy::Service).await;
-    promote_by(&mut rig, store, knowledge, UsedBy::Agent).await;
+    // A `used_by: person` key that had a crew is not a person's reviewer
+    // key: its approval is counted (#460).
+    let by_crew = version(0x4366, MemoryKind::Steering, "round to two places");
+    promote_by(&mut rig, store, by_person.clone(), UsedBy::Person, true).await;
+    promote_by(&mut rig, store, by_agent.clone(), UsedBy::Agent, false).await;
+    promote_by(&mut rig, store, by_service.clone(), UsedBy::Service, false).await;
+    promote_by(&mut rig, store, by_crew, UsedBy::Person, false).await;
+    promote_by(&mut rig, store, knowledge, UsedBy::Agent, false).await;
     hold(&mut rig, store, waiting).await.expect("hold");
     assert_eq!(
         count().await,
-        2,
-        "the agent's and the service's steering; never a person's, knowledge, or a held row"
+        3,
+        "the agent's, the service's and the crew person key's steering; never a person's, knowledge, or a held row"
     );
 
     // The remedy: a successor a person approves takes the tip.
@@ -10226,7 +10234,11 @@ pub async fn the_scan_backlog_counts_promoted_instructions_whose_approver_is_not
         false,
     )
     .await;
-    assert_eq!(count().await, 1, "the replaced version is no served tip");
+    assert_eq!(
+        count().await,
+        2,
+        "the replaced version is no served tip, and a person approved its successor"
+    );
 }
 
 /// `stranded_skills` names each skill whose held successor replaces a
@@ -10343,6 +10355,7 @@ pub async fn a_promotion_stores_the_approving_verdict_on_its_row_and_a_held_vers
         "a held version holds no approval"
     );
     let first = Box::new(Approval {
+        person: Some(false),
         used_by: UsedBy::Agent,
         same_user: Some(true),
         at: EventTime::parse("2026-10-29T15:00:00.123456Z").expect("fixture time"),

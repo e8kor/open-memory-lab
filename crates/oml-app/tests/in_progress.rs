@@ -1519,6 +1519,7 @@ async fn each_r2_clause_alone_keeps_a_curator_off_a_row() {
         let n = u128::try_from(n).expect("small");
         let memory_id = Uuid::from_u128(0xC0DE_0000 + n);
         let memory = oml_app::types::MemoryRecord {
+            decided_at: None,
             memory_id,
             claim_key: format!("r2-clause-{n}"),
             author_key_id,

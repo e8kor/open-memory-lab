@@ -17494,6 +17494,55 @@ async fn demoting_the_only_promoted_version_serves_nothing_for_the_claim() {
     );
 }
 
+/// A new write to a claim whose only approved version an admin demoted
+/// continues its numbers and replaces nothing; the reviewer it is served to
+/// is told which versions were demoted and by which fix, and the author's
+/// own read, which no reviewer reads from, is not (ADR-0089 O8; #503).
+#[tokio::test]
+async fn a_held_version_continuing_a_fully_demoted_claim_tells_its_reviewer_which_fix_demoted_it() {
+    let store = MemStore::new();
+    let app = app_over(store.clone());
+    let (boot, crew) = fix_tenant(&app).await;
+    let (writer, _reader, reviewer) = crew_keys(&app, &boot.admin_key.value, crew).await;
+    let only = promoted(
+        &app,
+        &writer.value,
+        &reviewer.value,
+        &submit_req("dm-back", "the pager rota starts monday"),
+    )
+    .await;
+    let demotion = demote(&app, &boot.admin_key.value, only)
+        .await
+        .expect("demote");
+    let mut again = submit_req("dm-back", "the pager rota starts tuesday");
+    again.idempotency_key = "dm-back-2".to_owned();
+    let back = app
+        .submit_memory(&writer.value, &again)
+        .await
+        .expect("a fully demoted claim is written again")
+        .receipt
+        .memory_id;
+    let served = app
+        .review_next(&reviewer.value)
+        .await
+        .expect("review next")
+        .expect("the new version is served");
+    assert_eq!(served.memory.memory_id, back);
+    assert_eq!(served.memory.version, 2, "it continues the claim's numbers");
+    assert_eq!(served.memory.replaces, None);
+    let continues = served
+        .continues_demoted
+        .as_deref()
+        .expect("the reviewer is told");
+    assert_eq!(continues.versions, vec![1]);
+    assert_eq!(continues.fix_ids, vec![demotion.fix_id]);
+    let own = app.get_memory(&writer.value, back).await.expect("own read");
+    assert_eq!(
+        own.continues_demoted, None,
+        "only the review surfaces say so"
+    );
+}
+
 #[tokio::test]
 async fn demoting_a_superseded_version_moves_no_tip() {
     let (store, app, boot, _writer, reader, v1, v2) = two_promoted_versions().await;

@@ -290,6 +290,7 @@ from .memory_preview_set_after import MemoryPreviewSetAfter
 from .memory_preview_shadows_item import MemoryPreviewShadowsItem
 from .memory_preview_shadows_item_relation import MemoryPreviewShadowsItemRelation
 from .memory_summary import MemorySummary
+from .memory_summary_continues_demoted import MemorySummaryContinuesDemoted
 from .memory_summary_kind import MemorySummaryKind
 from .memory_summary_provenance import MemorySummaryProvenance
 from .memory_summary_replaces_type_0 import MemorySummaryReplacesType0
@@ -892,6 +893,7 @@ __all__ = (
     "MemoryPreviewShadowsItem",
     "MemoryPreviewShadowsItemRelation",
     "MemorySummary",
+    "MemorySummaryContinuesDemoted",
     "MemorySummaryKind",
     "MemorySummaryProvenance",
     "MemorySummaryReplacesType0",

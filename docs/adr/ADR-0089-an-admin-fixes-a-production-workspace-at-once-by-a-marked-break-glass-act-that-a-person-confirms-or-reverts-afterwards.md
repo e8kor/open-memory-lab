@@ -354,6 +354,12 @@ Decided, not built.
       guard is not built. The law
       `a_claim_whose_approved_versions_are_all_demoted_takes_a_new_version_continuing_its_numbers`
       holds it over both stores, the meter included.
+      *(Note of 2026-12-03, decided by the operator, #503: a held version that continues such a
+      claim tells its reviewer so, on the review serve, the held listing and the named read, as
+      `continues_demoted {versions, fix_ids}`: the claim's demoted versions below it, and every
+      admin fix on that claim in that workspace, whichever version each names. Rejected: only
+      the fixes naming a demoted version, which hides an earlier edit or retirement of the claim
+      from the reviewer.)*
     - **Held successors of a demoted tip.** A version held as the successor of a tip that is
       later demoted can never be approved, since its target is no longer the served tip. `oml
       doctor` counts held versions whose target is no longer their claim's promoted tip

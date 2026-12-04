@@ -2664,6 +2664,7 @@ mod tests {
         oml_app::types::Approval {
             used_by: oml_app::domain::UsedBy::Person,
             same_user: Some(false),
+            person: Some(true),
             at: oml_app::domain::EventTime::parse("2026-11-19T10:00:00.000000Z").expect("time"),
             fix: Some(oml_app::types::FixMark {
                 fix_id: uuid::Uuid::nil(),
