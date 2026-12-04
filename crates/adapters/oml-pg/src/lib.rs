@@ -4775,7 +4775,8 @@ async fn apply_fold(
         // a verdict short of the policy's k is journalled, metadata unchanged.
         MetadataFold::TenantGenesis { .. }
         | MetadataFold::VerdictRecorded { .. }
-        | MetadataFold::AdminRead => {}
+        | MetadataFold::AdminRead
+        | MetadataFold::SigningKeyRotated => {}
         MetadataFold::AdminMemoryRead {
             investigation_id,
             key_id,
@@ -7443,6 +7444,7 @@ async fn meter_plan(
         | MetadataFold::WebEmailAccepted { .. }
         | MetadataFold::WebEmailRemoved { .. }
         | MetadataFold::AdminRead
+        | MetadataFold::SigningKeyRotated
         | MetadataFold::AdminMemoryRead { .. }
         | MetadataFold::NoticeWritten { .. }
         | MetadataFold::NoticeDismissed { .. }

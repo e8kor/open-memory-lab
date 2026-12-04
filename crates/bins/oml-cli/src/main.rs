@@ -8166,6 +8166,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     let user_root_status = user_root_ladder_doctor(&tree_nodes, tree_incomplete.as_deref());
     let telemetry = telemetry_doctor(scrape.as_ref());
     let journal = former_names_doctor(ready.as_ref());
+    let journal_key = journal_key_doctor(ready.as_ref());
     let mut scan = scan_doctor(ready.as_ref(), scrape.as_ref());
     scan.extend(scan_backlog_doctor(rescan_read.as_ref()));
     let scan_warn = scan.iter().any(|line| line.starts_with("warn"));
@@ -8324,6 +8325,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
             "builder": builder,
             "telemetry": telemetry,
             "journal": journal,
+            "journal_key": journal_key,
             "handlers": handlers,
             "uploads": uploads,
             "imports": imports,
@@ -8368,6 +8370,9 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
         }
         if let Some(line) = &journal {
             println!("journal     : {line}");
+        }
+        if let Some(line) = &journal_key {
+            println!("journal key : {line}");
         }
         match &me {
             Some(Ok(_)) => println!(
@@ -9549,7 +9554,7 @@ fn stranded_skills_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 42] = [
+    const LINES: [(&str, &str, &str); 43] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -9604,6 +9609,11 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "release_none_published_refusals",
             "release.none_published",
             "read(s) of latest or pinned keys were refused release.none_published by a protected or frozen workspace with approved content and no published release; two persons cut and publish a release there",
+        ),
+        (
+            "release_notes_key_taken_refusals",
+            "release.notes_key_taken",
+            "publish(es) refused release.notes_key_taken because a claim already holds doc/releases/<label> in the release's workspace; a reviewer rejects or an admin demotes that claim, then the candidate is published again",
         ),
         (
             "binding_tip_agent_keys",
@@ -10289,6 +10299,23 @@ fn former_names_doctor(ready: Option<&(u16, Value)>) -> Option<String> {
              (ADR-0091 d4)"
                 .to_owned(),
         ),
+    }
+}
+
+/// The journal key, as `/readyz`'s `journal_key` check reports the lead's
+/// start (ADR-0002, the amendment of 2026-12-03, d7d): `fail` names
+/// `journal.key_changed` with the reason and what to set; nothing from a
+/// lead that does not report the check.
+fn journal_key_doctor(ready: Option<&(u16, Value)>) -> Option<String> {
+    let (_, body) = ready?;
+    match body["checks"]["journal_key"].as_str()? {
+        "ok" => Some(
+            "ok journal.key_changed: every chain's head is the lead's key's, or its rotation is journalled"
+                .to_owned(),
+        ),
+        reason => Some(format!(
+            "fail journal.key_changed: {reason}: the keyring's journal key did not sign a chain's head and no rotation was journalled, so every write is refused; set journal.previous_public_key and journal.previous_key_cross_sig (the old key's signature over the rotation message) and restart, or restore the previous key"
+        )),
     }
 }
 
@@ -11345,6 +11372,7 @@ mod tests {
                 "admin.fix_reverted: not read; an admin key reads it".to_owned(),
                 "binding.fallback: not read; an admin key reads it".to_owned(),
                 "release.none_published: not read; an admin key reads it".to_owned(),
+                "release.notes_key_taken: not read; an admin key reads it".to_owned(),
                 "binding.tip_agent_key: not read; an admin key reads it".to_owned(),
                 "key.link_pending: not read; an admin key reads it".to_owned(),
                 "web.email_pending: not read; an admin key reads it".to_owned(),
@@ -11864,6 +11892,24 @@ mod tests {
         );
         let older = (200, json!({"checks": {"postgres": "ok"}}));
         assert_eq!(former_names_doctor(Some(&older)), None);
+    }
+
+    #[test]
+    fn doctor_names_journal_key_changed_when_the_lead_refused_a_rotation() {
+        let refused = (503, json!({"checks": {"journal_key": "no_previous_key"}}));
+        let line = journal_key_doctor(Some(&refused)).expect("a line");
+        assert!(
+            line.starts_with("fail journal.key_changed: no_previous_key:"),
+            "{line}"
+        );
+        let ok = (200, json!({"checks": {"journal_key": "ok"}}));
+        assert!(
+            journal_key_doctor(Some(&ok))
+                .expect("a line")
+                .starts_with("ok journal.key_changed:")
+        );
+        let older = (200, json!({"checks": {"postgres": "ok"}}));
+        assert_eq!(journal_key_doctor(Some(&older)), None);
     }
 
     #[test]

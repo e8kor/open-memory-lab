@@ -141,6 +141,8 @@ class RescanReport:
             2026-11-29). Since v0.9.0.
         release_none_published_refusals (int | Unset): Reads this process refused release.none_published since it
             started: doctor's release.none_published (ADR-0085 D2). Since v0.9.0.
+        release_notes_key_taken_refusals (int | Unset): Publishes this process refused release.notes_key_taken since it
+            started: doctor's release.notes_key_taken (ADR-0085 O6, N5 of 2026-12-03). Since v0.9.1.
         web_emails_pending (int | Unset): Allowlist entries that wait on their person's acceptance.
         admin_acts_pending (int | Unset): Admin acts that wait on a second admin person: doctor's
             admin.act_pending_confirmation (ADR-0097 d5).
@@ -241,6 +243,7 @@ class RescanReport:
     tenant_persons: int | Unset = UNSET
     binding_tip_agent_keys: int | Unset = UNSET
     release_none_published_refusals: int | Unset = UNSET
+    release_notes_key_taken_refusals: int | Unset = UNSET
     web_emails_pending: int | Unset = UNSET
     admin_acts_pending: int | Unset = UNSET
     admin_act_oldest_pending_seconds: int | Unset = UNSET
@@ -432,6 +435,8 @@ class RescanReport:
 
         release_none_published_refusals = self.release_none_published_refusals
 
+        release_notes_key_taken_refusals = self.release_notes_key_taken_refusals
+
         web_emails_pending = self.web_emails_pending
 
         admin_acts_pending = self.admin_acts_pending
@@ -593,6 +598,10 @@ class RescanReport:
         if release_none_published_refusals is not UNSET:
             field_dict["release_none_published_refusals"] = (
                 release_none_published_refusals
+            )
+        if release_notes_key_taken_refusals is not UNSET:
+            field_dict["release_notes_key_taken_refusals"] = (
+                release_notes_key_taken_refusals
             )
         if web_emails_pending is not UNSET:
             field_dict["web_emails_pending"] = web_emails_pending
@@ -896,6 +905,10 @@ class RescanReport:
             "release_none_published_refusals", UNSET
         )
 
+        release_notes_key_taken_refusals = d.pop(
+            "release_notes_key_taken_refusals", UNSET
+        )
+
         web_emails_pending = d.pop("web_emails_pending", UNSET)
 
         admin_acts_pending = d.pop("admin_acts_pending", UNSET)
@@ -1005,6 +1018,7 @@ class RescanReport:
             tenant_persons=tenant_persons,
             binding_tip_agent_keys=binding_tip_agent_keys,
             release_none_published_refusals=release_none_published_refusals,
+            release_notes_key_taken_refusals=release_notes_key_taken_refusals,
             web_emails_pending=web_emails_pending,
             admin_acts_pending=admin_acts_pending,
             admin_act_oldest_pending_seconds=admin_act_oldest_pending_seconds,

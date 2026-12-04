@@ -2547,6 +2547,10 @@ pub async fn a_latest_key_reads_the_published_member_not_the_newer_tip<
                 .expect("a listing")
                 .items
                 .iter()
+                // The publish writes its notes as the document
+                // `doc/releases/<label>`, a tip the tip key lists too
+                // (ADR-0085 O6, N6); the law is about the member.
+                .filter(|i| !i.memory.claim_key.starts_with("doc/releases/"))
                 .map(|i| i.memory.memory_id)
                 .collect::<Vec<Uuid>>()
         }

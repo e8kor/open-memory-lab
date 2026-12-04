@@ -364,7 +364,14 @@ impl Rig {
             )
             .await
             .expect("the view");
-        let ids: Vec<Uuid> = view.tips.iter().map(|t| t.memory_id).collect();
+        // A release's notes document is the target's own, not the import's
+        // (ADR-0085 O6).
+        let ids: Vec<Uuid> = view
+            .tips
+            .iter()
+            .filter(|t| !t.claim_key.starts_with("doc/releases/"))
+            .map(|t| t.memory_id)
+            .collect();
         for id in &ids {
             assert_eq!(self.status(*id).await, MemoryStatus::Held);
         }

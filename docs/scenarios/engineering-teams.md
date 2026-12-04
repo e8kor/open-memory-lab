@@ -109,7 +109,7 @@ OML_API_KEY=$(cat keys/bob-dev-review)   oml workspaces release publish dev <id>
 
 - The candidate is a fixed list of promoted versions, named by an id; no held, rejected or simulation row is in it. Its label is bound when bob publishes it, and bob is never the person who cut it.
 - Gates run in order: scan and review at the cut, then tests and impact, then publish. Only a person who may publish overrides a failing test case or a blocking impact finding, one at a time, with a reason (`oml workspaces release override`).
-- Release notes are generated on read against the previous release: a removed skill or a weaker guardrail is flagged breaking and needs a new major label.
+- Release notes are generated on read against the previous release, and each publish keeps them as the document `doc/releases/<label>`: a removed skill or a weaker guardrail is flagged breaking and needs a new major label.
 - `oml workspaces release consumers dev` counts the keys the release reaches, by binding, before bob publishes.
 - The console's workspace page has the same acts on its Releases view, and To do lists the candidate for bob to ratify.
 

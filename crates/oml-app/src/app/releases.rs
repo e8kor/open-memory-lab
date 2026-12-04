@@ -17,7 +17,7 @@ use oml_domain::release::{
 };
 use oml_domain::{MemoryStatus, Role, UsedBy, event_types};
 
-use super::{App, refuse_service, require_admissible};
+use super::{App, commit_request, refuse_service, require_admissible};
 use crate::ports::{
     AdmissionEnvelope, Clock, IdGen, JournalStore, MetadataFold, ScanOutcome, Scanner, Signer,
 };
@@ -411,7 +411,11 @@ where
     /// and one that keeps the major number for a candidate with a breaking
     /// item (`label_not_major`), the candidate staying `proposed` and the
     /// label unused. The proposer's own person is
-    /// `review.ratifier_is_proposer`.
+    /// `review.ratifier_is_proposer`. The same commit writes the notes as
+    /// the document `doc/releases/<label>`, authored by the server and
+    /// promoted by this verdict, except in a frozen workspace; a held or
+    /// approved claim at that key refuses the publish
+    /// `release.notes_key_taken` (ADR-0085 O6; N4 to N6 of 2026-12-03).
     ///
     /// # Errors
     /// The refusals above, the caller's key and access, and the store's.
@@ -464,6 +468,16 @@ where
         check_label(parsed, bound, published, !record.breaking.is_empty())
             .map_err(|r| refused(workspace_id, r, Vec::new()))?;
         let label = parsed.to_string();
+        // The notes document's version, read after the head: none in a
+        // frozen workspace, and a key a claim already holds refuses the
+        // publish (ADR-0085 O6; N4, N5 of 2026-12-03).
+        let notes_version = self
+            .notes_document_version(
+                tenant_id,
+                workspace_id,
+                &super::release_notes::notes_claim_key(&label),
+            )
+            .await?;
         // Gate 5: every gate the node's list applies is cleared for the
         // digest, gate 4 computed now under this key when no ratifier's
         // report is recorded (ADR-0086 d6).
@@ -509,7 +523,16 @@ where
         record.publisher_person = Some(person.clone());
         record.published_at = Some(event.envelope.at.clone());
         record.published_seq = Some(event.envelope.seq);
-        self.commit(
+        // The notes document rides the publish's own commit, authored by
+        // the server and promoted by this verdict (ADR-0085 O6, A8; #551).
+        let notes = match notes_version {
+            Some(version) => {
+                self.notes_document_links(&caller.key, &record, version, &event)
+                    .await?
+            }
+            None => Vec::new(),
+        };
+        let mut links = vec![commit_request(
             event,
             MetadataFold::ReleaseRatified {
                 release_id,
@@ -520,8 +543,9 @@ where
                 gates: writes,
             },
             None,
-        )
-        .await?;
+        )];
+        links.extend(notes);
+        self.commit_requests(links).await?;
         let members = self.journal.release_members(tenant_id, release_id).await?;
         Ok(ReleaseView {
             record,

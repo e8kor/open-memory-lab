@@ -8,7 +8,7 @@
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BundleError {
     /// The manifest names a format this reader does not know (d1).
-    #[error("bundle.format_unknown: format {found:?} is not oml-bundle/1")]
+    #[error("bundle.format_unknown: format {found:?} is not oml-bundle/2")]
     FormatUnknown { found: String },
     /// An entry outside the fixed layout, out of order, or missing (d1, d7).
     #[error("bundle.layout: {detail}")]
