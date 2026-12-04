@@ -924,6 +924,11 @@ conservative reading: a new admin read that takes a reason and journals itself, 
   imports that landed in the workspace as radio choices read through that route, and a review step
   names the import and what the rollback does before `POST /v2/admin/fixes` with
   `act: import_rollback` and the import as `target`, as `<user>-admin`. No id is typed.
+- **The read's cost (N13).** On PostgreSQL it scans the tenant's import rows for the ended ones,
+  because `imports` has no `(tenant_id, created_at)` index to order a tenant's imports by.
+  Accepted for an admin-only read that takes a reason and is journalled; the index is a follow-up
+  issue, and the read has a row in the bottleneck register
+  ([limits](../reference/limits.md)).
 - **Rejected alternative.** Opening `GET /v2/imports` to an admin key counting as a person with no
   journal entry, the lane's recommendation of 2026-12-03: it widens what an admin reads without a
   reason or a record, which the admin release read does not do.

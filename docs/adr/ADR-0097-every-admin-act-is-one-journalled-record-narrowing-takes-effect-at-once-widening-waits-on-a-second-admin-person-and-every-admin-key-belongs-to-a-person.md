@@ -19,7 +19,7 @@ were marked **reading, for the operator to confirm**; the operator decided the l
 production migration's root-reach rows (keys, grants and connections in another person's root made
 pending, and investigations opened by keys d16 refuses closed), deferred by the
 operator's decision of 2026-11-28 (D27) to v0.8.7, and to v0.8.8 once v0.8.7 became a hotfix;
-and d14's rotation of another admin's key or a person's key under a confirmation, which stays refused (`not_admins_key`, `in_persons_root`).
+and d14's rotation of another admin's key or a person's key under a confirmation, which stays refused (`not_admins_key`, `in_persons_root`). Both d5's in-progress reviewer confirmation and d14's rotation of another admin's key are built in v0.9.1 (answers 32 and 33 of the amendment of 2026-12-03).
 
 **Amends:** [ADR-0001](ADR-0001-the-constitution.md) (d5, kept: exception 3 reads with two
 changes), [ADR-0009](ADR-0009-status-ladder.md) (d3),
@@ -1185,14 +1185,14 @@ restored entry's `admin_since` as #536, answer 27's root-reach and investigation
 `an_admin_connect_code_for_a_key_in_a_persons_root_voids_nothing_until_confirmed` (d6's connect
 code, whose life runs from the confirmation), as #538.
 
-- **d5's in-progress reviewer confirmation is not built; such a grant is refused.** An admin's
+- **d5's in-progress reviewer confirmation is not built; such a grant is refused.** *Built in v0.9.1, answer 33 of the amendment of 2026-12-03, which supersedes this bullet.* An admin's
   grant, or an issuance's grant, on a node inside an in-progress subtree is refused
   `request.validation` with `details.field: /grants` and `details.reason: in_progress_subtree`
   wherever it would wait on a second admin person, instead of being confirmed by that admin
   person alone. A `sole_admin` tenant takes it at once, marked, as every widening act there (d10). The subtree's own people still issue their keys as persons' own acts. The two-party
   confirmation (a second admin person and a person holding reviewer there) is deferred to v0.8.8
   (#535).
-- **d14's v0.8.6 rotation by another admin is not built; it stays refused.** An admin's rotation
+- **d14's v0.8.6 rotation by another admin is not built; it stays refused.** *Built in v0.9.1, answer 32 of the amendment of 2026-12-03, which supersedes this bullet.* An admin's rotation
   of another admin person's key or of a person's key is still refused `not_admins_key` and
   `in_persons_root`, as in v0.8.5. The pending rotation, whose confirmation journals `key.rotated`,
   is deferred to v0.8.8 (#534).
