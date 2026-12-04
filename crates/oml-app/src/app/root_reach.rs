@@ -108,7 +108,7 @@ where
                             grant_json(&again)
                         })
                         .collect();
-                    let nodes: Vec<Uuid> = reach.iter().map(|g| g.node).collect();
+                    let nodes: Vec<_> = reach.iter().map(|g| (g.node, g.covers)).collect();
                     let in_progress = self.in_progress_nodes(tenant_id, &nodes).await?;
                     let (event, record) = self.server_act(
                         last.as_ref(),

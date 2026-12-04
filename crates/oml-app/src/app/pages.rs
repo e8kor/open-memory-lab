@@ -1022,7 +1022,7 @@ where
         // An admin's grant into an in-progress subtree waits on a reviewer
         // person of it too, and the act names its nodes, read after the
         // head (ADR-0097 d5; amendment of 2026-12-03, answer 33).
-        let nodes: Vec<Uuid> = resolved.iter().map(|g| g.node).collect();
+        let nodes: Vec<_> = resolved.iter().map(|g| (g.node, g.covers)).collect();
         let in_progress = self.in_progress_nodes(tenant_id, &nodes).await?;
         let act = self
             .begin_admin_act(

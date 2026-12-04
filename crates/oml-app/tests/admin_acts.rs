@@ -4511,9 +4511,14 @@ async fn the_target_revokes_the_initiator_only_from_the_contest_only_sign_in() {
 /// days old: an admin's grant into `lab` waits on a second admin person and
 /// on rhea (ADR-0097 d5; amendment of 2026-12-03, answer 33).
 async fn lab_with_a_reviewer_person() -> Rig {
+    lab_under_with_a_reviewer_person("universe").await
+}
+
+/// [`lab_with_a_reviewer_person`] with `lab` a child of `parent`.
+async fn lab_under_with_a_reviewer_person(parent: &str) -> Rig {
     let r = rig().await;
     r.app
-        .create_workspace(r.admin(), &name("lab"), Some(by_name("universe")), None)
+        .create_workspace(r.admin(), &name("lab"), Some(by_name(parent)), None)
         .await
         .expect("lab");
     let reviewer = r
@@ -4724,6 +4729,56 @@ async fn an_agent_key_counting_as_the_reviewer_person_cannot_confirm_as_the_revi
         .confirm_admin_act(Bearer::Session(&rhea), act.act_id, Some("fine in the lab"))
         .await
         .expect("rhea's own session confirms");
+    assert_eq!(done.state, AdminActState::Confirmed);
+}
+
+/// A grant covering the subtree of a shared workspace reaches the
+/// in-progress subtree below it, so it waits on that subtree's reviewer
+/// person as well as a second admin person, and the act names the
+/// in-progress root it reaches (ADR-0097 answer 33, d13; the note of
+/// 2026-12-04, N16; review finding admin-3).
+#[tokio::test]
+async fn a_subtree_grant_above_an_in_progress_root_waits_on_its_reviewer_person() {
+    let r = lab_under_with_a_reviewer_person("crew").await;
+    let lab = r
+        .store
+        .resolve_name(r.boot.tenant_id, NamedKind::Workspace, &name("lab"))
+        .await
+        .expect("a read")
+        .expect("lab");
+    let issued = r
+        .app
+        .issue_key_with_reason(
+            r.admin(),
+            &agent_req(),
+            Some("an agent over the crew"),
+        )
+        .await
+        .expect("a pending issuance");
+    let act = last_act(&r, "issue_key").await;
+    assert_eq!(
+        act.target["in_progress"],
+        serde_json::json!([lab.to_string()]),
+        "the act names the in-progress root below crew"
+    );
+    let bob = r.admin_session("bob").await;
+    let after_admin = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("confirmed"))
+        .await
+        .expect("bob confirms");
+    assert_eq!(
+        after_admin.state,
+        AdminActState::PendingConfirmation,
+        "a second admin person alone does not apply it"
+    );
+    assert!(r.app.whoami(issued.value.as_str()).await.is_err());
+    let rhea = r.person_session("rhea", Capacity::Web).await;
+    let done = r
+        .app
+        .confirm_admin_act(Bearer::Session(&rhea), act.act_id, Some("fine in the lab"))
+        .await
+        .expect("rhea confirms");
     assert_eq!(done.state, AdminActState::Confirmed);
 }
 

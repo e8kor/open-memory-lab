@@ -3942,14 +3942,16 @@ where
             .iter()
             .map(|w| (w.workspace_id, w.parent_id))
             .collect();
-        let nodes: Vec<Uuid> = grants
+        let nodes: Vec<(Uuid, Covers)> = grants
             .iter()
             .map(|g| {
                 let mut node = g.node;
                 while let Some(Some(parent)) = created.get(&node) {
                     node = *parent;
                 }
-                node
+                // A created node has nothing below it yet: its grant reaches
+                // the parent's node alone (N16).
+                (node, if node == g.node { g.covers } else { Covers::Node })
             })
             .collect();
         let in_progress = self.in_progress_nodes(tenant_id, &nodes).await?;
@@ -4784,13 +4786,10 @@ where
                     .workspace(tenant_id, node)
                     .await?
                     .is_some_and(|w| w.user_root)
-                || self.in_progress_root(tenant_id, node).await?.is_some()
-                || (g.covers == oml_domain::access::Covers::Subtree
-                    && self
-                        .subtree_roots(tenant_id, node)
-                        .await?
-                        .values()
-                        .any(Option::is_some))
+                || !self
+                    .in_progress_reached(tenant_id, node, g.covers)
+                    .await?
+                    .is_empty()
             {
                 return refused(TimeboxRefusal::NotShared);
             }

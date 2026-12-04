@@ -462,29 +462,57 @@ where
         })
     }
 
-    /// The nodes of `nodes` inside an in-progress subtree, each once: an
-    /// admin's grant there waits on a reviewer person of the subtree as
-    /// well as a second admin person, outside `sole_admin`, and the act's
-    /// target names them as `in_progress` (ADR-0097 d5; amendment of
-    /// 2026-12-03, answer 33).
+    /// The in-progress nodes `grants` reach, each once, a grant given by
+    /// its node and what it covers: an admin's grant there waits on a
+    /// reviewer person of each as well as a second admin person, outside
+    /// `sole_admin`, and the act's target names them as `in_progress`
+    /// (ADR-0097 d5; amendment of 2026-12-03, answer 33; the note of
+    /// 2026-12-04, N16).
     pub(crate) async fn in_progress_nodes(
         &self,
         tenant_id: Uuid,
-        nodes: &[Uuid],
+        grants: &[(Uuid, Covers)],
     ) -> Result<Vec<Uuid>, AppError> {
         let mut found = Vec::new();
-        for &node in nodes {
-            if !found.contains(&node)
-                && self
-                    .journal
-                    .workspace_ancestry(tenant_id, node)
-                    .await?
-                    .is_some_and(|a| a.iter().any(|w| w.in_progress))
-            {
-                found.push(node);
+        for &(node, covers) in grants {
+            for reached in self.in_progress_reached(tenant_id, node, covers).await? {
+                if !found.contains(&reached) {
+                    found.push(reached);
+                }
             }
         }
         Ok(found)
+    }
+
+    /// The in-progress nodes one grant on `node` covering `covers` reaches:
+    /// the node when it lies inside an in-progress subtree, and under a
+    /// subtree grant each in-progress root below it. The one reach rule the
+    /// in-progress confirmation and d13's time-box check read (answer 33,
+    /// d13; the note of 2026-12-04, N16).
+    pub(crate) async fn in_progress_reached(
+        &self,
+        tenant_id: Uuid,
+        node: Uuid,
+        covers: Covers,
+    ) -> Result<Vec<Uuid>, AppError> {
+        let own = self.in_progress_root(tenant_id, node).await?;
+        let mut out = Vec::new();
+        if own.is_some() {
+            out.push(node);
+        }
+        if covers == Covers::Subtree {
+            for root in self
+                .subtree_roots(tenant_id, node)
+                .await?
+                .into_values()
+                .flatten()
+            {
+                if Some(root) != own && !out.contains(&root) {
+                    out.push(root);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Whether `person` may confirm an act reaching `nodes` as its reviewer
