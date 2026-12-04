@@ -4519,6 +4519,47 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Release' }
         default: { $ref: '#/components/responses/Error' }
+  /v2/admin/imports:
+    get:
+      tags: [admin]
+      operationId: adminListImports
+      summary: The tenant's ended imports, newest first, read with a reason (ADR-0089, note of 2026-12-04).
+      description: 'Requires: admin key role, counting as a person (a person-linked admin key or an admin session; admin.read_requires_person otherwise, ADR-0097 d16). reason is 1 to 1,024 bytes, stored in clear and scanned; a missing one is request.validation, details.field reason. Lists the imports that have ended, done or failed, of every key of the tenant; a running import is not listed, since import_rollback refuses it. workspace names the node the imports landed in. Newest first, at most 50 a page (limit from 1 to 50). Each item is the Import GET /v2/imports/{id} serves, with key, the importing key''s id. No investigation is needed, since an import''s row holds no claim text (A2 of 2026-11-30). Journals one memory.admin_read naming import_ids and the reason, an empty page included. Since v0.9.1.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { name: reason, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 1024 } }
+        - { name: workspace, in: query, required: false, schema: { type: string }, description: 'A node by name, path or id; the imports into it alone.' }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 50 } }
+        - { name: cursor, in: query, required: false, schema: { type: string }, description: 'The next_cursor a page served.' }
+      responses:
+        '200':
+          description: A page of the tenant's ended imports.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: '#/components/schemas/Import' }
+                        - type: object
+                          required: [key]
+                          properties:
+                            key:
+                              type: object
+                              required: [id]
+                              properties:
+                                id: { type: string, format: uuid }
+                  next_cursor: { type: [string, 'null'] }
+        default: { $ref: '#/components/responses/Error' }
   /v2/admin/releases/{release}:
     get:
       tags: [admin]

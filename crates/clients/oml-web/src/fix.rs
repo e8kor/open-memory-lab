@@ -123,6 +123,7 @@ pub(crate) async fn tab(
     }
     body.push_str(&new_fix(session, &view.id, &view.status, fields));
     body.push_str(&release_rollback(web, session, calls, &view.id, fields).await);
+    body.push_str(&import_rollback(web, session, calls, &view.id, fields).await);
     outcome::html(
         StatusCode::OK,
         shell(
@@ -378,6 +379,113 @@ async fn release_rollback(
     out
 }
 
+/// **Roll an import back** (ADR-0089, note of 2026-12-04; #555): a reason
+/// first; then the imports that ended in the workspace as radio choices,
+/// read through `GET /v2/admin/imports` with that reason, which the server
+/// journals; then with `step=review_import` its confirmation. No id is
+/// typed.
+async fn import_rollback(
+    web: &Web,
+    session: &Session,
+    calls: &PageCalls,
+    workspace: &str,
+    fields: &Fields,
+) -> String {
+    let mut out = String::from(
+        r#"<h2>Roll an import back</h2><p class="desc">Demote or retire what an import approved, and mark what it left held. The fix is served at once and waits for a person with reviewer on the workspace, other than this admin's own person, to confirm or revert it.</p>"#,
+    );
+    let reason = fields.given("import_reason").unwrap_or("");
+    let back_fields = format!(
+        "{}{}",
+        hidden("workspace", workspace),
+        hidden("view", "fix")
+    );
+    if reason.is_empty() {
+        let _ = write!(
+            out,
+            r#"<form class="oml-form" method="get" action="{ADMIN_WORKSPACE_PATH}">{back_fields}<label>Reason<input name="import_reason" required></label><p class="desc">Listing the imports is an admin read: the server journals it with this reason.</p><button type="submit">List ended imports</button></form>"#
+        );
+        return out;
+    }
+    // A choice carries the import's id and what names it, so the review
+    // names the import it posts.
+    let import = fields
+        .given("import")
+        .and_then(|r| r.split_once('|'))
+        .filter(|(id, _)| is_id(id));
+    if let (Some("review_import"), Some((import, named))) = (fields.given("step"), import) {
+        let _ = write!(
+            out,
+            r#"<section class="card"><h3>Roll back the import {}?</h3><p class="oml-consequence">Each version the import made its claim's approved tip is retired where the import created the claim, and demoted otherwise, at once; each held version it wrote is marked rolled back; nothing is deleted. The fix waits for a person with reviewer on the workspace to confirm or revert it.</p><p class="desc">Reason: {}</p>{}</section>"#,
+            text(named),
+            text(reason),
+            form(
+                FIXES_PATH,
+                "fix",
+                &session.csrf(),
+                &format!(
+                    "{}{}{}{}{}",
+                    hidden("workspace", workspace),
+                    hidden("act", "import_rollback"),
+                    hidden("target", import),
+                    hidden("reason", reason),
+                    acts::nonce_field()
+                ),
+                "Fix",
+                true,
+            )
+        );
+        return out;
+    }
+    let admin = session.credential(Capacity::Admin);
+    let ids = calls.next_ids();
+    let listed = match web
+        .api
+        .admin_imports(&call(&admin, &ids), reason, Some(workspace), None)
+        .await
+    {
+        Ok(listed) => listed,
+        Err(e) => {
+            let _ = write!(
+                out,
+                r#"<p class="error" role="status">The imports could not be read: {}</p>"#,
+                text(&e.to_string())
+            );
+            return out;
+        }
+    };
+    let mut choices = String::new();
+    for i in listed["items"].as_array().into_iter().flatten() {
+        let (Some(id), Some(state)) = (i["import_id"].as_str(), i["state"].as_str()) else {
+            continue;
+        };
+        let named = format!(
+            "{} from {}",
+            short(id),
+            i["source"]["server_id"].as_str().unwrap_or("?")
+        );
+        let _ = write!(
+            choices,
+            r#"<label class="oml-check"><input type="radio" name="import" value="{}" required> {} · {} {}</label>"#,
+            attr(&format!("{id}|{named}")),
+            text(&named),
+            text(state),
+            i["ended_at"].as_str().map(instant).unwrap_or_default()
+        );
+    }
+    if choices.is_empty() {
+        out.push_str(r#"<p class="desc">No ended import here.</p>"#);
+        return out;
+    }
+    let _ = write!(
+        out,
+        r#"<form class="oml-form" method="get" action="{ADMIN_WORKSPACE_PATH}">{back_fields}{}<fieldset class="oml-radios"><legend>Import</legend>{choices}</fieldset><p class="desc">Reason: {}</p><button type="submit" class="primary" name="step" value="review_import">Review fix</button></form>"#,
+        hidden("import_reason", reason),
+        text(reason)
+    );
+    out
+}
+
 /// `POST /web/admin/fixes`: the reviewed fix, posted once to `POST
 /// /v2/admin/fixes` as `<user>-admin`, back to the tab with its notice; a
 /// refusal (`admin.fix_held_by_scan`, `admin.fix_target_not_promoted`,
@@ -415,10 +523,16 @@ pub async fn act(
     };
     if !matches!(
         fix,
-        "demote" | "edit" | "retire" | "erase" | "release_withdraw" | "release_repoint"
+        "demote"
+            | "edit"
+            | "retire"
+            | "erase"
+            | "release_withdraw"
+            | "release_repoint"
+            | "import_rollback"
     ) {
         return acts::invalid(
-            "act is demote, edit, retire, erase, release_withdraw or release_repoint",
+            "act is demote, edit, retire, erase, release_withdraw, release_repoint or import_rollback",
             &calls,
         );
     }

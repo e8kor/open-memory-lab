@@ -10324,6 +10324,37 @@ impl JournalStore for PgStore {
         rows.iter().map(import_from_row).collect()
     }
 
+    async fn ended_imports(
+        &self,
+        tenant_id: Uuid,
+        workspace: Option<Uuid>,
+        before: Option<(&EventTime, Uuid)>,
+        limit: usize,
+    ) -> Result<Vec<oml_app::types::ImportRecord>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        // An admin read, a page at a time: the tenant's imports are not
+        // indexed by `created_at` alone, so this scans the tenant's rows
+        // (ADR-0089, note of 2026-12-04; #555).
+        let rows = sqlx::query(&format!(
+            "SELECT {IMPORT_COLUMNS} FROM imports i \
+              WHERE i.tenant_id = $1 AND i.state <> 'running' \
+                AND ($2::uuid IS NULL OR i.target_workspace_id = $2) \
+                AND ($3::text IS NULL OR (i.created_at, i.id) < (($3)::timestamptz, $4)) \
+              ORDER BY i.created_at DESC, i.id DESC LIMIT $5"
+        ))
+        .bind(tenant_id)
+        .bind(workspace)
+        .bind(before.map(|(at, _)| at.as_str().to_owned()))
+        .bind(before.map(|(_, id)| id))
+        .bind(i64::try_from(limit).map_err(backend)?)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.iter().map(import_from_row).collect()
+    }
+
     async fn import_stats(
         &self,
         tenant_id: Uuid,

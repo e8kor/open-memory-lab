@@ -5052,33 +5052,22 @@ impl JournalStore for MemStore {
         before: Option<(&EventTime, Uuid)>,
         limit: usize,
     ) -> Result<Vec<crate::types::ImportRecord>, StoreError> {
-        let Some(state) = self.tenant_existing(tenant_id) else {
-            return Ok(Vec::new());
-        };
-        let state = state.lock().expect("tenant lock");
-        let before = before.map(|(at, id)| (at.as_str().to_owned(), id));
-        let mut imports: Vec<crate::types::ImportRecord> = state
-            .imports
-            .values()
-            .filter(|i| {
-                key_ids.contains(&i.importer_key_id)
-                    && state_named.is_none_or(|s| i.state == s)
-                    && before
-                        .as_ref()
-                        .is_none_or(|b| (i.created_at.as_str().to_owned(), i.import_id) < *b)
-            })
-            .cloned()
-            .collect();
-        imports.sort_by_key(|i| std::cmp::Reverse((i.created_at.as_str().to_owned(), i.import_id)));
-        imports.truncate(limit);
-        for import in &mut imports {
-            import.position = state
-                .import_versions
-                .iter()
-                .filter(|(id, _)| *id == import.import_id)
-                .count() as u64;
-        }
-        Ok(imports)
+        Ok(self.imports_where(tenant_id, before, limit, |i| {
+            key_ids.contains(&i.importer_key_id) && state_named.is_none_or(|s| i.state == s)
+        }))
+    }
+
+    async fn ended_imports(
+        &self,
+        tenant_id: Uuid,
+        workspace: Option<Uuid>,
+        before: Option<(&EventTime, Uuid)>,
+        limit: usize,
+    ) -> Result<Vec<crate::types::ImportRecord>, StoreError> {
+        Ok(self.imports_where(tenant_id, before, limit, |i| {
+            i.state != oml_domain::import::ImportState::Running
+                && workspace.is_none_or(|w| i.target_workspace_id == w)
+        }))
     }
 
     async fn import_stats(
@@ -7751,6 +7740,44 @@ impl JournalStore for MemStore {
 
 impl MemStore {
     /// The tenant's keys `keep` admits, in name order.
+    /// The tenant's imports `keep` holds, newest first by `created_at`,
+    /// then by id, strictly before `before`, at most `limit`, each with its
+    /// position, as the Postgres store reads them.
+    fn imports_where(
+        &self,
+        tenant_id: Uuid,
+        before: Option<(&EventTime, Uuid)>,
+        limit: usize,
+        keep: impl Fn(&crate::types::ImportRecord) -> bool,
+    ) -> Vec<crate::types::ImportRecord> {
+        let Some(state) = self.tenant_existing(tenant_id) else {
+            return Vec::new();
+        };
+        let state = state.lock().expect("tenant lock");
+        let before = before.map(|(at, id)| (at.as_str().to_owned(), id));
+        let mut imports: Vec<crate::types::ImportRecord> = state
+            .imports
+            .values()
+            .filter(|i| {
+                keep(i)
+                    && before
+                        .as_ref()
+                        .is_none_or(|b| (i.created_at.as_str().to_owned(), i.import_id) < *b)
+            })
+            .cloned()
+            .collect();
+        imports.sort_by_key(|i| std::cmp::Reverse((i.created_at.as_str().to_owned(), i.import_id)));
+        imports.truncate(limit);
+        for import in &mut imports {
+            import.position = state
+                .import_versions
+                .iter()
+                .filter(|(id, _)| *id == import.import_id)
+                .count() as u64;
+        }
+        imports
+    }
+
     fn tenant_keys(&self, tenant_id: Uuid, keep: impl Fn(&KeyRecord) -> bool) -> Vec<KeyRecord> {
         let Some(state) = self.tenant_existing(tenant_id) else {
             return Vec::new();

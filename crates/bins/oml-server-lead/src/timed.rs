@@ -384,6 +384,20 @@ impl<J: JournalStore> JournalStore for Timed<J> {
         )
     }
 
+    fn ended_imports(
+        &self,
+        tenant_id: Uuid,
+        workspace: Option<Uuid>,
+        before: Option<(&EventTime, Uuid)>,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<oml_app::types::ImportRecord>, StoreError>> + Send {
+        timed(
+            "ended_imports",
+            self.inner
+                .ended_imports(tenant_id, workspace, before, limit),
+        )
+    }
+
     fn import_stats(
         &self,
         tenant_id: Uuid,

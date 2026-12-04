@@ -1575,6 +1575,18 @@ pub trait JournalStore: Retriever + Send + Sync {
         limit: usize,
     ) -> impl Future<Output = Result<Vec<crate::types::ImportRecord>, StoreError>> + Send;
 
+    /// The tenant's ended imports, `done` or `failed`, newest first by
+    /// `created_at`, then by id, into `workspace` where one is named,
+    /// strictly before `before`, at most `limit`, each with its position:
+    /// the admin import read (ADR-0089, note of 2026-12-04; #555).
+    fn ended_imports(
+        &self,
+        tenant_id: Uuid,
+        workspace: Option<Uuid>,
+        before: Option<(&EventTime, Uuid)>,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<crate::types::ImportRecord>, StoreError>> + Send;
+
     /// The tenant's imports by state, how many used `allow_older`, how many
     /// are `running` since before `stopped_before`, and the versions with an
     /// import's idempotency key and no provenance (ADR-0084 d15, I11, I14).

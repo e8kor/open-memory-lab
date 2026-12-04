@@ -455,31 +455,48 @@ where
         reason: Option<&str>,
         release_ids: &[Uuid],
     ) -> Result<(), AppError> {
+        self.journal_metadata_read(admin, reason, "release", "release_ids", release_ids)
+            .await
+    }
+
+    /// An admin read of rows that hold no claim text, `what` naming them
+    /// (`release`, `import`): the gate and journal of A2 of 2026-11-30, its
+    /// one `memory.admin_read` naming the rows served under `ids_field`
+    /// (ADR-0089, note of 2026-12-04, for imports).
+    pub(super) async fn journal_metadata_read(
+        &self,
+        admin: &KeyRecord,
+        reason: Option<&str>,
+        what: &str,
+        ids_field: &str,
+        ids: &[Uuid],
+    ) -> Result<(), AppError> {
         self.admin_read_person(admin).await?;
         let reason = reason.map(str::trim).unwrap_or_default();
         if reason.is_empty() || reason.len() > RELEASE_READ_REASON_MAX_BYTES {
             return Err(AppError::AdminField {
                 field: "reason",
                 message: format!(
-                    "an admin release read's reason is 1 to {RELEASE_READ_REASON_MAX_BYTES} bytes"
+                    "an admin {what} read's reason is 1 to {RELEASE_READ_REASON_MAX_BYTES} bytes"
                 ),
             });
         }
         self.scan_veto_only(admin.tenant_id, "reason", reason)?;
         let prev = self.head_event(admin.tenant_id).await?;
+        let mut payload = json!({
+            "artifact_ids": [],
+            "reason": reason,
+            "query_digest": null,
+            "investigation_id": null,
+        });
+        payload[ids_field] = json!(ids.iter().map(Uuid::to_string).collect::<Vec<_>>());
         let event = self.seal(
             prev.as_ref(),
             admin.tenant_id,
             event_types::MEMORY_ADMIN_READ,
             &admin.principal,
             Some(admin.key_id),
-            json!({
-                "artifact_ids": [],
-                "release_ids": release_ids.iter().map(Uuid::to_string).collect::<Vec<_>>(),
-                "reason": reason,
-                "query_digest": null,
-                "investigation_id": null,
-            }),
+            payload,
         )?;
         self.commit(event, MetadataFold::AdminRead, None).await?;
         Ok(())

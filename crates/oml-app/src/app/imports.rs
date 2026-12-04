@@ -1723,6 +1723,55 @@ where
             next,
         })
     }
+
+    /// `GET /v2/admin/imports?reason=[&workspace=][&limit=][&cursor=]`
+    /// (ADR-0089, note of 2026-12-04; #555): the tenant's ended imports,
+    /// into `workspace` where one is named, newest first, a page of at most
+    /// `limit` strictly before `before`, journalled as one
+    /// `memory.admin_read` naming the imports served and the reason (the A2
+    /// admin read of 2026-11-30). A `running` import is not listed, since
+    /// the rollback refuses it. Each item names no key, so the listing
+    /// reads no key.
+    ///
+    /// # Errors
+    /// A key that is not an admin's or counts as no person, a reason that
+    /// is missing, too long or vetoed, a workspace the tenant does not
+    /// hold, and the store's.
+    pub async fn admin_imports(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        workspace: Option<Reference>,
+        before: Option<(EventTime, Uuid)>,
+        limit: usize,
+        reason: Option<&str>,
+    ) -> Result<ImportListing, AppError> {
+        let admin = self.admin_caller(bearer.into(), "admin_read").await?.key;
+        let node = match &workspace {
+            Some(r) => Some(self.resolve(&admin, NamedKind::Workspace, r).await?),
+            None => None,
+        };
+        let mut rows = self
+            .journal
+            .ended_imports(
+                admin.tenant_id,
+                node,
+                before.as_ref().map(|(at, id)| (at, *id)),
+                limit + 1,
+            )
+            .await?;
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        let ids: Vec<Uuid> = rows.iter().map(|i| i.import_id).collect();
+        self.journal_metadata_read(&admin, reason, "import", "import_ids", &ids)
+            .await?;
+        let next = more
+            .then(|| rows.last().map(|i| (i.created_at.clone(), i.import_id)))
+            .flatten();
+        Ok(ImportListing {
+            items: rows.into_iter().map(|i| (i, None)).collect(),
+            next,
+        })
+    }
 }
 
 #[cfg(test)]

@@ -3776,6 +3776,29 @@ impl<T: Transport> Client<T> {
         Ok(all)
     }
 
+    /// `GET /v2/admin/imports?reason=&workspace=&cursor=`: the tenant's
+    /// ended imports, newest first, read with a reason the server journals
+    /// (ADR-0089, note of 2026-12-04).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn admin_imports(
+        &self,
+        call: &Call<'_>,
+        reason: &str,
+        workspace: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut path = format!("/v2/admin/imports?reason={}", encode(reason));
+        if let Some(workspace) = workspace {
+            path.push_str(&format!("&workspace={}", encode(workspace)));
+        }
+        if let Some(cursor) = cursor {
+            path.push_str(&format!("&cursor={}", encode(cursor)));
+        }
+        self.get(Some(call), path).await
+    }
+
     /// `GET /v2/admin/releases?reason=&workspace=&state=`: the tenant's
     /// releases, read with a reason the server journals (ADR-0085 d13, A2
     /// of 2026-11-30).

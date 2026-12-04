@@ -100,8 +100,12 @@ the reason first, since listing the releases is an admin read the server journal
 lists the workspace's published releases to choose from, with **withdraw** or **re-point** latest
 to the chosen one. A review step names the release and the act before the fix posts. The fix
 waits like any other for a person with reviewer on the workspace, other than the admin's own
-person. An import rollback stays an act of `oml admin fix import-rollback <import>`
-([ADR-0089](../adr/ADR-0089-an-admin-fixes-a-production-workspace-at-once-by-a-marked-break-glass-act-that-a-person-confirms-or-reverts-afterwards.md), note of 2026-12-03).
+person ([ADR-0089](../adr/ADR-0089-an-admin-fixes-a-production-workspace-at-once-by-a-marked-break-glass-act-that-a-person-confirms-or-reverts-afterwards.md), note of 2026-12-03).
+
+**Roll an import back**, on the same tab, works the same way: a reason first, then the imports
+that ended in the workspace, read through `GET /v2/admin/imports` with that reason and journalled,
+as choices; a review step names the import and what the rollback does before the fix posts. A
+running import is not listed (ADR-0089, note of 2026-12-04).
 
 ## A workspace's brief and status
 
