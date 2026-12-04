@@ -3275,8 +3275,10 @@ impl<T: Transport> Client<T> {
         .await
     }
 
-    /// `POST /v2/keys/{key}/binding`: `body` is `{binding, reason}`; an
-    /// admin narrows only (ADR-0085 d7, d12).
+    /// `POST /v2/keys/{key}/binding`: `body` is `{binding, reason,
+    /// expected}`, where `expected` is the binding the caller showed, refused
+    /// `changed_since` once the key holds another; an admin narrows only
+    /// (ADR-0085 d7, d12, note of 2026-12-04).
     ///
     /// # Errors
     /// The API's refusal, or no usable answer.

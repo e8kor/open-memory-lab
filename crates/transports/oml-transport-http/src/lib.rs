@@ -2551,12 +2551,14 @@ where
         let key = reference("key", key_id)?;
         let req: KeyBindingBody = parse_json(headers, body)?;
         let binding = parse_binding(&req.binding)?;
+        let expected = req.expected.as_ref().map(parse_binding).transpose()?;
         let set = retry_chain(|| {
-            st.app.set_key_binding(
+            st.app.set_key_binding_expecting(
                 acting.bearer(),
                 key.clone(),
                 binding.clone(),
                 req.reason.as_deref(),
+                expected.as_ref(),
             )
         })
         .await
@@ -4829,6 +4831,10 @@ struct KeyBindingBody {
     /// The admin's reason, journalled in a narrowing's `admin.act`.
     #[serde(default)]
     reason: Option<String>,
+    /// The binding the caller showed; refused `changed_since` when the key
+    /// holds another (ADR-0085, note of 2026-12-04).
+    #[serde(default)]
+    expected: Option<Value>,
 }
 
 /// A binding as a request sends it; `one_person` and `reviewer_tip` are the

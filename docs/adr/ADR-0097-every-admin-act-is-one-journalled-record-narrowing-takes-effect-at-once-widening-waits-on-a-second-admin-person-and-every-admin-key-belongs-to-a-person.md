@@ -19,7 +19,7 @@ were marked **reading, for the operator to confirm**; the operator decided the l
 production migration's root-reach rows (keys, grants and connections in another person's root made
 pending, and investigations opened by keys d16 refuses closed), deferred by the
 operator's decision of 2026-11-28 (D27) to v0.8.7, and to v0.8.8 once v0.8.7 became a hotfix;
-and d14's rotation of another admin's key or a person's key under a confirmation, which stays refused (`not_admins_key`, `in_persons_root`).
+and d14's rotation of another admin's key or a person's key under a confirmation, which stays refused (`not_admins_key`, `in_persons_root`). Both d5's in-progress reviewer confirmation and d14's rotation of another admin's key are built in v0.9.1 (answers 32 and 33 of the amendment of 2026-12-03).
 
 **Amends:** [ADR-0001](ADR-0001-the-constitution.md) (d5, kept: exception 3 reads with two
 changes), [ADR-0009](ADR-0009-status-ladder.md) (d3),
@@ -1185,14 +1185,14 @@ restored entry's `admin_since` as #536, answer 27's root-reach and investigation
 `an_admin_connect_code_for_a_key_in_a_persons_root_voids_nothing_until_confirmed` (d6's connect
 code, whose life runs from the confirmation), as #538.
 
-- **d5's in-progress reviewer confirmation is not built; such a grant is refused.** An admin's
+- **d5's in-progress reviewer confirmation is not built; such a grant is refused.** *Built in v0.9.1, answer 33 of the amendment of 2026-12-03, which supersedes this bullet.* An admin's
   grant, or an issuance's grant, on a node inside an in-progress subtree is refused
   `request.validation` with `details.field: /grants` and `details.reason: in_progress_subtree`
   wherever it would wait on a second admin person, instead of being confirmed by that admin
   person alone. A `sole_admin` tenant takes it at once, marked, as every widening act there (d10). The subtree's own people still issue their keys as persons' own acts. The two-party
   confirmation (a second admin person and a person holding reviewer there) is deferred to v0.8.8
   (#535).
-- **d14's v0.8.6 rotation by another admin is not built; it stays refused.** An admin's rotation
+- **d14's v0.8.6 rotation by another admin is not built; it stays refused.** *Built in v0.9.1, answer 32 of the amendment of 2026-12-03, which supersedes this bullet.* An admin's rotation
   of another admin person's key or of a person's key is still refused `not_admins_key` and
   `in_persons_root`, as in v0.8.5. The pending rotation, whose confirmation journals `key.rotated`,
   is deferred to v0.8.8 (#534).
@@ -1527,3 +1527,17 @@ for operator confirmation**, and is recorded here before the code that takes it.
   person's root names that person as its target's `root_person`. The confirm screen names them,
   and under `sole_admin` the act at once sends them the d6 `root_reach` notice.
 
+## Note of 2026-12-04: the reviewer's confirmation row, after review round 1 of #594 (console-5, console-6; taken autonomously overnight, for operator confirmation)
+
+Taken autonomously overnight on 2026-12-04, for operator confirmation (the operator's "Do things
+as autonomously as possible over this night"). It amends the build of answer 33 of 2026-12-03.
+
+- **What the row names (console-6).** Each act in To do's "Admin acts to confirm as a reviewer"
+  names the grants a confirmation applies, role and workspace id each, from the listing's
+  `grants`, as the admin Acts page does, beside the key and the reason, so two grants to one key
+  are told apart and the reviewer sees the role that widens.
+- **The read's cost (console-5).** To do reads `GET /v2/admin/acts?to_confirm=true` as the web
+  session key on each Personal render, beside its other reads and concurrently with them, and
+  `web_console_reads.rs` measures it with the reason. It stays unconditional: no count the page
+  already reads says whether an act waits on this person as a reviewer, and adding one to
+  `GET /v2/todo/counts` would move the same walk into the badge read that every page makes.

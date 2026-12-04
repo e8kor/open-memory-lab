@@ -3235,3 +3235,70 @@ async fn a_latest_keys_brief_in_an_open_workspace_with_no_release_is_the_tip_mar
     assert_eq!(brief_ids(&brief), vec![note]);
     assert!(brief.items.iter().all(|m| m.binding_fallback));
 }
+
+/// A change that names the binding its caller showed is refused
+/// `changed_since` once the key holds another, and nothing is journalled,
+/// so a change that lands between a page's read and its post never turns
+/// into a wider move than the one confirmed (ADR-0085, note of 2026-12-04;
+/// review round 1 of #594, console-3).
+#[tokio::test]
+async fn a_binding_change_expecting_a_binding_the_key_no_longer_holds_is_refused_changed_since() {
+    let r = rig().await;
+    let person = bound_key(
+        &r,
+        "pia-expect",
+        UsedBy::Person,
+        vec![grant("team", Role::Reader)],
+        None,
+    )
+    .await
+    .expect("issued");
+    let before = r
+        .store
+        .events_range(r.boot.tenant_id, 1, 10_000)
+        .await
+        .expect("journal")
+        .len();
+    // The key reads at tip; the caller showed latest.
+    let err = r
+        .app
+        .set_key_binding_expecting(
+            r.admin(),
+            Reference::Id(person.key_id),
+            Binding::Latest,
+            Some("production"),
+            Some(&Binding::Latest),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::Binding {
+                reason: "changed_since",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    let after = r
+        .store
+        .events_range(r.boot.tenant_id, 1, 10_000)
+        .await
+        .expect("journal")
+        .len();
+    assert_eq!(before, after, "nothing is journalled");
+    // The binding it shows applies.
+    let set = r
+        .app
+        .set_key_binding_expecting(
+            r.admin(),
+            Reference::Id(person.key_id),
+            Binding::Latest,
+            Some("production"),
+            Some(&Binding::Tip),
+        )
+        .await
+        .expect("an admin narrows the binding it showed");
+    assert_eq!(set.binding.binding, Binding::Latest);
+}

@@ -1421,6 +1421,7 @@ Requires: a key that is not the key itself.
 |---|---|---|---|
 | `binding` | object | yes | What a key reads through: tip, the promoted tip as before releases; latest, for each workspace the newest published, not withdrawn release whose subtree holds it; pin, a published label per release node, a workspace with no entry on itself or an ancestor read as latest. one_person marks a key an admin issued at tip while its tenant had one person (decision 4 of 2026-11-29), and reviewer_tip a key an admin or a reviewer of its workspace issued at tip (R1 of 2026-12-01): the server's marks and never a caller's. |
 | `reason` | string | no | The admin's reason, journalled in a narrowing's admin.act. |
+| `expected` | object | no | The binding the caller showed; a key whose binding differs, read after the chain head, is refused changed_since and nothing is journalled (note of 2026-12-04; since v0.9.1). |
 
 **Responses.** `200` The key's binding as it stands.; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `404` access.not_found — absent or outside read scope, indistinguishable by design.; `415` 415 request.unsupported_media — the request body's media type is not the application/json the operation declares; not retryable as sent.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 

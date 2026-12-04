@@ -458,6 +458,25 @@ where
         to: Binding,
         reason: Option<&str>,
     ) -> Result<KeyRecord, AppError> {
+        self.set_key_binding_expecting(bearer, key, to, reason, None)
+            .await
+    }
+
+    /// [`Self::set_key_binding`] with the binding the caller showed: a key
+    /// whose binding, read after the chain head, is not `expected` is
+    /// refused [`AppError::Binding`] `changed_since` and nothing is
+    /// journalled (ADR-0085, note of 2026-12-04; console-3).
+    ///
+    /// # Errors
+    /// As [`Self::set_key_binding`], and `changed_since`.
+    pub async fn set_key_binding_expecting(
+        &self,
+        bearer: impl Into<Bearer<'_>>,
+        key: Reference,
+        to: Binding,
+        reason: Option<&str>,
+        expected: Option<&Binding>,
+    ) -> Result<KeyRecord, AppError> {
         let caller = self
             .key_act_caller(bearer.into(), "set_key_binding")
             .await?;
@@ -483,6 +502,15 @@ where
             });
         }
         let from = target.binding.binding.clone();
+        // The binding the caller showed, compared after the chain head, so
+        // the change applies to it or not at all (lesson (d); ADR-0085,
+        // note of 2026-12-04).
+        if expected.is_some_and(|e| *e != from) {
+            return Err(AppError::Binding {
+                reason: "changed_since",
+                message: "the key's binding changed since the caller read it".to_owned(),
+            });
+        }
         let actor = self.binding_actor(&caller, &target, &from, &to).await?;
         let widening_adds = self.widening_adds(tenant_id, &from, &to).await?;
         let direction =
