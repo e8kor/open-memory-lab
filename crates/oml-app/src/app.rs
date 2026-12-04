@@ -1043,7 +1043,7 @@ const BULK_CHAIN_RETRIES: usize = 16;
 /// an agent, whose crew reviews one serve at a time.
 fn require_person_reviewer(key: &KeyRecord) -> Result<(), AppError> {
     if key.role == Role::Reviewer && key.used_by == UsedBy::Person {
-        refuse_disabled_reviewer(key, "review")
+        refuse_disabled_person(key, "review")
     } else {
         Err(AppError::BulkReviewHumanOnly {
             role: key.role,
@@ -1052,9 +1052,10 @@ fn require_person_reviewer(key: &KeyRecord) -> Result<(), AppError> {
     }
 }
 
-/// A key linked to a disabled person reviews nothing, whatever its role
-/// and user (ADR-0085 R7, N19 of 2026-12-04; review finding read-8).
-fn refuse_disabled_reviewer(key: &KeyRecord, verb: &'static str) -> Result<(), AppError> {
+/// A key linked to a disabled person reviews and approves nothing, whatever
+/// its role and user: every act a person counts for refuses it (ADR-0085
+/// R7, N19 of 2026-12-04; review findings read-8, read-10).
+fn refuse_disabled_person(key: &KeyRecord, verb: &'static str) -> Result<(), AppError> {
     if key.linked_person_disabled {
         return Err(AppError::PersonDisabled { verb });
     }
@@ -2504,6 +2505,19 @@ where
     ) -> Result<Caller, AppError> {
         let caller = self.authenticate_bearer(bearer).await?;
         caller.require_current_value(verb)?;
+        Ok(caller)
+    }
+
+    /// The caller an approval runs as, an act a person counts for: a
+    /// [`Self::key_act_caller`] whose key is not linked to a disabled
+    /// person (ADR-0085 N19; review finding read-10).
+    async fn approval_caller(
+        &self,
+        bearer: Bearer<'_>,
+        verb: &'static str,
+    ) -> Result<Caller, AppError> {
+        let caller = self.key_act_caller(bearer, verb).await?;
+        refuse_disabled_person(&caller.key, verb)?;
         Ok(caller)
     }
 
@@ -7336,7 +7350,7 @@ where
         reason: Option<&str>,
     ) -> Result<TransitionRecord, AppError> {
         const VERB: &str = "propose_transition";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let key = &caller.key;
         if key.role != Role::Admin {
             require_admissible(key, Role::Reviewer, VERB)?;
@@ -7471,7 +7485,7 @@ where
         transition_id: Uuid,
     ) -> Result<WorkspaceRecord, AppError> {
         const VERB: &str = "ratify_transition";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let key = &caller.key;
         if key.role != Role::Admin {
             require_admissible(key, Role::Reviewer, VERB)?;
@@ -10032,7 +10046,7 @@ where
         attests: bool,
         recording: Option<VerdictRecording>,
     ) -> Result<VerdictOutcome, AppError> {
-        refuse_disabled_reviewer(&caller.key, "verdict")?;
+        refuse_disabled_person(&caller.key, "verdict")?;
         let curator = caller.key.profile == Some(KeyProfile::Curator);
         // A curator never approves, inside or out: it narrows and never
         // widens (ADR-0030 d9).
@@ -14170,6 +14184,7 @@ where
         const VERB: &str = "brief_edge.ratify";
         let caller = self.authenticate_bearer(bearer).await?;
         let key = &caller.key;
+        refuse_disabled_person(key, VERB)?;
         require_admissible(key, Role::Reviewer, VERB)?;
         refuse_service(key, VERB)?;
         let request_digest = claim_edge_ratify_request_digest(edge_id)?;
@@ -14442,6 +14457,7 @@ where
         const VERB: &str = "claim_edge.ratify";
         let caller = self.authenticate_bearer(bearer).await?;
         let key = &caller.key;
+        refuse_disabled_person(key, VERB)?;
         require_admissible(key, Role::Reviewer, VERB)?;
         refuse_service(key, VERB)?;
 

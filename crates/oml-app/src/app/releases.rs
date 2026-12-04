@@ -180,7 +180,7 @@ where
         workspace: Reference,
     ) -> Result<ReleaseView, AppError> {
         const VERB: &str = "propose_release";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let tenant_id = caller.key.tenant_id;
         let workspace_id = self
             .resolve(&caller.key, NamedKind::Workspace, &workspace)
@@ -427,7 +427,7 @@ where
         label: &str,
     ) -> Result<ReleaseView, AppError> {
         const VERB: &str = "publish_release";
-        let caller = self.key_act_caller(bearer.into(), VERB).await?;
+        let caller = self.approval_caller(bearer.into(), VERB).await?;
         let tenant_id = caller.key.tenant_id;
         let workspace_id = self
             .resolve(&caller.key, NamedKind::Workspace, &workspace)

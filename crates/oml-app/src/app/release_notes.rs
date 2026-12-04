@@ -224,6 +224,7 @@ where
     ) -> Result<Vec<Restored>, AppError> {
         let bearer = bearer.into();
         let caller = self.authenticate_bearer(bearer).await?;
+        super::refuse_disabled_person(&caller.key, "restore_release")?;
         if caller.key.used_by != UsedBy::Person || caller.key.role == Role::Admin {
             return Err(AppError::VerbCeiling {
                 role: caller.key.role,

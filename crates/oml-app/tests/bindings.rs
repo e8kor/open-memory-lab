@@ -3069,6 +3069,104 @@ async fn a_disabled_persons_linked_reviewer_key_reads_no_held_row_and_posts_no_v
     );
 }
 
+/// N19 of 2026-12-04, as extended after the second re-review of #598: a
+/// key linked to a disabled person approves nothing a person counts for.
+/// It cuts, publishes and restores no release, proposes, ratifies and
+/// overrides no gate, proposes and ratifies no ladder move, ratifies no
+/// claim or brief edge and confirms no fix, each refused `person_disabled`
+/// before anything is read (ADR-0085 R7, N19; review finding read-10).
+#[tokio::test]
+async fn a_disabled_persons_linked_key_cuts_ratifies_overrides_and_confirms_nothing() {
+    let r = rig().await;
+    let rhea = r.reviewer.value.clone();
+    let rhea = rhea.as_str();
+    publish_at(&r, "shared", "1.0.0").await;
+    let alice = r.admin_session("alice").await;
+    r.app
+        .disable_web_user_with_reason(&alice, &name("rhea"), Some("rhea left"))
+        .await
+        .expect("rhea is disabled");
+    let nil = Uuid::nil();
+    // Every path is tried, and each one not refused is named.
+    let not_refused = std::cell::RefCell::new(Vec::<String>::new());
+    let refused = |what: &str, err: Option<AppError>| match err {
+        Some(err) if err.to_string().contains("person_disabled") => {}
+        Some(err) => not_refused.borrow_mut().push(format!("{what}: {err}")),
+        None => not_refused.borrow_mut().push(format!("{what}: served")),
+    };
+    refused(
+        "a cut",
+        r.app.propose_release(rhea, by_name("shared")).await.err(),
+    );
+    refused(
+        "a publish",
+        r.app
+            .publish_release(rhea, by_name("shared"), nil, "2.0.0")
+            .await
+            .err(),
+    );
+    refused(
+        "a restore",
+        r.app
+            .restore_release(rhea, by_name("shared"), "1.0.0")
+            .await
+            .err(),
+    );
+    refused(
+        "a gate proposal",
+        r.app
+            .propose_gates(rhea, by_name("shared"), &["tests".to_owned()])
+            .await
+            .err(),
+    );
+    refused(
+        "a gate ratification",
+        r.app.ratify_gates(rhea, by_name("shared"), nil).await.err(),
+    );
+    refused(
+        "a gate override",
+        r.app
+            .override_gate(
+                rhea,
+                by_name("shared"),
+                nil,
+                "impact",
+                "on purpose",
+                (None, None),
+            )
+            .await
+            .err(),
+    );
+    refused(
+        "a ladder proposal",
+        r.app
+            .propose_transition(rhea, by_name("shared-child"), WorkspaceStatus::Protected)
+            .await
+            .err(),
+    );
+    refused(
+        "a ladder ratification",
+        r.app
+            .ratify_transition(rhea, by_name("shared"), nil)
+            .await
+            .err(),
+    );
+    refused(
+        "a claim edge ratification",
+        r.app.ratify_claim_edge(rhea, nil, None).await.err(),
+    );
+    refused(
+        "a brief edge ratification",
+        r.app.ratify_brief_edge(rhea, nil, None).await.err(),
+    );
+    refused(
+        "a fix confirmation",
+        r.app.confirm_fix(rhea, nil).await.err(),
+    );
+    let not_refused = not_refused.into_inner();
+    assert!(not_refused.is_empty(), "{not_refused:#?}");
+}
+
 /// `member` proposed for `node`'s brief by `proposer` and ratified by
 /// `ratifier`.
 async fn briefed_by(r: &Rig, proposer: &str, ratifier: &str, member: Uuid, node: &str) {

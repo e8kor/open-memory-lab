@@ -1238,7 +1238,7 @@ where
         reason: Option<&str>,
     ) -> Result<AdminActRecord, AppError> {
         let caller = self
-            .key_act_caller(bearer.into(), "confirm_admin_act")
+            .approval_caller(bearer.into(), "confirm_admin_act")
             .await?;
         let admin = caller.key.clone();
         let tenant_id = admin.tenant_id;

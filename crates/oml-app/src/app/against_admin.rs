@@ -716,7 +716,7 @@ where
         confirm: bool,
     ) -> Result<AdminActRecord, AppError> {
         let admin = self
-            .key_act_caller(bearer.into(), "settle_admin_act")
+            .approval_caller(bearer.into(), "settle_admin_act")
             .await?;
         require_role(&admin, Role::Admin, "settle_admin_act")?;
         let admin = admin.key;
