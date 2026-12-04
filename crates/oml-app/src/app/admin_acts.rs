@@ -195,13 +195,18 @@ pub(crate) fn to_confirm(view: &ConfirmerView, act: &AdminActRecord, now: &Event
         return false;
     }
     // An act reaching an in-progress subtree that a second admin person
-    // already confirmed waits on its reviewer person alone (ADR-0097 d5;
-    // amendment of 2026-12-03, answer 33).
-    if act
-        .effect
-        .get("confirmations")
-        .and_then(|c| c.get("admin"))
-        .is_some_and(|a| !a.is_null())
+    // already confirmed waits on its reviewer person alone, whom
+    // [`App::waits_on_admin_as_reviewer`] finds; one the person confirmed as its
+    // reviewer person waits on another admin person (ADR-0097 d5;
+    // amendment of 2026-12-03, answer 33; the note of 2026-12-04).
+    let confirmed_as = |role: &str| {
+        act.effect
+            .get("confirmations")
+            .and_then(|c| c.get(role))
+            .filter(|a| !a.is_null())
+    };
+    if confirmed_as("admin").is_some()
+        || confirmed_as("reviewer").and_then(Value::as_str) == Some(view.person.as_str())
     {
         return false;
     }
@@ -216,6 +221,13 @@ pub(crate) fn to_confirm(view: &ConfirmerView, act: &AdminActRecord, now: &Event
         }
         _ => false,
     }
+}
+
+/// Whether `key` is one a person uses themselves: `used_by: person`, in
+/// no crew and with no profile. Only such a key confirms an act as its
+/// reviewer person (answer 33; the note of 2026-12-04, N15).
+fn own_key_of_a_person(key: &KeyRecord) -> bool {
+    key.used_by == oml_domain::UsedBy::Person && key.crew_id.is_none() && key.profile.is_none()
 }
 
 /// The in-progress nodes an act's target names (ADR-0097 d5; amendment of
@@ -455,29 +467,118 @@ where
         })
     }
 
-    /// The nodes of `nodes` inside an in-progress subtree, each once: an
-    /// admin's grant there waits on a reviewer person of the subtree as
-    /// well as a second admin person, outside `sole_admin`, and the act's
-    /// target names them as `in_progress` (ADR-0097 d5; amendment of
-    /// 2026-12-03, answer 33).
+    /// The in-progress nodes `grants` reach, each once, a grant given by
+    /// its node and what it covers: an admin's grant there waits on a
+    /// reviewer person of each as well as a second admin person, outside
+    /// `sole_admin`, and the act's target names them as `in_progress`
+    /// (ADR-0097 d5; amendment of 2026-12-03, answer 33; the note of
+    /// 2026-12-04, N16).
     pub(crate) async fn in_progress_nodes(
         &self,
         tenant_id: Uuid,
-        nodes: &[Uuid],
+        grants: &[(Uuid, Covers)],
     ) -> Result<Vec<Uuid>, AppError> {
         let mut found = Vec::new();
-        for &node in nodes {
-            if !found.contains(&node)
-                && self
-                    .journal
-                    .workspace_ancestry(tenant_id, node)
-                    .await?
-                    .is_some_and(|a| a.iter().any(|w| w.in_progress))
-            {
-                found.push(node);
+        for &(node, covers) in grants {
+            for reached in self.in_progress_reached(tenant_id, node, covers).await? {
+                if !found.contains(&reached) {
+                    found.push(reached);
+                }
             }
         }
         Ok(found)
+    }
+
+    /// The in-progress nodes `grants` reach, a grant on a workspace the
+    /// same act creates read at the nearest node that exists, the created
+    /// chain's parent, which has nothing below it yet (answer 33; the note
+    /// of 2026-12-04, N16; server-new-4).
+    pub(crate) async fn grants_in_progress(
+        &self,
+        tenant_id: Uuid,
+        grants: &[Grant],
+        created: &std::collections::HashMap<Uuid, Option<Uuid>>,
+    ) -> Result<Vec<Uuid>, AppError> {
+        let nodes: Vec<(Uuid, Covers)> = grants
+            .iter()
+            .map(|g| {
+                let mut node = g.node;
+                while let Some(Some(parent)) = created.get(&node) {
+                    node = *parent;
+                }
+                (
+                    node,
+                    if node == g.node {
+                        g.covers
+                    } else {
+                        Covers::Node
+                    },
+                )
+            })
+            .collect();
+        self.in_progress_nodes(tenant_id, &nodes).await
+    }
+
+    /// The in-progress nodes the grants an act adds reach now, read from
+    /// its effect as [`Self::grants_in_progress`] reads them at the act
+    /// (the note of 2026-12-04, N17).
+    async fn act_in_progress_now(
+        &self,
+        tenant_id: Uuid,
+        act: &AdminActRecord,
+    ) -> Result<Vec<Uuid>, AppError> {
+        let list = |field: &str| {
+            act.effect
+                .get(field)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let grants = list("grants")
+            .iter()
+            .map(grant_from_json)
+            .collect::<Result<Vec<_>, _>>()?;
+        let id = |w: &Value, field: &str| {
+            w.get(field)
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+        };
+        let created = list("workspaces")
+            .iter()
+            .filter_map(|w| id(w, "workspace_id").map(|c| (c, id(w, "parent_id"))))
+            .collect();
+        self.grants_in_progress(tenant_id, &grants, &created).await
+    }
+
+    /// The in-progress nodes one grant on `node` covering `covers` reaches:
+    /// the node when it lies inside an in-progress subtree, and under a
+    /// subtree grant each in-progress root below it. The one reach rule the
+    /// in-progress confirmation and d13's time-box check read (answer 33,
+    /// d13; the note of 2026-12-04, N16).
+    pub(crate) async fn in_progress_reached(
+        &self,
+        tenant_id: Uuid,
+        node: Uuid,
+        covers: Covers,
+    ) -> Result<Vec<Uuid>, AppError> {
+        let own = self.in_progress_root(tenant_id, node).await?;
+        let mut out = Vec::new();
+        if own.is_some() {
+            out.push(node);
+        }
+        if covers == Covers::Subtree {
+            for root in self
+                .subtree_roots(tenant_id, node)
+                .await?
+                .into_values()
+                .flatten()
+            {
+                if Some(root) != own && !out.contains(&root) {
+                    out.push(root);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Whether `person` may confirm an act reaching `nodes` as its reviewer
@@ -511,6 +612,12 @@ where
         caller: &KeyRecord,
         filter: crate::types::AdminActsFilter,
     ) -> Result<Vec<(AdminActRecord, bool)>, AppError> {
+        // Only a key the person uses themselves confirms as them, so no
+        // other key of theirs is offered the act (the note of 2026-12-04,
+        // N15).
+        if !own_key_of_a_person(caller) {
+            return Ok(Vec::new());
+        }
         let Some(person) = self.counted_person_of(caller).await? else {
             return Ok(Vec::new());
         };
@@ -550,6 +657,38 @@ where
         }
         out.sort_by(|(a, _), (b, _)| (a.at.as_str(), a.act_id).cmp(&(b.at.as_str(), b.act_id)));
         Ok(out)
+    }
+
+    /// Whether `act` waits on `admin`'s person, the admin person of `view`,
+    /// as its reviewer person, a second admin person having confirmed it:
+    /// what an admin person who reviews the subtree confirms in that role.
+    /// It reads the store only for such an act (answer 33; the note of
+    /// 2026-12-04; review finding admin-4).
+    pub(crate) async fn waits_on_admin_as_reviewer(
+        &self,
+        admin: &KeyRecord,
+        view: &ConfirmerView,
+        act: &AdminActRecord,
+        now: &EventTime,
+    ) -> Result<bool, AppError> {
+        let by = |role: &str| {
+            act.effect
+                .get("confirmations")
+                .and_then(|c| c.get(role))
+                .and_then(Value::as_str)
+        };
+        let nodes = in_progress_of(act);
+        if !own_key_of_a_person(admin)
+            || act.state_at(now) != AdminActState::PendingConfirmation
+            || nodes.is_empty()
+            || act.actor_person.as_ref() == Some(&view.person)
+            || by("reviewer").is_some()
+            || by("admin").is_none_or(|p| p == view.person.as_str())
+        {
+            return Ok(false);
+        }
+        self.reviews_every(admin.tenant_id, &view.person, &nodes)
+            .await
     }
 
     /// Whether an act against an admin is open in the tenant: then widening
@@ -668,14 +807,25 @@ where
         if let Some(wanted) = wanted.filter(|_| !to_confirm_only) {
             acts.retain(|a| a.state == wanted);
         }
-        Ok(acts
-            .into_iter()
-            .map(|act| {
-                let flag = view.as_ref().is_some_and(|v| to_confirm(v, &act, &now));
-                (act, flag)
-            })
-            .filter(|(_, flag)| *flag || !to_confirm_only)
-            .collect())
+        let mut out = Vec::with_capacity(acts.len());
+        for act in acts {
+            // An admin person who is also the reviewer person of an act a
+            // second admin person confirmed confirms it as such (answer 33;
+            // the note of 2026-12-04; review finding admin-4).
+            let flag = match &view {
+                Some(v) => {
+                    to_confirm(v, &act, &now)
+                        || self
+                            .waits_on_admin_as_reviewer(&admin.key, v, &act, &now)
+                            .await?
+                }
+                None => false,
+            };
+            if flag || !to_confirm_only {
+                out.push((act, flag));
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -1227,7 +1377,9 @@ where
     /// never revives it), a key that counts as the act's own person
     /// (`own_act`), one that counts as no live admin person
     /// (`not_admin_person`), and an admin person whose flag was accepted
-    /// less than seven days before the act (`too_new`).
+    /// less than seven days before the act (`too_new`), and an act adding
+    /// grants whose in-progress reach moved since it was taken
+    /// (`changed_since`; the note of 2026-12-04, N17).
     ///
     /// # Errors
     /// The refusals above, an act the tenant does not hold, and the store's.
@@ -1237,9 +1389,11 @@ where
         act_id: Uuid,
         reason: Option<&str>,
     ) -> Result<AdminActRecord, AppError> {
-        let caller = self
-            .approval_caller(bearer.into(), "confirm_admin_act")
-            .await?;
+        let bearer = bearer.into();
+        // An OAuth connection's access token is no key a person uses
+        // themselves (the note of 2026-12-04, N15).
+        let via_connection = matches!(bearer, Bearer::Connection(_));
+        let caller = self.approval_caller(bearer, "confirm_admin_act").await?;
         let admin = caller.key.clone();
         let tenant_id = admin.tenant_id;
         // A confirmation requires a reason, stored with the act (ADR-0097
@@ -1282,6 +1436,19 @@ where
         if act.actor_person.as_ref() == Some(&person) {
             return Err(AppError::AdminAct(AdminActRefusal::OwnAct));
         }
+        // The confirmation applies the reach the act showed: the in-progress
+        // subtrees its grants reach are read again after the chain head, and
+        // a set that moved since is refused (the note of 2026-12-04, N17).
+        if !settles_box && matches!(act.act, AdminActKind::IssueKey | AdminActKind::AddGrant) {
+            let now: std::collections::BTreeSet<Uuid> = self
+                .act_in_progress_now(tenant_id, &act)
+                .await?
+                .into_iter()
+                .collect();
+            if now != in_progress.iter().copied().collect() {
+                return Err(AppError::AdminAct(AdminActRefusal::ChangedSince));
+            }
+        }
         let mut confirmations = act
             .effect
             .get("confirmations")
@@ -1299,7 +1466,13 @@ where
                 && admin_done.is_none()
                 && reviewer_done.as_deref() != Some(person.as_str()));
         if as_reviewer {
-            if reviewer_done.is_some()
+            // Only a key the reviewer person uses themselves confirms as
+            // them: `used_by: person`, in no crew, with no profile, never
+            // over a connection, so the key a widened grant reaches never
+            // confirms it (answer 33; the note of 2026-12-04, N15).
+            if via_connection
+                || !own_key_of_a_person(&admin)
+                || reviewer_done.is_some()
                 || admin_done.as_deref() == Some(person.as_str())
                 || !self.reviews_every(tenant_id, &person, &in_progress).await?
             {

@@ -396,6 +396,11 @@ pub struct App<J, S, C, I, Sc> {
     /// `release.notes_key_taken`: the doctor's line (ADR-0085 O6, N5 of
     /// 2026-12-03).
     notes_key_taken: std::sync::Mutex<BTreeMap<Uuid, u64>>,
+    /// The one writes-open state (ADR-0002 d7f): closed after a start whose
+    /// fork check failed or whose journal key changed with no rotation it
+    /// could journal, and then every seal is refused before anything is
+    /// written, whatever asked for it.
+    writes_open: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The authenticated key and what its effective access is computed from,
@@ -2323,7 +2328,28 @@ where
             binding_reads: std::sync::Mutex::new(BTreeMap::new()),
             run_refusals: std::sync::Mutex::new(BTreeMap::new()),
             notes_key_taken: std::sync::Mutex::new(BTreeMap::new()),
+            writes_open: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
+    }
+
+    /// Opens or closes this app's writes (ADR-0002 d7f): the lead's start
+    /// closes them when its journal checks fail, and every seal then answers
+    /// [`AppError::WritesClosed`].
+    pub fn set_writes_open(&self, open: bool) {
+        self.writes_open.store(open, Ordering::SeqCst);
+    }
+
+    /// Whether this app may seal an event (ADR-0002 d7f).
+    #[must_use]
+    pub fn writes_open(&self) -> bool {
+        self.writes_open.load(Ordering::SeqCst)
+    }
+
+    /// The writes-open state itself, which the transport's readiness and
+    /// its write refusals read, so the two cannot disagree (ADR-0002 d7f).
+    #[must_use]
+    pub fn writes_gate(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.writes_open)
     }
 
     /// The app that serves `formats`, the compiled-in adapters of ADR-0056
@@ -3544,6 +3570,12 @@ where
         payload: Value,
         at: EventTime,
     ) -> Result<SignedEnvelope, AppError> {
+        // The lead never signs on top of a chain its start refused, whoever
+        // asks: a request, a journalled read or a background sweep
+        // (ADR-0002 d7, d7f).
+        if !self.writes_open() {
+            return Err(AppError::WritesClosed);
+        }
         let draft = EventDraft {
             tenant_id,
             event_id: self.ids.new_id(),
@@ -3965,17 +3997,9 @@ where
             .iter()
             .map(|w| (w.workspace_id, w.parent_id))
             .collect();
-        let nodes: Vec<Uuid> = grants
-            .iter()
-            .map(|g| {
-                let mut node = g.node;
-                while let Some(Some(parent)) = created.get(&node) {
-                    node = *parent;
-                }
-                node
-            })
-            .collect();
-        let in_progress = self.in_progress_nodes(tenant_id, &nodes).await?;
+        let in_progress = self
+            .grants_in_progress(tenant_id, &grants, &created)
+            .await?;
         // The confirm screen flags a principal spelled as a person's name:
         // a user root holds it (ADR-0097 d23).
         let principal_names_person = match Name::parse_reference(&req.principal) {
@@ -4807,13 +4831,10 @@ where
                     .workspace(tenant_id, node)
                     .await?
                     .is_some_and(|w| w.user_root)
-                || self.in_progress_root(tenant_id, node).await?.is_some()
-                || (g.covers == oml_domain::access::Covers::Subtree
-                    && self
-                        .subtree_roots(tenant_id, node)
-                        .await?
-                        .values()
-                        .any(Option::is_some))
+                || !self
+                    .in_progress_reached(tenant_id, node, g.covers)
+                    .await?
+                    .is_empty()
             {
                 return refused(TimeboxRefusal::NotShared);
             }
@@ -9670,13 +9691,22 @@ where
             {
                 continue;
             }
-            count += self
+            for act in self
                 .journal
                 .admin_acts(admin.tenant_id, Some(state))
                 .await?
-                .iter()
-                .filter(|a| admin_acts::to_confirm(&view, a, &now))
-                .count() as u64;
+            {
+                // And an act that waits on them as its reviewer person, a
+                // second admin person having confirmed it (answer 33; the
+                // note of 2026-12-04; review finding admin-4).
+                if admin_acts::to_confirm(&view, &act, &now)
+                    || self
+                        .waits_on_admin_as_reviewer(admin, &view, &act, &now)
+                        .await?
+                {
+                    count += 1;
+                }
+            }
         }
         Ok(count)
     }

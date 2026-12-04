@@ -158,6 +158,9 @@ where
             .await?
             .key;
         let tenant_id = admin.tenant_id;
+        // The chain head before the state the act decides from (ADR-0097
+        // d2; #539).
+        let prev = self.head_event(tenant_id).await?;
         let workspace_id = self
             .resolve(&admin, NamedKind::Workspace, &workspace)
             .await?;
@@ -165,13 +168,18 @@ where
             .workspace(tenant_id, workspace_id)
             .await?
             .ok_or(AppError::NotFound)?;
-        let prev = self.head_event(tenant_id).await?;
         let from = self.allowance_of(tenant_id, workspace_id).await?;
         let mut pending = None;
         if from.as_ref().map(|a| &a.until) != Some(&until) {
+            // A workspace inside a person's root names that person: the
+            // confirm screen names them, and under `sole_admin` the d6
+            // notice reaches them (ADR-0097 d6; the note of 2026-12-04,
+            // N18).
+            let root_person = self.root_person_of(tenant_id, workspace_id).await?;
             let target = json!({
                 "workspace_id": workspace_id.to_string(),
                 "until": until.as_ref().map(EventTime::as_str),
+                "root_person": root_person.as_ref().map(oml_domain::name::Name::as_str),
             });
             let effect = json!({
                 "workspace_id": workspace_id.to_string(),

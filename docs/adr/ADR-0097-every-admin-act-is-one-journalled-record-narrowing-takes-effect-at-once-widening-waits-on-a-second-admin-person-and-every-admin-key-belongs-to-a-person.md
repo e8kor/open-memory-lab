@@ -13,7 +13,7 @@ brief's recommendations, and this record re-derives every rule that rested on th
 recommendations (marked **re-derived** where it appears). The operator answered the five tensions
 those answers created, and three readings, the same day; each answer is recorded where it applies
 and marked **decided by the operator, 2026-11-25**. Readings this record takes beyond the answers
-were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator). Amended 2026-11-29 by the operator (the order of #539 and v0.9.0's two rollbacks; the amendment of 2026-11-29 at the end of this record).
+were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator). Amended 2026-11-29 by the operator (the order of #539 and v0.9.0's two rollbacks; the amendment of 2026-11-29 at the end of this record). Readings of 2026-12-04 for the review of #594 (N15 to N18 and the root-reach row's marker), taken autonomously overnight, for operator confirmation, at the end of this record.
 
 **Release:** built in v0.8.6; four pieces were built in v0.8.5 (d27). Not built in v0.8.6: the
 production migration's root-reach rows (keys, grants and connections in another person's root made
@@ -1487,6 +1487,45 @@ takes it. Readings the build takes beyond the answers are marked **reading**.
       rows read under its own row security, since a day a key authenticated was a day the server
       ran. The coverage read takes the newest 64 days, so doctor's `auth.log_coverage` reports at
       most 63 days.
+
+## Note of 2026-12-04: the review of #594's readings (taken autonomously overnight, for operator confirmation)
+
+The operator asked on 2026-12-03 for the backlog to be worked autonomously overnight. The review
+of #594 found the defects these readings close. Each reading is **taken autonomously overnight,
+for operator confirmation**, and is recorded here before the code that takes it.
+
+- **R-34a — The root-reach row reads the issuer (answer 34; review finding admin-1).** Answer 34
+  names grants an admin key added. The row takes a grant only when its `grant.issued` names no act
+  and was sealed by an admin key, or by a key now `maintenance` that d18 converted, other than the
+  key holding the grant, or by no key at all. A child grant that d31 writes in a create's commit
+  is sealed by the creating key itself, so no start takes it. A grant a person's own key issued
+  is no admin's, and is not taken either. Every admin key's grant names its act since v0.8.6, so
+  the issuer is a marker that does not move: a later start finds nothing.
+- **N15 — Only the reviewer person's own key confirms (answer 33; review finding admin-2).** A
+  reviewer person's confirmation is accepted only from a key `used_by: person` that is in no crew
+  and has no profile, presented by its own value or as a web session: the person's web or review
+  session key, or a key they use themselves. An agent key the person issued, and any OAuth
+  connection's access token, are refused `not_admin_person`. So the key that receives a widened
+  grant can never confirm it.
+- **N16 — A subtree grant waits on every in-progress subtree it reaches (answer 33; d13; review
+  finding admin-3).** A grant covering a subtree reaches each in-progress subtree below its node.
+  The act's `in_progress` names the node when it lies inside one, and each in-progress root below
+  it when the grant covers the subtree. The reviewer person must review every node named. One
+  reach computation serves this and the time-box check of d13, which refuses a box that reaches
+  any in-progress node.
+- **Answer 33's To do, for an admin person who reviews (review finding admin-4).** An admin person
+  who is also the subtree's reviewer person sees, in "Admin acts to confirm" and its To do count,
+  an act a second admin person already confirmed that waits on them as its reviewer person. An act
+  they already confirmed as its reviewer person is not offered to them again as its admin person.
+- **N17 — The in-progress subtrees are read again at the confirmation (answer 33; review finding
+  admin-5).** A confirmation of an act that adds grants or creates workspaces reads the in-progress
+  nodes its grants reach again, after the chain head. When they differ from the act's
+  `in_progress`, it is refused `request.validation` with `details.reason: changed_since`, as
+  answer 32's reading refuses a rotation, and the act waits until it is declined or expires.
+- **N18 — An export allowance in a person's root names that person (ADR-0084 d10, I9's note of
+  2026-12-03; d6; review finding admin-8).** An `allow_export` act on a workspace inside a
+  person's root names that person as its target's `root_person`. The confirm screen names them,
+  and under `sole_admin` the act at once sends them the d6 `root_reach` notice.
 
 ## Note of 2026-12-04: the reviewer's confirmation row, after review round 1 of #594 (console-5, console-6; taken autonomously overnight, for operator confirmation)
 

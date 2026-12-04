@@ -4511,9 +4511,14 @@ async fn the_target_revokes_the_initiator_only_from_the_contest_only_sign_in() {
 /// days old: an admin's grant into `lab` waits on a second admin person and
 /// on rhea (ADR-0097 d5; amendment of 2026-12-03, answer 33).
 async fn lab_with_a_reviewer_person() -> Rig {
+    lab_under_with_a_reviewer_person("universe").await
+}
+
+/// [`lab_with_a_reviewer_person`] with `lab` a child of `parent`.
+async fn lab_under_with_a_reviewer_person(parent: &str) -> Rig {
     let r = rig().await;
     r.app
-        .create_workspace(r.admin(), &name("lab"), Some(by_name("universe")), None)
+        .create_workspace(r.admin(), &name("lab"), Some(by_name(parent)), None)
         .await
         .expect("lab");
     let reviewer = r
@@ -4663,6 +4668,269 @@ async fn an_admin_grant_into_an_in_progress_subtree_waits_on_a_second_admin_and_
         .whoami(issued.value.as_str())
         .await
         .expect("the key authenticates once both confirmed");
+}
+
+/// The reviewer person's confirmation is accepted only from a key the
+/// person uses themselves: an agent key rhea issued, which counts as rhea,
+/// is refused `not_admin_person`, so the key a widened grant reaches can
+/// never confirm it, and rhea's own web session key then confirms
+/// (ADR-0097 answer 33; the note of 2026-12-04, N15; review finding
+/// admin-2).
+#[tokio::test]
+async fn an_agent_key_counting_as_the_reviewer_person_cannot_confirm_as_the_reviewer() {
+    let r = lab_with_a_reviewer_person().await;
+    let rhea = r.person_session("rhea", Capacity::Web).await;
+    let agent = r
+        .app
+        .issue_own_key(
+            &rhea,
+            "agent",
+            Role::Reader,
+            false,
+            &oml_app::app::OwnKeyShape {
+                grants: Vec::new(),
+                default_workspace: None,
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                create_workspaces: Vec::new(),
+            },
+        )
+        .await
+        .expect("rhea's own agent key");
+    r.app
+        .issue_key_with_reason(
+            r.admin(),
+            &IssueKeyRequest {
+                grants: vec![on_lab(Role::Reader), on_lab(Role::Submitter)],
+                ..agent_req()
+            },
+            Some("an agent in the lab"),
+        )
+        .await
+        .expect("a pending issuance");
+    let act = last_act(&r, "issue_key").await;
+    let bob = r.admin_session("bob").await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("confirmed"))
+        .await
+        .expect("bob confirms as the second admin person");
+    let err = r
+        .app
+        .confirm_admin_act(agent.value.as_str(), act.act_id, Some("mine"))
+        .await
+        .expect_err("an agent key is no reviewer person's own key");
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::NotAdminPerson)),
+        "{err:?}"
+    );
+    let done = r
+        .app
+        .confirm_admin_act(Bearer::Session(&rhea), act.act_id, Some("fine in the lab"))
+        .await
+        .expect("rhea's own session confirms");
+    assert_eq!(done.state, AdminActState::Confirmed);
+}
+
+/// A grant covering the subtree of a shared workspace reaches the
+/// in-progress subtree below it, so it waits on that subtree's reviewer
+/// person as well as a second admin person, and the act names the
+/// in-progress root it reaches (ADR-0097 answer 33, d13; the note of
+/// 2026-12-04, N16; review finding admin-3).
+#[tokio::test]
+async fn a_subtree_grant_above_an_in_progress_root_waits_on_its_reviewer_person() {
+    let r = lab_under_with_a_reviewer_person("crew").await;
+    let lab = r
+        .store
+        .resolve_name(r.boot.tenant_id, NamedKind::Workspace, &name("lab"))
+        .await
+        .expect("a read")
+        .expect("lab");
+    let issued = r
+        .app
+        .issue_key_with_reason(r.admin(), &agent_req(), Some("an agent over the crew"))
+        .await
+        .expect("a pending issuance");
+    let act = last_act(&r, "issue_key").await;
+    assert_eq!(
+        act.target["in_progress"],
+        serde_json::json!([lab.to_string()]),
+        "the act names the in-progress root below crew"
+    );
+    let bob = r.admin_session("bob").await;
+    let after_admin = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("confirmed"))
+        .await
+        .expect("bob confirms");
+    assert_eq!(
+        after_admin.state,
+        AdminActState::PendingConfirmation,
+        "a second admin person alone does not apply it"
+    );
+    assert!(r.app.whoami(issued.value.as_str()).await.is_err());
+    let rhea = r.person_session("rhea", Capacity::Web).await;
+    let done = r
+        .app
+        .confirm_admin_act(Bearer::Session(&rhea), act.act_id, Some("fine in the lab"))
+        .await
+        .expect("rhea confirms");
+    assert_eq!(done.state, AdminActState::Confirmed);
+}
+
+/// The in-progress subtrees an act reaches are read again at its
+/// confirmation: a grant on a shared workspace that its people switch into
+/// in-progress mode after the act is refused `changed_since` at a second
+/// admin person's confirmation, and the act still waits (ADR-0097 answer
+/// 33; the note of 2026-12-04, N17; review finding admin-5).
+#[tokio::test]
+async fn a_confirmation_refuses_an_act_whose_in_progress_reach_moved_since() {
+    let r = rig().await;
+    r.app
+        .create_workspace(r.admin(), &name("w"), Some(by_name("universe")), None)
+        .await
+        .expect("w");
+    let on_w = |role: Role| GrantRequest {
+        node: by_name("w"),
+        role,
+        deny: Vec::new(),
+        covers: Covers::Subtree,
+        create: false,
+    };
+    let reviewer = r
+        .app
+        .issue_key(
+            r.admin(),
+            &IssueKeyRequest {
+                role: Role::Reviewer,
+                used_by: Some(UsedBy::Person),
+                grants: vec![on_w(Role::Reviewer), on_w(Role::Reader)],
+                ..agent_req()
+            },
+        )
+        .await
+        .expect("w's reviewer");
+    r.admin_person("alice").await;
+    r.admin_person("bob").await;
+    r.clock.advance(8 * DAY);
+    r.app
+        .issue_key_with_reason(
+            r.admin(),
+            &IssueKeyRequest {
+                grants: vec![on_w(Role::Reader), on_w(Role::Submitter)],
+                ..agent_req()
+            },
+            Some("an agent in w"),
+        )
+        .await
+        .expect("a pending issuance");
+    let act = last_act(&r, "issue_key").await;
+    assert_eq!(act.target["in_progress"], serde_json::json!([]));
+    r.app
+        .set_workspace_mode(
+            reviewer.value.as_str(),
+            by_name("w"),
+            oml_app::domain::in_progress::WorkspaceMode::InProgress,
+        )
+        .await
+        .expect("w in progress");
+    let bob = r.admin_session("bob").await;
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("confirmed"))
+        .await
+        .expect_err("the act no longer shows what it reaches");
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::ChangedSince)),
+        "{err:?}"
+    );
+    assert_eq!(
+        last_act(&r, "issue_key").await.state,
+        AdminActState::PendingConfirmation,
+        "the act still waits"
+    );
+}
+
+/// The acts "Admin acts to confirm" offers `admin`, and its To do count.
+async fn offered_to(r: &Rig, admin: &Caller) -> (Vec<Uuid>, u64) {
+    let listed = r
+        .app
+        .admin_acts_listed_by(
+            Bearer::Session(admin),
+            oml_app::types::AdminActsFilter::default(),
+            true,
+        )
+        .await
+        .expect("the acts to confirm")
+        .into_iter()
+        .map(|(a, _)| a.act_id)
+        .collect();
+    let count = r
+        .app
+        .admin_todo_counts(Bearer::Session(admin))
+        .await
+        .expect("the To do counts")
+        .acts_to_confirm;
+    (listed, count)
+}
+
+/// An admin person who is also the in-progress subtree's reviewer person
+/// sees, in "Admin acts to confirm" and its To do count, an act a second
+/// admin person confirmed that waits on them as its reviewer person, and
+/// confirms it from the admin session; an act they confirmed as its
+/// reviewer person is not offered to them again as its admin person
+/// (ADR-0097 answer 33; the note of 2026-12-04; review finding admin-4).
+#[tokio::test]
+async fn an_admin_person_who_reviews_the_subtree_sees_the_act_waiting_on_them_in_to_do() {
+    let r = lab_with_a_reviewer_person().await;
+    // Rhea, the lab's reviewer person, is an admin person too, her flag
+    // seven days old.
+    r.admin_person("rhea").await;
+    r.clock.advance(8 * DAY);
+    let take = || async {
+        r.app
+            .issue_key_with_reason(
+                r.admin(),
+                &IssueKeyRequest {
+                    grants: vec![on_lab(Role::Reader), on_lab(Role::Submitter)],
+                    ..agent_req()
+                },
+                Some("an agent in the lab"),
+            )
+            .await
+            .expect("a pending issuance");
+        last_act(&r, "issue_key").await
+    };
+    let rhea = r.admin_session("rhea").await;
+    // Bob confirms as the second admin person: the act waits on rhea as
+    // its reviewer person.
+    let first = take().await;
+    let bob = r.admin_session("bob").await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), first.act_id, Some("confirmed"))
+        .await
+        .expect("bob confirms");
+    assert_eq!(offered_to(&r, &rhea).await, (vec![first.act_id], 1));
+    let done = r
+        .app
+        .confirm_admin_act(Bearer::Session(&rhea), first.act_id, Some("fine"))
+        .await
+        .expect("rhea confirms as the reviewer person");
+    assert_eq!(done.state, AdminActState::Confirmed);
+    assert_eq!(offered_to(&r, &rhea).await, (Vec::new(), 0));
+    // Rhea confirms first as the reviewer person, from her web session:
+    // the act waits on a second admin person other than her.
+    let second = take().await;
+    let web = r.person_session("rhea", Capacity::Web).await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&web), second.act_id, Some("fine"))
+        .await
+        .expect("rhea confirms as the reviewer person");
+    assert_eq!(
+        offered_to(&r, &rhea).await,
+        (Vec::new(), 0),
+        "not offered again as its admin person"
+    );
 }
 
 /// The reviewer person may confirm first, and the second admin person's
@@ -6716,7 +6984,9 @@ async fn seal_legacy(r: &Rig, event_type: &str, payload: serde_json::Value, fold
     let events = r.journal().await;
     let draft = EventDraft {
         tenant_id: r.boot.tenant_id,
-        event_id: Uuid::from_u128(0x5370_0000_0000_0000_0000_0000_0000_0001),
+        event_id: Uuid::from_u128(
+            0x5370_0000_0000_0000_0000_0000_0000_0000 + u128::from(events.len() as u64 + 1),
+        ),
         event_type: event_type.to_owned(),
         principal: "legacy".to_owned(),
         api_key_id: None,
@@ -6857,6 +7127,240 @@ async fn the_first_start_pends_a_legacy_grant_in_another_persons_root_until_a_se
         .await
         .expect("a start after the confirmation");
     assert_eq!(after.grants_pended, 0, "a re-issued grant names its act");
+}
+
+/// A child a key creates under a confirmed `create` grant in another
+/// person's root carries the grant its own create journals, sealed by the
+/// key itself and by no admin key: neither the next start nor any later
+/// one pends it (ADR-0097 answer 34, d31; the note of 2026-12-04, R-34a;
+/// review finding admin-1).
+#[tokio::test]
+async fn a_start_leaves_the_child_grant_a_confirmed_create_grant_in_another_persons_root_wrote() {
+    let r = two_admins().await;
+    let (carol, _) = r
+        .app
+        .allow_web_email(r.admin(), &entry_of("carol", false))
+        .await
+        .expect("carol's entry");
+    r.app.web_ensure_keys(&carol).await.expect("carol's keys");
+    let mut req = flagged_req(Covers::Node);
+    for grant in &mut req.grants {
+        grant.node = by_name("carol");
+    }
+    let issued = r
+        .app
+        .issue_key_with_reason(r.admin(), &req, Some("carol's builder"))
+        .await
+        .expect("a pending issuance");
+    let alice = r.admin_session("alice").await;
+    r.app
+        .confirm_admin_act(
+            Bearer::Session(&alice),
+            issued.pending_act.expect("pending"),
+            Some("confirmed"),
+        )
+        .await
+        .expect("alice confirms");
+    r.app
+        .create_workspace(
+            issued.value.as_str(),
+            &name("carol-c1"),
+            Some(by_name("carol")),
+            None,
+        )
+        .await
+        .expect("the flag admits the child");
+    let grants = |r: &Rig| {
+        let store = r.store.clone();
+        let tenant = r.boot.tenant_id;
+        let key = issued.key_id;
+        async move {
+            store
+                .key_access(tenant, key)
+                .await
+                .expect("a read")
+                .expect("access")
+                .grants
+                .len()
+        }
+    };
+    let held = grants(&r).await;
+    assert_eq!(held, 3, "two confirmed grants and the child's");
+    for start in ["the next start", "a later start"] {
+        let sweep = r
+            .app
+            .pend_root_reach(&[r.boot.tenant_id])
+            .await
+            .expect(start);
+        assert_eq!(sweep.grants_pended, 0, "{start}: {sweep:?}");
+        assert_eq!(grants(&r).await, held, "{start} revokes nothing");
+    }
+}
+
+/// A legacy connect code of `key_id`, its `connection.code_issued` naming
+/// no act and `issued_by` as its issuer, voiding `voids`: its code.
+async fn legacy_code(r: &Rig, key_id: Uuid, issued_by: Uuid, voids: Uuid, seed: u8) -> String {
+    let symbols = oml_app::domain::oauth::ConnectCode::from_random([seed; 8]);
+    let code = oml_app::types::ConnectCode {
+        code_id: Uuid::from_u128(0x5380_0000_0000_0000_0000_0000_0000_0000 + u128::from(seed)),
+        key_id,
+        code_hash: oml_app::domain::Sha256Hash(symbols.digest()),
+        expires_at: oml_app::domain::EventTime::from_unix_micros(
+            r.clock.now().unix_micros() + 600 * 1_000_000,
+        )
+        .expect("a time"),
+    };
+    seal_legacy(
+        r,
+        event_types::CONNECTION_CODE_ISSUED,
+        serde_json::json!({
+            "code_id": code.code_id.to_string(),
+            "key_id": key_id.to_string(),
+            "issued_by_key_id": issued_by.to_string(),
+            "expires_at": code.expires_at.as_str(),
+            "voids_code_id": voids.to_string(),
+        }),
+        MetadataFold::ConnectCodeIssued {
+            code,
+            voids: Some(voids),
+        },
+    )
+    .await;
+    symbols.grouped()
+}
+
+/// Opens a connection on `code` through the authorization page, Connect
+/// and the exchange (ADR-0031 d9).
+async fn open_on(r: &Rig, code: &str) {
+    use oml_app::types::{ConfirmAction, ConfirmOutcome, ExchangeForm};
+    let handle = code_page(&r.app).await;
+    let CodeEntryOutcome::Confirmation(view) = r
+        .app
+        .enter_code(&handle, code, &PlainSealer)
+        .await
+        .expect("code entry is answered")
+    else {
+        panic!("a correct code shows the confirmation");
+    };
+    let ConfirmOutcome::Connected { code, .. } = r
+        .app
+        .confirm(&view.handle, ConfirmAction::Connect)
+        .await
+        .expect("Connect")
+    else {
+        panic!("Connect answers an authorization code");
+    };
+    r.app
+        .exchange(ExchangeForm {
+            code,
+            client_id: DOC_URL.to_owned(),
+            redirect_uri: Some(CLAUDE_CALLBACK.to_owned()),
+            code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_owned(),
+            resource: Some(format!("{ISSUER}/mcp")),
+            client_authentication: None,
+        })
+        .await
+        .expect("the exchange");
+}
+
+/// At the first start of a tenant that is not `sole_admin`, an open
+/// connection opened from a connect code an admin key minted before admin
+/// acts for a key in a person's root is revoked, `cause: admin`, naming the
+/// server's `revoke_connection` act; a connection from a code the person's
+/// own key minted stays open, and a later start revokes nothing (ADR-0097
+/// answer 34; review finding admin-6).
+#[tokio::test]
+async fn the_first_start_revokes_a_legacy_admin_minted_connection_in_a_persons_root_and_no_other() {
+    let r = rig_with(Some(ISSUER)).await;
+    r.admin_person("alice").await;
+    let (carol, _) = r
+        .app
+        .allow_web_email(r.admin(), &entry_of("carol", false))
+        .await
+        .expect("carol's entry");
+    r.app.web_ensure_keys(&carol).await.expect("carol's keys");
+    let connector = || IssueKeyRequest {
+        user: Some(name("carol")),
+        grants: vec![grant_on("carol", Role::Reader)],
+        role: Role::Reader,
+        connect_code: true,
+        ..agent_req()
+    };
+    let by_admin = r
+        .app
+        .issue_key(r.admin(), &connector())
+        .await
+        .expect("carol's first connector key");
+    let by_carol = r
+        .app
+        .issue_key(r.admin(), &connector())
+        .await
+        .expect("carol's second connector key");
+    let carol_web = r
+        .store
+        .resolve_name(r.boot.tenant_id, NamedKind::Key, &name("carol-web"))
+        .await
+        .expect("a read")
+        .expect("carol's web session key");
+    let first = |k: &IssuedKey| k.connect_code.as_ref().expect("a code").code_id;
+    let admin_code = legacy_code(
+        &r,
+        by_admin.key_id,
+        r.boot.admin_key.key_id,
+        first(&by_admin),
+        1,
+    )
+    .await;
+    let own_code = legacy_code(&r, by_carol.key_id, carol_web, first(&by_carol), 2).await;
+    open_on(&r, &admin_code).await;
+    open_on(&r, &own_code).await;
+    let open = |key_id: Uuid| {
+        let store = r.store.clone();
+        let tenant = r.boot.tenant_id;
+        async move {
+            store
+                .connections(tenant, key_id)
+                .await
+                .expect("connections")
+                .into_iter()
+                .filter(|c| c.state == oml_app::domain::oauth::ConnectionState::Open)
+                .count()
+        }
+    };
+    assert_eq!(
+        (open(by_admin.key_id).await, open(by_carol.key_id).await),
+        (1, 1)
+    );
+    r.admin_person("bob").await;
+    r.clock.advance(8 * DAY);
+    let sweep = r
+        .app
+        .pend_root_reach(&[r.boot.tenant_id])
+        .await
+        .expect("the first start");
+    assert_eq!(sweep.connections_revoked, 1, "{sweep:?}");
+    assert_eq!(open(by_admin.key_id).await, 0, "the admin-minted one ends");
+    assert_eq!(open(by_carol.key_id).await, 1, "carol's own code's stays");
+    let act = last_act(&r, "revoke_connection").await;
+    assert_eq!(act.cause.map(|c| c.as_str()), Some("upgrade"));
+    let revoked = r
+        .journal()
+        .await
+        .into_iter()
+        .rev()
+        .find(|e| e.envelope.event_type == event_types::CONNECTION_REVOKED)
+        .expect("connection.revoked")
+        .envelope
+        .payload;
+    assert_eq!(revoked["cause"], "admin");
+    assert_eq!(revoked["act_id"], act.act_id.to_string());
+    assert_eq!(revoked["key_id"], by_admin.key_id.to_string());
+    let again = r
+        .app
+        .pend_root_reach(&[r.boot.tenant_id])
+        .await
+        .expect("a later start");
+    assert_eq!(again.connections_revoked, 0, "nothing is left to revoke");
 }
 
 /// The admin doctor's user-root read names the tenant keys that write with
@@ -7076,6 +7580,31 @@ async fn an_export_policy_sent_while_another_admin_tightens_it_is_classed_agains
         ExportPolicy::Off,
         "the tightening stands"
     );
+}
+
+/// An export allowance on a workspace inside a person's root names that
+/// person as its act's `root_person`, so the confirm screen names them,
+/// and under `sole_admin` the act at once sends them the d6 `root_reach`
+/// notice (ADR-0084 d10, I9's note of 2026-12-03; ADR-0097 d6; the note of
+/// 2026-12-04, N18; review finding admin-8).
+#[tokio::test]
+async fn an_export_allowance_in_a_persons_root_names_the_person_and_notifies_them() {
+    let r = rig().await;
+    r.admin_person("alice").await;
+    let (carol, _) = r
+        .app
+        .allow_web_email(r.admin(), &entry_of("carol", false))
+        .await
+        .expect("carol's entry");
+    r.app.web_ensure_keys(&carol).await.expect("carol's keys");
+    let alice = r.admin_session("alice").await;
+    r.app
+        .set_export_allowance(Bearer::Session(&alice), by_name("carol"), None, None)
+        .await
+        .expect("at once under sole_admin");
+    let act = last_act(&r, "allow_export").await;
+    assert_eq!(act.target["root_person"], "carol", "{}", act.target);
+    assert_eq!(reach_notices(&r, "carol", act.act_id).await, 1);
 }
 
 /// An export allowance is widening whatever its `until`: it waits on a

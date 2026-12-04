@@ -229,6 +229,22 @@ async fn migration_0094_backfills_each_rejected_or_withdrawn_versions_decision_i
         .expect("the version");
         assert_eq!(decided.as_deref(), kept, "the {state} version {id:x}");
     }
+    // data-3: the column commits before the backfill reads a row, so the
+    // backfill never holds the ADD COLUMN's ACCESS EXCLUSIVE lock on
+    // memories (0061's shape).
+    let column: String = sqlx::query_scalar(
+        "SELECT xmin::text FROM pg_attribute \
+          WHERE attrelid = 'memories'::regclass AND attname = 'decided_at'",
+    )
+    .fetch_one(&mut conn)
+    .await
+    .expect("the column");
+    let filled: String =
+        sqlx::query_scalar("SELECT xmin::text FROM memories WHERE decided_at IS NOT NULL LIMIT 1")
+            .fetch_one(&mut conn)
+            .await
+            .expect("a filled row");
+    assert_ne!(filled, column, "the backfill commits apart from the column");
     drop(conn);
     drop_db(&db).await;
 }
