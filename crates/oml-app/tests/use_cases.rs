@@ -17543,6 +17543,77 @@ async fn a_held_version_continuing_a_fully_demoted_claim_tells_its_reviewer_whic
     );
 }
 
+/// `continues_demoted.fix_ids` lists every admin fix on the claim,
+/// whichever version it names: an edit that demoted nothing is listed
+/// beside the two demotions (ADR-0089 O8, the note of 2026-12-03; #503).
+#[tokio::test]
+async fn a_continued_claim_lists_every_admin_fix_on_it_not_only_the_fixes_that_demoted_its_versions()
+ {
+    use oml_app::types::FixAct;
+    let store = MemStore::new();
+    let app = app_over(store.clone());
+    let (boot, crew) = fix_tenant(&app).await;
+    let admin = boot.admin_key.value.as_str();
+    let (writer, _reader, reviewer) = crew_keys(&app, admin, crew).await;
+    let v1 = promoted(
+        &app,
+        &writer.value,
+        &reviewer.value,
+        &submit_req("dm-every", "the pager rota starts monday"),
+    )
+    .await;
+    let edit = app
+        .admin_fix(
+            admin,
+            &fix_req(
+                FixAct::Edit,
+                v1,
+                Some("the pager rota starts on monday at nine"),
+            ),
+        )
+        .await
+        .expect("an admin edit")
+        .fix()
+        .cloned()
+        .expect("an edit is a fix");
+    let v2 = edit.served_id.expect("an edit serves a version");
+    let tip_demotion = demote(&app, admin, v2).await.expect("demote the edit");
+    assert_eq!(
+        tip_demotion.served_id,
+        Some(v1),
+        "demoting the edit serves the version it named again"
+    );
+    let last_demotion = demote(&app, admin, v1).await.expect("demote the original");
+    let mut again = submit_req("dm-every", "the pager rota starts tuesday");
+    again.idempotency_key = "dm-every-3".to_owned();
+    let back = app
+        .submit_memory(&writer.value, &again)
+        .await
+        .expect("a fully demoted claim is written again")
+        .receipt
+        .memory_id;
+    let served = app
+        .review_next(&reviewer.value)
+        .await
+        .expect("review next")
+        .expect("the new version is served");
+    assert_eq!(served.memory.memory_id, back);
+    assert_eq!(served.memory.version, 3);
+    let continues = served
+        .continues_demoted
+        .as_deref()
+        .expect("the reviewer is told");
+    assert_eq!(continues.versions, vec![1, 2]);
+    let mut listed = continues.fix_ids.clone();
+    listed.sort();
+    let mut every = vec![edit.fix_id, tip_demotion.fix_id, last_demotion.fix_id];
+    every.sort();
+    assert_eq!(
+        listed, every,
+        "the edit, which demoted nothing, is listed too"
+    );
+}
+
 #[tokio::test]
 async fn demoting_a_superseded_version_moves_no_tip() {
     let (store, app, boot, _writer, reader, v1, v2) = two_promoted_versions().await;

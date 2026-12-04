@@ -980,6 +980,12 @@ pub enum MetadataFold {
     /// `federation.policy_set`: the tenant's federation policy, whole
     /// (ADR-0072 d5).
     FederationPolicySet(crate::federation::FederationPolicy),
+    /// `tenant.export_policy_set`: the tenant's export policy (ADR-0084
+    /// d10, I9's note of 2026-12-03).
+    ExportPolicySet(oml_domain::export::ExportPolicy),
+    /// `export.allowance_set`: one workspace's allowance under `own_root`,
+    /// replacing any it had (ADR-0084 d10). It reads no content.
+    ExportAllowanceSet(crate::types::ExportAllowance),
     /// `workspace.federation_set`: the node's `accept_federated`; the store
     /// refuses a node it does not hold (ADR-0072 d5).
     WorkspaceFederationSet {
@@ -1600,6 +1606,14 @@ pub trait JournalStore: Retriever + Send + Sync {
         workspace_id: Uuid,
         at: &EventTime,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// The tenant's export allowances, each with its `until`, past ones
+    /// included, ordered by workspace id (ADR-0084 d10; I9's note of
+    /// 2026-12-03).
+    fn export_allowances(
+        &self,
+        tenant_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<crate::types::ExportAllowance>, StoreError>> + Send;
 
     /// A history export's versions of `nodes` (ADR-0084 d2, reading I6), in
     /// creation order: every version that is promoted, tip or superseded;

@@ -309,3 +309,125 @@ async fn every_export_refusal_carries_its_code_and_status() {
     assert_eq!(details["reason"], "own_root");
     finish(rig).await;
 }
+
+/// `GET` and `PUT /v2/tenant/export-policy` and `POST
+/// /v2/workspaces/{workspace}/export-allowance` over the router and
+/// PostgreSQL (ADR-0084 d10, I9's note of 2026-12-03; #463): the tenant's
+/// only admin sets the policy `off` and every export is refused
+/// `export.disabled`, a policy outside the three is `request.validation`,
+/// an allowance with a past `until` allows nothing, and the settings name
+/// each allowance with `in_force`.
+#[tokio::test]
+async fn the_export_policy_and_allowance_routes_set_what_an_export_is_refused_by() {
+    let Some(rig) = rig().await else { return };
+    let r = &rig.router;
+    let (admin, _) = bootstrap(r).await;
+    let person = ada_key(r, &admin, "ada-desk", "person").await;
+    let ok = json!({ "mode": "history", "recipients": [recipient()] });
+    let send = |method: &'static str, path: &'static str, token: String, body: Value| {
+        let router = r.clone();
+        async move {
+            let mut builder = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json");
+            if method == "POST" {
+                builder = builder.header("idempotency-key", format!("k-{}", OsIds.new_id()));
+            }
+            let response = router
+                .oneshot(
+                    builder
+                        .body(Body::from(body.to_string()))
+                        .expect("a request"),
+                )
+                .await
+                .expect("infallible router");
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 1 << 20)
+                .await
+                .expect("a body")
+                .to_vec();
+            (status, bytes)
+        }
+    };
+
+    let (status, body) = send("GET", "/v2/tenant/export-policy", admin.clone(), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        json_of(&body),
+        json!({ "policy": "own_root", "allowances": [] })
+    );
+    let (status, body) = send(
+        "PUT",
+        "/v2/tenant/export-policy",
+        admin.clone(),
+        json!({ "policy": "on" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (c, details) = code(&body);
+    assert_eq!(c, "request.validation");
+    assert_eq!(details["field"], "/policy");
+    let (status, body) = send(
+        "PUT",
+        "/v2/tenant/export-policy",
+        person.clone(),
+        json!({ "policy": "allowed" }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a person's key sets no policy"
+    );
+    assert_eq!(code(&body).0, "access.verb_ceiling");
+
+    let (status, body) = send(
+        "PUT",
+        "/v2/tenant/export-policy",
+        admin.clone(),
+        json!({ "policy": "off" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(json_of(&body)["policy"], "off");
+    let (status, _, body) = call(r, "/v2/workspaces/ada/exports", &person, ok.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(code(&body).0, "export.disabled");
+
+    let (status, body) = send(
+        "PUT",
+        "/v2/tenant/export-policy",
+        admin.clone(),
+        json!({ "policy": "own_root" }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the tenant's only admin loosens at once"
+    );
+    let (status, body2) = send(
+        "POST",
+        "/v2/workspaces/universe/export-allowance",
+        admin.clone(),
+        json!({ "until": "2001-01-01T00:00:00Z" }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&body2)
+    );
+    let settings = json_of(&body2);
+    assert_eq!(settings["policy"], "own_root", "{body:?}");
+    assert_eq!(settings["allowances"][0]["in_force"], false);
+    let (status, _, body) = call(r, "/v2/workspaces/universe/exports", &person, ok).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a past until allows nothing");
+    let (c, details) = code(&body);
+    assert_eq!(c, "export.disabled");
+    assert_eq!(details["reason"], "own_root");
+    finish(rig).await;
+}

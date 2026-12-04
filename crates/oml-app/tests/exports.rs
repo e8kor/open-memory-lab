@@ -377,6 +377,68 @@ async fn a_tenant_whose_export_policy_is_off_refuses_every_export() {
     );
 }
 
+/// The admin route sets the policy `off`, a tightening at once, and every
+/// export is then refused `export.disabled` (ADR-0084 I9's note of
+/// 2026-12-03; #463).
+#[tokio::test]
+async fn the_export_policy_an_admin_sets_off_refuses_every_export() {
+    let (app, _store) = rig();
+    let a = alice(&app).await;
+    let taken = app
+        .set_export_policy(a.boot.admin_key.value.as_str(), ExportPolicy::Off, None)
+        .await
+        .expect("a tightening at once");
+    assert!(taken.pending.is_none());
+    assert_eq!(
+        app.export_settings(a.boot.admin_key.value.as_str())
+            .await
+            .expect("the settings")
+            .policy,
+        ExportPolicy::Off
+    );
+    let err = app
+        .export_workspace(a.person.value.as_str(), by_name("alice"), &history())
+        .await
+        .expect_err("policy off");
+    assert!(
+        matches!(err, AppError::ExportDisabled { reason: None }),
+        "{err:?}"
+    );
+}
+
+/// An allowance whose `until` is past allows nothing; one without an end
+/// allows the shared workspace's export (ADR-0084 d10; #463).
+#[tokio::test]
+async fn an_export_allowance_with_a_past_until_allows_nothing() {
+    let (app, _store) = rig();
+    let boot = bootstrap(&app).await;
+    let admin = boot.admin_key.value.as_str();
+    let (carol, _crew) = shared(&app, &boot, false).await;
+    let past = oml_app::domain::EventTime::parse("2001-01-01T00:00:00.000000Z").expect("t");
+    app.set_export_allowance(admin, by_name("crew"), Some(past), None)
+        .await
+        .expect("an allowance at once, the tenant's only admin");
+    let err = app
+        .export_workspace(carol.value.as_str(), by_name("crew"), &history())
+        .await
+        .expect_err("a past until allows nothing");
+    assert!(
+        matches!(
+            err,
+            AppError::ExportDisabled {
+                reason: Some("own_root")
+            }
+        ),
+        "{err:?}"
+    );
+    app.set_export_allowance(admin, by_name("crew"), None, None)
+        .await
+        .expect("an allowance without an end");
+    app.export_workspace(carol.value.as_str(), by_name("crew"), &history())
+        .await
+        .expect("an allowance in force");
+}
+
 /// A shared workspace `crew` with a child `inner`, and a person's tenant
 /// reader key on `crew`, `inner` denied when `deny_inner`.
 async fn shared(app: &TestApp, boot: &BootstrapResult, deny_inner: bool) -> (IssuedKey, Uuid) {
