@@ -8,7 +8,7 @@ answers: what a workspace release is, when its manifest is fixed and what it may
 # ADR-0085 — A workspace publishes immutable releases that one person cuts and another ratifies, and each key binds to the tip, the latest release or a pinned one
 
 **Status:** accepted design · 2026-11-14, by the operator, before it is built, with its three questions decided at their
-recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's build (B1 to B5: the contract suites under O3, the store-side member filter, the nearest pin, the person count, public reach and federated statistics; the decisions of 2026-11-30 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's second report (B6 to B10: a bound key's history export, the fixture keys, members in BM25's statistics, the recall's release, an edit fix in the degraded count) and lane A's second report (A8: the notes document at publish is follow-up #551); at the end of this record · amended 2026-11-30 by the operator's answers to lane C's report (C2: the console's release routes for a linked key; C4: the unreleased rows inside the releases review list; at the end of this record) · amended 2026-12-01 by the operator (lane F1's readings, and F1 to F7: the v0.9.0 review's fix-round readings decided; at the end of this record) · amended 2026-12-01 by the operator after the re-review (R1: an admin's or a workspace reviewer's keys read its tip, and such a person issues an agent key at `tip` there, marked; at the end of this record) · amended 2026-12-01 by the operator in fix round 3 (R4: a `reviewer_tip` key reads as `latest` once its issuer's person no longer qualifies; at the end of this record) · amended 2026-12-01 by the operator in fix round 4 (R6: R1(b) issues only from an issuer whose person qualifies; r3-new-4 deferred to v0.9.1; at the end of this record) · amended 2026-12-03 by readings N4 to N7 for #551, taken autonomously overnight, for operator confirmation (the notes document at publish: none in a frozen workspace, a taken key refuses the publish, the body, never retired by a restore; at the end of this record) · amended 2026-12-04 by reading N14 and N7's exemption, taken autonomously overnight, for operator confirmation (a disabled person's linked keys read as `latest`; the notes document a restore skips is the server's; at the end of this record) · amended 2026-12-04 by reading N19, taken autonomously overnight, for operator confirmation (a disabled person's linked keys review and approve nothing; at the end of this record)
+recommendations and every other default as drafted · proposed the same day · amended 2026-11-17 (d16: how the console acts with a linked key, accepted the same day by the operator, "Session + named key") · amended 2026-11-18 (d16: a version records its author's person at its write, the follow-up d16 left open, built by #448) · amendments of 2026-11-18 (d2, d6, d10: the operator's answers D1 to D3 to the lifecycle review; d1 and the stage tabs from the operator's batch; #429), accepted 2026-11-19 by the operator · amended 2026-11-19 by the operator's decisions on the release plan (D2's reach, federated sources at their latest release, a reviewed retirement at the next cut, the release notes' document, a pin moved by a person's reviewer key; the decisions of 2026-11-19 at the end of this record) · amended 2026-11-19 by the operator (d16: an admin key is linkable to its person, and the bootstrap claim links its first admin key; ADR-0089's decision of that day) · amended 2026-11-19 by the operator after the second review of #498 (d16: a console admin's link of a key takes effect only once the named person accepts it from their own console session; the bootstrap's link is accepted at its creation) · amended by [ADR-0097](ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) (d16, 2026-11-25, decided by the operator) · amended 2026-11-29 by the operator's decisions on the v0.9.0 build plan (the guardrail-set read beside D2, a one-person tenant's agent keys, the public reach in the consumers read, `restore --to`, the upgrade note for O3; the eight readings of 2026-11-19 confirmed; O5 and O9 answered; the decisions of 2026-11-29 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's build (B1 to B5: the contract suites under O3, the store-side member filter, the nearest pin, the person count, public reach and federated statistics; the decisions of 2026-11-30 at the end of this record) · amended 2026-11-30 by the operator's answers to the read path's second report (B6 to B10: a bound key's history export, the fixture keys, members in BM25's statistics, the recall's release, an edit fix in the degraded count) and lane A's second report (A8: the notes document at publish is follow-up #551); at the end of this record · amended 2026-11-30 by the operator's answers to lane C's report (C2: the console's release routes for a linked key; C4: the unreleased rows inside the releases review list; at the end of this record) · amended 2026-12-01 by the operator (lane F1's readings, and F1 to F7: the v0.9.0 review's fix-round readings decided; at the end of this record) · amended 2026-12-01 by the operator after the re-review (R1: an admin's or a workspace reviewer's keys read its tip, and such a person issues an agent key at `tip` there, marked; at the end of this record) · amended 2026-12-01 by the operator in fix round 3 (R4: a `reviewer_tip` key reads as `latest` once its issuer's person no longer qualifies; at the end of this record) · amended 2026-12-01 by the operator in fix round 4 (R6: R1(b) issues only from an issuer whose person qualifies; r3-new-4 deferred to v0.9.1; at the end of this record) · amended 2026-12-03 by readings N4 to N7 for #551, taken autonomously overnight, for operator confirmation (the notes document at publish: none in a frozen workspace, a taken key refuses the publish, the body, never retired by a restore; at the end of this record; N4 and N5 confirmed by the operator on 2026-12-05) · amended 2026-12-04 by reading N14 and N7's exemption, taken autonomously overnight, for operator confirmation (a disabled person's linked keys read as `latest`; the notes document a restore skips is the server's; at the end of this record) · amended 2026-12-04 by reading N19, taken autonomously overnight, for operator confirmation (a disabled person's linked keys review and approve nothing; at the end of this record) · amended 2026-12-05 by the operator's decision that a disabled person's linked keys pass to a successor, the admin by default (R8, proposed the same day for the operator to accept; #603; at the end of this record)
 
 **Release:** built in v0.9.0 (#414 to #418, #489, #491): the cut, the publish, the withdrawal and
 restore, the bindings and their read path, the consumers read, the release fixes and the Releases
@@ -1216,6 +1216,8 @@ keys as ADR-0097 does for admin keys.
     store reads the state with the key, at no call more.
   - *Rejected:* suspending the keys, the recommendation, which ends reads that `latest` still
     serves.
+  - *Amended 2026-12-05 by R8 below (#603):* a key re-linked to a successor reads and reviews as
+    that successor from the re-link's seq.
 
 ## The operator's decision of 2026-12-03 (the workspace brief)
 
@@ -1254,15 +1256,16 @@ read, `oml_workspace` and the session-start hook, admitted its members by read a
 The operator said on 2026-12-03, about 22:00, "Do things as autonomously as possible over this night".
 O6 and A8 leave four things open for the notes document written at publish. The readings below were
 taken that night as the conservative ones, and each is **taken autonomously overnight, for operator
-confirmation**. The build of #551 follows them.
+confirmation**. The build of #551 follows them. N4 and N5 were confirmed by the operator on
+2026-12-05; N6 and N7 still wait.
 
-- **N4 — A frozen workspace gets no notes document (reads O6 beside ADR-0009 d5).** A publish
+- **N4 — A frozen workspace gets no notes document (reads O6 beside ADR-0009 d5).** Confirmed by the operator on 2026-12-05. A publish
   in a `frozen` workspace writes no `doc/releases/<label>` document, and its notes stay generated on
   read, as A8's v0.9.0 serves them. The freeze refuses a new claim write there, and the server's own
   identity takes no exception to it.
   - *Rejected:* writing the notes as a server act outside the freeze, the lane's recommendation, which
     opens a write path a frozen workspace refuses everyone else.
-- **N5 — A taken `doc/releases/<label>` key refuses the publish (reads O6).** When a held or approved
+- **N5 — A taken `doc/releases/<label>` key refuses the publish (reads O6).** Confirmed by the operator on 2026-12-05. When a held or approved
   version already holds `doc/releases/<label>` in the release's workspace, the publish is refused
   `release.notes_key_taken` (409, `details`: `workspace`, `claim_key`), nothing is written and the
   candidate stays `proposed`. A key whose every version is rejected, demoted or erased is released
@@ -1344,6 +1347,8 @@ autonomously overnight, for operator confirmation**.
   - *Rejected:* serving the export in `release` mode in place of `history`, which answers a request
     with a bundle the request did not ask for; and answering the candidate as absent, as an agent
     key is answered, which tells a key that read it yesterday it never existed.
+  - *Amended 2026-12-05 by R8 below (#603):* a key re-linked to a successor reads and reviews as
+    that successor from the re-link's seq.
 - **N7's exemption names the server's document (amends N7).** A restore, and the "approved, not in
   a release" count, exempt a `doc/releases/<label>` tip only when the server's reserved key wrote it
   (ADR-0089 d17 c5), the notes document O6 writes. A person's claim at that key, written in a
@@ -1391,6 +1396,8 @@ autonomously overnight, for operator confirmation**.
   review back, as R7 does for the tip.
   - *Rejected:* letting the key review under `latest`, which has no meaning for a held row, and
     narrowing it to rows inside published releases, which a held row never is.
+  - *Amended 2026-12-05 by R8 below (#603):* a key re-linked to a successor reads and reviews as
+    that successor from the re-link's seq.
   - **Every approval a person counts for (extended 2026-12-04 after the second re-review of #598,
     finding read-10; taken autonomously overnight, for operator confirmation).** The same refusal,
     before anything is read, covers each act that counts the key as a person to widen or approve:
@@ -1405,3 +1412,34 @@ autonomously overnight, for operator confirmation**.
     and a revocation, as R7 keeps the key working.
     - *Rejected:* refusing inside the count of a person itself, which other reads use to count a
       row's author, so a disabled author's rows would refuse every reviewer.
+
+## Amendment of 2026-12-05: a disabled person's linked keys pass to a successor (amends R7, N14 and N19; #603; proposed)
+
+The operator decided on 2026-12-05 that the management of a disabled person's linked tenant keys
+passes to a successor, the admin by default, in one journalled admin act; that the successor may
+rotate, narrow, widen or revoke each key and approves through it again; that a key regains `tip`
+only if the successor's standing allows; and that N14's and N19's refusals stay until the act takes
+effect. The decision is **decided by the operator, 2026-12-05**. The act itself, its class, its
+default successor, its events, notice and surfaces, are specified in ADR-0097's amendment of
+2026-12-05 (S1 to S10). R8 below is that amendment's effect on this record, **proposed 2026-12-05,
+for the operator to accept**.
+
+- **R8 — A re-linked key reads and reviews as its successor (amends R7, N14 and N19; reads R4).**
+  From the seq of the key's `key.relinked` (ADR-0097 S6), R7, N14 and N19 read the successor in
+  place of the disabled person, and R4 reads the successor in place of `issuer_person`:
+  - the key reads at its stored binding where the successor qualifies under R4's test (a live admin
+    person, or a person holding reviewer on the key's default workspace or an ancestor), and as
+    `latest` where they do not, its items marked `reviewer_tip_lapsed: true` as R4 has it;
+  - N14's refusals (a `history` export, a candidate's read, a run against a candidate) and N19's
+    (the review surfaces and every approval a person counts for) lift for the key while its
+    successor is neither disabled nor removed, and apply again if the successor is disabled;
+  - a key the departed person used themselves authenticates nothing until rotated (ADR-0097 S5),
+    so it neither reads nor approves before the successor holds its value.
+
+  The successor manages the key as its own person: a binding's narrowing at once and its widening
+  as d7 lets a key's own person widen it, a rotation as ADR-0097 S5 says, and a revocation at once
+  (ADR-0097 d14). Before the act takes effect, and after a declined or expired act, R7, N14 and N19
+  hold unchanged. The stored binding is never changed by the re-link.
+  - *Rejected:* keeping R4 on `issuer_person` after the re-link, under which an agent key the
+    departed person issued never reads at `tip` again whoever manages it, against the operator's
+    "regains tip only if the successor's standing allows".
