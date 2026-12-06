@@ -48,7 +48,10 @@ info:
     carries the X-Request-Id and X-Correlation-Id headers (declared in components.headers and
     attached to every 2xx; error bodies repeat the request id as request_id), and every operation
     reads the optional X-Request-Id, X-Correlation-Id and traceparent request headers (declared in
-    components.parameters; ADR-0042 d4-d6, d13). An operation with a fixed request media type (application/json
+    components.parameters; ADR-0042 d4-d6, d13). While the server's writes are closed, every
+    response, authenticated or not, carries the OML-Writes-Closed header (declared in
+    components.headers), and a refused write's system.unavailable names details.cause,
+    details.detail and details.remedy beside details.reason fork_check_failed (ADR-0002 d7k). An operation with a fixed request media type (application/json
     everywhere except the octet-stream part upload) refuses any other request media type with 415
     request.unsupported_media. 429 limit.rate / limit.quota may be answered by any operation; it is
     declared explicitly only on the v1 ring and high-traffic v2 surfaces. Connections (ADR-0031),
@@ -5811,6 +5814,14 @@ components:
     RetryAfter:
       description: Seconds to wait before retrying; present on every retryable refusal.
       schema: { type: integer, minimum: 0 }
+    OMLWritesClosed:
+      description: >-
+        Present on every response while the server's writes are closed, authenticated or not:
+        the cause, fork_check_failed or journal_key_changed, then "; detail=" and the detail
+        (chain_unverified, no_previous_key, previous_key_mismatch, cross_sig_invalid or
+        previous_chain_unverified) where there is one. The console draws its "Writes are paused
+        on this server" banner from it (ADR-0002 d7k).
+      schema: { type: string, pattern: '^[a-z_]+(; detail=[a-z_]+)?$' }
 
   responses:
     Error:

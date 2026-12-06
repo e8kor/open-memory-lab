@@ -136,7 +136,9 @@ keep flowing.
 An operator who rotated the journal key on v0.9.0 or earlier does this before the restart onto v0.9.1:
 
 1. Make the cross-signature with the old key, before it is retired: an Ed25519 signature over
-   `oml-signing-key-rotation:<new key fingerprint>:<new public key hex>`.
+   `oml-signing-key-rotation:<new key fingerprint>:<new public key hex>`. From v0.9.2,
+   `oml admin journal-key rotate --old-keyring <file> --new-keyring <file>` makes it on the host
+   that holds the old keyring, with no server, and prints both settings of step 2.
 2. Set `journal.previous_public_key` to the old public key (64 hex characters) and
    `journal.previous_key_cross_sig` to that signature (128 hex characters)
    ([configuration](configuration.md)). Set both: the signature alone stops the server at start.

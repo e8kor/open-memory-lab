@@ -446,3 +446,25 @@ The operator accepted each recommendation of 2026-12-05; d7h to d7k take each on
 5. **A full check runs on each rehearsal (`--full` on the copy) and on demand,** with no scheduled
    full check on the running server; a `full` run on demand is held to one an hour.
 6. **The banner shows to every person, not only to admins (d7k).**
+
+#### Readings of 2026-12-06, taken by the build lane, for operator confirmation
+
+The build of d7h and d7k (#604) took these readings where the text is silent:
+
+1. **The banner's style (d7k).** No warning variant of the notice style existed, so the banner is
+   the notice style with the held colour as its rule (`.notice.paused`). Where the detail is null,
+   its code is the cause.
+2. **The refusal's message is the remedy (d7k).** A refused write's `message` is
+   `details.remedy`, so every page that shows a refusal (the sign-in page, the console's refusal
+   page) shows the sentence with no code of its own.
+3. **The helper's refusal order (d7h).** `new_key_ambiguous` is decided before any file is read,
+   then the old keyring, then the new key, then `same_key`. A `--new-keyring` path that cannot be
+   created is refused `keyring_unreadable`, naming the file and the fault, since d7h names no
+   refusal of its own for it.
+4. **The doctor's sentence (d7k).** `oml doctor` prints the sentence under `journal.key_changed`
+   and under a new `fork_check` line read from `/readyz`. `/readyz` does not name d7j's
+   `chain_unverified`, so the `fork_check` line gives that sentence once the checkpoint's build
+   names it there; the header and the errors already carry it.
+5. **One table.** The six sentences live in `oml-page`, which the lead and `oml-web` link, so
+   the error and the banner cannot differ. `oml-cli`, whose default dependency tree is held
+   fixed, keeps its own copy, and a test holds it equal to `oml-page`'s.

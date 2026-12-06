@@ -1231,6 +1231,44 @@ enum AdminCommand {
         #[arg(long, conflicts_with = "record_held")]
         rates: bool,
     },
+    /// The journal signing key's rotation, on the host that holds the keys;
+    /// needs no admin key and contacts no server.
+    JournalKey {
+        #[command(subcommand)]
+        command: JournalKeyCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum JournalKeyCommand {
+    /// Cross-sign a new journal key with the old keyring and print the two
+    /// settings the server reads, journal.previous_public_key and
+    /// journal.previous_key_cross_sig; reads no setting, no URL and no API
+    /// key, and never prints a private key. A --new-keyring that does not
+    /// exist is created 0600; an existing one is read, never overwritten.
+    Rotate {
+        /// The keyring file whose key signed the journal.
+        #[arg(long)]
+        old_keyring: PathBuf,
+        /// The new keyring file: read when it exists, created when not.
+        #[arg(long)]
+        new_keyring: Option<PathBuf>,
+        /// The new key's public key, 64 hex characters, when its keyring is
+        /// on another host.
+        #[arg(long)]
+        new_public_key: Option<String>,
+        /// env (the default), toml or json.
+        #[arg(long, value_enum, default_value_t = RotateFormat::Env)]
+        format: RotateFormat,
+    },
+}
+
+/// `oml admin journal-key rotate --format`.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum RotateFormat {
+    Env,
+    Toml,
+    Json,
 }
 
 #[derive(Subcommand)]
@@ -2233,6 +2271,29 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 },
             ),
         });
+    }
+    // The rotation helper runs on the keyring's host with no server: it
+    // reads no setting, no URL and no API key, so it runs before the stored
+    // credentials are loaded (ADR-0002 d7h).
+    if let Command::Admin {
+        command:
+            AdminCommand::JournalKey {
+                command:
+                    JournalKeyCommand::Rotate {
+                        old_keyring,
+                        new_keyring,
+                        new_public_key,
+                        format,
+                    },
+            },
+    } = &cli.command
+    {
+        return Ok(run_journal_key_rotate(
+            old_keyring,
+            new_keyring.as_deref(),
+            new_public_key.as_deref(),
+            *format,
+        ));
     }
     let stored = creds::load();
     match &cli.command {
@@ -6368,6 +6429,36 @@ fn run_investigate(
     Ok(ExitCode::SUCCESS)
 }
 
+/// `oml admin journal-key rotate` (ADR-0002 d7h): the settings on stdout
+/// and the next step on stderr, or the refusal's name on stderr, nothing on
+/// stdout and exit 1.
+fn run_journal_key_rotate(
+    old_keyring: &std::path::Path,
+    new_keyring: Option<&std::path::Path>,
+    new_public_key: Option<&str>,
+    format: RotateFormat,
+) -> ExitCode {
+    use oml_cli::journal_key::{Format, NEXT_STEP, rotate};
+    match rotate(old_keyring, new_keyring, new_public_key) {
+        Ok(rotation) => {
+            print!(
+                "{}",
+                rotation.render(match format {
+                    RotateFormat::Env => Format::Env,
+                    RotateFormat::Toml => Format::Toml,
+                    RotateFormat::Json => Format::Json,
+                })
+            );
+            eprintln!("{NEXT_STEP}");
+            ExitCode::SUCCESS
+        }
+        Err(refusal) => {
+            eprintln!("refused: {refusal}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn run_admin(
     cli: &Cli,
     stored: &Credentials,
@@ -6506,6 +6597,23 @@ fn run_admin(
                 println!("{}", release_printed(&response));
             }
             return Ok(ExitCode::SUCCESS);
+        }
+        // `run` answers the helper before any credential is read.
+        AdminCommand::JournalKey {
+            command:
+                JournalKeyCommand::Rotate {
+                    old_keyring,
+                    new_keyring,
+                    new_public_key,
+                    format,
+                },
+        } => {
+            return Ok(run_journal_key_rotate(
+                old_keyring,
+                new_keyring.as_deref(),
+                new_public_key.as_deref(),
+                *format,
+            ));
         }
         AdminCommand::Fixes { all } => {
             let state = if *all { "all" } else { "unconfirmed" };
@@ -8167,6 +8275,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     let telemetry = telemetry_doctor(scrape.as_ref());
     let journal = former_names_doctor(ready.as_ref());
     let journal_key = journal_key_doctor(ready.as_ref());
+    let fork_check = fork_check_doctor(ready.as_ref());
     let mut scan = scan_doctor(ready.as_ref(), scrape.as_ref());
     scan.extend(scan_backlog_doctor(rescan_read.as_ref()));
     let scan_warn = scan.iter().any(|line| line.starts_with("warn"));
@@ -8296,7 +8405,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     };
 
     if cli.json {
-        print_json(&json!({
+        let mut doc = json!({
             "url_source": url_source,
             "key_source": key_source,
             "healthz": probe_json(&health),
@@ -8343,7 +8452,10 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
             "server_version": server_version(ready.as_ref()),
             "verdict": outcome,
             "next": next,
-        }));
+        });
+        // Beside the macro, whose recursion limit the document reached.
+        doc["fork_check"] = json!(fork_check);
+        print_json(&doc);
     } else {
         match &url_source {
             Some(source) => println!("url         : {source}"),
@@ -8373,6 +8485,9 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
         }
         if let Some(line) = &journal_key {
             println!("journal key : {line}");
+        }
+        if let Some(line) = &fork_check {
+            println!("fork check  : {line}");
         }
         match &me {
             Some(Ok(_)) => println!(
@@ -10313,14 +10428,67 @@ fn journal_key_doctor(ready: Option<&(u16, Value)>) -> Option<String> {
             "ok journal.key_changed: every chain's head is the lead's key's, or its rotation is journalled"
                 .to_owned(),
         ),
-        "previous_chain_unverified" => Some(
-            "fail journal.key_changed: previous_chain_unverified: a chain's head is the previous key's but the chain does not verify under it, so no rotation was journalled and every write is refused; run oml audit verify-chain to find the break and restore the store from a backup taken before it (ADR-0002 d7g)"
-                .to_owned(),
+        // The sentence the server's errors and the console's banner give
+        // (ADR-0002 d7k).
+        reason => Some(
+            match writes_closed_remedy("journal_key_changed", Some(reason)) {
+                Some(sentence) => format!("fail journal.key_changed: {reason}: {sentence}"),
+                None => format!(
+                    "fail journal.key_changed: {reason}: the keyring's journal key did not sign a chain's head and no rotation was journalled, so every write is refused"
+                ),
+            },
         ),
-        reason => Some(format!(
-            "fail journal.key_changed: {reason}: the keyring's journal key did not sign a chain's head and no rotation was journalled, so every write is refused; set journal.previous_public_key and journal.previous_key_cross_sig (the old key's signature over the rotation message) and restart, or restore the previous key"
-        )),
     }
+}
+
+/// The sentence a server whose writes are closed gives for `cause` and
+/// `detail` (ADR-0002 d7k): the server's own table, `oml-page`'s, which the
+/// CLI does not link; a test holds the two equal.
+fn writes_closed_remedy(cause: &str, detail: Option<&str>) -> Option<&'static str> {
+    Some(match (cause, detail) {
+        ("fork_check_failed", None) => {
+            "Writes are paused: the stored journal does not match its last signed head. Reading continues. The operator follows the runbook \"Fork check failing\" before any restart."
+        }
+        ("fork_check_failed", Some("chain_unverified")) => {
+            "Writes are paused: a check of the journal found an event that does not verify. Reading continues. The operator runs `oml audit verify-chain` to find the first event that fails, and restores from a backup taken before it."
+        }
+        ("journal_key_changed", Some("no_previous_key")) => {
+            "Writes are paused: the journal signing key changed and the previous key is not set. Reading continues. The operator runs `oml admin journal-key rotate` with the old keyring, sets the two settings it prints, and restarts the server."
+        }
+        ("journal_key_changed", Some("previous_key_mismatch")) => {
+            "Writes are paused: the previous journal key that is set did not sign this journal. Reading continues. The operator sets `journal.previous_public_key` to the key that signed it, or restores that keyring, and restarts the server."
+        }
+        ("journal_key_changed", Some("cross_sig_invalid")) => {
+            "Writes are paused: the previous journal key's cross-signature is missing or does not name the current key. Reading continues. The operator runs `oml admin journal-key rotate` again for the current keyring, sets both settings it prints, and restarts the server."
+        }
+        ("journal_key_changed", Some("previous_chain_unverified")) => {
+            "Writes are paused: the journal does not verify under the previous key, so the new key does not sign on it. Reading continues. The operator runs `oml audit verify-chain` to find the first event that fails, and restores from a backup taken before it."
+        }
+        _ => return None,
+    })
+}
+
+/// The start's fork check, as `/readyz`'s `fork_check` reports it, with the
+/// sentence of the cause that closed writes (ADR-0002 d7, d7k): a changed
+/// journal key where `journal_key` names one, else a failed fork check;
+/// nothing from a lead that does not report the check.
+fn fork_check_doctor(ready: Option<&(u16, Value)>) -> Option<String> {
+    let (_, body) = ready?;
+    if body["checks"]["fork_check"].as_str()? == "ok" {
+        return Some(
+            "ok fork_check: the stored journal verifies against its last signed head".to_owned(),
+        );
+    }
+    let (cause, detail) = match body["checks"]["journal_key"].as_str() {
+        Some(detail) if detail != "ok" => ("journal_key_changed", Some(detail)),
+        _ => ("fork_check_failed", None),
+    };
+    let sentence = writes_closed_remedy(cause, detail)
+        .unwrap_or("Writes are paused: every write is refused. Reading continues.");
+    Some(format!(
+        "fail fork_check: {}: {sentence}",
+        detail.unwrap_or(cause)
+    ))
 }
 
 fn usage_doctor(report: Option<&Result<Value, String>>) -> Vec<String> {
@@ -11927,6 +12095,67 @@ mod tests {
         );
         let older = (200, json!({"checks": {"postgres": "ok"}}));
         assert_eq!(journal_key_doctor(Some(&older)), None);
+        // The sentence the server's errors give (ADR-0002 d7k).
+        assert!(
+            journal_key_doctor(Some(&refused))
+                .expect("a line")
+                .ends_with(
+                    "The operator runs `oml admin journal-key rotate` with the old keyring, sets the two settings it prints, and restarts the server."
+                )
+        );
+    }
+
+    #[test]
+    fn the_doctors_remedy_sentences_are_the_servers() {
+        for (cause, detail) in [
+            ("fork_check_failed", None),
+            ("fork_check_failed", Some("chain_unverified")),
+            ("journal_key_changed", Some("no_previous_key")),
+            ("journal_key_changed", Some("previous_key_mismatch")),
+            ("journal_key_changed", Some("cross_sig_invalid")),
+            ("journal_key_changed", Some("previous_chain_unverified")),
+            ("journal_key_changed", Some("unknown")),
+        ] {
+            assert_eq!(
+                writes_closed_remedy(cause, detail),
+                oml_page::writes_closed::remedy(cause, detail),
+                "{cause} {detail:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn doctor_prints_the_fork_checks_remedy_for_the_cause_that_closed_writes() {
+        let ok = (
+            200,
+            json!({"checks": {"fork_check": "ok", "journal_key": "ok"}}),
+        );
+        assert!(
+            fork_check_doctor(Some(&ok))
+                .expect("a line")
+                .starts_with("ok fork_check:")
+        );
+        let forked = (
+            503,
+            json!({"checks": {"fork_check": "failed", "journal_key": "ok"}}),
+        );
+        assert_eq!(
+            fork_check_doctor(Some(&forked)).expect("a line"),
+            "fail fork_check: fork_check_failed: Writes are paused: the stored journal does not match its last signed head. Reading continues. The operator follows the runbook \"Fork check failing\" before any restart."
+        );
+        let rotated = (
+            503,
+            json!({"checks": {"fork_check": "failed", "journal_key": "cross_sig_invalid"}}),
+        );
+        let line = fork_check_doctor(Some(&rotated)).expect("a line");
+        assert!(line.starts_with("fail fork_check: cross_sig_invalid: Writes are paused: the previous journal key's cross-signature"), "{line}");
+        assert_eq!(
+            journal_key_doctor(Some(&rotated)).map(|l| l.rsplit(": ").next().map(str::to_owned)),
+            Some(line.rsplit(": ").next().map(str::to_owned)),
+            "the same sentence under both lines"
+        );
+        let older = (200, json!({"checks": {"postgres": "ok"}}));
+        assert_eq!(fork_check_doctor(Some(&older)), None);
     }
 
     #[test]

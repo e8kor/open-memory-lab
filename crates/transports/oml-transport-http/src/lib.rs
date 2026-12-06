@@ -46,14 +46,13 @@ pub mod web;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{MethodRouter, delete, get, post, put};
 use serde::Deserialize;
@@ -355,7 +354,7 @@ pub struct ApiState<J, S, C, I, Sc> {
     app: Arc<App<J, S, C, I, Sc>>,
     store: J,
     db_ping: DbPing,
-    fork_check_ok: Arc<AtomicBool>,
+    fork_check_ok: Arc<oml_app::app::WritesGate>,
     names_assigned: bool,
     /// Why the startup former-names check failed, or `None` (ADR-0091 d4).
     former_names: Option<Arc<String>>,
@@ -410,6 +409,30 @@ impl<J: Clone, S, C, I, Sc> Clone for ApiState<J, S, C, I, Sc> {
     }
 }
 
+/// `OML-Writes-Closed: <cause>[; detail=<detail>]` on every answer while the
+/// lead's writes are closed, authenticated or not; the state is public on
+/// `/readyz` already, and the console reads it off the reads it makes
+/// (ADR-0002 d7k).
+async fn writes_closed_header(
+    State(gate): State<Arc<oml_app::app::WritesGate>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let mut response = next.run(request).await;
+    if let Some(closed) = gate.closed() {
+        let value = oml_page::writes_closed::header_value(closed.cause.as_str(), closed.detail);
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            response
+                .headers_mut()
+                .insert(HeaderName::from_static(WRITES_CLOSED_HEADER), value);
+        }
+    }
+    response
+}
+
+/// [`oml_page::writes_closed::HEADER`] as the `http` crate spells a name.
+const WRITES_CLOSED_HEADER: &str = "oml-writes-closed";
+
 /// The router needs the connection store as well, for the OAuth routes; a
 /// composition's store is both ports.
 impl<J, S, C, I, Sc> ApiState<J, S, C, I, Sc>
@@ -427,6 +450,7 @@ where
     /// assigned.
     pub fn into_router(self) -> Router {
         let traffic = self.traffic.clone();
+        let gate = Arc::clone(&self.fork_check_ok);
         let mut probes = Router::new();
         let mut rings = Router::new();
         for &(method, path) in ROUTES {
@@ -456,7 +480,11 @@ where
         // Outside every route, the fallback and axum's own 404 and 405
         // included (ADR-0042 d1, d4); the panic guard just inside it, so a
         // handler's panic is a named 500, never a dropped connection.
-        traffic::guard(router, traffic)
+        // Outermost, every answer names closed writes (ADR-0002 d7k).
+        traffic::guard(router, traffic).layer(axum::middleware::from_fn_with_state(
+            gate,
+            writes_closed_header,
+        ))
     }
 
     /// The handler of one [`ROUTES`] entry. A table entry with no handler
@@ -786,13 +814,13 @@ where
         self
     }
 
-    /// Writes are refused while the fork check has not verified the stored
-    /// head (errors.md `system.unavailable`).
+    /// Writes are refused while the one writes-open state is closed, naming
+    /// its cause, detail and remedy (errors.md `system.unavailable`;
+    /// ADR-0002 d7f, d7k).
     fn require_writes_open(&self) -> Result<(), ApiError> {
-        if self.fork_check_ok.load(Ordering::SeqCst) {
-            Ok(())
-        } else {
-            Err(ApiError::unavailable("fork_check_failed"))
+        match self.fork_check_ok.closed() {
+            None => Ok(()),
+            Some(closed) => Err(ApiError::writes_closed(closed)),
         }
     }
 
@@ -800,7 +828,7 @@ where
 
     async fn readyz(State(st): State<Self>, rid: Rid) -> Response {
         let postgres_ok = (st.db_ping)().await;
-        let fork_ok = st.fork_check_ok.load(Ordering::SeqCst);
+        let fork_ok = st.fork_check_ok.is_open();
         let ready = postgres_ok
             && fork_ok
             && st.names_assigned

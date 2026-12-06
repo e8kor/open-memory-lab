@@ -3015,7 +3015,16 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
     // d7): after a failed fork check the start only reads whether a row has
     // no name. The one writes-open state closes here, so nothing this start
     // composes seals on a refused chain (d7f).
-    app.set_writes_open(fork_check.is_ok());
+    // Closed, the state names why, for the header every answer carries and
+    // each refused write's remedy (d7k).
+    match (&journal_key, &fork_check) {
+        (Err((refusal, _)), _) => app.close_writes(oml_app::app::WritesClosed {
+            cause: oml_app::app::WritesClosedCause::JournalKeyChanged,
+            detail: Some(refusal.as_str()),
+        }),
+        (Ok(()), Err(_)) => app.close_writes(oml_app::app::WritesClosed::FORK_CHECK_FAILED),
+        (Ok(()), Ok(_)) => app.set_writes_open(true),
+    }
     let names = if fork_check.is_ok() {
         startup_names(&app, store, &tenants).await
     } else {
