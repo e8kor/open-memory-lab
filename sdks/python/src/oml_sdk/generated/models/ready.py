@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.ready_deployment_token import ReadyDeploymentToken
 from ..models.ready_operator_tokens import ReadyOperatorTokens
 from ..models.ready_status import ReadyStatus
 from ..models.ready_web_client import ReadyWebClient
@@ -33,6 +34,9 @@ class Ready:
         operator_tokens (ReadyOperatorTokens | Unset): Whether this start wrote the tenants' operator tokens to
             operator.token_dir: written, none (no tenant yet, or a composition that writes none), or failed, which doctor
             names operator.token_unwritten (ADR-0097 d19). No count: the probe answers anyone. Since v0.8.6.
+        deployment_token (ReadyDeploymentToken | Unset): Whether this start wrote the deployment token to
+            operator.token_dir: written, none (a composition that writes none), or failed, which doctor names
+            operator.deployment_token_unwritten (the note of 2026-12-06 on ADR-0097 answer 13). Since v0.9.2.
         web_client (ReadyWebClient | Unset): The client identity oml-web proves when it presents a capacity credential
             (web.client_secret), or none; with none every capacity credential is refused and doctor warns (ADR-0070 d2).
         scan (None | ReadyScanType0 | Unset): The scanner's rule set, how many rules it loaded and whether the personal-
@@ -45,6 +49,7 @@ class Ready:
     oauth_issuer: None | str
     build: Build
     operator_tokens: ReadyOperatorTokens | Unset = UNSET
+    deployment_token: ReadyDeploymentToken | Unset = UNSET
     web_client: ReadyWebClient | Unset = UNSET
     scan: None | ReadyScanType0 | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -64,6 +69,10 @@ class Ready:
         operator_tokens: str | Unset = UNSET
         if not isinstance(self.operator_tokens, Unset):
             operator_tokens = self.operator_tokens.value
+
+        deployment_token: str | Unset = UNSET
+        if not isinstance(self.deployment_token, Unset):
+            deployment_token = self.deployment_token.value
 
         web_client: str | Unset = UNSET
         if not isinstance(self.web_client, Unset):
@@ -89,6 +98,8 @@ class Ready:
         )
         if operator_tokens is not UNSET:
             field_dict["operator_tokens"] = operator_tokens
+        if deployment_token is not UNSET:
+            field_dict["deployment_token"] = deployment_token
         if web_client is not UNSET:
             field_dict["web_client"] = web_client
         if scan is not UNSET:
@@ -123,6 +134,13 @@ class Ready:
         else:
             operator_tokens = ReadyOperatorTokens(_operator_tokens)
 
+        _deployment_token = d.pop("deployment_token", UNSET)
+        deployment_token: ReadyDeploymentToken | Unset
+        if isinstance(_deployment_token, Unset):
+            deployment_token = UNSET
+        else:
+            deployment_token = ReadyDeploymentToken(_deployment_token)
+
         _web_client = d.pop("web_client", UNSET)
         web_client: ReadyWebClient | Unset
         if isinstance(_web_client, Unset):
@@ -153,6 +171,7 @@ class Ready:
             oauth_issuer=oauth_issuer,
             build=build,
             operator_tokens=operator_tokens,
+            deployment_token=deployment_token,
             web_client=web_client,
             scan=scan,
         )

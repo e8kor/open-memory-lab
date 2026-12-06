@@ -77,8 +77,8 @@ pub mod web;
 
 pub use chain::{
     ChainError, ChainHead, EventDraft, KeySchedule, KeySet, KeySpan, SignedEnvelope, VerifyError,
-    next_envelope, rotation_payload, sign, verify_chain, verify_event, verify_event_under,
-    verify_genesis_reference,
+    next_envelope, rotation_payload, sign, verify_chain, verify_chain_window, verify_event,
+    verify_event_under, verify_genesis_reference,
 };
 pub use envelope::{
     DigestParseError, Envelope, EventTime, Sha256Hash, TimeParseError, event_types,
@@ -86,8 +86,8 @@ pub use envelope::{
 };
 pub use jcs::{JcsError, canonical_bytes};
 pub use keys::{
-    RotationVerifyError, cross_sign_rotation, key_fingerprint, rotation_message,
-    verify_rotation_cross_sig,
+    RotationVerifyError, checkpoint_message, cross_sign_rotation, key_fingerprint,
+    rotation_message, verify_rotation_cross_sig,
 };
 pub use ladder::{
     FrozenOp, LadderNode, LadderRefusal, WorkspaceStatus, frozen_refuses, propose_check,

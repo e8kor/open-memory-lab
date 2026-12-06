@@ -1,7 +1,7 @@
 ---
 status: Stable
 verified: 2026-12-04
-answers: "how to upgrade an OML server: how migrations run, the upgrade from v0.8.7 to v0.9.0 in order, v0.9.0's export default, federation read at each source's latest release, key bindings and the doctor's tip agent key line, what a tenant with one person must do, the attestation an imported version's approval needs, the import targets and the gates a publish passes, and what migrations 0080 to 0089 cost, the v0.8.7 hotfix that a v0.8.5 server upgrades to with v0.8.6's steps, v0.8.6's migrations 0070 to 0079, the unlinked admin key suspended at the first start, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
+answers: "how to upgrade an OML server: how migrations run, v0.9.2's migration 0099 and the journal key's pre-flight, the upgrade from v0.8.7 to v0.9.0 in order, v0.9.0's export default, federation read at each source's latest release, key bindings and the doctor's tip agent key line, what a tenant with one person must do, the attestation an imported version's approval needs, the import targets and the gates a publish passes, and what migrations 0080 to 0089 cost, the v0.8.7 hotfix that a v0.8.5 server upgrades to with v0.8.6's steps, v0.8.6's migrations 0070 to 0079, the unlinked admin key suspended at the first start, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
 ---
 
 # Upgrade OML
@@ -82,6 +82,31 @@ spellings that a new server refuses, and each refusal names the new spelling.
 
 Update the plugin with `claude plugin update oml@open-memory-lab`. Then set its `url` and `api_key` with
 `/plugin configure oml@open-memory-lab`. The plugin serves no tools until both are set.
+
+## Upgrading to v0.9.2
+
+### Migration 0099: the journal verification checkpoint
+
+0099 adds `journal_verified`, one row per tenant naming the prefix of its chain a check last
+verified, signed by the lead, and a partial index, `journal_rotations`, on each chain's
+`system.signing_key_rotated` events ([ADR-0002](../adr/ADR-0002-postgresql-system-of-record.md)
+d7j). Building the index reads `journal` once under a SHARE lock, which holds writes while it
+builds; the lead migrates before it serves. No row is rewritten.
+
+The first start on v0.9.2 finds no checkpoint and verifies every chain in full, as every start did
+before; it writes each tenant's row, and each later start verifies only the events written since.
+The start log has `journal_verify_tenant` per tenant and `journal_verify_done`. A database rebuilt
+from the lake has no checkpoint; a dump carries its rows.
+
+### Check a journal key rotation before the restart
+
+Each start also writes a deployment token, `deployment.token`, in `operator.token_dir` beside the
+tenants' operator tokens. Run as root on the host, `oml doctor --journal-key --rotation <file>`
+reads it, checks against the running server what the restart will (the previous key is the running
+key, the cross-signature names the new key, and every chain verifies), and writes each tenant's
+checkpoint, so the restart under the new key verifies only what was written since. `oml doctor
+--journal-key --full` ignores every checkpoint and verifies each chain from its first event, at most
+once an hour; the rehearsal runs it against its copy before the live restart.
 
 ## Upgrading to v0.9.1
 
