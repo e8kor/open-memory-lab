@@ -136,6 +136,10 @@ class OperatorError(ApiError):
     """`operator`: a host verb the server refuses (ADR-0097 d19)."""
 
 
+class JournalError(ApiError):
+    """`journal`: a journal key check the server refuses to start (ADR-0002 d7i)."""
+
+
 class ReleaseError(ApiError):
     """`release`: a release-bound read no published release serves (ADR-0085 D2)."""
 
@@ -186,6 +190,7 @@ FAMILIES: dict[str, type[ApiError]] = {
     "lifecycle": LifecycleError,
     "admin": AdminError,
     "operator": OperatorError,
+    "journal": JournalError,
     "release": ReleaseError,
     "gate": GateError,
     "limit": LimitError,

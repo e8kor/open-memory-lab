@@ -325,6 +325,17 @@ impl Client {
         finish(request.send_json(body.clone()))
     }
 
+    /// GET an operator route with `token` as its `OML-Operator-Token` and
+    /// no key (ADR-0002 d7i): the journal-key routes refuse any
+    /// `Authorization` header.
+    pub fn get_operator(&self, path: &str, token: &str) -> Result<(u16, Value), CliError> {
+        let request = self
+            .agent
+            .get(&format!("{}{path}", self.server))
+            .set("OML-Operator-Token", token);
+        finish(request.call())
+    }
+
     /// POST a JSON body under the key, with `idempotency_key` as its
     /// `Idempotency-Key`, so a re-run naming the same key replays the first
     /// answer (http-api.md idempotency; ADR-0039 d3).

@@ -23,6 +23,23 @@ pub fn rotation_message(new_key: &VerifyingKey) -> Vec<u8> {
     .into_bytes()
 }
 
+/// The ASCII bytes a verification checkpoint's `sig` covers (ADR-0002
+/// d7j): `oml-chain-verified/1:<tenant_id>:<seq>:<head_hash hex>:<names_map>`,
+/// a message no event and no rotation signs.
+#[must_use]
+pub fn checkpoint_message(
+    tenant_id: uuid::Uuid,
+    seq: u64,
+    head_hash: &[u8; 32],
+    names_map: &str,
+) -> Vec<u8> {
+    format!(
+        "oml-chain-verified/1:{tenant_id}:{seq}:{}:{names_map}",
+        hex::encode(head_hash)
+    )
+    .into_bytes()
+}
+
 /// The old key attests the new key: `cross_sig` for a planned
 /// `system.signing_key_rotated` event (event-catalog.md).
 #[must_use]

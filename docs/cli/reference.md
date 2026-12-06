@@ -1760,6 +1760,13 @@ Check health signals; exit 1 if any fail
 oml doctor [OPTIONS]
 ```
 
+| Option | Meaning |
+|---|---|
+| `--journal-key` | Verify every chain under the journal key in force, as root on the server's host with its deployment token |
+| `--rotation <FILE>` | The output of oml admin journal-key rotate: check the rotation it names before the restart |
+| `--full` | Ignore every checkpoint and verify each chain from its first event; at most once an hour |
+| `--token-dir <TOKEN_DIR>` | The server's operator.token_dir, which holds deployment.token |
+
 
 ## `oml quickstart`
 

@@ -88,6 +88,24 @@ where
         tenant_id: Uuid,
         previous: Option<&PreviousJournalKey>,
     ) -> Result<Result<JournalKeyOutcome, JournalKeyRefusal>, AppError> {
+        self.journal_key_at_start_verified(tenant_id, previous, None)
+            .await
+    }
+
+    /// [`Self::journal_key_at_start`], where `verified` is the head a
+    /// checkpointed check already verified the whole chain to under the
+    /// previous key and the rotations in it (ADR-0002 d7j): when it is the
+    /// head read here, the chain is not read again; otherwise the whole
+    /// chain is verified as d7g has it.
+    ///
+    /// # Errors
+    /// As [`Self::journal_key_at_start`].
+    pub async fn journal_key_at_start_verified(
+        &self,
+        tenant_id: Uuid,
+        previous: Option<&PreviousJournalKey>,
+        verified: Option<ChainHead>,
+    ) -> Result<Result<JournalKeyOutcome, JournalKeyRefusal>, AppError> {
         let Some(head) = self.head_event(tenant_id).await? else {
             return Ok(Ok(JournalKeyOutcome::Current));
         };
@@ -112,21 +130,24 @@ where
         };
         // The new key signs on nothing it has not verified: the whole chain,
         // under the previous key and the rotations already in it, ending at
-        // the head read above (d7, d7g).
-        let events = self.whole_chain(tenant_id).await?;
+        // the head read above (d7, d7g), from its checkpoint where one was
+        // trusted (d7j).
         let stated = ChainHead {
             tenant_id,
             seq: head.envelope.seq,
             hash: head.hash,
         };
-        if oml_domain::verify_chain(
-            &events,
-            &KeySet::new(vec![previous.public_key]),
-            Some(&stated),
-        )
-        .is_err()
-        {
-            return Ok(Err(JournalKeyRefusal::PreviousChainUnverified));
+        if verified != Some(stated) {
+            let events = self.whole_chain(tenant_id).await?;
+            if oml_domain::verify_chain(
+                &events,
+                &KeySet::new(vec![previous.public_key]),
+                Some(&stated),
+            )
+            .is_err()
+            {
+                return Ok(Err(JournalKeyRefusal::PreviousChainUnverified));
+            }
         }
         let event = self.seal(
             Some(&head),
