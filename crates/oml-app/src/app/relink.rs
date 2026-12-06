@@ -290,6 +290,32 @@ where
             )
             .await?;
         let mut links = Vec::new();
+        if act.record.state == AdminActState::PendingConfirmation {
+            // A named successor who is not the actor is asked first: "Accept
+            // management of <n> keys from <person>" in To do (S8).
+            let mut described: Vec<Value> = covered
+                .linked
+                .iter()
+                .map(|k| describe(k, "linked", true))
+                .collect();
+            described.extend(covered.issued.iter().map(|k| describe(k, "issued", false)));
+            links.push(self.notice_link(
+                &act.event,
+                Some(act.act_id()),
+                super::notices::NoticeSpec {
+                    kind: NoticeKind::RelinkedKeys,
+                    recipients: std::iter::once(successor.clone()).collect(),
+                    detail: json!({
+                        "act_id": act.act_id().to_string(),
+                        "person": person.as_str(),
+                        "successor": successor.as_str(),
+                        "pending": true,
+                        "keys": described,
+                        "kept": [],
+                    }),
+                },
+            )?);
+        }
         if act.record.state == AdminActState::Effective {
             links = self
                 .relink_effect(
@@ -1073,6 +1099,22 @@ where
         tenant_id: Uuid,
         detail: &Value,
     ) -> Result<bool, AppError> {
+        // The ask to accept stays while its act waits (S8).
+        if detail.get("pending") == Some(&Value::Bool(true)) {
+            let now = self.clock.now();
+            let Some(act_id) = detail
+                .get("act_id")
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+            else {
+                return Ok(false);
+            };
+            return Ok(self
+                .journal
+                .admin_act(tenant_id, act_id)
+                .await?
+                .is_some_and(|a| a.state_at(&now) == AdminActState::PendingConfirmation));
+        }
         let kept: BTreeSet<&str> = detail
             .get("kept")
             .and_then(Value::as_array)
@@ -1118,6 +1160,16 @@ where
         }
         Ok(false)
     }
+}
+
+/// A key never settles a proposal it made, whatever person it counts as
+/// now (S7): a re-linked key's settlement of its own proposal is refused
+/// `own_proposal`. Every other key keeps the refusals its act had.
+pub(crate) fn refuse_own_proposal(key: &KeyRecord, proposer_key_id: Uuid) -> Result<(), AppError> {
+    if key.key_id == proposer_key_id && key.relinked.is_some() {
+        return Err(AppError::Relink(RelinkRefusal::OwnProposal));
+    }
+    Ok(())
 }
 
 /// A key as the successor's notice names it (S8).

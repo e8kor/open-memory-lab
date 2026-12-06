@@ -491,6 +491,23 @@ where
                     keys.push(key);
                 }
             }
+            // The keys passed to this person from a disabled one: linked
+            // to them, or issued keys whose issuer person they now are
+            // (ADR-0097, amendment of 2026-12-05, S8, S9).
+            let mut passed = self.journal.web_linked_keys(tenant_id, root).await?;
+            passed.extend(
+                self.journal
+                    .web_keys_of_issuer_person(tenant_id, user)
+                    .await?,
+            );
+            for key in passed {
+                if key.relinked.is_some()
+                    && key.revoked_at.is_none()
+                    && !keys.iter().any(|k| k.key_id == key.key_id)
+                {
+                    keys.push(key);
+                }
+            }
         }
         let mut out = Vec::new();
         for key in keys {

@@ -378,6 +378,7 @@ where
         person: &Name,
     ) -> Result<(), AppError> {
         let key = &caller.key;
+        super::relink::refuse_own_proposal(key, proposal.proposer_key_id)?;
         if proposal.proposer_key_id == key.key_id
             || proposal.proposer_person.as_ref() == Some(person)
         {

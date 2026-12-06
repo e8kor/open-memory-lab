@@ -1946,6 +1946,17 @@ impl<J: WebStore> WebStore for Timed<J> {
         )
     }
 
+    fn web_keys_of_issuer_person(
+        &self,
+        tenant_id: Uuid,
+        person: &oml_app::domain::name::Name,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send {
+        timed(
+            "web_keys_of_issuer_person",
+            self.inner.web_keys_of_issuer_person(tenant_id, person),
+        )
+    }
+
     fn web_unlinked_admin_keys(
         &self,
         tenant_id: Uuid,

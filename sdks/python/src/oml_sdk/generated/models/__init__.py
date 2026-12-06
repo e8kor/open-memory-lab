@@ -243,6 +243,7 @@ from .investigation_state import InvestigationState
 from .journal_event import JournalEvent
 from .journal_event_payload import JournalEventPayload
 from .keep_erasure_notice_body import KeepErasureNoticeBody
+from .keep_relinked_key_response_200 import KeepRelinkedKeyResponse200
 from .key import Key
 from .key_binding import KeyBinding
 from .key_binding_answer import KeyBindingAnswer
@@ -411,6 +412,11 @@ from .release_view_latest_by_type_1 import ReleaseViewLatestByType1
 from .release_view_latest_by_type_2_type_1 import ReleaseViewLatestByType2Type1
 from .release_view_latest_by_type_3_type_1 import ReleaseViewLatestByType3Type1
 from .release_view_members_item import ReleaseViewMembersItem
+from .relink_type_0 import RelinkType0
+from .relink_type_0_state import RelinkType0State
+from .relink_web_user_keys_body import RelinkWebUserKeysBody
+from .relink_web_user_keys_response_200 import RelinkWebUserKeysResponse200
+from .relink_web_user_keys_response_202 import RelinkWebUserKeysResponse202
 from .remove_web_email_body import RemoveWebEmailBody
 from .remove_web_email_response_200 import RemoveWebEmailResponse200
 from .replay_report import ReplayReport
@@ -861,6 +867,7 @@ __all__ = (
     "JournalEvent",
     "JournalEventPayload",
     "KeepErasureNoticeBody",
+    "KeepRelinkedKeyResponse200",
     "Key",
     "KeyBinding",
     "KeyBindingAnswer",
@@ -1021,6 +1028,11 @@ __all__ = (
     "ReleaseViewLatestByType2Type1",
     "ReleaseViewLatestByType3Type1",
     "ReleaseViewMembersItem",
+    "RelinkType0",
+    "RelinkType0State",
+    "RelinkWebUserKeysBody",
+    "RelinkWebUserKeysResponse200",
+    "RelinkWebUserKeysResponse202",
     "RemoveWebEmailBody",
     "RemoveWebEmailResponse200",
     "ReplayReport",

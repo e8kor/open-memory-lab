@@ -221,11 +221,13 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/web/users/{user}/quota"),
     ("POST", "/v2/web/users/{user}/disable"),
     ("POST", "/v2/web/users/{user}/deletion/close"),
+    ("POST", "/v2/web/users/{user}/relink-keys"),
     ("POST", "/v2/web/session/end"),
     ("GET", "/v2/web/export"),
     ("GET", "/v2/web/admin-reads"),
     ("GET", "/v2/web/notices"),
     ("POST", "/v2/web/notices/{notice}/dismiss"),
+    ("POST", "/v2/web/notices/{notice}/keys/{key}/keep"),
     ("POST", "/v2/web/notices/{notice}/keep"),
     ("POST", "/v2/web/deletion-requests"),
     ("POST", "/v2/admin/memories/search"),
@@ -241,6 +243,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/v2/admin/acts"),
     ("POST", "/v2/admin/acts/{act}/confirm"),
     ("POST", "/v2/admin/acts/{act}/decline"),
+    ("POST", "/v2/admin/acts/{act}/accept"),
     ("POST", "/v2/admin/acts/{act}/contest"),
     ("POST", "/v2/admin/acts/{act}/settle"),
     ("POST", "/v2/operator/tenants/{tenant}/acts/{act}/settle"),
@@ -578,11 +581,15 @@ where
             ("POST", "/v2/web/users/{user}/quota") => post(Self::set_quota),
             ("POST", "/v2/web/users/{user}/disable") => post(Self::disable_user),
             ("POST", "/v2/web/users/{user}/deletion/close") => post(Self::close_deletion),
+            ("POST", "/v2/web/users/{user}/relink-keys") => post(Self::relink_keys),
             ("POST", "/v2/web/session/end") => post(Self::end_session),
             ("GET", "/v2/web/export") => get(Self::export_web_person),
             ("GET", "/v2/web/admin-reads") => get(Self::own_admin_reads_route),
             ("GET", "/v2/web/notices") => get(Self::notices_route),
             ("POST", "/v2/web/notices/{notice}/dismiss") => post(Self::notice_dismiss_route),
+            ("POST", "/v2/web/notices/{notice}/keys/{key}/keep") => {
+                post(Self::notice_keep_key_route)
+            }
             ("POST", "/v2/web/notices/{notice}/keep") => post(Self::notice_keep_route),
             ("POST", "/v2/web/deletion-requests") => post(Self::request_deletion),
             ("POST", "/v2/admin/memories/search") => post(Self::admin_search_route),
@@ -600,6 +607,7 @@ where
             ("GET", "/v2/admin/acts") => get(Self::admin_acts_route),
             ("POST", "/v2/admin/acts/{act}/confirm") => post(Self::admin_act_confirm_route),
             ("POST", "/v2/admin/acts/{act}/decline") => post(Self::admin_act_decline_route),
+            ("POST", "/v2/admin/acts/{act}/accept") => post(Self::admin_act_accept_route),
             ("POST", "/v2/admin/acts/{act}/contest") => post(Self::admin_act_contest_route),
             ("POST", "/v2/admin/acts/{act}/settle") => post(Self::admin_act_settle_route),
             ("POST", "/v2/operator/tenants/{tenant}/acts/{act}/settle") => {
@@ -5580,6 +5588,15 @@ fn grant_json(g: &GrantRecord) -> Value {
 /// never as live (ADR-0079 d3). Rotation is unbuilt, so `rotated_from` is
 /// null. Nothing stores the label, so the read omits `label` rather than
 /// serve a value it has not read.
+/// `paused`: `relink` while a re-link pauses the key until its successor
+/// rotates it, else `null` (ADR-0097, amendment of 2026-12-05, S9).
+pub(crate) fn paused_json(key: &KeyRecord) -> Value {
+    match &key.suspended {
+        Some(s) if s.cause == oml_app::types::SuspensionCause::Relink => json!("relink"),
+        _ => Value::Null,
+    }
+}
+
 fn key_json(detail: &KeyDetail, connections: &[ConnectionRecord], expired: bool) -> Value {
     let key = &detail.key;
     json!({
@@ -5599,6 +5616,13 @@ fn key_json(detail: &KeyDetail, connections: &[ConnectionRecord], expired: bool)
         "expired": expired,
         "requests_per_minute": key.requests_per_minute,
         "binding": key.binding.to_json(),
+        // Who manages the key and, for a key passed to a successor, the
+        // disabled person it came from, and whether it is paused until
+        // rotated (ADR-0097, amendment of 2026-12-05, S9).
+        "linked_person": detail.linked_person.as_ref().map(Name::as_str),
+        "issuer_person": key.issuer_person.as_ref().map(Name::as_str),
+        "relinked_from": key.relinked.as_ref().map(|r| r.from.as_str()),
+        "paused": paused_json(key),
         "revoked_at": key.revoked_at.as_ref().map(|at| at.as_str()),
         "rotated_from": Value::Null,
         "grants": detail.access.grants.iter().map(grant_json).collect::<Vec<_>>(),

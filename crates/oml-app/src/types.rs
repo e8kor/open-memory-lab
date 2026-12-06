@@ -3952,6 +3952,11 @@ pub struct KeyDetail {
     /// grants, a global deny applied; empty for a key whose role does not
     /// read (ADR-0098 d1, d9).
     pub public_reach: Vec<Uuid>,
+    /// The person a tenant key's accepted link names, by user name; `None`
+    /// for every other key. With `issuer_person` and `relinked`, what the
+    /// admin Keys page shows as "Managed by" (ADR-0097, amendment of
+    /// 2026-12-05, S9).
+    pub linked_person: Option<Name>,
 }
 
 /// A row a key's record references, as `whoami` serves it: its id and its

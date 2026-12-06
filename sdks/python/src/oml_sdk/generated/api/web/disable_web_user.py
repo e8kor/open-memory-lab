@@ -100,13 +100,19 @@ def sync_detailed(
     or an admin's, answers access.not_found and journals nothing. A live admin key whose row names the
     person's root, which no verb makes and no denial cuts off, answers 409
     workspace.admin_key_under_root naming it and journals nothing (since v0.7.1). A key gone between the
-    listing and its denial is skipped and left out of keys_cut_off. The body is empty: no reason is
-    journalled in this build, so a reason is refused rather than dropped. A resubmission under the same
-    Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again,
-    the key claimed before the act and its outcome recorded after the act's last commit, so a
-    resubmission while the first attempt holds the key waits up to 5 s for its answer, then is
-    idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3
-    layer 4). Since v0.6.4.
+    listing and its denial is skipped and left out of keys_cut_off. In the same commit, after
+    web.user_disabled, the person's linked keys and the agent and service keys they issued pass to
+    successor, the acting admin person when absent, in one admin.act relink_keys: to the acting admin
+    person it is consent and takes effect at once, each linked key key.relinked and key.suspended cause
+    relink (paused until rotated) and each issued key key.issuer_relinked, with a relinked_keys notice
+    to the successor; to another person it is widening and waits, pending_confirmation, on a second
+    admin person (POST /v2/admin/acts/{act}/confirm) and the successor's acceptance (POST
+    /v2/admin/acts/{act}/accept). relink is null when no key is covered (ADR-0097, amendment of
+    2026-12-05, S2 to S9; since v0.9.2). A resubmission under the same Idempotency-Key answers the
+    recorded response with Idempotency-Replay: true and acts nothing again, the key claimed before the
+    act and its outcome recorded after the act's last commit, so a resubmission while the first attempt
+    holds the key waits up to 5 s for its answer, then is idempotency.in_progress; the same key on
+    another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4). Since v0.6.4.
 
     Args:
         user (str):
@@ -158,13 +164,19 @@ def sync(
     or an admin's, answers access.not_found and journals nothing. A live admin key whose row names the
     person's root, which no verb makes and no denial cuts off, answers 409
     workspace.admin_key_under_root naming it and journals nothing (since v0.7.1). A key gone between the
-    listing and its denial is skipped and left out of keys_cut_off. The body is empty: no reason is
-    journalled in this build, so a reason is refused rather than dropped. A resubmission under the same
-    Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again,
-    the key claimed before the act and its outcome recorded after the act's last commit, so a
-    resubmission while the first attempt holds the key waits up to 5 s for its answer, then is
-    idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3
-    layer 4). Since v0.6.4.
+    listing and its denial is skipped and left out of keys_cut_off. In the same commit, after
+    web.user_disabled, the person's linked keys and the agent and service keys they issued pass to
+    successor, the acting admin person when absent, in one admin.act relink_keys: to the acting admin
+    person it is consent and takes effect at once, each linked key key.relinked and key.suspended cause
+    relink (paused until rotated) and each issued key key.issuer_relinked, with a relinked_keys notice
+    to the successor; to another person it is widening and waits, pending_confirmation, on a second
+    admin person (POST /v2/admin/acts/{act}/confirm) and the successor's acceptance (POST
+    /v2/admin/acts/{act}/accept). relink is null when no key is covered (ADR-0097, amendment of
+    2026-12-05, S2 to S9; since v0.9.2). A resubmission under the same Idempotency-Key answers the
+    recorded response with Idempotency-Replay: true and acts nothing again, the key claimed before the
+    act and its outcome recorded after the act's last commit, so a resubmission while the first attempt
+    holds the key waits up to 5 s for its answer, then is idempotency.in_progress; the same key on
+    another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4). Since v0.6.4.
 
     Args:
         user (str):
@@ -211,13 +223,19 @@ async def asyncio_detailed(
     or an admin's, answers access.not_found and journals nothing. A live admin key whose row names the
     person's root, which no verb makes and no denial cuts off, answers 409
     workspace.admin_key_under_root naming it and journals nothing (since v0.7.1). A key gone between the
-    listing and its denial is skipped and left out of keys_cut_off. The body is empty: no reason is
-    journalled in this build, so a reason is refused rather than dropped. A resubmission under the same
-    Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again,
-    the key claimed before the act and its outcome recorded after the act's last commit, so a
-    resubmission while the first attempt holds the key waits up to 5 s for its answer, then is
-    idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3
-    layer 4). Since v0.6.4.
+    listing and its denial is skipped and left out of keys_cut_off. In the same commit, after
+    web.user_disabled, the person's linked keys and the agent and service keys they issued pass to
+    successor, the acting admin person when absent, in one admin.act relink_keys: to the acting admin
+    person it is consent and takes effect at once, each linked key key.relinked and key.suspended cause
+    relink (paused until rotated) and each issued key key.issuer_relinked, with a relinked_keys notice
+    to the successor; to another person it is widening and waits, pending_confirmation, on a second
+    admin person (POST /v2/admin/acts/{act}/confirm) and the successor's acceptance (POST
+    /v2/admin/acts/{act}/accept). relink is null when no key is covered (ADR-0097, amendment of
+    2026-12-05, S2 to S9; since v0.9.2). A resubmission under the same Idempotency-Key answers the
+    recorded response with Idempotency-Replay: true and acts nothing again, the key claimed before the
+    act and its outcome recorded after the act's last commit, so a resubmission while the first attempt
+    holds the key waits up to 5 s for its answer, then is idempotency.in_progress; the same key on
+    another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4). Since v0.6.4.
 
     Args:
         user (str):
@@ -267,13 +285,19 @@ async def asyncio(
     or an admin's, answers access.not_found and journals nothing. A live admin key whose row names the
     person's root, which no verb makes and no denial cuts off, answers 409
     workspace.admin_key_under_root naming it and journals nothing (since v0.7.1). A key gone between the
-    listing and its denial is skipped and left out of keys_cut_off. The body is empty: no reason is
-    journalled in this build, so a reason is refused rather than dropped. A resubmission under the same
-    Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again,
-    the key claimed before the act and its outcome recorded after the act's last commit, so a
-    resubmission while the first attempt holds the key waits up to 5 s for its answer, then is
-    idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3
-    layer 4). Since v0.6.4.
+    listing and its denial is skipped and left out of keys_cut_off. In the same commit, after
+    web.user_disabled, the person's linked keys and the agent and service keys they issued pass to
+    successor, the acting admin person when absent, in one admin.act relink_keys: to the acting admin
+    person it is consent and takes effect at once, each linked key key.relinked and key.suspended cause
+    relink (paused until rotated) and each issued key key.issuer_relinked, with a relinked_keys notice
+    to the successor; to another person it is widening and waits, pending_confirmation, on a second
+    admin person (POST /v2/admin/acts/{act}/confirm) and the successor's acceptance (POST
+    /v2/admin/acts/{act}/accept). relink is null when no key is covered (ADR-0097, amendment of
+    2026-12-05, S2 to S9; since v0.9.2). A resubmission under the same Idempotency-Key answers the
+    recorded response with Idempotency-Replay: true and acts nothing again, the key claimed before the
+    act and its outcome recorded after the act's last commit, so a resubmission while the first attempt
+    holds the key waits up to 5 s for its answer, then is idempotency.in_progress; the same key on
+    another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4). Since v0.6.4.
 
     Args:
         user (str):

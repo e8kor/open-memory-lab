@@ -706,6 +706,7 @@ async fn a_relink_acceptance_refuses_changed_since_after_the_successor_is_disabl
 struct Three {
     r: Rig,
     carols: IssuedKey,
+    carols_second: IssuedKey,
     agent: IssuedKey,
 }
 
@@ -720,6 +721,11 @@ async fn three() -> Three {
         .issue_key_with_reason(r.admin(), &person_reviewer_req("carol"), Some("a key"))
         .await
         .expect("carol's key");
+    let carols_second = r
+        .app
+        .issue_key_with_reason(r.admin(), &person_reviewer_req("carol"), Some("a key"))
+        .await
+        .expect("carol's second key");
     // An agent key at `tip` on `crew`, its default, which R4 reads against
     // its issuer person.
     let session = r.session("carol", Capacity::Admin).await;
@@ -736,22 +742,29 @@ async fn three() -> Three {
     r.admin_person("alice").await;
     r.admin_person("bob").await;
     let alice = r.session("alice", Capacity::Admin).await;
-    r.app
-        .link_key_to_person(
-            Bearer::Session(&alice),
-            carols.key_id.into(),
-            &name("carol"),
-            Some("carol holds this key"),
-        )
-        .await
-        .expect("linked");
     let web = r.session("carol", Capacity::Web).await;
-    r.app
-        .accept_key_link(Bearer::Session(&web), carols.key_id.into())
-        .await
-        .expect("accepted");
+    for key in [&carols, &carols_second] {
+        r.app
+            .link_key_to_person(
+                Bearer::Session(&alice),
+                key.key_id.into(),
+                &name("carol"),
+                Some("carol holds this key"),
+            )
+            .await
+            .expect("linked");
+        r.app
+            .accept_key_link(Bearer::Session(&web), key.key_id.into())
+            .await
+            .expect("accepted");
+    }
     r.clock.advance(8 * DAY);
-    Three { r, carols, agent }
+    Three {
+        r,
+        carols,
+        carols_second,
+        agent,
+    }
 }
 
 /// Enabling the person, by a contest of the disable of an admin person,
@@ -1413,4 +1426,167 @@ async fn a_second_relink_while_one_is_pending_is_refused() {
         root_of(&r.key(key.key_id).await),
         Some(root(&r, "alice").await)
     );
+}
+
+/// A key never settles what it started: rhea's key proposed a ladder move
+/// before the re-link, and once alice rotates it and holds its value, it
+/// still ratifies nothing it proposed, `own_proposal`.
+#[tokio::test]
+async fn a_relinked_key_never_ratifies_a_proposal_it_made_before_the_relink() {
+    let (r, key) = sole().await;
+    let proposal = r
+        .app
+        .propose_transition(
+            key.value.as_str(),
+            by_name("crew"),
+            oml_app::domain::WorkspaceStatus::Protected,
+        )
+        .await
+        .expect("rhea's key proposes a ladder move");
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    let alice = r.session("alice", Capacity::Admin).await;
+    let rotated = r
+        .app
+        .rotate_key_with_reason(
+            Bearer::Session(&alice),
+            key.key_id.into(),
+            None,
+            Some("mine"),
+        )
+        .await
+        .expect("rotated");
+    let err = r
+        .app
+        .ratify_transition(
+            rotated.value.as_str(),
+            by_name("crew"),
+            proposal.transition_id,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::Relink(RelinkRefusal::OwnProposal)),
+        "{err:?}"
+    );
+}
+
+/// A reversed disable of an admin person returns the keys in the
+/// settlement's commit: a key never rotated comes back unpaused, a key the
+/// successor rotated comes back paused, since its value is the successor's,
+/// and the issued key's issuer person returns (S11).
+#[tokio::test]
+async fn a_reversed_disable_of_an_admin_returns_the_keys_and_lifts_only_unrotated_pauses() {
+    let Three {
+        r,
+        carols,
+        carols_second,
+        agent,
+    } = three().await;
+    r.disable("alice", "carol", None)
+        .await
+        .expect("carol disabled");
+    let disable = r.last_act("disable_admin").await;
+    let alice = r.session("alice", Capacity::Admin).await;
+    let rotated = r
+        .app
+        .rotate_key_with_reason(
+            Bearer::Session(&alice),
+            carols.key_id.into(),
+            None,
+            Some("mine"),
+        )
+        .await
+        .expect("asked");
+    let (rotation, _) = rotated.admin_act.expect("an act");
+    let bob = r.session("bob", Capacity::Admin).await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), rotation, Some("ok"))
+        .await
+        .expect("bob confirms the rotation");
+    assert!(r.key(carols.key_id).await.suspended.is_none());
+    let before = r.journal().await.len();
+    r.app
+        .settle_admin_act(Bearer::Session(&bob), disable.act_id, false)
+        .await
+        .expect("bob settles it reversed");
+    let carol_root = root(&r, "carol").await;
+    let rotated_key = r.key(carols.key_id).await;
+    assert_eq!(rotated_key.linked_user, Some(carol_root));
+    assert_eq!(
+        rotated_key.suspended.map(|s| s.cause),
+        Some(SuspensionCause::Relink),
+        "rotated since: paused until carol rotates it"
+    );
+    assert!(rotated_key.relinked.is_none());
+    let second = r.key(carols_second.key_id).await;
+    assert_eq!(second.linked_user, Some(carol_root));
+    assert!(second.suspended.is_none(), "never rotated: the pause lifts");
+    assert_eq!(r.key(agent.key_id).await.issuer_person, Some(name("carol")));
+    let events = r.journal().await;
+    let reversal: Vec<&SignedEnvelope> = events[before..]
+        .iter()
+        .filter(|e| e.envelope.event_type == event_types::KEY_RELINKED)
+        .collect();
+    assert_eq!(reversal.len(), 2);
+    assert!(
+        reversal
+            .iter()
+            .all(|e| e.envelope.payload["cause"] == "reversal")
+    );
+    assert!(
+        r.notices_of("carol")
+            .await
+            .iter()
+            .any(|n| n.kind.as_str() == "relinked_keys"),
+        "carol is told which keys returned"
+    );
+}
+
+// -- doctor --------------------------------------------------------------------
+
+/// Doctor names the keys of a disabled person that no re-link passed, with
+/// the person, a pending re-link, and a re-linked key paused until rotated.
+#[tokio::test]
+async fn doctor_names_keys_of_a_disabled_person_with_no_relink() {
+    let (r, key) = two().await;
+    // rhea is disabled before this build: no re-link was taken.
+    seal_onto(
+        &r,
+        event_types::WEB_USER_DISABLED,
+        json!({ "user": "rhea" }),
+        MetadataFold::UserDisabled { user: name("rhea") },
+    )
+    .await;
+    let stats = r.app.fix_stats(r.tenant()).await.expect("stats");
+    assert_eq!(stats.keys_disabled_person_unmanaged, 1);
+    assert_eq!(stats.disabled_persons_unmanaged, vec!["rhea".to_owned()]);
+    let alice = r.session("alice", Capacity::Admin).await;
+    r.app
+        .relink_keys(
+            &alice,
+            &name("rhea"),
+            Some(&name("sam")),
+            Some("sam takes them"),
+        )
+        .await
+        .expect("a pending re-link");
+    let stats = r.app.fix_stats(r.tenant()).await.expect("stats");
+    assert_eq!(stats.relinks_pending, 1);
+    assert_eq!(
+        stats.keys_disabled_person_unmanaged, 1,
+        "pending is not in force"
+    );
+    let act = r.last_act("relink_keys").await;
+    r.app
+        .decline_admin_act(Bearer::Session(&alice), act.act_id, Some("to me"))
+        .await
+        .expect("declined");
+    r.app
+        .relink_keys(&alice, &name("rhea"), None, Some("to me"))
+        .await
+        .expect("the re-link");
+    let stats = r.app.fix_stats(r.tenant()).await.expect("stats");
+    assert_eq!(stats.keys_disabled_person_unmanaged, 0);
+    assert_eq!(stats.keys_relink_paused, 1);
+    assert!(r.key(key.key_id).await.suspended.is_some());
 }

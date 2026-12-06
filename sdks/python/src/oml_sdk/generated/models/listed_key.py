@@ -50,6 +50,10 @@ class ListedKey:
         issued_by (None | Unset | UUID): The id of the key that issued the key; null for a key the server issued itself,
             such as a session key. The Personal Keys page acts as the <user>-web session key on a key it issued, and as
             <user>-review otherwise (ADR-0085 d7, note of 2026-12-03). Since v0.9.1.
+        relinked_from (None | str | Unset): For a key passed to this person from a disabled one, that person's user
+            name; such keys are listed beside the person's own (ADR-0097, amendment of 2026-12-05, S8, S9). Since v0.9.2.
+        paused (None | str | Unset): relink while the key authenticates nothing until its successor rotates it (S5).
+            Since v0.9.2.
     """
 
     id: UUID
@@ -67,6 +71,8 @@ class ListedKey:
     requests_per_minute: int | None | Unset = UNSET
     binding: KeyBinding | Unset = UNSET
     issued_by: None | Unset | UUID = UNSET
+    relinked_from: None | str | Unset = UNSET
+    paused: None | str | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         id = str(self.id)
@@ -125,6 +131,18 @@ class ListedKey:
         else:
             issued_by = self.issued_by
 
+        relinked_from: None | str | Unset
+        if isinstance(self.relinked_from, Unset):
+            relinked_from = UNSET
+        else:
+            relinked_from = self.relinked_from
+
+        paused: None | str | Unset
+        if isinstance(self.paused, Unset):
+            paused = UNSET
+        else:
+            paused = self.paused
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -151,6 +169,10 @@ class ListedKey:
             field_dict["binding"] = binding
         if issued_by is not UNSET:
             field_dict["issued_by"] = issued_by
+        if relinked_from is not UNSET:
+            field_dict["relinked_from"] = relinked_from
+        if paused is not UNSET:
+            field_dict["paused"] = paused
 
         return field_dict
 
@@ -257,6 +279,24 @@ class ListedKey:
 
         issued_by = _parse_issued_by(d.pop("issued_by", UNSET))
 
+        def _parse_relinked_from(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        relinked_from = _parse_relinked_from(d.pop("relinked_from", UNSET))
+
+        def _parse_paused(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        paused = _parse_paused(d.pop("paused", UNSET))
+
         listed_key = cls(
             id=id,
             name=name,
@@ -273,6 +313,8 @@ class ListedKey:
             requests_per_minute=requests_per_minute,
             binding=binding,
             issued_by=issued_by,
+            relinked_from=relinked_from,
+            paused=paused,
         )
 
         return listed_key
