@@ -5819,9 +5819,10 @@ pub enum AppError {
     EmptyCrewUpdate,
     /// The lead's writes are closed: its start's fork check failed or its
     /// journal key changed with no rotation it could journal, so nothing is
-    /// sealed (`system.unavailable` `fork_check_failed`; ADR-0002 d7, d7f).
-    #[error("writes are closed: the start's journal checks failed, so nothing is sealed")]
-    WritesClosed,
+    /// sealed (`system.unavailable` `fork_check_failed`, with the cause and
+    /// detail it names; ADR-0002 d7, d7f, d7k).
+    #[error("writes are closed ({}): the journal checks failed, so nothing is sealed", .0.cause.as_str())]
+    WritesClosed(crate::app::WritesClosed),
     /// The lead's naming of a chain's rows that predate names refused; the
     /// chain journals nothing (ADR-0026 d11).
     #[error("the rows of tenant {tenant_id} that predate names were not named: {refusal}")]

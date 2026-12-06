@@ -29,6 +29,7 @@ pub mod middleware;
 pub mod once;
 pub mod outcome;
 pub mod pages;
+pub mod paused;
 pub mod picker;
 pub mod releases;
 pub mod render;
@@ -242,6 +243,9 @@ pub struct Web {
 pub fn api(transport: Arc<dyn oml_sdk::Transport>, secret: &str) -> Result<Api, String> {
     let value = http::HeaderValue::from_str(secret)
         .map_err(|_| "web.client_secret is not a header value".to_owned())?;
+    // Each answer's OML-Writes-Closed header is noted for the page that made
+    // the call, which draws the banner from it (ADR-0002 d7k).
+    let transport: Arc<dyn oml_sdk::Transport> = Arc::new(paused::Recording(transport));
     Ok(Arc::new(oml_sdk::Client::new(transport).with_header(
         http::HeaderName::from_static("oml-web-client"),
         value,
@@ -485,7 +489,10 @@ pub fn router(web: Web) -> Router {
                     web,
                     middleware::same_origin,
                 ))
-                .layer(axum::middleware::from_fn(middleware::headers)),
+                .layer(axum::middleware::from_fn(middleware::headers))
+                // Innermost: a page that read the API while the lead's
+                // writes are closed draws the banner (ADR-0002 d7k).
+                .layer(axum::middleware::from_fn(paused::banner)),
         )
 }
 

@@ -333,7 +333,7 @@ where
             }
             // The acts below sign; with writes closed the pass seals nothing
             // on a chain the start refused (ADR-0002 d7f).
-            if !self.fork_check_ok.load(Ordering::SeqCst) {
+            if !self.fork_check_ok.is_open() {
                 report.writes_closed = true;
                 continue;
             }
