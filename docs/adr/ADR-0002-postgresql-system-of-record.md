@@ -465,5 +465,6 @@ The build of d7h and d7k (#604) took these readings where the text is silent:
    and under a new `fork_check` line read from `/readyz`. `/readyz` does not name d7j's
    `chain_unverified`, so the `fork_check` line gives that sentence once the checkpoint's build
    names it there; the header and the errors already carry it.
-5. **One table.** The six sentences live in `oml-page`, which the lead, `oml-web` and `oml-cli`
-   each link, so the error, the banner and the doctor cannot differ; `oml-cli` gains that leaf.
+5. **One table.** The six sentences live in `oml-page`, which the lead and `oml-web` link, so
+   the error and the banner cannot differ. `oml-cli`, whose default dependency tree is held
+   fixed, keeps its own copy, and a test holds it equal to `oml-page`'s.

@@ -30,9 +30,6 @@ lake-sync = ["dep:oml-delta-log"]
 # The bundle format: decrypt and verify before upload (ADR-0084 d7).
 oml-bundle.workspace = true
 oml-former-names.workspace = true
-# The remedy sentences of a server whose writes are closed: one table the
-# server's errors, the console's banner and the doctor read (ADR-0002 d7k).
-oml-page.workspace = true
 clap.workspace = true
 ed25519-dalek.workspace = true
 getrandom.workspace = true
@@ -55,6 +52,9 @@ zeroize.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]
+# The doctor's remedy sentences are asserted equal to the server's table,
+# which the default CLI does not link (ADR-0002 d7k).
+oml-page.workspace = true
 bech32.workspace = true
 tar.workspace = true
 axum.workspace = true

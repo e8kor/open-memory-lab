@@ -10431,7 +10431,7 @@ fn journal_key_doctor(ready: Option<&(u16, Value)>) -> Option<String> {
         // The sentence the server's errors and the console's banner give
         // (ADR-0002 d7k).
         reason => Some(
-            match oml_page::writes_closed::remedy("journal_key_changed", Some(reason)) {
+            match writes_closed_remedy("journal_key_changed", Some(reason)) {
                 Some(sentence) => format!("fail journal.key_changed: {reason}: {sentence}"),
                 None => format!(
                     "fail journal.key_changed: {reason}: the keyring's journal key did not sign a chain's head and no rotation was journalled, so every write is refused"
@@ -10439,6 +10439,33 @@ fn journal_key_doctor(ready: Option<&(u16, Value)>) -> Option<String> {
             },
         ),
     }
+}
+
+/// The sentence a server whose writes are closed gives for `cause` and
+/// `detail` (ADR-0002 d7k): the server's own table, `oml-page`'s, which the
+/// CLI does not link; a test holds the two equal.
+fn writes_closed_remedy(cause: &str, detail: Option<&str>) -> Option<&'static str> {
+    Some(match (cause, detail) {
+        ("fork_check_failed", None) => {
+            "Writes are paused: the stored journal does not match its last signed head. Reading continues. The operator follows the runbook \"Fork check failing\" before any restart."
+        }
+        ("fork_check_failed", Some("chain_unverified")) => {
+            "Writes are paused: a check of the journal found an event that does not verify. Reading continues. The operator runs `oml audit verify-chain` to find the first event that fails, and restores from a backup taken before it."
+        }
+        ("journal_key_changed", Some("no_previous_key")) => {
+            "Writes are paused: the journal signing key changed and the previous key is not set. Reading continues. The operator runs `oml admin journal-key rotate` with the old keyring, sets the two settings it prints, and restarts the server."
+        }
+        ("journal_key_changed", Some("previous_key_mismatch")) => {
+            "Writes are paused: the previous journal key that is set did not sign this journal. Reading continues. The operator sets `journal.previous_public_key` to the key that signed it, or restores that keyring, and restarts the server."
+        }
+        ("journal_key_changed", Some("cross_sig_invalid")) => {
+            "Writes are paused: the previous journal key's cross-signature is missing or does not name the current key. Reading continues. The operator runs `oml admin journal-key rotate` again for the current keyring, sets both settings it prints, and restarts the server."
+        }
+        ("journal_key_changed", Some("previous_chain_unverified")) => {
+            "Writes are paused: the journal does not verify under the previous key, so the new key does not sign on it. Reading continues. The operator runs `oml audit verify-chain` to find the first event that fails, and restores from a backup taken before it."
+        }
+        _ => return None,
+    })
 }
 
 /// The start's fork check, as `/readyz`'s `fork_check` reports it, with the
@@ -10456,7 +10483,7 @@ fn fork_check_doctor(ready: Option<&(u16, Value)>) -> Option<String> {
         Some(detail) if detail != "ok" => ("journal_key_changed", Some(detail)),
         _ => ("fork_check_failed", None),
     };
-    let sentence = oml_page::writes_closed::remedy(cause, detail)
+    let sentence = writes_closed_remedy(cause, detail)
         .unwrap_or("Writes are paused: every write is refused. Reading continues.");
     Some(format!(
         "fail fork_check: {}: {sentence}",
@@ -12076,6 +12103,25 @@ mod tests {
                     "The operator runs `oml admin journal-key rotate` with the old keyring, sets the two settings it prints, and restarts the server."
                 )
         );
+    }
+
+    #[test]
+    fn the_doctors_remedy_sentences_are_the_servers() {
+        for (cause, detail) in [
+            ("fork_check_failed", None),
+            ("fork_check_failed", Some("chain_unverified")),
+            ("journal_key_changed", Some("no_previous_key")),
+            ("journal_key_changed", Some("previous_key_mismatch")),
+            ("journal_key_changed", Some("cross_sig_invalid")),
+            ("journal_key_changed", Some("previous_chain_unverified")),
+            ("journal_key_changed", Some("unknown")),
+        ] {
+            assert_eq!(
+                writes_closed_remedy(cause, detail),
+                oml_page::writes_closed::remedy(cause, detail),
+                "{cause} {detail:?}"
+            );
+        }
     }
 
     #[test]
