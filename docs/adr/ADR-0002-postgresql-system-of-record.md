@@ -7,7 +7,7 @@ answers: why PostgreSQL is the sole system of record and commit point; why each 
 
 # ADR-0002 — PostgreSQL is the system of record: one commit point, per-tenant signed chains, a synchronous journal domain
 
-**Status:** accepted design · 2026-10-29 · [ADR-0023](ADR-0023-install-profiles-and-cluster-mode.md) d13 supersedes d6's every-replica-loads-the-key statement — the signing key is the lead's alone; the attests-the-deployment boundary stands · amended 2026-12-03 by the operator (d7: the fork check reads each event under the key in force at its seq, and the lead journals a key rotation at start; #466), with the build's readings taken autonomously overnight, for operator confirmation (at the end of this record)
+**Status:** accepted design · 2026-10-29 · [ADR-0023](ADR-0023-install-profiles-and-cluster-mode.md) d13 supersedes d6's every-replica-loads-the-key statement — the signing key is the lead's alone; the attests-the-deployment boundary stands · amended 2026-12-03 by the operator (d7: the fork check reads each event under the key in force at its seq, and the lead journals a key rotation at start; #466), with the build's readings taken autonomously overnight, for operator confirmation (at the end of this record) · amended 2026-12-05 by the operator's choice of four pieces for the rotation: a cross-sign helper, a pre-flight, a checkpointed verify and a banner (d7h to d7k, decided by the operator on 2026-12-06; #604; at the end of this record)
 
 **Release:** partly in v0.1.0; the rest not built ([releases](../changelog.md))
 
@@ -200,3 +200,249 @@ overnight, for operator confirmation**.
   - *Rejected:* journalling the rotation first and letting the fork check fail after it, which
     leaves the new key's signature on the forged head and an extra event in the state an operator
     restores from.
+
+### Note of 2026-12-05: the rotation is made, checked and explained in four pieces (#604; decided by the operator on 2026-12-06)
+
+The operator answered N20 and N21 on 2026-12-05 by asking that the rotation be performant and
+easy to run, and chose all four pieces: a CLI helper that makes the cross-signature, so the old key
+never leaves the operator's host; a pre-flight, `oml doctor --journal-key` plus the deployer's
+rehearsal, that checks the chain and the settings before the restart; a checkpointed full-chain
+verify that reports progress per tenant; and a console banner while writes are closed, with the
+same remedy text in API errors. That choice is **decided by the operator, 2026-12-05**. d7h to d7k
+specify the four pieces, written 2026-12-05 and **decided by the operator on 2026-12-06**, who
+accepted each recommendation listed under "Decided by the operator on 2026-12-06" at the end of
+this note. It was revised on 2026-12-06 after the independent review of #605 (findings
+605-2 to 605-5 and 605-12 to 605-14), each corrected in the text within those decisions.
+
+- **d7h — The cross-sign helper, `oml admin journal-key rotate`.** It runs on the host that holds
+  the old keyring, with no server: it reads no setting, no `OML_URL` and no API key, and opens no
+  connection.
+  - **Inputs.** `--old-keyring <file>`, required: the keyring file whose key signed the chains.
+    Exactly one of `--new-keyring <file>` and `--new-public-key <hex>`: a `--new-keyring` path that
+    does not exist is created as the lead creates a keyring (32 random bytes as hex, mode 0600,
+    created new and never overwritten), and one that exists is read; `--new-public-key` takes the
+    new key's 64 hex characters when the new private key lives on another host. `--format
+    env|toml|json`, `env` by default.
+  - **What it does.** It signs `oml-signing-key-rotation:<new_key_id>:<new_public_key_hex>`, d7c's
+    message, with the old key, and verifies that signature under the old public key before it
+    prints anything.
+  - **Outputs.** On stdout, in `env` form, three lines an `EnvironmentFile` reads as they stand:
+
+    ```
+    # journal key rotation: old <old key id> -> new <new key id> <new public key hex>
+    OML_JOURNAL__PREVIOUS_PUBLIC_KEY=<64 hex>
+    OML_JOURNAL__PREVIOUS_KEY_CROSS_SIG=<128 hex>
+    ```
+
+    `toml` prints the same comment and a `[journal]` table with `previous_public_key` and
+    `previous_key_cross_sig`; `json` prints `{old_key_id, old_public_key, new_key_id,
+    new_public_key, previous_public_key, previous_key_cross_sig}`. On stderr, one line names the
+    next step: "Set both settings for the server, run oml doctor --journal-key --rotation <file>
+    against the running server, then install the new keyring and restart."
+  - **What it never prints.** A private key, old or new, on any stream, in any format or error. An
+    error names the file and the fault, never the file's content. The only file it writes is a new
+    keyring that did not exist.
+  - **What it refuses**, exiting 1 with the reason on stderr and nothing on stdout:
+    `keyring_unreadable` (a keyring file missing or unreadable); `keyring_permissions` (a keyring
+    file group or others can read, as the lead refuses one, ADR-0023 d4); `keyring_corrupt` (not
+    64 hex characters); `new_key_ambiguous` (both or neither of `--new-keyring` and
+    `--new-public-key`); `public_key_invalid` (not 64 hex characters, or not an Ed25519 point);
+    `same_key` (the new key is the old one). A usage error exits 2.
+  - *Rejected:* a server route that signs with the old key, which needs the old private key on the
+    server (d7c's rejected alternative); and output that omits the new public key, which leaves
+    the pre-flight unable to check that the cross-signature names it.
+- **d7i — The pre-flight: `oml doctor --journal-key` and the rehearsal.**
+  - **Who may run it (605-5).** The pre-flight verifies, and writes checkpoints for, every tenant's
+    chain, so it is a deployment's act, never a tenant's. Its routes, `POST
+    /v2/operator/journal-key/verify {rotation?, full}`, `GET
+    /v2/operator/journal-key/verify/{run_id}` and `GET /v2/operator/journal-key`, take the
+    deployment's operator token alone: at each start the lead writes one deployment token beside
+    ADR-0097 answer 13's per-tenant operator tokens, to a 0600 file only root reads, bound to that
+    process start and never printed, logged or journalled. `oml doctor --journal-key`, run as root
+    on the host, reads it. Every bearer key, the `maintenance` and admin keys of every tenant
+    included, and every per-tenant operator token are refused `access.verb_ceiling`, so no tenant
+    learns the deployment's tenant count or another tenant's chain state. This amends ADR-0097
+    answer 13 (a second token, deployment-wide; its note of 2026-12-06, taken by the design lane,
+    for operator confirmation) and leaves d18's list of `maintenance` routes as it is.
+  - **What it is.** Not an admin act: it seals nothing on any chain, journals nothing, and runs
+    while writes are closed. `POST` answers 202 `{run_id}`, and the run's `GET` answers `{state:
+    running | passed | failed, chains: {total, verified}, events_verified, detail}`; tenant ids go
+    to the lead's log alone. One run at a time per deployment: a second is refused
+    `journal.verify_running` (409, retryable). A `full` run starts at most once an hour per
+    process (a placeholder): an earlier one is refused `journal.verify_rate_limited` (429, with
+    `Retry-After`). `oml doctor --journal-key` starts a run, polls it once a second, and prints a
+    progress line and the result.
+  - **Before the restart, against the running server.** `--rotation <file>` reads d7h's output in
+    any of its three forms (605-13): `json` directly, `toml` by its `[journal]` table, and `env` by
+    its two `OML_JOURNAL__` lines; in `toml` and `env` the new key id and public key are read from
+    the comment line. A file it cannot parse, or one with no new public key, is refused by the
+    doctor before any call, naming the line. The run sends `rotation {new_public_key,
+    previous_public_key, previous_key_cross_sig}`. The running lead holds the old key and checks
+    what the restart will: `previous_public_key` is its own key, else `previous_key_mismatch`; the
+    cross-signature verifies under it over the new key's message, else `cross_sig_invalid`; the new
+    key is not its own, else `same_key`; and every tenant's chain verifies from its checkpoint
+    (d7j) to its head under the key in force, else `previous_chain_unverified`. Each tenant it
+    verifies gets its checkpoint written, signed by the running key, so the restart verifies only
+    what was written after the pre-flight.
+  - **After the restart, against the rehearsal.** With no `--rotation`, the run verifies every
+    chain under the key in force, and `GET /v2/operator/journal-key` answers `{key_id,
+    public_key, writes_open, chains: {current, rotated_at_start, refused}, detail}`. The doctor
+    passes when writes are open and no chain is refused. `--full` sends `full: true`, which
+    ignores every checkpoint and verifies each chain from seq 1.
+  - **The deployer's rehearsal (605-3).** Every rehearsal of ADR-0058 d6 restores the dump into a
+    throwaway cluster, boots the new lead on it, runs `oml doctor --journal-key --full` against it,
+    and the live restart waits on its pass. When that check finds a break, the deployer runs `oml
+    doctor --journal-key --full` against the live server too, so the live lead deletes its rows
+    above the break and closes writes (d7j); no restart of the live lead, by the deployer or by
+    hand, comes before that run, since a restart would trust the live row above the break. When
+    the deploy changes the journal key, the rehearsal
+    boots with the new keyring and the two settings the live restart will use, and the pre-flight
+    against the running server runs before the dump, so the dump carries fresh checkpoints. The
+    deployer lives in the operator's repository; this record names its contract.
+  - *Rejected:* a route open to each tenant's `maintenance` or admin key, which exposes the
+    deployment's tenant count and lets any tenant load the lead with full runs; a pre-flight in the
+    CLI that reads the database itself, since the CLI is an HTTP client holding no database
+    credential; and loading the new keyring into the running lead to check it, which puts a second
+    signing key in a running process.
+- **d7j — The verification checkpoint.** It amends d7: every start's chain check, the fork check,
+  d7g's check before a rotation and ADR-0091 d4's former-name read, is one pass per tenant that
+  resumes from the tenant's checkpoint, so its time follows the events written since.
+  - **What is recorded, and where.** One row per tenant in a new table, `journal_verified
+    (tenant_id, seq, head_hash, names_map, signer_key_id, sig, verified_at)`: the chain verified
+    from seq 1 to `seq`, ending at `head_hash`, under the key in force at each seq (d7a), with no
+    former name unmapped by the map whose digest is `names_map`. `sig` is the lead's Ed25519
+    signature, by the key it holds, over `oml-chain-verified/1:<tenant_id>:<seq>:<head_hash
+    hex>:<names_map>`, a message no event and no rotation signs. The lead writes the row when a
+    tenant's check passes, every 100 000 events during a long check (a placeholder for the build
+    to measure), and at each tenant d7i verifies. The write never lowers `seq`, except to replace a
+    row the start ignored or a run invalidated. The row is not an event and seals nothing on a
+    chain, so d7f's writes-open state does not gate it: it records only a prefix just verified, and
+    a start refused after verifying part of a chain keeps that part for the next start.
+  - **How it is trusted (605-2, 605-12).** A start uses a row only when all three hold:
+    - its `sig` verifies under the lead's key, at any `seq`; or under the configured
+      `journal.previous_public_key`, and then only when `seq` is below the seq of the tenant's
+      `system.signing_key_rotated` that names that key as old, or when the chain holds no such
+      rotation yet. A retired key vouches for nothing it did not sign;
+    - its `seq` is at most the stored head's;
+    - the stored event at `seq` hashes to `head_hash`, recomputed from its bytes.
+
+    The start then verifies from `seq + 1` to the head, and after the tenant passes rewrites the
+    row under the lead's key. A row trusted by those three checks whose `names_map` is not the
+    running map's still spares the prefix its signature and hash checks, and the prefix is read for
+    former names only. Any other row is ignored: the tenant is verified from seq 1, and the log
+    names the reason (`journal_checkpoint_ignored`, `signature_unknown`, `retired_key`,
+    `beyond_head` or `hash_mismatch`). An ignored row refuses nothing by itself; it costs a full
+    check.
+  - **A detected break invalidates the rows above it, and closes writes (605-4).** A start, a
+    pre-flight or a `--full` run that finds tenant T's chain failing at seq `s` deletes T's row
+    when its `seq` is `s` or above, in the same transaction as the finding, and writes a row only
+    below `s`. On the running server the run closes writes through d7f's one state, with cause
+    `fork_check_failed` and the detail `chain_unverified`, so the lead never signs on top of a chain
+    it knows fails (d7); the doctor's `journal.chain_unverified` is `critical`, and writes reopen
+    only at a start whose check passes.
+  - **What it does not catch.** An in-place change to an event below the checkpoint, by a role
+    that passes `journal_guard` (the owner role), is no longer read by the start. The `--full` run
+    on every rehearsal (d7i) and `oml audit verify-chain` over an export find it, and finding it
+    invalidates the row as above.
+  - **Resume and progress.** A start stopped during a check resumes from the last row written, in
+    that tenant and every other. The start log has `journal_verify_progress {tenant, from_seq,
+    verified_seq, head_seq}` every 10 seconds of a tenant's check (a placeholder),
+    `journal_verify_tenant {tenant, from_seq, head_seq, events, ms, checkpoint: used | none |
+    ignored}` per tenant, and `journal_verify_done {tenants, events, ms}`.
+  - **What failure looks like.** A chain that fails from its checkpoint fails as d7, d7d and d7g
+    say. A row that cannot be written logs `journal_checkpoint_write_failed` and changes nothing
+    else; the next start verifies more.
+  - **Twin and restore.** The table is excluded from the twin (ADR-0090 d4): a rebuilt database has
+    no checkpoint, and its first start verifies every chain in full. A dump carries its rows, and
+    they still verify against the restored events.
+  - *Rejected:* unsigned resume points, which let anyone who writes the database skip a tampered
+    prefix; a checkpoint journalled as an event, which grows every chain at every start and needs
+    writes open, which a refused start does not have; and checkpoints at a rotation's start only,
+    which leaves every other start reading every chain in full.
+- **d7k — The banner and the remedy text.** While writes are closed:
+  - every answer the lead serves, authenticated or not, carries the header `OML-Writes-Closed:
+    <cause>; detail=<detail>`, following the `OML-` casing of `OML-Acting-Key`, with `; detail=…`
+    left out when the detail is null (605-14). The state is public on `/readyz` already. The
+    console reads the header off the reads it makes already, so no page spends a call on it;
+  - each refused write's `system.unavailable` keeps `details.reason: fork_check_failed` and adds
+    `details.cause` (`fork_check_failed` or `journal_key_changed`), `details.detail` (d7d's, d7g's
+    or d7j's detail, or null) and `details.remedy`, the sentence below; an MCP tool error carries
+    the same `details`;
+  - every console page that reads the API, personal and administration, shows a banner above the
+    header bars, rendered by the server with no script, `role="status"`, in the existing warning
+    notice style: the heading "Writes are paused on this server", the sentence below, and the
+    detail code. The sign-in and sign-out pages read nothing from the API and show no banner; a
+    refused sign-in or form post shows the sentence from the error;
+  - `oml doctor` prints the same sentence under `fork_check` and `journal.key_changed`.
+
+  | Cause and detail | The sentence |
+  |---|---|
+  | `fork_check_failed` | Writes are paused: the stored journal does not match its last signed head. Reading continues. The operator follows the runbook "Fork check failing" before any restart. |
+  | `fork_check_failed`, `chain_unverified` | Writes are paused: a check of the journal found an event that does not verify. Reading continues. The operator runs `oml audit verify-chain` to find the first event that fails, and restores from a backup taken before it. |
+  | `journal_key_changed`, `no_previous_key` | Writes are paused: the journal signing key changed and the previous key is not set. Reading continues. The operator runs `oml admin journal-key rotate` with the old keyring, sets the two settings it prints, and restarts the server. |
+  | `journal_key_changed`, `previous_key_mismatch` | Writes are paused: the previous journal key that is set did not sign this journal. Reading continues. The operator sets `journal.previous_public_key` to the key that signed it, or restores that keyring, and restarts the server. |
+  | `journal_key_changed`, `cross_sig_invalid` | Writes are paused: the previous journal key's cross-signature is missing or does not name the current key. Reading continues. The operator runs `oml admin journal-key rotate` again for the current keyring, sets both settings it prints, and restarts the server. |
+  | `journal_key_changed`, `previous_chain_unverified` | Writes are paused: the journal does not verify under the previous key, so the new key does not sign on it. Reading continues. The operator runs `oml audit verify-chain` to find the first event that fails, and restores from a backup taken before it. |
+
+  - *Rejected:* a banner read from `/readyz` on each page, which adds a call to every render; and
+    replacing `details.reason`, which changes a field clients read today for no gain.
+
+**Doctor lines.** `journal.key_changed` (as today, with d7k's sentence); `journal.verify` (the
+last run's result and counts, from d7i); `journal.chain_unverified` (`critical`: a run found a
+failing event and closed writes, d7j); `journal.checkpoint_ignored` (warning: rows ignored at the
+last start, by reason); `journal.checkpoint_behind` (information: the most events any tenant's
+chain holds past its checkpoint); `journal.checkpoint_write_failed` (warning). The journal lines
+that read the operator routes print only when the doctor runs as root on the host.
+
+**Bottleneck register.** A start's chain check costs the events written since each tenant's
+checkpoint, and the whole chain for a tenant with none, after a rebuild, or when a row is ignored or
+invalidated. The checkpoint costs one row write per tenant per start, and one per 100 000 events
+during a long check. A changed former-name map reads every prefix once, for names only. d7i's run
+reads what a start reads, on the running server, while it serves; a `full` run is held to one an
+hour.
+
+**Tests by sentence.** Each red first:
+`the_rotate_helper_prints_both_settings_and_never_a_private_key`,
+`the_rotate_helpers_cross_signature_is_the_one_the_lead_verifies`,
+`the_rotate_helper_refuses_a_keyring_others_can_read`,
+`the_rotate_helper_refuses_the_old_key_as_the_new_one`,
+`the_rotate_helper_never_overwrites_an_existing_new_keyring`,
+`the_doctor_reads_each_of_the_helpers_three_forms_with_the_env_forms_new_key_from_its_comment`,
+`the_preflight_refuses_every_tenants_bearer_keys_and_per_tenant_operator_tokens`,
+`a_second_full_run_within_the_hour_is_refused_rate_limited`,
+`the_preflight_runs_while_writes_are_closed_and_journals_nothing`,
+`the_preflight_refuses_a_previous_key_that_is_not_the_running_key`,
+`the_preflight_names_previous_chain_unverified_on_a_tampered_chain_and_journals_nothing`,
+`the_preflight_writes_each_verified_tenants_checkpoint`,
+`a_start_verifies_only_the_events_after_a_trusted_checkpoint`,
+`a_checkpoint_signed_by_an_unknown_key_is_ignored_and_the_chain_is_verified_in_full`,
+`a_checkpoint_signed_by_the_previous_key_past_its_rotation_is_ignored`,
+`a_checkpoint_whose_event_hash_differs_is_ignored`,
+`a_checkpoint_with_another_names_map_is_still_checked_for_signature_and_hash`,
+`a_run_that_finds_a_failing_event_deletes_the_checkpoint_above_it`,
+`a_run_on_the_running_server_that_finds_a_failing_event_closes_writes`,
+`a_rehearsal_break_runs_the_full_check_against_the_live_server_before_any_restart`,
+`a_start_stopped_mid_check_resumes_from_its_last_checkpoint`,
+`a_changed_former_name_map_reads_the_prefix_for_names_without_verifying_signatures`,
+`a_full_verify_ignores_every_checkpoint`,
+`every_answer_carries_the_writes_closed_header_while_writes_are_closed`,
+`the_writes_closed_header_leaves_out_a_null_detail`,
+`a_refused_write_carries_the_remedy_for_its_detail`,
+`every_console_page_that_reads_the_api_shows_the_writes_paused_banner_with_the_remedy`.
+
+#### Decided by the operator on 2026-12-06
+
+The operator accepted each recommendation of 2026-12-05; d7h to d7k take each one.
+
+1. **The checkpoint serves every start (d7j),** not only a rotation's, which amends d7's full check
+   at each start; `--full` runs on each rehearsal. The cost stands: an owner-role edit below a
+   checkpoint goes unseen until the next full check.
+2. **The helper keeps the name `oml admin journal-key rotate`,** though it needs no admin key and
+   contacts no server.
+3. **The helper creates the new keyring when it does not exist (d7h);** `--new-public-key` covers
+   a key made elsewhere.
+4. **The pre-flight writes checkpoints on the running server, signed by the old key (d7i),** so
+   the restart verifies only what was written since.
+5. **A full check runs on each rehearsal (`--full` on the copy) and on demand,** with no scheduled
+   full check on the running server; a `full` run on demand is held to one an hour.
+6. **The banner shows to every person, not only to admins (d7k).**
