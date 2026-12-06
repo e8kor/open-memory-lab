@@ -51,6 +51,7 @@ export {
   ExportError,
   FAMILIES,
   IdempotencyError,
+  JournalError,
   WorkspaceImportError,
   LifecycleError,
   MemoryStateError,

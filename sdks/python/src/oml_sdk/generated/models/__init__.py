@@ -242,6 +242,9 @@ from .investigation import Investigation
 from .investigation_state import InvestigationState
 from .journal_event import JournalEvent
 from .journal_event_payload import JournalEventPayload
+from .journal_key_run import JournalKeyRun
+from .journal_key_run_chains import JournalKeyRunChains
+from .journal_key_run_state import JournalKeyRunState
 from .keep_erasure_notice_body import KeepErasureNoticeBody
 from .keep_relinked_key_response_200 import KeepRelinkedKeyResponse200
 from .key import Key
@@ -321,6 +324,23 @@ from .notice_detail import NoticeDetail
 from .notice_kind import NoticeKind
 from .o_auth_error import OAuthError
 from .o_auth_error_error import OAuthErrorError
+from .operator_journal_key_response_200 import OperatorJournalKeyResponse200
+from .operator_journal_key_response_200_chains import (
+    OperatorJournalKeyResponse200Chains,
+)
+from .operator_journal_key_response_200_checkpoints import (
+    OperatorJournalKeyResponse200Checkpoints,
+)
+from .operator_journal_key_response_200_checkpoints_ignored import (
+    OperatorJournalKeyResponse200CheckpointsIgnored,
+)
+from .operator_journal_key_verify_body import OperatorJournalKeyVerifyBody
+from .operator_journal_key_verify_body_rotation import (
+    OperatorJournalKeyVerifyBodyRotation,
+)
+from .operator_journal_key_verify_response_202 import (
+    OperatorJournalKeyVerifyResponse202,
+)
 from .operator_recover_body import OperatorRecoverBody
 from .operator_recover_response_202 import OperatorRecoverResponse202
 from .operator_recover_response_202_mail import OperatorRecoverResponse202Mail
@@ -354,6 +374,7 @@ from .public_flag import PublicFlag
 from .ratify_release_body import RatifyReleaseBody
 from .ready import Ready
 from .ready_checks import ReadyChecks
+from .ready_deployment_token import ReadyDeploymentToken
 from .ready_operator_tokens import ReadyOperatorTokens
 from .ready_scan_type_0 import ReadyScanType0
 from .ready_status import ReadyStatus
@@ -866,6 +887,9 @@ __all__ = (
     "InvestigationState",
     "JournalEvent",
     "JournalEventPayload",
+    "JournalKeyRun",
+    "JournalKeyRunChains",
+    "JournalKeyRunState",
     "KeepErasureNoticeBody",
     "KeepRelinkedKeyResponse200",
     "Key",
@@ -943,6 +967,13 @@ __all__ = (
     "NoticeKind",
     "OAuthError",
     "OAuthErrorError",
+    "OperatorJournalKeyResponse200",
+    "OperatorJournalKeyResponse200Chains",
+    "OperatorJournalKeyResponse200Checkpoints",
+    "OperatorJournalKeyResponse200CheckpointsIgnored",
+    "OperatorJournalKeyVerifyBody",
+    "OperatorJournalKeyVerifyBodyRotation",
+    "OperatorJournalKeyVerifyResponse202",
     "OperatorRecoverBody",
     "OperatorRecoverResponse202",
     "OperatorRecoverResponse202Mail",
@@ -970,6 +1001,7 @@ __all__ = (
     "RatifyReleaseBody",
     "Ready",
     "ReadyChecks",
+    "ReadyDeploymentToken",
     "ReadyOperatorTokens",
     "ReadyScanType0",
     "ReadyStatus",

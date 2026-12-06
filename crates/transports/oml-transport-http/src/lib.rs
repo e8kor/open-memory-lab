@@ -27,6 +27,7 @@ mod federation;
 mod fixes;
 mod gates;
 mod imports;
+pub mod journal_key;
 mod json_members;
 pub mod mcp;
 mod metering;
@@ -247,6 +248,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/admin/acts/{act}/settle"),
     ("POST", "/v2/operator/tenants/{tenant}/acts/{act}/settle"),
     ("POST", "/v2/operator/tenants/{tenant}/recover"),
+    ("POST", "/v2/operator/journal-key/verify"),
+    ("GET", "/v2/operator/journal-key/verify/{run_id}"),
+    ("GET", "/v2/operator/journal-key"),
     ("GET", "/v2/review/fixes"),
     ("GET", "/v2/review/releases"),
     ("GET", "/v2/review/withdrawals"),
@@ -386,6 +390,12 @@ pub struct ApiState<J, S, C, I, Sc> {
     /// 14), and what it did since the start.
     mailer: Option<Arc<dyn oml_app::ports::Mailer>>,
     mail_health: Arc<operator::MailHealth>,
+    /// The deployment token this start wrote (the note of 2026-12-06 on
+    /// ADR-0097 answer 13); none, and the journal-key routes refuse every
+    /// call.
+    deployment: Arc<journal_key::DeploymentToken>,
+    /// The journal-key pre-flight's runs and its verifier (ADR-0002 d7i).
+    journal_runs: Arc<journal_key::JournalKeyRuns>,
 }
 
 impl<J: Clone, S, C, I, Sc> Clone for ApiState<J, S, C, I, Sc> {
@@ -408,6 +418,8 @@ impl<J: Clone, S, C, I, Sc> Clone for ApiState<J, S, C, I, Sc> {
             operator: Arc::clone(&self.operator),
             mailer: self.mailer.clone(),
             mail_health: Arc::clone(&self.mail_health),
+            deployment: Arc::clone(&self.deployment),
+            journal_runs: Arc::clone(&self.journal_runs),
         }
     }
 }
@@ -642,6 +654,9 @@ where
                 post(Self::operator_settle_route)
             }
             ("POST", "/v2/operator/tenants/{tenant}/recover") => post(Self::operator_recover_route),
+            ("POST", "/v2/operator/journal-key/verify") => post(Self::journal_key_verify_route),
+            ("GET", "/v2/operator/journal-key/verify/{run_id}") => get(Self::journal_key_run_route),
+            ("GET", "/v2/operator/journal-key") => get(Self::journal_key_status_route),
             ("GET", "/v2/review/fixes") => get(Self::review_fixes_route),
             ("GET", "/v2/review/releases") => get(Self::review_releases_route),
             ("GET", "/v2/review/withdrawals") => get(Self::review_withdrawals_route),
@@ -726,6 +741,8 @@ where
             operator: Arc::default(),
             mailer: None,
             mail_health: Arc::default(),
+            deployment: Arc::default(),
+            journal_runs: Arc::default(),
         }
     }
 
@@ -769,6 +786,25 @@ where
     #[must_use]
     pub fn with_operator_tokens(mut self, tokens: operator::OperatorTokens) -> Self {
         self.operator = Arc::new(tokens);
+        self
+    }
+
+    /// The deployment token the start wrote (the note of 2026-12-06 on
+    /// ADR-0097 answer 13): the journal-key routes admit it alone.
+    #[must_use]
+    pub fn with_deployment_token(mut self, token: journal_key::DeploymentToken) -> Self {
+        self.deployment = Arc::new(token);
+        self
+    }
+
+    /// The journal verifier the pre-flight and status routes run (ADR-0002
+    /// d7i); without it they answer `system.unavailable`.
+    #[must_use]
+    pub fn with_journal_verifier(
+        mut self,
+        verifier: Arc<dyn journal_key::JournalVerifier>,
+    ) -> Self {
+        self.journal_runs = Arc::new(journal_key::JournalKeyRuns::new(verifier));
         self
     }
 
@@ -856,6 +892,15 @@ where
                 // journal key the start journalled no rotation for
                 // (ADR-0002, the amendment of 2026-12-03, d7d).
                 "journal_key": st.journal_key.unwrap_or("ok"),
+                // Doctor's fork_check line reads it: a journal check on the
+                // running server found an event that does not verify and
+                // closed writes (ADR-0002 d7j).
+                "journal_chain": match st.fork_check_ok.closed() {
+                    Some(closed) if closed.detail == Some(journal_key::CHAIN_UNVERIFIED) => {
+                        journal_key::CHAIN_UNVERIFIED
+                    }
+                    _ => "ok",
+                },
             },
             // Ready or not, the probe names the build it belongs to.
             "build": st.build.to_json(),
@@ -874,6 +919,10 @@ where
             // operator.token_unwritten reads it (ADR-0097 d19; answer 13).
             // No count: the probe answers anyone.
             "operator_tokens": st.operator.state(),
+            // Whether this start wrote its deployment token: doctor's
+            // operator.deployment_token_unwritten reads it (the note of
+            // 2026-12-06 on ADR-0097 answer 13).
+            "deployment_token": st.deployment.state(),
             // The claim formats this build serves and the adapters that
             // derive their search text: doctor's formats line reads them
             // (ADR-0056 d14).

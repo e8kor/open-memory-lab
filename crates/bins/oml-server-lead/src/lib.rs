@@ -10,6 +10,7 @@
 #[cfg(feature = "e2e-sign-in")]
 pub mod e2e;
 pub mod host;
+pub mod journal_verify;
 pub mod objects;
 pub mod otlp;
 pub mod timed;
@@ -1828,33 +1829,121 @@ pub async fn journal_key_at_start(
     tenants: &[Uuid],
     previous: Option<oml_app::app::PreviousJournalKey>,
 ) -> Result<(), (oml_app::app::JournalKeyRefusal, String)> {
+    journal_key_at_start_counted(store, signing_key, tenants, previous)
+        .await
+        .0
+}
+
+/// [`journal_key_at_start`], with what the start found of each chain for
+/// the journal-key status route (ADR-0002 d7i). A chain whose head the
+/// previous key signed is verified from its checkpoint under that key
+/// before its rotation is sealed (d7g, d7j), so a start after a pre-flight
+/// reads only what was written since.
+pub async fn journal_key_at_start_counted(
+    store: &PgStore,
+    signing_key: &SigningKey,
+    tenants: &[Uuid],
+    previous: Option<oml_app::app::PreviousJournalKey>,
+) -> (
+    Result<(), (oml_app::app::JournalKeyRefusal, String)>,
+    journal_verify::KeyChains,
+) {
     let app = lead_app(store, signing_key.clone());
+    let mut chains = journal_verify::KeyChains::default();
     let mut refused: Option<oml_app::app::JournalKeyRefusal> = None;
     let mut details = Vec::new();
     for tenant_id in tenants {
-        match app
-            .journal_key_at_start(*tenant_id, previous.as_ref())
-            .await
-        {
-            Ok(Ok(oml_app::app::JournalKeyOutcome::Rotated)) => tracing::warn!(
-                event = "journal_key_rotated",
-                tenant = %tenant_id,
-                "the journal key changed: system.signing_key_rotated journalled, cross-signed by the previous key"
-            ),
-            Ok(Ok(oml_app::app::JournalKeyOutcome::Current)) => {}
+        let verified = previous_chain_verified(store, signing_key, *tenant_id, previous).await;
+        let outcome = match verified {
+            Err(refusal) => Ok(Err(refusal)),
+            Ok(verified) => {
+                app.journal_key_at_start_verified(*tenant_id, previous.as_ref(), verified)
+                    .await
+            }
+        };
+        match outcome {
+            Ok(Ok(oml_app::app::JournalKeyOutcome::Rotated)) => {
+                chains.rotated_at_start += 1;
+                tracing::warn!(
+                    event = "journal_key_rotated",
+                    tenant = %tenant_id,
+                    "the journal key changed: system.signing_key_rotated journalled, cross-signed by the previous key"
+                );
+            }
+            Ok(Ok(oml_app::app::JournalKeyOutcome::Current)) => chains.current += 1,
             Ok(Err(refusal)) => {
+                chains.refused += 1;
                 refused.get_or_insert(refusal);
                 details.push(format!("tenant {tenant_id}: {}", refusal.as_str()));
             }
             Err(e) => {
+                chains.refused += 1;
                 refused.get_or_insert(oml_app::app::JournalKeyRefusal::PreviousKeyMismatch);
                 details.push(format!("tenant {tenant_id}: chain head unread: {e}"));
             }
         }
     }
-    match refused {
+    let result = match refused {
         None => Ok(()),
         Some(refusal) => Err((refusal, details.join("; "))),
+    };
+    (result, chains)
+}
+
+/// d7g's check before a rotation, from the tenant's checkpoint (d7j): where
+/// the head is the previous key's and its cross-signature names the lead's
+/// key, the chain verified under the previous key and the rotations in it,
+/// its head the answer; `None` where no rotation is due or the check could
+/// not read the chain, which the app's start then reads whole; and
+/// `previous_chain_unverified` where it found an event that does not
+/// verify, which deletes the checkpoint above it.
+async fn previous_chain_verified(
+    store: &PgStore,
+    signing_key: &SigningKey,
+    tenant_id: Uuid,
+    previous: Option<oml_app::app::PreviousJournalKey>,
+) -> Result<Option<oml_app::domain::ChainHead>, oml_app::app::JournalKeyRefusal> {
+    use oml_app::ed25519_dalek::Verifier as _;
+    use oml_app::ports::JournalStore as _;
+    let Some(previous) = previous else {
+        return Ok(None);
+    };
+    let Ok(Some(head)) = store.chain_head(tenant_id).await else {
+        return Ok(None);
+    };
+    let Ok(page) = store.events_range(tenant_id, head.seq, 1).await else {
+        return Ok(None);
+    };
+    let Some(event) = page.into_iter().find(|e| e.envelope.seq == head.seq) else {
+        return Ok(None);
+    };
+    let lead = signing_key.verifying_key();
+    let cross_signed = previous.cross_sig.is_some_and(|sig| {
+        oml_app::domain::verify_rotation_cross_sig(&previous.public_key, &lead, &sig).is_ok()
+    });
+    if lead.verify(&event.signed_bytes, &event.sig).is_ok()
+        || previous
+            .public_key
+            .verify(&event.signed_bytes, &event.sig)
+            .is_err()
+        || !cross_signed
+    {
+        return Ok(None);
+    }
+    let verifier =
+        journal_verify::ChainVerifier::new(store, signing_key, Some(previous.public_key));
+    let check = verifier
+        .check_tenant(
+            tenant_id,
+            &KeySet::new(vec![previous.public_key]),
+            false,
+            None,
+        )
+        .await;
+    match check.result {
+        Ok(verified) => Ok(Some(verified)),
+        Err(journal_verify::ChainFailure::Unread(_)) => Ok(None),
+        Err(_) => Err(oml_app::app::JournalKeyRefusal::PreviousChainUnverified),
     }
 }
 
@@ -2694,6 +2783,8 @@ pub struct LeadStart {
     /// The recall meter's queue, which `main` writes out at a graceful stop
     /// (ADR-0071 d8).
     pub recall_meter: Arc<oml_pg::recall_meter::PgRecallMeter>,
+    /// Each tenant's chain check, from its checkpoint (ADR-0002 d7j).
+    pub journal_checks: Vec<journal_verify::TenantCheck>,
 }
 
 /// How long a graceful stop waits for the recall meter's writer: the
@@ -2890,9 +2981,33 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
     // A chain whose head an earlier key signed gets its rotation before the
     // fork check reads it; one that cannot fails the check, named
     // (ADR-0002, the amendment of 2026-12-03, d7b to d7d).
-    let journal_key = journal_key_at_start(store, &signing_key, &tenants, previous_key).await;
-    let (fork_check, former_names) =
-        startup_journal_checks(store, signing_key.verifying_key(), &tenants).await;
+    let (journal_key, key_chains) =
+        journal_key_at_start_counted(store, &signing_key, &tenants, previous_key).await;
+    // Every chain from its trusted checkpoint (ADR-0002 d7j). A start
+    // refused journal_key_changed reads every chain whole and touches no
+    // checkpoint, so the rows a pre-flight wrote under the previous key
+    // still serve the start that has the settings.
+    let checks = if journal_key.is_ok() {
+        journal_verify::startup_checks(
+            &journal_verify::ChainVerifier::new(
+                store,
+                &signing_key,
+                previous_key.map(|p| p.public_key),
+            ),
+            &tenants,
+        )
+        .await
+    } else {
+        let (fork, former_names) =
+            startup_journal_checks(store, signing_key.verifying_key(), &tenants).await;
+        journal_verify::JournalChecks {
+            fork,
+            former_names,
+            stats: journal_verify::CheckpointStats::default(),
+            tenants: Vec::new(),
+        }
+    };
+    let (fork_check, former_names) = (checks.fork.clone(), checks.former_names.clone());
     let fork_check = match &journal_key {
         Ok(()) => fork_check,
         Err((refusal, detail)) => {
@@ -2926,6 +3041,13 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
             "a tenant's default search pipeline is not in search.enabled: its recalls naming no pipeline run the deployment's default, marked search.fallback tenant_default_unserved"
         );
     }
+    let journal_verifier = journal_verify::LeadJournalVerifier::new(
+        store.clone(),
+        signing_key.clone(),
+        previous_key.map(|p| p.public_key),
+        key_chains,
+        checks.stats.clone(),
+    );
     let app = lead_app(store, signing_key)
         .with_brief_max_tokens(brief_max_tokens)
         .with_search(search);
@@ -3080,6 +3202,33 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
         },
     };
     let state = state.with_operator_tokens(tokens);
+    // The deployment token of this start, beside the tenants' (the note of
+    // 2026-12-06 on ADR-0097 answer 13): never printed, logged or
+    // journalled; the journal-key routes admit it alone (ADR-0002 d7i).
+    let state = match &host.token_dir {
+        None => state,
+        Some(dir) => match host::write_deployment_token(dir) {
+            Ok(token) => {
+                tracing::info!(
+                    event = "deployment_token_written",
+                    dir = %dir.display(),
+                    "the deployment token written, 0600"
+                );
+                state.with_deployment_token(token)
+            }
+            Err(reason) => {
+                tracing::error!(
+                    event = host::EVENT_DEPLOYMENT_TOKEN_WRITE_FAILED,
+                    reason = %reason,
+                    "DEPLOYMENT TOKEN NOT WRITTEN — the journal-key routes accept no caller until a start writes it (operator.token_dir)"
+                );
+                state.with_deployment_token(
+                    oml_transport_http::journal_key::DeploymentToken::failed(),
+                )
+            }
+        },
+    };
+    let state = state.with_journal_verifier(Arc::new(journal_verifier));
     let state = match host.mailer {
         Some(mailer) => state.with_mailer(mailer),
         None => state,
@@ -3103,6 +3252,7 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
         enrollment_token,
         router,
         recall_meter,
+        journal_checks: checks.tenants,
     })
 }
 

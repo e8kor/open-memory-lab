@@ -46,6 +46,7 @@ crates/adapters/oml-lake/src/query.rs  # the physical column workarea_id, and wo
 crates/adapters/oml-lake/tests/column_mapping_spike.rs  # the spike that decided d7 names the column it tried to rename (d7)
 crates/bins/oml-server-lead/tests/http_api.rs  # the PoC chains and schema are seeded in the names a PoC deployment holds (d6, d11)
 crates/bins/oml-server-lead/tests/recall_approver.rs  # runs migration 0044's fill, which names held_by, over the renamed schema (d6, d11)
+crates/bins/oml-server-lead/tests/journal_verify.rs  # a former name is written into a stored event, so the names read of the prefix is proved to find it (d4, d11)
 # Docs: quotations keep their words, branch names are instance names, and the "former name" notes name what was renamed (d10, d11).
 docs/adr/ADR-0010-roles-and-keys.md | **Dreamer as two separate roles  # the rejected alternative keeps the role's name when it was weighed (d11)
 docs/adr/ADR-0018-the-documentation-set.md | (former name, ADR-0091)  # the vocabulary table's never column names the former words (d1, d13)

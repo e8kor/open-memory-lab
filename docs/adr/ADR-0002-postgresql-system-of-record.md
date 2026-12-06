@@ -447,6 +447,59 @@ The operator accepted each recommendation of 2026-12-05; d7h to d7k take each on
    full check on the running server; a `full` run on demand is held to one an hour.
 6. **The banner shows to every person, not only to admins (d7k).**
 
+#### Note of 2026-12-06: the build's readings of d7i and d7j (taken by the build lane, for operator confirmation)
+
+The checkpoint, the pre-flight's server half and the deployment token were built from d7i, d7j and
+ADR-0097's note of 2026-12-06 (#604). Where those were silent the build took the readings below,
+each **taken by the build lane, for operator confirmation**.
+
+- **B1 — `names_map` is a digest of the map's rules.** The former-name map is code, so its digest
+  is SHA-256 over a text naming the rules it reads (`oml-former-names: ADR-0091 d4 rules 1-6;
+  ADR-0093 d4 rule 7`) and each former event type with its successor; a change to the map's rules
+  changes that text. *Alternative:* the build's version, which would read every prefix for names
+  at every upgrade.
+- **B2 — A row claims no unmapped name.** A tenant whose chain holds a former name the map does
+  not cover gets its row with `names_map` `unmapped:<digest>`, never the running digest, so the
+  next start reads its prefix for names again and the start's former-names check keeps failing
+  until the map covers it.
+- **B3 — The key in force is read from the chain's rotations alone.** 0099 adds a partial index,
+  `journal_rotations`, on each chain's `system.signing_key_rotated` events, so a check that
+  resumes reads the key in force at each seq without reading the prefix. Building it reads
+  `journal` once under a SHARE lock at the migration. *Alternative:* reading every prefix for its
+  rotations, which d7j's cost rules out.
+- **B4 — The checkpoint's event is verified again.** A check that resumes verifies the event at
+  the row's `seq` under the key in force there as well as every event after it, so a chain that
+  mixes keys at the checkpoint with no rotation between still fails (d7a).
+- **B5 — A start refused `journal_key_changed` touches no checkpoint.** It reads every chain whole,
+  as before d7j, and neither writes nor deletes a row, so the rows a pre-flight wrote under the
+  previous key still serve the start that has the settings.
+- **B6 — The journal-key routes' refusals.** A request that sends any `Authorization` header, a
+  key sent beside the deployment token included, or a tenant's operator token, is
+  `access.verb_ceiling` with `details.reason` `deployment_token_only`; no token is `auth.missing`;
+  a start that wrote no deployment token admits no caller, `auth.invalid`
+  `deployment_token_unwritten`; any other token is `auth.invalid` `operator_token`.
+- **B7 — What the status route and the run add.** `GET /v2/operator/journal-key` also answers
+  `checkpoints {ignored, behind, write_failed}`, the start's counts the doctor's
+  `journal.checkpoint_*` lines read, and `last_run`; `detail` is `chain_unverified` after a run
+  closed writes, else the start's journal key refusal, else null. A run's `detail` is
+  `previous_key_mismatch`, `cross_sig_invalid`, `same_key`, `previous_chain_unverified` (a break
+  found with `rotation`), `chain_unverified` (one found without) or `journal_unread` (the store
+  could not be read, which closes nothing). A tenants row with no chain counts as a break. The
+  lead answers its last 16 runs. A `full` run's hour counts from its start, whatever it finds.
+- **B8 — `oml doctor --journal-key` runs the journal check alone.** It reads the deployment token
+  from `--token-dir` or `OML_OPERATOR__TOKEN_DIR`, prints a progress line when the counts move,
+  and exits 1 unless the run passed and, with no `--rotation`, writes are open and no chain is
+  refused; the rest of doctor runs without the flag, which now warns
+  `operator.deployment_token_unwritten` from `/readyz`'s `deployment_token`.
+- **B9 — `/readyz` names a run's break.** A run that closes writes closes them through the one
+  writes-open state with cause `fork_check_failed` and detail `chain_unverified`, and `/readyz`
+  adds `checks.journal_chain`, `ok` or `chain_unverified`, beside `fork_check` (still `failed`), so
+  plain `oml doctor`'s `fork_check` line prints d7k's `chain_unverified` sentence.
+
+Built by another lane (#606): d7h's helper and d7k's banner and remedy text. Not built here: the
+deployer's rehearsal of d7i (605-3), which lives in the operator's repository; the test
+`a_rehearsal_break_runs_the_full_check_against_the_live_server_before_any_restart` belongs there.
+
 #### Readings of 2026-12-06, taken by the build lane, for operator confirmation
 
 The build of d7h and d7k (#604) took these readings where the text is silent:

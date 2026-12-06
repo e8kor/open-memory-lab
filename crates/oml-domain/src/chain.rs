@@ -267,8 +267,23 @@ impl KeySchedule {
     /// [`VerifyError::RotationInvalid`] and [`VerifyError::KeyUnconfirmed`].
     pub fn build(events: &[SignedEnvelope], keys: &KeySet) -> Result<Self, VerifyError> {
         let first = events.first().ok_or(VerifyError::Empty)?;
-        let rotations = events
-            .iter()
+        Self::build_from(first, events.iter(), keys)
+    }
+
+    /// [`Self::build`] from `rotations`, every `system.signing_key_rotated`
+    /// event of the chain (other events are passed over), and `first`, the
+    /// event whose key a chain with no rotation is found by: the schedule a
+    /// window of the chain verifies under, its rotations read apart from it
+    /// (ADR-0002 d7j).
+    ///
+    /// # Errors
+    /// As [`Self::build`].
+    pub fn build_from<'a>(
+        first: &SignedEnvelope,
+        rotations: impl Iterator<Item = &'a SignedEnvelope>,
+        keys: &KeySet,
+    ) -> Result<Self, VerifyError> {
+        let rotations = rotations
             .filter(|e| e.envelope.event_type == event_types::SYSTEM_SIGNING_KEY_ROTATED)
             .map(rotation_of)
             .collect::<Result<Vec<_>, _>>()?;
@@ -288,7 +303,7 @@ impl KeySchedule {
         };
         let mut spans = vec![KeySpan {
             key: head.old,
-            from_seq: first.envelope.seq,
+            from_seq: first.envelope.seq.min(head.seq),
             until_seq: None,
         }];
         for r in &rotations {
@@ -476,6 +491,109 @@ pub fn verify_chain(
         return Err(VerifyError::HeadMismatch);
     }
     Ok(head)
+}
+
+/// The chain-format.md procedure over one window of a chain (ADR-0002 d7j):
+/// `window` is contiguous in seq and starts either at the genesis event
+/// (seq 1, checked as step 2 checks it) or at an event already verified,
+/// the checkpoint's, whose own link to the event before it is not read.
+/// Every event of the window, its first included, verifies under the key in
+/// force at its seq, as the schedule `rotations` bound it: every
+/// `system.signing_key_rotated` of the chain up to the head, read apart from
+/// the window, each one inside the window the same event the window holds.
+/// Answers the window's last event as a head; the caller compares it with
+/// the stated head when the window ends there.
+///
+/// # Errors
+/// [`VerifyError::Empty`], the step that failed, and
+/// [`VerifyError::RotationInvalid`] when a rotation read apart is not the
+/// window's event at its seq.
+pub fn verify_chain_window(
+    rotations: &[SignedEnvelope],
+    window: &[SignedEnvelope],
+    keys: &KeySet,
+) -> Result<ChainHead, VerifyError> {
+    let first = window.first().ok_or(VerifyError::Empty)?;
+    let tenant_id = first.envelope.tenant_id;
+    let start = first.envelope.seq;
+    for (index, event) in window.iter().enumerate() {
+        let expected = start + index as u64;
+        if event.envelope.seq != expected {
+            return Err(VerifyError::SeqBroken {
+                index,
+                expected,
+                found: event.envelope.seq,
+            });
+        }
+        if event.envelope.tenant_id != tenant_id {
+            return Err(VerifyError::TenantMixed {
+                seq: event.envelope.seq,
+            });
+        }
+    }
+    if start == 1
+        && (first.envelope.event_type != event_types::TENANT_GENESIS
+            || first.envelope.prev_hash != Sha256Hash::ZERO)
+    {
+        return Err(VerifyError::BadGenesis);
+    }
+    let end = start + window.len() as u64 - 1;
+    // A rotation in the window is the one the schedule was built from, and
+    // the schedule holds every rotation the window does.
+    for event in window
+        .iter()
+        .filter(|e| e.envelope.event_type == event_types::SYSTEM_SIGNING_KEY_ROTATED)
+    {
+        let seq = event.envelope.seq;
+        if !rotations
+            .iter()
+            .any(|r| r.envelope.seq == seq && r.signed_bytes == event.signed_bytes)
+        {
+            return Err(VerifyError::RotationInvalid {
+                seq,
+                reason: "the rotation read apart is not the chain's event at its seq",
+            });
+        }
+    }
+    if let Some(stray) = rotations.iter().find(|r| {
+        let seq = r.envelope.seq;
+        (start..=end).contains(&seq)
+            && window[usize::try_from(seq - start).unwrap_or(usize::MAX)]
+                .envelope
+                .event_type
+                != event_types::SYSTEM_SIGNING_KEY_ROTATED
+    }) {
+        return Err(VerifyError::RotationInvalid {
+            seq: stray.envelope.seq,
+            reason: "the rotation read apart is not the chain's event at its seq",
+        });
+    }
+    let schedule = KeySchedule::build_from(first, rotations.iter(), keys)?;
+    let mut prev_computed: Option<Sha256Hash> = None;
+    let mut last_computed = Sha256Hash::ZERO;
+    for event in window {
+        let key = schedule
+            .key_at(event.envelope.seq)
+            .ok_or(VerifyError::BadSignature {
+                seq: event.envelope.seq,
+            })?;
+        verify_event_under(event, key)?;
+        let computed = Sha256Hash::digest(&event.signed_bytes);
+        if let Some(prev) = prev_computed
+            && event.envelope.prev_hash != prev
+        {
+            return Err(VerifyError::PrevHashMismatch {
+                seq: event.envelope.seq,
+            });
+        }
+        prev_computed = Some(computed);
+        last_computed = computed;
+    }
+    Ok(ChainHead {
+        tenant_id,
+        seq: end,
+        hash: last_computed,
+    })
 }
 
 /// Step 8: a non-provider tenant's genesis payload names, by

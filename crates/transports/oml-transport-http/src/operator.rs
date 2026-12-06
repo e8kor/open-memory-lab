@@ -93,6 +93,15 @@ impl OperatorTokens {
         self.digests.is_empty()
     }
 
+    /// Whether `token` is any tenant's token of this start: the
+    /// journal-key routes refuse it `access.verb_ceiling` (the note of
+    /// 2026-12-06 on ADR-0097 answer 13).
+    #[must_use]
+    pub fn admits_any(&self, token: &str) -> bool {
+        let sent = digest(token);
+        self.digests.values().any(|d| *d == sent)
+    }
+
     /// Whether `token` is `tenant`'s token of this start.
     #[must_use]
     pub fn admits(&self, tenant: Uuid, token: &str) -> bool {

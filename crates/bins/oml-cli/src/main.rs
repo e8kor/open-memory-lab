@@ -197,7 +197,7 @@ enum Command {
         target: String,
     },
     /// Check health signals; exit 1 if any fail.
-    Doctor,
+    Doctor(DoctorArgs),
     /// Start OML locally with Docker, issue agent and reviewer keys, and verify a write.
     Quickstart(QuickstartArgs),
     /// Install and configure an agent tool's OML plugin.
@@ -264,6 +264,22 @@ enum DemoCommand {
         #[arg(long, default_value = "universe")]
         parent: String,
     },
+}
+
+#[derive(Args)]
+struct DoctorArgs {
+    /// Verify every chain under the journal key in force, as root on the server's host with its deployment token.
+    #[arg(long)]
+    journal_key: bool,
+    /// The output of oml admin journal-key rotate: check the rotation it names before the restart.
+    #[arg(long, requires = "journal_key", value_name = "FILE")]
+    rotation: Option<PathBuf>,
+    /// Ignore every checkpoint and verify each chain from its first event; at most once an hour.
+    #[arg(long, requires = "journal_key")]
+    full: bool,
+    /// The server's operator.token_dir, which holds deployment.token.
+    #[arg(long, env = "OML_OPERATOR__TOKEN_DIR")]
+    token_dir: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -3741,7 +3757,8 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 },
         } => run_skills_list(cli, &stored, workspace.as_deref(), *include_own_held),
         Command::Login { target } => run_login(cli, target),
-        Command::Doctor => run_doctor(cli, &stored),
+        Command::Doctor(args) if args.journal_key => run_journal_key_doctor(cli, &stored, args),
+        Command::Doctor(_) => run_doctor(cli, &stored),
         Command::Sync(args) => run_sync(cli, &stored, args),
         Command::Anchor(args) => {
             let cwd = std::env::current_dir()
@@ -4172,6 +4189,49 @@ fn operator_token_doctor(ready: Option<&(u16, Value)>) -> Vec<String> {
         ],
         _ => Vec::new(),
     }
+}
+
+/// Doctor's `operator.deployment_token_unwritten` (the note of 2026-12-06
+/// on ADR-0097 answer 13): a start that could not write its deployment
+/// token refuses every journal-key route until a start writes it.
+fn deployment_token_doctor(ready: Option<&(u16, Value)>) -> Vec<String> {
+    match ready {
+        Some((_, body)) if body["deployment_token"] == "failed" => vec![
+            "warn operator.deployment_token_unwritten: the server could not write its deployment token, so oml doctor --journal-key is refused; read the start log's deployment_token_write_failed line and fix operator.token_dir"
+                .to_owned(),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// `oml doctor --journal-key [--rotation <file>] [--full]` (ADR-0002 d7i):
+/// the rotation file is read before any call, then one run against the
+/// running server with the deployment token; exit 1 unless it passes.
+fn run_journal_key_doctor(
+    cli: &Cli,
+    stored: &Credentials,
+    args: &DoctorArgs,
+) -> Result<ExitCode, CliError> {
+    let rotation = args
+        .rotation
+        .as_deref()
+        .map(oml_cli::journal_preflight::read_rotation)
+        .transpose()?;
+    let dir = args.token_dir.as_deref().ok_or_else(|| {
+        CliError::local(
+            "oml doctor --journal-key runs as root on the server's host: name the server's operator.token_dir with --token-dir or OML_OPERATOR__TOKEN_DIR"
+                .to_owned(),
+        )
+    })?;
+    let token = oml_cli::journal_preflight::deployment_token(dir)?;
+    let client = resolve_url(cli, stored)?;
+    let ok =
+        oml_cli::journal_preflight::run(&client, &token, rotation.as_ref(), args.full, cli.json)?;
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
 }
 
 /// The tenant's operator token of the server's current start, from
@@ -8386,6 +8446,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     lifecycle.extend(binding_doctor(rescan_read.as_ref()));
     lifecycle.extend(user_root_writers_doctor(rescan_read.as_ref()));
     lifecycle.extend(operator_token_doctor(ready.as_ref()));
+    lifecycle.extend(deployment_token_doctor(ready.as_ref()));
     let lifecycle_warn = lifecycle.iter().any(|line| line.starts_with("warn"));
     let lifecycle_fail = lifecycle.iter().any(|line| line.starts_with("fail"));
     let telemetry_warn = telemetry.iter().any(|line| line.starts_with("warn"));
@@ -10610,8 +10671,14 @@ fn fork_check_doctor(ready: Option<&(u16, Value)>) -> Option<String> {
             "ok fork_check: the stored journal verifies against its last signed head".to_owned(),
         );
     }
-    let (cause, detail) = match body["checks"]["journal_key"].as_str() {
-        Some(detail) if detail != "ok" => ("journal_key_changed", Some(detail)),
+    let (cause, detail) = match (
+        body["checks"]["journal_key"].as_str(),
+        body["checks"]["journal_chain"].as_str(),
+    ) {
+        (Some(detail), _) if detail != "ok" => ("journal_key_changed", Some(detail)),
+        // A journal check on the running server found an event that does
+        // not verify (ADR-0002 d7j).
+        (_, Some("chain_unverified")) => ("fork_check_failed", Some("chain_unverified")),
         _ => ("fork_check_failed", None),
     };
     let sentence = writes_closed_remedy(cause, detail)
@@ -11753,6 +11820,21 @@ mod tests {
         assert!(operator_token_doctor(Some(&ready)).is_empty());
     }
 
+    /// The note of 2026-12-06 on ADR-0097 answer 13: a start that could not
+    /// write its deployment token is warned about, by name.
+    #[test]
+    fn the_doctor_warns_a_deployment_token_the_start_could_not_write() {
+        let ready = (200, json!({ "deployment_token": "failed" }));
+        let lines = deployment_token_doctor(Some(&ready));
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].starts_with("warn operator.deployment_token_unwritten:"),
+            "{lines:?}"
+        );
+        let ready = (200, json!({ "deployment_token": "written" }));
+        assert!(deployment_token_doctor(Some(&ready)).is_empty());
+    }
+
     #[test]
     fn the_lifecycle_doctor_names_a_recovery_waiting_or_overdue_and_the_authentication_coverage() {
         let report = json!({
@@ -12276,6 +12358,15 @@ mod tests {
         assert_eq!(
             fork_check_doctor(Some(&forked)).expect("a line"),
             "fail fork_check: fork_check_failed: Writes are paused: the stored journal does not match its last signed head. Reading continues. The operator follows the runbook \"Fork check failing\" before any restart."
+        );
+        let unverified = (
+            503,
+            json!({"checks": {"fork_check": "failed", "journal_key": "ok", "journal_chain": "chain_unverified"}}),
+        );
+        let line = fork_check_doctor(Some(&unverified)).expect("a line");
+        assert!(
+            line.starts_with("fail fork_check: chain_unverified: Writes are paused: a check of the journal found an event that does not verify."),
+            "{line}"
         );
         let rotated = (
             503,

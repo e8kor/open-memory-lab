@@ -2458,6 +2458,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/operator/journal-key/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The operator, from the host, starts a check of every tenant's chain under the journal key in force, the pre-flight of a key rotation.
+         * @description Authenticated by the deployment token of this start alone, sent as OML-Operator-Token: at each start the server writes it to <operator.token_dir>/deployment.token, mode 0600, beside the tenants' operator tokens, and oml doctor --journal-key, run as root on the host, reads it (ADR-0002 d7i; the note of 2026-12-06 on ADR-0097 answer 13). Every bearer key, maintenance and admin keys included, and every tenant's operator token are refused access.verb_ceiling with details.reason deployment_token_only; no token, auth.missing; a start that wrote no deployment token admits no caller, auth.invalid with details.reason deployment_token_unwritten. Not an admin act: it seals nothing on any chain, journals nothing, and runs while writes are closed. The run verifies every tenant's chain from its verification checkpoint to its head under the key in force at each seq, and writes each verified tenant's checkpoint, signed by the running key (d7j); full ignores every checkpoint and verifies each chain from seq 1. With rotation, the running lead first checks what the restart will: previous_public_key is its own key, else the run fails previous_key_mismatch; the cross-signature verifies under it over the new key's rotation message, else cross_sig_invalid; the new key is not its own, else same_key; a chain that does not verify fails it previous_chain_unverified. A run that finds an event that does not verify deletes that tenant's checkpoint at or above it and closes writes through the one writes-open state, detail chain_unverified, until a start whose check passes. One run at a time per deployment: a second is refused journal.verify_running (409, retryable). A full run starts at most once an hour per process, a placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
+         */
+        post: operations["operatorJournalKeyVerify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/operator/journal-key/verify/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One journal check's state and counts.
+         * @description Authenticated as operatorJournalKeyVerify is, by the deployment token alone (ADR-0002 d7i). Counts only: tenant ids go to the lead's log alone. The lead answers its last 16 runs since it started; any other run_id is not_found. Since v0.9.2.
+         */
+        get: operations["operatorJournalKeyRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/operator/journal-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The journal key in force, whether writes are open, and what the start found of each chain.
+         * @description Authenticated as operatorJournalKeyVerify is, by the deployment token alone (ADR-0002 d7i). chains counts the tenants whose chain head was the lead's key's at the start (current), those rotated at it (rotated_at_start), and those it refused (refused). detail names why writes are closed: chain_unverified (a run found an event that does not verify, d7j) or the start's journal key refusal, or null. checkpoints are the start's: rows ignored by reason, the most events any chain held past its checkpoint (behind), and rows that could not be written (write_failed); last_run is the latest run. oml doctor --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it. Since v0.9.2.
+         */
+        get: operations["operatorJournalKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/admin/acts/{act}/accept": {
         parameters: {
             query?: never;
@@ -3418,7 +3478,7 @@ export interface components {
          * @description The closed error vocabulary; identical to docs/api/errors.md by construction. The oauth codes other than oauth.connect_refused and oauth.attach_refused travel inside RFC error bodies on the OAuth endpoints, at the start of error_description, or on the authorization page; oauth.connect_refused answers on /v2 in this envelope, and oauth.attach_refused, an /mcp tool result, is answered by no served tool since oml_attach left the catalog (ADR-0031, ADR-0039 d2, d9).
          * @enum {string}
          */
-        ErrorCode: "auth.missing" | "auth.invalid" | "access.verb_ceiling" | "admin.investigation_required" | "admin.read_requires_person" | "admin.fix_requires_person" | "gate.override_not_ratifier" | "gate.run_scope_insufficient" | "admin.fix_target_not_promoted" | "admin.fix_held_by_scan" | "admin.fix_superseded" | "admin.fix_not_revertible" | "admin.fix_settled" | "access.grant_refused" | "access.not_found" | "access.author_only" | "access.issuer_ceiling" | "access.role_exclusive" | "access.banned" | "request.validation" | "request.idempotency_key_required" | "request.payload_too_large" | "request.workspace_unresolved" | "request.unsupported_media" | "oauth.client_invalid" | "oauth.redirect_refused" | "oauth.pkce_required" | "oauth.resource_mismatch" | "oauth.authorization_expired" | "oauth.connect_code_invalid" | "oauth.authorization_code_invalid" | "oauth.refresh_invalid" | "oauth.origin_refused" | "oauth.attach_refused" | "oauth.connect_refused" | "idempotency.in_progress" | "idempotency.digest_mismatch" | "submission.scan_veto" | "submission.format_invalid" | "submission.attachment_missing" | "submission.simulation_id_required" | "submission.lineage_required" | "submission.tip_conflict" | "submission.version_conflict" | "submission.claim_key_conflict" | "submission.similar_exists" | "submission.universe_refused" | "submission.user_root_refused" | "workspace.frozen" | "workspace.in_progress_refused" | "workspace.held_remaining" | "workspace.admin_key_under_root" | "workspace.public_refused" | "workspace.release_refused" | "operator.recover_refused" | "workspace.transition_refused" | "review.author_in_lineage" | "review.person_required" | "review.ratifier_is_proposer" | "review.serve_invalid" | "release.none_published" | "release.notes_key_taken" | "simulation.audience_refused" | "simulation.ended" | "simulation.taint_refused" | "simulation.tip_refused" | "vocab.cycle_refused" | "vocab.prefix_conflict" | "vocab.unknown_curie" | "vocab.inactive_curie" | "upload.session_invalid" | "upload.digest_mismatch" | "upload.expired" | "upload.too_large" | "upload.part_size" | "upload.part_number" | "upload.incomplete" | "upload.session_limit" | "upload.tenant_limit" | "upload.storage_failed" | "bundle.format_unknown" | "bundle.layout" | "bundle.path_unsafe" | "bundle.too_large" | "bundle.line_too_long" | "bundle.depth" | "bundle.duplicate" | "bundle.unreferenced_body" | "bundle.malformed" | "bundle.digest_mismatch" | "bundle.signature_invalid" | "bundle.signature_unexpected" | "bundle.unencrypted" | "bundle.decrypt_failed" | "bundle.io" | "import.target_frozen" | "import.copy_target_protected" | "import.over_quota" | "import.bundle_older" | "import.since_mismatch" | "import.source_key_changed" | "import.busy" | "export.disabled" | "export.not_readable" | "export.busy" | "export.too_large" | "memory.not_held" | "lifecycle.erased" | "name.taken" | "limit.rate" | "limit.quota" | "proposal.pending" | "export.not_ready" | "settings.retired_key" | "settings.invalid" | "system.internal" | "system.unavailable";
+        ErrorCode: "auth.missing" | "auth.invalid" | "access.verb_ceiling" | "admin.investigation_required" | "admin.read_requires_person" | "admin.fix_requires_person" | "gate.override_not_ratifier" | "gate.run_scope_insufficient" | "admin.fix_target_not_promoted" | "admin.fix_held_by_scan" | "admin.fix_superseded" | "admin.fix_not_revertible" | "admin.fix_settled" | "access.grant_refused" | "access.not_found" | "access.author_only" | "access.issuer_ceiling" | "access.role_exclusive" | "access.banned" | "request.validation" | "request.idempotency_key_required" | "request.payload_too_large" | "request.workspace_unresolved" | "request.unsupported_media" | "oauth.client_invalid" | "oauth.redirect_refused" | "oauth.pkce_required" | "oauth.resource_mismatch" | "oauth.authorization_expired" | "oauth.connect_code_invalid" | "oauth.authorization_code_invalid" | "oauth.refresh_invalid" | "oauth.origin_refused" | "oauth.attach_refused" | "oauth.connect_refused" | "idempotency.in_progress" | "idempotency.digest_mismatch" | "submission.scan_veto" | "submission.format_invalid" | "submission.attachment_missing" | "submission.simulation_id_required" | "submission.lineage_required" | "submission.tip_conflict" | "submission.version_conflict" | "submission.claim_key_conflict" | "submission.similar_exists" | "submission.universe_refused" | "submission.user_root_refused" | "workspace.frozen" | "workspace.in_progress_refused" | "workspace.held_remaining" | "workspace.admin_key_under_root" | "workspace.public_refused" | "workspace.release_refused" | "operator.recover_refused" | "journal.verify_running" | "journal.verify_rate_limited" | "workspace.transition_refused" | "review.author_in_lineage" | "review.person_required" | "review.ratifier_is_proposer" | "review.serve_invalid" | "release.none_published" | "release.notes_key_taken" | "simulation.audience_refused" | "simulation.ended" | "simulation.taint_refused" | "simulation.tip_refused" | "vocab.cycle_refused" | "vocab.prefix_conflict" | "vocab.unknown_curie" | "vocab.inactive_curie" | "upload.session_invalid" | "upload.digest_mismatch" | "upload.expired" | "upload.too_large" | "upload.part_size" | "upload.part_number" | "upload.incomplete" | "upload.session_limit" | "upload.tenant_limit" | "upload.storage_failed" | "bundle.format_unknown" | "bundle.layout" | "bundle.path_unsafe" | "bundle.too_large" | "bundle.line_too_long" | "bundle.depth" | "bundle.duplicate" | "bundle.unreferenced_body" | "bundle.malformed" | "bundle.digest_mismatch" | "bundle.signature_invalid" | "bundle.signature_unexpected" | "bundle.unencrypted" | "bundle.decrypt_failed" | "bundle.io" | "import.target_frozen" | "import.copy_target_protected" | "import.over_quota" | "import.bundle_older" | "import.since_mismatch" | "import.source_key_changed" | "import.busy" | "export.disabled" | "export.not_readable" | "export.busy" | "export.too_large" | "memory.not_held" | "lifecycle.erased" | "name.taken" | "limit.rate" | "limit.quota" | "proposal.pending" | "export.not_ready" | "settings.retired_key" | "settings.invalid" | "system.internal" | "system.unavailable";
         ExportRequest: {
             /**
              * @description history is the default in a user root and release elsewhere; release mode in a user root is request.validation, details.reason user_root.
@@ -5764,6 +5824,11 @@ export interface components {
              */
             operator_tokens?: "written" | "none" | "failed";
             /**
+             * @description Whether this start wrote the deployment token to operator.token_dir: written, none (a composition that writes none), or failed, which doctor names operator.deployment_token_unwritten (the note of 2026-12-06 on ADR-0097 answer 13). Since v0.9.2.
+             * @enum {string}
+             */
+            deployment_token?: "written" | "none" | "failed";
+            /**
              * @description The client identity oml-web proves when it presents a capacity credential (web.client_secret), or none; with none every capacity credential is refused and doctor warns (ADR-0070 d2).
              * @enum {string}
              */
@@ -6043,6 +6108,21 @@ export interface components {
             mail_delivery_failures?: number;
             /** @description The last failed delivery's reason, naming the SMTP stage and code and never an address. Since v0.8.6. */
             mail_last_failure?: string | null;
+        };
+        /** @description One journal check (ADR-0002 d7i): its state, whether it ignored every checkpoint (full) and checked a rotation, the chains it will verify and has, and the events verified. detail names why a failed run failed: previous_key_mismatch, cross_sig_invalid, same_key, previous_chain_unverified, chain_unverified or journal_unread. Since v0.9.2. */
+        JournalKeyRun: {
+            /** Format: uuid */
+            run_id: string;
+            /** @enum {string} */
+            state: "running" | "passed" | "failed";
+            full: boolean;
+            rotation: boolean;
+            chains: {
+                total: number;
+                verified: number;
+            };
+            events_verified: number;
+            detail: string | null;
         };
         /** @description The build that answered (http-api.md "Health"). Times are UTC, YYYY-MM-DDTHH:MM:SSZ; a field nothing could supply is the string unknown. */
         Build: {
@@ -13121,6 +13201,157 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    operatorJournalKeyVerify: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+                /** @description The deployment token of this start; never logged. */
+                "OML-Operator-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                /**
+                 * @example {
+                 *       "full": false
+                 *     }
+                 */
+                "application/json": {
+                    /**
+                     * @description Ignore every checkpoint and verify each chain from seq 1.
+                     * @default false
+                     */
+                    full?: boolean;
+                    /** @description The two settings the restart will read, and the new key they name, as oml admin journal-key rotate prints them. */
+                    rotation?: {
+                        new_public_key: string;
+                        previous_public_key: string;
+                        previous_key_cross_sig: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The run, started. */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        run_id: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    operatorJournalKeyRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+                /** @description The deployment token of this start; never logged. */
+                "OML-Operator-Token": string;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalKeyRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    operatorJournalKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+                /** @description The deployment token of this start; never logged. */
+                "OML-Operator-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The journal key and the start's counts. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The running key's fingerprint. */
+                        key_id: string;
+                        /** @description The running key, 64 hex characters. */
+                        public_key: string;
+                        writes_open: boolean;
+                        chains: {
+                            current: number;
+                            rotated_at_start: number;
+                            refused: number;
+                        };
+                        detail: string | null;
+                        checkpoints: {
+                            /** @description By reason: signature_unknown, retired_key, beyond_head, hash_mismatch. */
+                            ignored: {
+                                [key: string]: number;
+                            };
+                            behind: number;
+                            write_failed: number;
+                        };
+                        last_run: components["schemas"]["JournalKeyRun"] | null;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             default: components["responses"]["Error"];
         };
     };

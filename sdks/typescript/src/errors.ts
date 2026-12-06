@@ -157,6 +157,10 @@ export class ExportError extends ApiError {
 export class OperatorError extends ApiError {
   override name = "OperatorError";
 }
+/** `journal`: a journal key check the server refuses to start (ADR-0002 d7i). */
+export class JournalError extends ApiError {
+  override name = "JournalError";
+}
 /** `settings`: the settings document. */
 export class SettingsError extends ApiError {
   override name = "SettingsError";
@@ -184,6 +188,7 @@ export const FAMILIES: Readonly<Record<string, typeof ApiError>> = Object.freeze
   lifecycle: LifecycleError,
   admin: AdminError,
   operator: OperatorError,
+  journal: JournalError,
   release: ReleaseError,
   gate: GateError,
   limit: LimitError,

@@ -5090,6 +5090,137 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
 
+  /v2/operator/journal-key/verify:
+    post:
+      tags: [admin]
+      operationId: operatorJournalKeyVerify
+      summary: The operator, from the host, starts a check of every tenant's chain under the journal key in force, the pre-flight of a key rotation.
+      description: 'Authenticated by the deployment token of this start alone, sent as OML-Operator-Token: at each start the server writes it to <operator.token_dir>/deployment.token, mode 0600, beside the tenants'' operator tokens, and oml doctor --journal-key, run as root on the host, reads it (ADR-0002 d7i; the note of 2026-12-06 on ADR-0097 answer 13). Every bearer key, maintenance and admin keys included, and every tenant''s operator token are refused access.verb_ceiling with details.reason deployment_token_only; no token, auth.missing; a start that wrote no deployment token admits no caller, auth.invalid with details.reason deployment_token_unwritten. Not an admin act: it seals nothing on any chain, journals nothing, and runs while writes are closed. The run verifies every tenant''s chain from its verification checkpoint to its head under the key in force at each seq, and writes each verified tenant''s checkpoint, signed by the running key (d7j); full ignores every checkpoint and verifies each chain from seq 1. With rotation, the running lead first checks what the restart will: previous_public_key is its own key, else the run fails previous_key_mismatch; the cross-signature verifies under it over the new key''s rotation message, else cross_sig_invalid; the new key is not its own, else same_key; a chain that does not verify fails it previous_chain_unverified. A run that finds an event that does not verify deletes that tenant''s checkpoint at or above it and closes writes through the one writes-open state, detail chain_unverified, until a start whose check passes. One run at a time per deployment: a second is refused journal.verify_running (409, retryable). A full run starts at most once an hour per process, a placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since v0.9.2.'
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { name: OML-Operator-Token, in: header, required: true, schema: { type: string }, description: 'The deployment token of this start; never logged.' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            example:
+              full: false
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                full: { type: boolean, default: false, description: 'Ignore every checkpoint and verify each chain from seq 1.' }
+                rotation:
+                  type: object
+                  additionalProperties: false
+                  required: [new_public_key, previous_public_key, previous_key_cross_sig]
+                  description: 'The two settings the restart will read, and the new key they name, as oml admin journal-key rotate prints them.'
+                  properties:
+                    new_public_key: { type: string, pattern: '^[0-9a-fA-F]{64}$' }
+                    previous_public_key: { type: string, pattern: '^[0-9a-fA-F]{64}$' }
+                    previous_key_cross_sig: { type: string, pattern: '^[0-9a-fA-F]{128}$' }
+      responses:
+        '202':
+          description: The run, started.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [run_id]
+                properties:
+                  run_id: { type: string, format: uuid }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/operator/journal-key/verify/{run_id}:
+    get:
+      tags: [admin]
+      operationId: operatorJournalKeyRun
+      summary: One journal check's state and counts.
+      description: 'Authenticated as operatorJournalKeyVerify is, by the deployment token alone (ADR-0002 d7i). Counts only: tenant ids go to the lead''s log alone. The lead answers its last 16 runs since it started; any other run_id is not_found. Since v0.9.2.'
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { name: run_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: OML-Operator-Token, in: header, required: true, schema: { type: string }, description: 'The deployment token of this start; never logged.' }
+      responses:
+        '200':
+          description: The run.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JournalKeyRun' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/operator/journal-key:
+    get:
+      tags: [admin]
+      operationId: operatorJournalKey
+      summary: The journal key in force, whether writes are open, and what the start found of each chain.
+      description: 'Authenticated as operatorJournalKeyVerify is, by the deployment token alone (ADR-0002 d7i). chains counts the tenants whose chain head was the lead''s key''s at the start (current), those rotated at it (rotated_at_start), and those it refused (refused). detail names why writes are closed: chain_unverified (a run found an event that does not verify, d7j) or the start''s journal key refusal, or null. checkpoints are the start''s: rows ignored by reason, the most events any chain held past its checkpoint (behind), and rows that could not be written (write_failed); last_run is the latest run. oml doctor --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it. Since v0.9.2.'
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { name: OML-Operator-Token, in: header, required: true, schema: { type: string }, description: 'The deployment token of this start; never logged.' }
+      responses:
+        '200':
+          description: The journal key and the start's counts.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [key_id, public_key, writes_open, chains, detail, checkpoints, last_run]
+                properties:
+                  key_id: { type: string, description: 'The running key''s fingerprint.' }
+                  public_key: { type: string, description: 'The running key, 64 hex characters.' }
+                  writes_open: { type: boolean }
+                  chains:
+                    type: object
+                    additionalProperties: false
+                    required: [current, rotated_at_start, refused]
+                    properties:
+                      current: { type: integer, minimum: 0 }
+                      rotated_at_start: { type: integer, minimum: 0 }
+                      refused: { type: integer, minimum: 0 }
+                  detail: { type: [string, 'null'] }
+                  checkpoints:
+                    type: object
+                    additionalProperties: false
+                    required: [ignored, behind, write_failed]
+                    properties:
+                      ignored: { type: object, additionalProperties: { type: integer, minimum: 0 }, description: 'By reason: signature_unknown, retired_key, beyond_head, hash_mismatch.' }
+                      behind: { type: integer, minimum: 0 }
+                      write_failed: { type: integer, minimum: 0 }
+                  last_run:
+                    oneOf:
+                      - { $ref: '#/components/schemas/JournalKeyRun' }
+                      - { type: 'null' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Error' }
+
   /v2/admin/acts/{act}/accept:
     post:
       tags: [admin]
@@ -6640,6 +6771,8 @@ components:
         - workspace.public_refused
         - workspace.release_refused
         - operator.recover_refused
+        - journal.verify_running
+        - journal.verify_rate_limited
         - workspace.transition_refused
         - review.author_in_lineage
         - review.person_required
@@ -9120,6 +9253,14 @@ components:
             none (no tenant yet, or a composition that writes none), or failed, which doctor
             names operator.token_unwritten (ADR-0097 d19). No count: the probe answers anyone.
             Since v0.8.6.
+        deployment_token:
+          type: string
+          enum: [written, none, failed]
+          description: >-
+            Whether this start wrote the deployment token to operator.token_dir: written, none (a
+            composition that writes none), or failed, which doctor names
+            operator.deployment_token_unwritten (the note of 2026-12-06 on ADR-0097 answer 13).
+            Since v0.9.2.
         web_client:
           type: string
           enum: [none, secret, mtls, secret+mtls]
@@ -9390,6 +9531,25 @@ components:
         mail_delivery_failures: { type: integer, minimum: 0, description: 'Notice emails the relay refused or did not take since the lead started; the acts they told about stand: doctor''s notice.mail_delivery_failed (ADR-0097 d20). Since v0.8.6.' }
         mail_last_failure: { type: [string, 'null'], description: 'The last failed delivery''s reason, naming the SMTP stage and code and never an address. Since v0.8.6.' }
 
+    JournalKeyRun:
+      type: object
+      additionalProperties: false
+      required: [run_id, state, full, rotation, chains, events_verified, detail]
+      description: 'One journal check (ADR-0002 d7i): its state, whether it ignored every checkpoint (full) and checked a rotation, the chains it will verify and has, and the events verified. detail names why a failed run failed: previous_key_mismatch, cross_sig_invalid, same_key, previous_chain_unverified, chain_unverified or journal_unread. Since v0.9.2.'
+      properties:
+        run_id: { type: string, format: uuid }
+        state: { type: string, enum: [running, passed, failed] }
+        full: { type: boolean }
+        rotation: { type: boolean }
+        chains:
+          type: object
+          additionalProperties: false
+          required: [total, verified]
+          properties:
+            total: { type: integer, minimum: 0 }
+            verified: { type: integer, minimum: 0 }
+        events_verified: { type: integer, minimum: 0 }
+        detail: { type: [string, 'null'] }
     Build:
       type: object
       description: >-

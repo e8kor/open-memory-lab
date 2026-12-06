@@ -147,6 +147,20 @@ pub enum ForkCheckError {
     Verify(#[from] VerifyError),
 }
 
+/// One tenant's verification checkpoint, a `journal_verified` row (ADR-0002
+/// d7j): the chain verified from seq 1 to `seq`, ending at `head_hash`, with
+/// no former name unmapped by the map whose digest is `names_map`, signed by
+/// the key whose fingerprint is `signer_key_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalCheckpoint {
+    pub tenant_id: Uuid,
+    pub seq: u64,
+    pub head_hash: [u8; 32],
+    pub names_map: String,
+    pub signer_key_id: String,
+    pub sig: [u8; 64],
+}
+
 /// Why the lead refuses to serve over its two URLs (ADR-0034 d5): the
 /// `details.reason` of its `postgres.role_split` exit, before any listener
 /// binds.
@@ -2290,6 +2304,124 @@ impl PgStore {
             from_seq += n as u64;
         }
         Ok(verify_chain(&events, keys, Some(&stated))?)
+    }
+
+    /// The tenant's verification checkpoint (ADR-0002 d7j), read under its
+    /// row security, or `None`.
+    pub async fn journal_checkpoint(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Option<JournalCheckpoint>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let row = sqlx::query(
+            "SELECT seq, head_hash, names_map, signer_key_id, sig FROM journal_verified \
+             WHERE tenant_id = $1",
+        )
+        .bind(tenant_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let seq: i64 = row.try_get("seq").map_err(backend)?;
+        let head_hash: Vec<u8> = row.try_get("head_hash").map_err(backend)?;
+        let sig: Vec<u8> = row.try_get("sig").map_err(backend)?;
+        Ok(Some(JournalCheckpoint {
+            tenant_id,
+            seq: u64::try_from(seq).map_err(backend)?,
+            head_hash: hash32(&head_hash)?.0,
+            names_map: row.try_get("names_map").map_err(backend)?,
+            signer_key_id: row.try_get("signer_key_id").map_err(backend)?,
+            sig: sig
+                .as_slice()
+                .try_into()
+                .map_err(|_| StoreError::Backend("stored checkpoint sig is not 64 bytes".into()))?,
+        }))
+    }
+
+    /// Writes the tenant's verification checkpoint (ADR-0002 d7j). The
+    /// write never lowers `seq`, except with `replace`, which replaces a
+    /// row the check ignored or a run invalidated. Answers whether a row
+    /// was written.
+    pub async fn write_journal_checkpoint(
+        &self,
+        checkpoint: &JournalCheckpoint,
+        replace: bool,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, checkpoint.tenant_id).await?;
+        let written = sqlx::query(
+            "INSERT INTO journal_verified \
+                 (tenant_id, seq, head_hash, names_map, signer_key_id, sig, verified_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, now()) \
+             ON CONFLICT (tenant_id) DO UPDATE SET \
+                 seq = EXCLUDED.seq, head_hash = EXCLUDED.head_hash, \
+                 names_map = EXCLUDED.names_map, signer_key_id = EXCLUDED.signer_key_id, \
+                 sig = EXCLUDED.sig, verified_at = EXCLUDED.verified_at \
+             WHERE $7 OR journal_verified.seq <= EXCLUDED.seq",
+        )
+        .bind(checkpoint.tenant_id)
+        .bind(i64::try_from(checkpoint.seq).map_err(backend)?)
+        .bind(checkpoint.head_hash.as_slice())
+        .bind(&checkpoint.names_map)
+        .bind(&checkpoint.signer_key_id)
+        .bind(checkpoint.sig.as_slice())
+        .bind(replace)
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?
+        .rows_affected();
+        tx.commit().await.map_err(backend)?;
+        Ok(written > 0)
+    }
+
+    /// Deletes the tenant's checkpoint when its `seq` is `from_seq` or
+    /// above: a check found the chain failing at `from_seq` (ADR-0002 d7j).
+    /// Answers the rows deleted.
+    pub async fn delete_journal_checkpoint_from(
+        &self,
+        tenant_id: Uuid,
+        from_seq: u64,
+    ) -> Result<u64, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let deleted =
+            sqlx::query("DELETE FROM journal_verified WHERE tenant_id = $1 AND seq >= $2")
+                .bind(tenant_id)
+                .bind(i64::try_from(from_seq).map_err(backend)?)
+                .execute(&mut *tx)
+                .await
+                .map_err(backend)?
+                .rows_affected();
+        tx.commit().await.map_err(backend)?;
+        Ok(deleted)
+    }
+
+    /// Every `system.signing_key_rotated` of the tenant's chain at or below
+    /// `up_to_seq`, in seq order, read on the `journal_rotations` index
+    /// without reading the rest of the chain (ADR-0002 d7a, d7j).
+    pub async fn journal_rotations(
+        &self,
+        tenant_id: Uuid,
+        up_to_seq: u64,
+    ) -> Result<Vec<SignedEnvelope>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows = sqlx::query(
+            "SELECT signed_bytes, signed_bytes_hash, sig FROM journal \
+             WHERE tenant_id = $1 AND event_type = 'system.signing_key_rotated' AND seq <= $2 \
+             ORDER BY seq ASC",
+        )
+        .bind(tenant_id)
+        .bind(i64::try_from(up_to_seq).unwrap_or(i64::MAX))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.iter().map(signed_envelope_from_row).collect()
     }
 
     /// The rows of `tenants` that predate names, per table, the tables that
