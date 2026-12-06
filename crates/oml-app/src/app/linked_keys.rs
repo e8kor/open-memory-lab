@@ -485,7 +485,11 @@ where
 
     /// Whether `user` has a sign-in entry in the tenant and none of its
     /// entries is disabled (ADR-0068 d8).
-    async fn person_signs_in(&self, tenant_id: Uuid, user: &Name) -> Result<bool, AppError> {
+    pub(crate) async fn person_signs_in(
+        &self,
+        tenant_id: Uuid,
+        user: &Name,
+    ) -> Result<bool, AppError> {
         let mut after = None;
         let mut found = false;
         loop {

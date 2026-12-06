@@ -92,6 +92,18 @@ pub mod event_types {
     /// console session; the key acts for them from this event on
     /// (ADR-0085 d16, the operator's decision of 2026-11-19).
     pub const KEY_LINK_ACCEPTED: &str = "key.link_accepted";
+    /// A disabled person's linked key passed to a successor, paused until
+    /// rotated, or returned by a reversed disable of an admin person:
+    /// `{key_id, from_user, to_user, act_id, paused, cause?}` (ADR-0097,
+    /// amendment of 2026-12-05, S6, S11).
+    pub const KEY_RELINKED: &str = "key.relinked";
+    /// An agent or service key a disabled person issued now has the
+    /// successor as its issuer person, or the restored person again:
+    /// `{key_id, from_user, to_user, act_id, cause?}` (S1(b), S6, S11).
+    pub const KEY_ISSUER_RELINKED: &str = "key.issuer_relinked";
+    /// The successor keeps a key a `relinked_keys` notice names that is not
+    /// paused: `{notice_id, key_id, kept_by}` (S8).
+    pub const NOTICE_KEY_KEPT: &str = "notice.key_kept";
     /// A key with a submitter grant submits a memory; held on arrival.
     pub const SUBMISSION_REMEMBER: &str = "submission.remember";
     /// A derived claim with its lineage; a supersession whose successor is

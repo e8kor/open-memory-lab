@@ -3388,6 +3388,7 @@ const KEY_COLUMNS: &str = concat!(
      issued_by, hash, credential, name, crew_id, user_root_id, session_for, guardrail_scope, \
      profile, requests_per_minute, linked_user_id, link_pending_user_id, pending_act_id, \
      suspended_cause, suspended_act_id, issuer_person::text AS issuer_person, binding, \
+     issued_seq, relinked_seq, relinked_from, relinked_act_id, \
      to_char(suspended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS suspended_at_signed, \
      to_char(revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
@@ -3596,7 +3597,29 @@ fn key_from_row(row: &PgRow) -> Result<KeyRecord, StoreError> {
         )
         .map_err(|e| StoreError::Backend(format!("api_keys.binding: {e}")))?,
         linked_person_disabled: row.try_get("linked_person_disabled").map_err(backend)?,
+        issued_seq: u64::try_from(row.try_get::<i64, _>("issued_seq").map_err(backend)?)
+            .map_err(backend)?,
+        relinked: relink_from_row(row)?,
     })
+}
+
+/// The re-link in force on a key row (ADR-0097, amendment of 2026-12-05,
+/// S6): its seq, departed person and act, all three or none (0098).
+fn relink_from_row(row: &PgRow) -> Result<Option<oml_app::types::KeyRelink>, StoreError> {
+    let seq: Option<i64> = row.try_get("relinked_seq").map_err(backend)?;
+    let from = stored_name(row, "relinked_from")?;
+    let act_id: Option<Uuid> = row.try_get("relinked_act_id").map_err(backend)?;
+    match (seq, from, act_id) {
+        (Some(seq), Some(from), Some(act_id)) => Ok(Some(oml_app::types::KeyRelink {
+            seq: u64::try_from(seq).map_err(backend)?,
+            from,
+            act_id,
+        })),
+        (None, None, None) => Ok(None),
+        _ => Err(StoreError::Backend(
+            "api_keys.relinked_seq, relinked_from and relinked_act_id are set together".to_owned(),
+        )),
+    }
 }
 
 /// A crew row as the port's record; every crew record is created named
@@ -4879,6 +4902,24 @@ async fn apply_fold(
                 return Err(StoreError::Backend(format!(
                     "notice {notice_id} is not an undismissed notice of {}",
                     recipient.as_str()
+                )));
+            }
+        }
+        MetadataFold::NoticeKeyKept { notice_id, key_id } => {
+            let kept = sqlx::query(
+                "UPDATE notices SET detail = jsonb_set(detail, '{kept}', \
+                        coalesce(detail->'kept', '[]'::jsonb) || to_jsonb($3::text)) \
+                  WHERE tenant_id = $1 AND id = $2 AND kind = 'relinked_keys'",
+            )
+            .bind(tenant_id)
+            .bind(notice_id)
+            .bind(key_id.to_string())
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if kept.rows_affected() == 0 {
+                return Err(StoreError::Backend(format!(
+                    "notice {notice_id} is no relinked_keys notice of this tenant"
                 )));
             }
         }
@@ -6315,6 +6356,71 @@ async fn apply_fold(
                 )));
             }
         }
+        MetadataFold::KeyRelinked {
+            key_id,
+            from_root,
+            to_root,
+            relink,
+        } => {
+            // The accepted link moves from one person's root to another's,
+            // and the re-link in force is recorded with this seq or cleared
+            // (ADR-0097, amendment of 2026-12-05, S6, S11); anything else
+            // aborts the commit.
+            let (from, act_id) = relink.map_or((None, None), |(f, a)| (Some(f), Some(a)));
+            let set = sqlx::query(
+                "UPDATE api_keys SET linked_user_id = $4, \
+                        relinked_seq = CASE WHEN $5::text IS NULL THEN NULL ELSE $7 END, \
+                        relinked_from = $5, relinked_act_id = $6 \
+                 WHERE tenant_id = $1 AND id = $2 AND linked_user_id = $3 \
+                   AND EXISTS (SELECT 1 FROM workspaces w WHERE w.tenant_id = $1 \
+                               AND w.id = $4 AND w.user_root)",
+            )
+            .bind(tenant_id)
+            .bind(key_id)
+            .bind(from_root)
+            .bind(to_root)
+            .bind(from.as_ref().map(Name::as_str))
+            .bind(act_id)
+            .bind(seq)
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if set.rows_affected() != 1 {
+                return Err(StoreError::Backend(format!(
+                    "key {key_id} is not linked to root {from_root}, or {to_root} is no user root"
+                )));
+            }
+        }
+        MetadataFold::KeyIssuerRelinked {
+            key_id,
+            from,
+            to,
+            relink,
+        } => {
+            let (rfrom, act_id) = relink.map_or((None, None), |(f, a)| (Some(f), Some(a)));
+            let set = sqlx::query(
+                "UPDATE api_keys SET issuer_person = $4, \
+                        relinked_seq = CASE WHEN $5::text IS NULL THEN NULL ELSE $7 END, \
+                        relinked_from = $5, relinked_act_id = $6 \
+                 WHERE tenant_id = $1 AND id = $2 AND issuer_person = $3",
+            )
+            .bind(tenant_id)
+            .bind(key_id)
+            .bind(from.as_str())
+            .bind(to.as_str())
+            .bind(rfrom.as_ref().map(Name::as_str))
+            .bind(act_id)
+            .bind(seq)
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if set.rows_affected() != 1 {
+                return Err(StoreError::Backend(format!(
+                    "key {key_id} has no issuer person {}",
+                    from.as_str()
+                )));
+            }
+        }
         MetadataFold::KeyLinkAccepted { key_id, user_root } => {
             // The pending link to this root becomes the link, on a live key
             // only; anything else aborts the commit (ADR-0085 d16, the
@@ -7455,6 +7561,9 @@ async fn meter_plan(
         | MetadataFold::KeyRotated { .. }
         | MetadataFold::KeyLinked { .. }
         | MetadataFold::KeyLinkAccepted { .. }
+        | MetadataFold::KeyRelinked { .. }
+        | MetadataFold::KeyIssuerRelinked { .. }
+        | MetadataFold::NoticeKeyKept { .. }
         | MetadataFold::ConnectCodeIssued { .. }
         | MetadataFold::ConnectCodeVoided { .. }
         | MetadataFold::VerdictRecorded { .. }
@@ -14850,6 +14959,20 @@ impl WebStore for PgStore {
             tenant_id,
             "(linked_user_id = $2 OR link_pending_user_id = $2)",
             |q| q.bind(user_root),
+        )
+        .await
+    }
+
+    async fn web_keys_of_issuer_person(
+        &self,
+        tenant_id: Uuid,
+        person: &Name,
+    ) -> Result<Vec<KeyRecord>, StoreError> {
+        // `api_keys_issuer_person` (0098) serves the read (S1(b)).
+        self.keys_where(
+            tenant_id,
+            "revoked_at IS NULL AND issuer_person = $2",
+            |q| q.bind(person.as_str().to_owned()),
         )
         .await
     }

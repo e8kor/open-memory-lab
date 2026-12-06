@@ -1342,6 +1342,8 @@ fn fold_poc_event(
                     issuer_person: None,
                     binding: oml_domain::binding::KeyBinding::default(),
                     linked_person_disabled: false,
+                    issued_seq: 0,
+                    relinked: None,
                 },
             );
         }
@@ -1967,6 +1969,26 @@ fn apply_fold(
                         recipient.as_str()
                     )));
                 }
+            }
+        }
+        MetadataFold::NoticeKeyKept { notice_id, key_id } => {
+            let mut kept = 0;
+            for n in state.notices.iter_mut().filter(|n| {
+                n.notice_id == notice_id && n.kind == oml_domain::notice::NoticeKind::RelinkedKeys
+            }) {
+                let list = n
+                    .detail
+                    .as_object_mut()
+                    .map(|o| o.entry("kept").or_insert_with(|| serde_json::json!([])));
+                if let Some(serde_json::Value::Array(list)) = list {
+                    list.push(serde_json::json!(key_id.to_string()));
+                }
+                kept += 1;
+            }
+            if kept == 0 {
+                return Err(StoreError::Backend(format!(
+                    "notice {notice_id} is no relinked_keys notice of this tenant"
+                )));
             }
         }
         MetadataFold::ImportErasureNoticeKept { notice_id } => {
@@ -2621,7 +2643,54 @@ fn apply_fold(
                     public_nodes: Vec::new(),
                 },
             );
+            key.issued_seq = seq;
             state.keys.insert(key.key_id, key);
+        }
+        MetadataFold::KeyRelinked {
+            key_id,
+            from_root,
+            to_root,
+            relink,
+        } => {
+            // As the Postgres guard: a key accepted-linked to `from_root`,
+            // and a user root to pass it to (S6).
+            if !state.workspaces.get(&to_root).is_some_and(|w| w.user_root) {
+                return Err(StoreError::Backend(format!(
+                    "root {to_root} is not a user root of this tenant"
+                )));
+            }
+            let Some(key) = state
+                .keys
+                .get_mut(&key_id)
+                .filter(|k| k.linked_user == Some(from_root))
+            else {
+                return Err(StoreError::Backend(format!(
+                    "key {key_id} is not linked to root {from_root}"
+                )));
+            };
+            key.linked_user = Some(to_root);
+            key.relinked =
+                relink.map(|(from, act_id)| crate::types::KeyRelink { seq, from, act_id });
+        }
+        MetadataFold::KeyIssuerRelinked {
+            key_id,
+            from,
+            to,
+            relink,
+        } => {
+            let Some(key) = state
+                .keys
+                .get_mut(&key_id)
+                .filter(|k| k.issuer_person.as_ref() == Some(&from))
+            else {
+                return Err(StoreError::Backend(format!(
+                    "key {key_id} has no issuer person {}",
+                    from.as_str()
+                )));
+            };
+            key.issuer_person = Some(to);
+            key.relinked =
+                relink.map(|(from, act_id)| crate::types::KeyRelink { seq, from, act_id });
         }
         // Both limits take the event's values; a key the tenant does not
         // hold, a revoked key, a session key and an admin key are refused,
@@ -8062,6 +8131,16 @@ impl WebStore for MemStore {
     ) -> Result<Vec<KeyRecord>, StoreError> {
         Ok(self.tenant_keys(tenant_id, |k| {
             k.linked_user == Some(user_root) || k.link_pending == Some(user_root)
+        }))
+    }
+
+    async fn web_keys_of_issuer_person(
+        &self,
+        tenant_id: Uuid,
+        person: &Name,
+    ) -> Result<Vec<KeyRecord>, StoreError> {
+        Ok(self.tenant_keys(tenant_id, |k| {
+            k.revoked_at.is_none() && k.issuer_person.as_ref() == Some(person)
         }))
     }
 

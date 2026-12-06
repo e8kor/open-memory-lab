@@ -173,18 +173,40 @@ pub struct KeyRecord {
     /// key costs no call more (#587); it is never stored, and `false` for a
     /// user key, a key with no accepted link, and a key being written.
     pub linked_person_disabled: bool,
+    /// The seq of the key's `key.issued`: a user key issued through a
+    /// re-linked key before the re-link counts as no person (ADR-0097,
+    /// amendment of 2026-12-05, S1(c)). `0` for a key being written.
+    pub issued_seq: u64,
+    /// The re-link in force on the key: its linked person, or for an agent
+    /// or service key its issuer person, passed to a successor from a
+    /// disabled person (S6). `None` for a key never re-linked, and after a
+    /// reversed disable returned it (S11).
+    pub relinked: Option<KeyRelink>,
+}
+
+/// A re-link in force on a key (ADR-0097, amendment of 2026-12-05, S6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyRelink {
+    /// The seq of the `key.relinked` or `key.issuer_relinked`.
+    pub seq: u64,
+    /// The departed person the key passed from.
+    pub from: Name,
+    /// The `relink_keys` act.
+    pub act_id: Uuid,
 }
 
 /// Why and since when a key is suspended (ADR-0097 d8, d21).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeySuspension {
     pub cause: SuspensionCause,
-    /// The act against an admin that suspended it; `None` for `unlinked`.
+    /// The act against an admin, or the `relink_keys` act, that suspended
+    /// it; `None` for `unlinked`.
     pub act_id: Option<Uuid>,
     pub at: EventTime,
 }
 
-/// The two causes of a suspension (ADR-0097 d8, d21).
+/// The three causes of a suspension (ADR-0097 d8, d21; amendment of
+/// 2026-12-05, S5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuspensionCause {
     /// An act against the key's admin person is open (d8, d21).
@@ -192,6 +214,10 @@ pub enum SuspensionCause {
     /// An admin key that stood with no accepted link at the first start of
     /// v0.8.6 (the production migration).
     Unlinked,
+    /// A disabled person's linked key passed to a successor: paused until
+    /// the successor rotates it, since its value is in the departed
+    /// person's hands (S5).
+    Relink,
 }
 
 impl SuspensionCause {
@@ -201,6 +227,7 @@ impl SuspensionCause {
         match self {
             SuspensionCause::AgainstAdmin => "against_admin",
             SuspensionCause::Unlinked => "unlinked",
+            SuspensionCause::Relink => "relink",
         }
     }
 
@@ -210,6 +237,7 @@ impl SuspensionCause {
         match s {
             "against_admin" => Some(SuspensionCause::AgainstAdmin),
             "unlinked" => Some(SuspensionCause::Unlinked),
+            "relink" => Some(SuspensionCause::Relink),
             _ => None,
         }
     }
@@ -375,10 +403,15 @@ impl AdminActRecord {
         self.target.get("timebox") == Some(&Value::Bool(true))
     }
 
-    /// The act's class, fixed by its act (ADR-0097 d2).
+    /// The act's class, fixed by its act (ADR-0097 d2); a `relink_keys`
+    /// act's reads its successor against its actor (amendment of
+    /// 2026-12-05, S4).
     #[must_use]
     pub fn class(&self) -> oml_domain::admin_act::AdminActClass {
-        self.act.class()
+        self.act.class_for(
+            self.target.get("successor").and_then(Value::as_str),
+            self.actor_person.as_ref().map(Name::as_str),
+        )
     }
 
     /// The state at `now`: a pending act past its life reads `expired`,
@@ -5546,6 +5579,10 @@ pub enum AppError {
     /// (ADR-0085 d16).
     #[error("the key cannot be linked or unlinked: {reason} (ADR-0085 d16)")]
     KeyLinkRefused { reason: &'static str },
+    /// A refused re-link step (ADR-0097, amendment of 2026-12-05, S10);
+    /// each journals nothing.
+    #[error("{}: {} (ADR-0097 S10)", .0.reason(), .0.message())]
+    Relink(RelinkRefusal),
     /// A pending sign-in email its caller may not accept or remove,
     /// `request.validation` naming `/email` with `details.reason` one of
     /// `session_only`, `not_pending` or `not_named_person` (ADR-0045 d2's
@@ -6570,6 +6607,155 @@ impl ProposalEnd {
             "withdrawn" => Some(ProposalEnd::Withdrawn),
             "rejected" => Some(ProposalEnd::Rejected),
             _ => None,
+        }
+    }
+}
+
+/// Why a re-link step, or an act a re-link limits, is refused (ADR-0097,
+/// amendment of 2026-12-05, S10). The first group is `request.validation`,
+/// the second `access.verb_ceiling`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelinkRefusal {
+    /// The named successor is no person of the tenant.
+    SuccessorUnknown,
+    /// The named successor is disabled or removed.
+    SuccessorDisabled,
+    /// The named successor is the disabled person.
+    SuccessorIsTarget,
+    /// The standalone act names a person who is not disabled.
+    PersonNotDisabled,
+    /// The person has no key the act covers.
+    NoLinkedKeys,
+    /// A re-link of the same person is pending.
+    RelinkPending,
+    /// The person, the successor or the covered keys changed since the
+    /// act; `detail` names which (S4, S7).
+    ChangedSince(RelinkChange),
+    /// An acceptance from a bearer key or an OAuth connection.
+    SessionOnly,
+    /// An acceptance from a session that is not the named successor's.
+    NotSuccessor,
+    /// A paused key's rotation by a caller who is not its linked person.
+    NotKeyManager,
+    /// A settlement, through the key, of a proposal it made.
+    OwnProposal,
+    /// A knowledge verdict by a user key that counts as no person (S1(c)).
+    CountsAsNoPerson,
+}
+
+/// What moved since a re-link was taken (S4, S7): `details.detail`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelinkChange {
+    /// The person the act covers is enabled again.
+    TargetEnabled,
+    /// The successor is disabled or removed.
+    SuccessorDisabled,
+    /// The keys the act covers are not the keys it showed.
+    KeysChanged,
+    /// A key's linked person or issuer person moved since the act that
+    /// names it (S7).
+    KeyPerson,
+}
+
+impl RelinkChange {
+    /// `details.detail`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RelinkChange::TargetEnabled => "target_enabled",
+            RelinkChange::SuccessorDisabled => "successor_disabled",
+            RelinkChange::KeysChanged => "keys_changed",
+            RelinkChange::KeyPerson => "key_person",
+        }
+    }
+}
+
+impl RelinkRefusal {
+    /// `details.reason`.
+    #[must_use]
+    pub fn reason(self) -> &'static str {
+        match self {
+            RelinkRefusal::SuccessorUnknown => "successor_unknown",
+            RelinkRefusal::SuccessorDisabled => "successor_disabled",
+            RelinkRefusal::SuccessorIsTarget => "successor_is_target",
+            RelinkRefusal::PersonNotDisabled => "person_not_disabled",
+            RelinkRefusal::NoLinkedKeys => "no_linked_keys",
+            RelinkRefusal::RelinkPending => "relink_pending",
+            RelinkRefusal::ChangedSince(_) => "changed_since",
+            RelinkRefusal::SessionOnly => "session_only",
+            RelinkRefusal::NotSuccessor => "not_successor",
+            RelinkRefusal::NotKeyManager => "not_key_manager",
+            RelinkRefusal::OwnProposal => "own_proposal",
+            RelinkRefusal::CountsAsNoPerson => "counts_as_no_person",
+        }
+    }
+
+    /// Whether the refusal is `access.verb_ceiling` rather than
+    /// `request.validation`.
+    #[must_use]
+    pub fn verb_ceiling(self) -> bool {
+        matches!(
+            self,
+            RelinkRefusal::SessionOnly
+                | RelinkRefusal::NotSuccessor
+                | RelinkRefusal::NotKeyManager
+                | RelinkRefusal::OwnProposal
+                | RelinkRefusal::CountsAsNoPerson
+        )
+    }
+
+    /// `details.field`, where the refusal names one.
+    #[must_use]
+    pub fn field(self) -> Option<&'static str> {
+        match self {
+            RelinkRefusal::SuccessorUnknown
+            | RelinkRefusal::SuccessorDisabled
+            | RelinkRefusal::SuccessorIsTarget => Some("successor"),
+            RelinkRefusal::PersonNotDisabled
+            | RelinkRefusal::NoLinkedKeys
+            | RelinkRefusal::RelinkPending => Some("user"),
+            RelinkRefusal::ChangedSince(_) => Some("act"),
+            _ => None,
+        }
+    }
+
+    /// `details.detail`, for a change since the act.
+    #[must_use]
+    pub fn detail(self) -> Option<&'static str> {
+        match self {
+            RelinkRefusal::ChangedSince(change) => Some(change.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The sentence the refusal answers.
+    #[must_use]
+    pub fn message(self) -> &'static str {
+        match self {
+            RelinkRefusal::SuccessorUnknown => "the successor names no person of this tenant",
+            RelinkRefusal::SuccessorDisabled => "the successor is disabled or removed",
+            RelinkRefusal::SuccessorIsTarget => "the successor is the disabled person",
+            RelinkRefusal::PersonNotDisabled => {
+                "a re-link on its own passes the keys of a disabled person only"
+            }
+            RelinkRefusal::NoLinkedKeys => "the person has no key a re-link covers",
+            RelinkRefusal::RelinkPending => "a re-link of this person is pending already",
+            RelinkRefusal::ChangedSince(_) => {
+                "the person, the successor or the covered keys changed since the act: decline it and take a new one"
+            }
+            RelinkRefusal::SessionOnly => {
+                "the named successor accepts from their own console session, never through a bearer key or a connection"
+            }
+            RelinkRefusal::NotSuccessor => "only the named successor accepts the re-link",
+            RelinkRefusal::NotKeyManager => {
+                "only the key's linked person rotates a key paused by a re-link"
+            }
+            RelinkRefusal::OwnProposal => {
+                "a key never settles a proposal it made, whatever person it counts as now"
+            }
+            RelinkRefusal::CountsAsNoPerson => {
+                "a user key issued through a re-linked key before the re-link counts as no person and approves nothing"
+            }
         }
     }
 }

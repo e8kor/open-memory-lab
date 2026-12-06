@@ -322,6 +322,28 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             .with_details(json!({ "field": "/timebox", "reason": refusal.reason() })),
         AppError::AdminAct(refusal) => ApiError::validation(refusal.message())
             .with_details(json!({ "field": refusal.field(), "reason": refusal.reason() })),
+        // A re-link's refusals (ADR-0097, amendment of 2026-12-05, S10).
+        AppError::Relink(refusal) => {
+            let mut details = serde_json::Map::new();
+            details.insert("reason".to_owned(), json!(refusal.reason()));
+            if let Some(field) = refusal.field() {
+                details.insert("field".to_owned(), json!(field));
+            }
+            if let Some(detail) = refusal.detail() {
+                details.insert("detail".to_owned(), json!(detail));
+            }
+            let refused = if refusal.verb_ceiling() {
+                ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "access.verb_ceiling",
+                    "A disabled person's keys pass to a successor in one admin act; only the named successor accepts it, only the key's person rotates a paused key, and a key never settles what it started (ADR-0097 S4, S5, S7).",
+                    refusal.message(),
+                )
+            } else {
+                ApiError::validation(refusal.message())
+            };
+            refused.with_details(Value::Object(details))
+        }
         AppError::KeyPendingConfirmation => ApiError::auth_invalid("pending_confirmation"),
         AppError::KeySuspended => ApiError::auth_invalid("suspended"),
         AppError::KeyLinkPending => ApiError::auth_invalid("link_pending"),

@@ -31,6 +31,7 @@ mod release_fixes;
 mod release_notes;
 mod release_todo;
 mod releases;
+mod relink;
 pub use journal_key::{JournalKeyOutcome, JournalKeyRefusal, PreviousJournalKey};
 pub use release_fixes::RELEASE_READ_REASON_MAX_BYTES;
 pub use release_notes::{BindingCounts, ConsumerKey, Consumers, NotedItem, ReleaseNotes, Restored};
@@ -3726,6 +3727,8 @@ where
             issuer_person: None,
             binding: oml_domain::binding::KeyBinding::default(),
             linked_person_disabled: false,
+            issued_seq: 0,
+            relinked: None,
         };
         (record, value)
     }
@@ -6762,6 +6765,19 @@ where
                 return Ok(None);
             };
             match self.journal.key(key.tenant_id, issuer).await? {
+                // A user key issued through a re-linked key before the
+                // re-link counts as no person: its issuance's seq is below
+                // the re-link's recorded on the issuer's row (ADR-0097,
+                // amendment of 2026-12-05, S1(c)).
+                Some(next)
+                    if next.linked_user.is_some()
+                        && next
+                            .relinked
+                            .as_ref()
+                            .is_some_and(|r| key.issued_seq < r.seq) =>
+                {
+                    return Ok(None);
+                }
                 Some(next) => walk.push(next),
                 None => return Ok(None),
             }
@@ -10252,6 +10268,14 @@ where
             return Err(AppError::CountsAsNoPerson {
                 act: "instruction verdict",
             });
+        }
+        // A user key issued through a re-linked key before the re-link
+        // approves nothing, knowledge included (ADR-0097, amendment of
+        // 2026-12-05, S1(c), S10).
+        if verdict == Verdict::Approve && self.relink_uncounted(key).await? {
+            return Err(AppError::Relink(
+                crate::types::RelinkRefusal::CountsAsNoPerson,
+            ));
         }
 
         let mut payload = json!({

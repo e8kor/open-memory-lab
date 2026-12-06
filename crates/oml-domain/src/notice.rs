@@ -25,6 +25,11 @@ pub enum NoticeKind {
     /// person holding reviewer on the target workspace. Cleared by the
     /// target's erasure of the version or by a person's Keep.
     ImportErasure,
+    /// A disabled person's keys passed to a successor (ADR-0097, amendment
+    /// of 2026-12-05, S8): the successor, in the commit the re-link takes
+    /// effect. It leaves To do once each paused key is rotated or revoked
+    /// and each other key revoked or kept, never by a dismissal.
+    RelinkedKeys,
 }
 
 /// Every kind, for the round-trip check.
@@ -35,6 +40,7 @@ pub const NOTICE_KINDS: &[NoticeKind] = &[
     NoticeKind::Recovery,
     NoticeKind::Settlement,
     NoticeKind::ImportErasure,
+    NoticeKind::RelinkedKeys,
 ];
 
 impl NoticeKind {
@@ -48,6 +54,7 @@ impl NoticeKind {
             NoticeKind::Recovery => "recovery",
             NoticeKind::Settlement => "settlement",
             NoticeKind::ImportErasure => "import_erasure",
+            NoticeKind::RelinkedKeys => "relinked_keys",
         }
     }
 
@@ -70,7 +77,10 @@ impl NoticeKind {
     /// notice, which names no admin act and has a doctor line of its own.
     #[must_use]
     pub fn critical(self) -> bool {
-        !matches!(self, NoticeKind::RootReach | NoticeKind::ImportErasure)
+        !matches!(
+            self,
+            NoticeKind::RootReach | NoticeKind::ImportErasure | NoticeKind::RelinkedKeys
+        )
     }
 
     /// Whether a person clears the notice only by an act on what it names,
@@ -78,7 +88,7 @@ impl NoticeKind {
     /// erasure or a person's Keep clears (ADR-0084 d13; decision 8).
     #[must_use]
     pub fn cleared_by_act(self) -> bool {
-        matches!(self, NoticeKind::ImportErasure)
+        matches!(self, NoticeKind::ImportErasure | NoticeKind::RelinkedKeys)
     }
 }
 

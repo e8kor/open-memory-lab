@@ -385,6 +385,29 @@ pub enum MetadataFold {
         user_root: Option<Uuid>,
         accepted: bool,
     },
+    /// `key.relinked`: a linked key passes from the person whose root is
+    /// `from_root` to the one whose root is `to_root`, and records the
+    /// re-link in force, `relink` naming the departed person and the act
+    /// with this commit's seq; `None` for a reversed disable's return, which
+    /// clears it (ADR-0097, amendment of 2026-12-05, S6, S11). The store
+    /// refuses a key it does not hold, one whose accepted link is not to
+    /// `from_root`, and a root that is not a user root.
+    KeyRelinked {
+        key_id: Uuid,
+        from_root: Uuid,
+        to_root: Uuid,
+        relink: Option<(oml_domain::name::Name, Uuid)>,
+    },
+    /// `key.issuer_relinked`: an agent or service key's issuer person moves
+    /// from `from` to `to`, `relink` as [`Self::KeyRelinked`]'s (S1(b), S6,
+    /// S11). The store refuses a key it does not hold and one whose issuer
+    /// person is not `from`.
+    KeyIssuerRelinked {
+        key_id: Uuid,
+        from: oml_domain::name::Name,
+        to: oml_domain::name::Name,
+        relink: Option<(oml_domain::name::Name, Uuid)>,
+    },
     /// `key.link_accepted`: the named person accepted the link pending to
     /// `user_root`, so the key acts for them from this commit on. The store
     /// refuses a key whose pending link names another root, or a revoked
@@ -649,6 +672,14 @@ pub enum MetadataFold {
     /// [`StoreError::Backend`], which the use case's own check rules out.
     ImportErasureNoticeKept {
         notice_id: Uuid,
+    },
+    /// `notice.key_kept`: every recipient's row of the `relinked_keys`
+    /// notice records `key_id` as kept, in its detail's `kept` (ADR-0097,
+    /// amendment of 2026-12-05, S8). A notice the store does not hold, or of
+    /// another kind, is refused with [`StoreError::Backend`].
+    NoticeKeyKept {
+        notice_id: Uuid,
+        key_id: Uuid,
     },
     /// `operator.recovery_requested`: the recovery's row, `requested`
     /// (ADR-0097 d19). A tenant holds one requested recovery at a time; a
@@ -2865,6 +2896,15 @@ pub trait WebStore: JournalStore {
         &self,
         tenant_id: Uuid,
         user_root: Uuid,
+    ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
+
+    /// The tenant's live keys whose `issuer_person` is `person`, in name
+    /// order: the issued keys a re-link covers among them (ADR-0097,
+    /// amendment of 2026-12-05, S1(b)).
+    fn web_keys_of_issuer_person(
+        &self,
+        tenant_id: Uuid,
+        person: &oml_domain::name::Name,
     ) -> impl Future<Output = Result<Vec<KeyRecord>, StoreError>> + Send;
 
     /// The tenant's live bearer admin keys with no accepted link, in name

@@ -827,6 +827,8 @@ pub fn key_record(tenant_id: Uuid, key_id: Uuid, role: Role, issued_by: Option<U
         issuer_person: None,
         binding: oml_app::domain::binding::KeyBinding::default(),
         linked_person_disabled: false,
+        issued_seq: 0,
+        relinked: None,
     }
 }
 
@@ -3136,6 +3138,8 @@ pub async fn journal_key_lookup_by_hash<S: JournalStore>(store: &S) {
         issuer_person: None,
         binding: oml_app::domain::binding::KeyBinding::default(),
         linked_person_disabled: false,
+        issued_seq: 0,
+        relinked: None,
     };
     rig.commit(
         store,
