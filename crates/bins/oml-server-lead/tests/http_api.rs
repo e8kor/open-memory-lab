@@ -1517,10 +1517,18 @@ async fn a_tampered_chain_gets_no_rotation_from_a_cross_signed_previous_key() {
     let failure = refused.fork_check.as_ref().expect_err("writes are refused");
     assert!(failure.starts_with("journal_key_changed:"), "{failure}");
     assert!(failure.contains("previous_chain_unverified"), "{failure}");
-    let (_, _, body) = send(&refused.router, "GET", "/readyz", Call::default()).await;
+    let (_, headers, body) = send(&refused.router, "GET", "/readyz", Call::default()).await;
     assert_eq!(
         body["checks"]["journal_key"], "previous_chain_unverified",
         "{body}"
+    );
+    // Every answer names the cause and the detail the start refused with
+    // (ADR-0002 d7k).
+    assert_eq!(
+        headers
+            .get("oml-writes-closed")
+            .and_then(|v| v.to_str().ok()),
+        Some("journal_key_changed; detail=previous_chain_unverified")
     );
     assert_eq!(
         head_seqs(&store, &ids).await,

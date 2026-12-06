@@ -196,6 +196,33 @@ impl ApiError {
         .retryable()
     }
 
+    /// A write refused while the lead's writes are closed (ADR-0002 d7f,
+    /// d7k): `system.unavailable` keeping `details.reason:
+    /// fork_check_failed`, with `details.cause`, `details.detail` (null
+    /// where there is none) and `details.remedy`, the sentence the operator
+    /// reads, which is also the message, so every page that shows a refusal
+    /// shows it.
+    pub fn writes_closed(closed: oml_app::app::WritesClosed) -> Self {
+        let cause = closed.cause.as_str();
+        let remedy = oml_page::writes_closed::remedy(cause, closed.detail);
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "system.unavailable",
+            "A replica that cannot prove its journal head accepts no writes (D1).",
+            remedy.map_or_else(
+                || format!("the replica cannot serve safely: {cause}"),
+                ToOwned::to_owned,
+            ),
+        )
+        .with_details(json!({
+            "reason": "fork_check_failed",
+            "cause": cause,
+            "detail": closed.detail,
+            "remedy": remedy,
+        }))
+        .retryable()
+    }
+
     /// A handler panicked and the panic guard turned it into this answer;
     /// the panic's text stays in the log (`event=handler_panic`).
     pub fn handler_panic() -> Self {
@@ -1625,7 +1652,7 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
         // The lead's startup naming; no request reaches it, and a lead that
         // could not name its rows serves none (ADR-0026 d11).
         AppError::NamingRefused { .. } => ApiError::unavailable("names_assigned"),
-        AppError::WritesClosed => ApiError::unavailable("fork_check_failed"),
+        AppError::WritesClosed(closed) => ApiError::writes_closed(closed),
         // A stale or foreign pagination cursor (errors.md request.validation).
         AppError::Cursor(e) => ApiError::validation(e.to_string()),
         AppError::StoredResponse(e) => ApiError::internal(e),

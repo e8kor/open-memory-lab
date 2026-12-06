@@ -50,6 +50,7 @@ pub use gates::{BlockingGate, GateListView, ReviewGates};
 mod uploads;
 mod usage;
 mod widen;
+mod writes;
 pub use auth::{Callback, CallbackRefusal, ContestGrant, WEB_SESSION_TTL_SECS};
 pub use bindings::BindingNames;
 pub use exports::{ExportCounts, ExportRequest, Exported};
@@ -87,6 +88,7 @@ pub use widen::{
     WIDEN_SIGNAL_REFRESH_SECS, WIDEN_SIGNAL_STATEMENT_SECS, WIDEN_SIGNAL_TENANT_PAIRS, WidenBuild,
     WidenLimits, WidenRefresh, drops_widen_signals,
 };
+pub use writes::{WritesClosed, WritesClosedCause, WritesGate};
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -401,8 +403,8 @@ pub struct App<J, S, C, I, Sc> {
     /// The one writes-open state (ADR-0002 d7f): closed after a start whose
     /// fork check failed or whose journal key changed with no rotation it
     /// could journal, and then every seal is refused before anything is
-    /// written, whatever asked for it.
-    writes_open: Arc<std::sync::atomic::AtomicBool>,
+    /// written, whatever asked for it; closed, it names why (d7k).
+    writes: Arc<WritesGate>,
 }
 
 /// The authenticated key and what its effective access is computed from,
@@ -2330,28 +2332,47 @@ where
             binding_reads: std::sync::Mutex::new(BTreeMap::new()),
             run_refusals: std::sync::Mutex::new(BTreeMap::new()),
             notes_key_taken: std::sync::Mutex::new(BTreeMap::new()),
-            writes_open: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            writes: Arc::new(WritesGate::default()),
         }
     }
 
     /// Opens or closes this app's writes (ADR-0002 d7f): the lead's start
     /// closes them when its journal checks fail, and every seal then answers
-    /// [`AppError::WritesClosed`].
+    /// [`AppError::WritesClosed`]. Closing writes already closed keeps the
+    /// reason they name; closing open ones names a failed fork check with
+    /// no detail (d7k).
     pub fn set_writes_open(&self, open: bool) {
-        self.writes_open.store(open, Ordering::SeqCst);
+        if open {
+            self.writes.open();
+        } else {
+            self.writes.close_unnamed();
+        }
+    }
+
+    /// Closes this app's writes for `why`, the cause and detail every
+    /// answer and every refused write then names (ADR-0002 d7f, d7k).
+    pub fn close_writes(&self, why: WritesClosed) {
+        self.writes.close(why);
     }
 
     /// Whether this app may seal an event (ADR-0002 d7f).
     #[must_use]
     pub fn writes_open(&self) -> bool {
-        self.writes_open.load(Ordering::SeqCst)
+        self.writes.is_open()
     }
 
-    /// The writes-open state itself, which the transport's readiness and
-    /// its write refusals read, so the two cannot disagree (ADR-0002 d7f).
+    /// Why this app's writes are closed; `None` while they are open (d7k).
     #[must_use]
-    pub fn writes_gate(&self) -> Arc<std::sync::atomic::AtomicBool> {
-        Arc::clone(&self.writes_open)
+    pub fn writes_closed(&self) -> Option<WritesClosed> {
+        self.writes.closed()
+    }
+
+    /// The writes-open state itself, which the transport's readiness, its
+    /// write refusals and its header read, so none of them can disagree
+    /// (ADR-0002 d7f, d7k).
+    #[must_use]
+    pub fn writes_gate(&self) -> Arc<WritesGate> {
+        Arc::clone(&self.writes)
     }
 
     /// The app that serves `formats`, the compiled-in adapters of ADR-0056
@@ -3575,8 +3596,8 @@ where
         // The lead never signs on top of a chain its start refused, whoever
         // asks: a request, a journalled read or a background sweep
         // (ADR-0002 d7, d7f).
-        if !self.writes_open() {
-            return Err(AppError::WritesClosed);
+        if let Some(why) = self.writes_closed() {
+            return Err(AppError::WritesClosed(why));
         }
         let draft = EventDraft {
             tenant_id,

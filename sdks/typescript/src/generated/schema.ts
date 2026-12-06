@@ -6197,6 +6197,8 @@ export interface components {
         XCorrelationId: string;
         /** @description Seconds to wait before retrying; present on every retryable refusal. */
         RetryAfter: number;
+        /** @description Present on every response while the server's writes are closed, authenticated or not: the cause, fork_check_failed or journal_key_changed, then "; detail=" and the detail (chain_unverified, no_previous_key, previous_key_mismatch, cross_sig_invalid or previous_chain_unverified) where there is one. The console draws its "Writes are paused on this server" banner from it (ADR-0002 d7k). */
+        OMLWritesClosed: string;
     };
     pathItems: never;
 }
