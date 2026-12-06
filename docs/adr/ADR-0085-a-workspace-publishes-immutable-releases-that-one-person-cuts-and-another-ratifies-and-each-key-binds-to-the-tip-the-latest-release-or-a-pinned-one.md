@@ -1421,25 +1421,32 @@ rotate, narrow, widen or revoke each key and approves through it again; that a k
 only if the successor's standing allows; and that N14's and N19's refusals stay until the act takes
 effect. The decision is **decided by the operator, 2026-12-05**. The act itself, its class, its
 default successor, its events, notice and surfaces, are specified in ADR-0097's amendment of
-2026-12-05 (S1 to S10). R8 below is that amendment's effect on this record, written 2026-12-05 and
+2026-12-05 (S1 to S11). R8 below is that amendment's effect on this record, written 2026-12-05 and
 **decided by the operator on 2026-12-06**.
 
 - **R8 — A re-linked key reads and reviews as its successor (amends R7, N14 and N19; reads R4).**
-  From the seq of the key's `key.relinked` (ADR-0097 S6), R7, N14 and N19 read the successor in
-  place of the disabled person, and R4 reads the successor in place of `issuer_person`:
-  - the key reads at its stored binding where the successor qualifies under R4's test (a live admin
-    person, or a person holding reviewer on the key's default workspace or an ancestor), and as
-    `latest` where they do not, its items marked `reviewer_tip_lapsed: true` as R4 has it;
-  - N14's refusals (a `history` export, a candidate's read, a run against a candidate) and N19's
-    (the review surfaces and every approval a person counts for) lift for the key while its
-    successor is neither disabled nor removed, and apply again if the successor is disabled;
-  - a key the departed person used themselves authenticates nothing until rotated (ADR-0097 S5),
-    so it neither reads nor approves before the successor holds its value.
+  The act covers two sets (ADR-0097 S1, revised 2026-12-06 after the review of #605, finding
+  605-1, decided by the operator the same day): the person's linked keys, all `used_by: person`
+  since d16 links no other, and every live agent or service key the person issued.
+  - **A linked key** gets `key.relinked` and pauses until rotated (ADR-0097 S5): it authenticates
+    nothing, so it neither reads nor approves before the successor holds its value. From its
+    rotation, R7, N14 and N19 read the successor in place of the disabled person: N14's refusals
+    (a `history` export, a candidate's read, a run against a candidate) and N19's (the review
+    surfaces and every approval a person counts for) lift while the successor is neither disabled
+    nor removed, and apply again if the successor is disabled.
+  - **An issued key** gets `key.issuer_relinked`, keeps its value and keeps working. R4 reads its
+    re-pointed `issuer_person`: it reads at its stored binding where the successor qualifies under
+    R4's test (a live admin person, or a person holding reviewer on the key's default workspace or
+    an ancestor), and as `latest` where they do not, its items marked `reviewer_tip_lapsed: true`
+    as R4 has it.
+  - **A user key counted through a linked key** counts as no person from the re-link's seq
+    (ADR-0097 S1(c)).
 
-  The successor manages the key as its own person: a binding's narrowing at once and its widening
+  The successor manages each key as its own person: a binding's narrowing at once and its widening
   as d7 lets a key's own person widen it, a rotation as ADR-0097 S5 says, and a revocation at once
   (ADR-0097 d14). Before the act takes effect, and after a declined or expired act, R7, N14 and N19
-  hold unchanged. The stored binding is never changed by the re-link.
-  - *Rejected:* keeping R4 on `issuer_person` after the re-link, under which an agent key the
+  hold unchanged. A reversed disable of an admin person returns the keys (ADR-0097 S11). The
+  stored binding is never changed by the re-link.
+  - *Rejected:* keeping R4 on the issuer at issuance after the re-link, under which an agent key the
     departed person issued never reads at `tip` again whoever manages it, against the operator's
     "regains tip only if the successor's standing allows".
