@@ -3144,13 +3144,15 @@ async fn poc_rows(conn: &mut PgConnection, tenant: Uuid, renamed: bool) -> Vec<S
             // d16); 0070 pending_act_id and 0073 the suspension, null for
             // every key they find (ADR-0097 d8, d21, d23); 0075
             // issuer_person, null for every key it finds (#508 N1); 0081
-            // binding, tip for every key it finds (ADR-0085 d7).
+            // binding, tip for every key it finds (ADR-0085 d7); 0098 the
+            // re-link in force, null for every key it finds (ADR-0097,
+            // amendment of 2026-12-05, S6).
             (true, "api_keys") => {
                 "to_jsonb(t) - 'name' - 'crew_id' - 'credential' - 'user_root_id' \
                  - 'session_for' - 'guardrail_scope' - 'profile' - 'expires_at' \
                  - 'requests_per_minute' - 'linked_user_id' - 'link_pending_user_id' - 'pending_act_id' \
                  - 'suspended_cause' - 'suspended_act_id' - 'suspended_at' - 'issuer_person' \
-                 - 'binding'"
+                 - 'binding' - 'relinked_seq' - 'relinked_from' - 'relinked_act_id'"
             }
             // 0014 adds covers, subtree for every grant it finds (ADR-0044
             // d12); 0071 adds may_create, false for every grant it finds
@@ -14600,9 +14602,31 @@ async fn a_disabled_persons_linked_key_reads_disabled_through_every_key_read_und
         .rotate_key(value.as_str(), key_id.into(), Some(3600))
         .await
         .expect("pat rotates the key");
-    app.disable_web_user_with_reason(&ops, &name("pat"), Some("pat left"))
+    // The re-link names heir, whose acceptance it waits on, so pat's key
+    // stays linked to pat and R7 reads it disabled (ADR-0097, amendment of
+    // 2026-12-05, S4; ADR-0085 R8).
+    let heir = app
+        .allow_web_email(
+            acme_admin,
+            &oml_app::types::WebEmailRequest {
+                email: oml_app::domain::web::Email::parse("heir@acme.example").expect("an email"),
+                user: name("heir"),
+                admin: false,
+            },
+        )
+        .await
+        .expect("heir's entry")
+        .0;
+    app.web_ensure_keys(&heir).await.expect("heir's root");
+    let disabled = app
+        .disable_web_user_relinking(&ops, &name("pat"), Some(&name("heir")), Some("pat left"))
         .await
         .expect("pat is disabled in acme");
+    assert_eq!(
+        disabled.relink.map(|r| r.state),
+        Some(oml_app::domain::admin_act::AdminActState::PendingConfirmation),
+        "the re-link waits on heir"
+    );
     assert!(by_hash(rotated.value.clone()).await, "by its value's hash");
     let (previous, _) = store
         .key_by_previous_hash(&sha256_digest_string(value.as_bytes()))
@@ -14797,4 +14821,76 @@ async fn an_unlink_between_the_write_and_the_verdict_keeps_the_persons_reviewer_
         "not served to alice's reviewer"
     );
     drop_dbs(&created).await;
+}
+
+/// On PostgreSQL the disable's re-link moves the key past the link guard in
+/// one commit: pat's key passes to ops, the acting admin person, paused
+/// until rotated, with the re-link recorded on its row; ops's rotation lifts
+/// the pause, and the new value authenticates (ADR-0097, amendment of
+/// 2026-12-05, S5, S6; migration 0098's link guard).
+#[tokio::test]
+async fn a_disable_relinks_a_linked_key_past_the_link_guard_and_its_rotation_lifts_the_pause() {
+    use oml_app::domain::sha256_digest_string;
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    let store = fresh_store(&created).await;
+    let app = app_over_pg(&store);
+    let acme = bootstrap_pg(&app, "acme").await;
+    let acme_admin = acme.admin_key.value.as_str();
+    let team = workspace_pg(&app, acme_admin, "team", acme.root_workspace_id).await;
+    let (key_id, value, ops) = pats_linked_key(&app, acme_admin, team, "acme.example").await;
+    let disabled = app
+        .disable_web_user_relinking(&ops, &name("pat"), None, Some("pat left"))
+        .await
+        .expect("pat is disabled and the key passes");
+    let relink = disabled.relink.expect("a re-link");
+    assert_eq!(relink.successor, name("ops"));
+    assert_eq!(relink.linked, 1);
+    let tenant = acme.tenant_id;
+    let key = store
+        .key(tenant, key_id)
+        .await
+        .expect("a read")
+        .expect("the key");
+    let ops_root = store
+        .resolve_name(tenant, oml_app::domain::name::NamedKind::Workspace, &name("ops"))
+        .await
+        .expect("a read")
+        .expect("ops's root");
+    assert_eq!(key.linked_user, Some(ops_root), "linked to ops");
+    assert_eq!(
+        key.suspended.as_ref().map(|s| s.cause),
+        Some(oml_app::types::SuspensionCause::Relink)
+    );
+    let relinked = key.relinked.expect("the re-link on the row");
+    assert_eq!(relinked.from, name("pat"));
+    assert_eq!(relinked.act_id, relink.act_id);
+    assert!(
+        store
+            .key_by_hash(&sha256_digest_string(value.as_bytes()))
+            .await
+            .expect("a read")
+            .is_some_and(|k| k.suspended.is_some()),
+        "the departed person's value resolves paused"
+    );
+    let rotated = app
+        .rotate_key_with_reason(
+            oml_app::types::Bearer::Session(&ops),
+            key_id.into(),
+            None,
+            Some("ops holds it now"),
+        )
+        .await
+        .expect("ops rotates it");
+    let key = store
+        .key(tenant, key_id)
+        .await
+        .expect("a read")
+        .expect("the key");
+    assert!(key.suspended.is_none(), "the pause lifted");
+    app.whoami(rotated.value.as_str())
+        .await
+        .expect("the new value authenticates");
 }

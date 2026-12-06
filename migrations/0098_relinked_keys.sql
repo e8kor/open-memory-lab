@@ -16,6 +16,12 @@
 --
 -- notices.kind widens to `relinked_keys`, the successor's To do notice (S8).
 --
+-- api_keys_link_guard (0064) admits one more change of linked_user_id: from
+-- one person's root to another's in the update that records the re-link in
+-- force, named by a relink_keys act the same transaction folded, and back
+-- in the update that clears it, a reversed disable's return (S6, S11). Every
+-- other change it refused, it still refuses.
+--
 -- Two indexes serve the disable's reads, a person's linked keys by
 -- (tenant_id, linked_user_id) and their issued keys by
 -- (tenant_id, issuer_person) (the bottleneck register's row).
@@ -70,6 +76,54 @@ ALTER TABLE notices ADD CONSTRAINT notices_kind_check
                     'recovery', 'settlement', 'import_erasure', 'relinked_keys'))
     NOT VALID;
 ALTER TABLE notices VALIDATE CONSTRAINT notices_kind_check;
+
+CREATE OR REPLACE FUNCTION oml_api_keys_link_guard() RETURNS trigger
+    LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.linked_user_id IS NOT NULL OR NEW.link_pending_user_id IS NOT NULL THEN
+            RAISE EXCEPTION 'api_keys_link_guard: a key is inserted with no link; its person accepts one later'
+                USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF NEW.issued_by IS DISTINCT FROM OLD.issued_by THEN
+        RAISE EXCEPTION 'api_keys_link_guard: a key''s issuer never changes'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF NEW.linked_user_id IS NOT DISTINCT FROM OLD.linked_user_id
+       OR NEW.linked_user_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+    IF OLD.linked_user_id IS NULL
+       AND OLD.link_pending_user_id = NEW.linked_user_id
+       AND NEW.link_pending_user_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+    IF OLD.linked_user_id IS NULL AND OLD.link_pending_user_id IS NULL
+       AND OLD.issued_by IS NULL AND OLD.role = 'admin'
+       AND NOT EXISTS (SELECT 1 FROM api_keys k
+                        WHERE k.tenant_id = OLD.tenant_id AND k.id <> OLD.id) THEN
+        RETURN NEW;
+    END IF;
+    -- A re-link: an accepted link moves to another person's root in the
+    -- update that records it, named by a relink_keys act (ADR-0097 S6) ...
+    IF OLD.linked_user_id IS NOT NULL
+       AND NEW.relinked_act_id IS NOT NULL
+       AND NEW.relinked_seq IS DISTINCT FROM OLD.relinked_seq
+       AND EXISTS (SELECT 1 FROM admin_acts a
+                    WHERE a.tenant_id = OLD.tenant_id AND a.id = NEW.relinked_act_id
+                      AND a.act = 'relink_keys') THEN
+        RETURN NEW;
+    END IF;
+    -- ... and its return by a reversed disable, which clears it (S11).
+    IF OLD.linked_user_id IS NOT NULL AND OLD.relinked_act_id IS NOT NULL
+       AND NEW.relinked_act_id IS NULL AND NEW.relinked_seq IS NULL THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'api_keys_link_guard: a key acts for a person only once that person accepts its link'
+        USING ERRCODE = 'check_violation';
+END $$;
 
 CREATE INDEX api_keys_linked_user ON api_keys (tenant_id, linked_user_id)
     WHERE linked_user_id IS NOT NULL;

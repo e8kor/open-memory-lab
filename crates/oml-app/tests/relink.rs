@@ -1590,3 +1590,57 @@ async fn doctor_names_keys_of_a_disabled_person_with_no_relink() {
     assert_eq!(stats.keys_relink_paused, 1);
     assert!(r.key(key.key_id).await.suspended.is_some());
 }
+
+// -- lesson (a): the chain head before the state the step decides from -------
+
+/// A second process on the same store, as another replica of the lead.
+fn replica(r: &Rig) -> TestApp {
+    App::new(
+        r.store.clone(),
+        MemSigner::new(TEST_SEED),
+        r.clock.clone(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    )
+}
+
+/// The successor's acceptance reads the successor's standing after the
+/// chain head: a disable of the successor that commits between the
+/// acceptance's authentication and its head read is seen, and the
+/// acceptance is refused `changed_since`, `successor_disabled`, journalling
+/// nothing.
+#[tokio::test]
+async fn an_acceptance_reads_the_successors_standing_after_the_chain_head() {
+    let (r, key) = two().await;
+    r.disable("alice", "rhea", Some("sam"))
+        .await
+        .expect("disabled");
+    let act = r.last_act("relink_keys").await;
+    let sam = r.session("sam", Capacity::Web).await;
+    let bob = r.session("bob", Capacity::Admin).await;
+    let racing = replica(&r);
+    r.store.before_next_head_read(async move {
+        racing
+            .disable_web_user_relinking(&bob, &name("sam"), None, Some("sam left too"))
+            .await
+            .expect("sam disabled between the acceptance's reads");
+    });
+    let err = r
+        .app
+        .accept_relink(Bearer::Session(&sam), act.act_id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::Relink(RelinkRefusal::ChangedSince(RelinkChange::SuccessorDisabled))
+        ),
+        "{err:?}"
+    );
+    let still = r.last_act("relink_keys").await;
+    assert!(still.effect["confirmations"].get("successor").is_none());
+    assert_eq!(
+        root_of(&r.key(key.key_id).await),
+        Some(root(&r, "rhea").await)
+    );
+}

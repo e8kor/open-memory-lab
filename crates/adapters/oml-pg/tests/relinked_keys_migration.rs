@@ -26,6 +26,15 @@ fn db_name(tag: &str) -> String {
     )
 }
 
+/// A key row's suspension, re-link and issuer person.
+type KeyRow = (
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    Option<Uuid>,
+    Option<String>,
+);
+
 async fn as_tenant(conn: &mut PgConnection, tenant: Option<Uuid>) {
     sqlx::query("SELECT set_config('oml.tenant_id', $1, false)")
         .bind(tenant.map_or_else(String::new, |t| t.to_string()))
@@ -118,13 +127,7 @@ async fn the_rows_before_0098_keep_their_state_and_a_relink_pause_needs_its_act(
 
     for (tenant, key, cause) in &keys {
         as_tenant(&mut conn, Some(*tenant)).await;
-        let row: (
-            Option<String>,
-            Option<i64>,
-            Option<String>,
-            Option<Uuid>,
-            Option<String>,
-        ) = sqlx::query_as(
+        let row: KeyRow = sqlx::query_as(
             "SELECT suspended_cause, relinked_seq, relinked_from, relinked_act_id, \
                    issuer_person FROM api_keys WHERE id = $1",
         )
