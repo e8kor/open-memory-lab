@@ -165,7 +165,7 @@ async fn whoami_refuses_an_admin_key_suspended_as_unlinked_past_its_thirty_days(
 /// suspended as unlinked: none answers it a success, and each refuses it
 /// `auth.invalid` with `suspended`, unless it refused the request's shape
 /// before reading any key or, as an operator route, takes no key at all
-/// (ADR-0097 d21, d22).
+/// (ADR-0097 d21, d22; ADR-0002 d7i).
 #[tokio::test]
 async fn an_admin_key_suspended_as_unlinked_is_refused_on_every_other_route() {
     let w = world().await;
@@ -204,6 +204,10 @@ async fn an_admin_key_suspended_as_unlinked_is_refused_on_every_other_route() {
             // An operator route takes the operator's token and no key.
             (StatusCode::UNAUTHORIZED, "auth.invalid", Some("operator_route_takes_no_key"))
                 if path.starts_with("/v2/operator/") => {}
+            // The journal-key routes take the deployment token alone and
+            // refuse every key (ADR-0002 d7i).
+            (StatusCode::FORBIDDEN, "access.verb_ceiling", Some("deployment_token_only"))
+                if path.starts_with("/v2/operator/journal-key") => {}
             _ => otherwise.push(format!("{method} {path}: {status} {body}")),
         }
     }
