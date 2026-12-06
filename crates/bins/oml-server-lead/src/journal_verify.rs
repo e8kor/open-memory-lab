@@ -128,7 +128,7 @@ pub struct TenantCheck {
     /// The events the chain held past its checkpoint before the check: the
     /// head's seq where no row was trusted.
     pub behind: u64,
-    /// The former names found, the first [`NAMES_KEPT`] by seq, type and
+    /// The former names found, the first twenty by seq, type and
     /// name, and their count.
     pub former_names: Vec<String>,
     pub former_count: usize,
