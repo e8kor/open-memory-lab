@@ -301,7 +301,7 @@ This build serves a workspace export in `history` and `release` mode, and no set
 | Code | HTTP | Fires when |
 |---|---|---|
 | `system.internal` | 500 | A defect. `request_id` is the handle for the operator. A handler that panicked answers it with `details.reason` `handler_panic`; the panic's text is in the lead's log under `event=handler_panic`, never in the body. |
-| `system.unavailable` | 503 | The replica cannot serve safely. `details.reason` says why, for example Postgres unreachable or a failed fork check. Retryable, with `Retry-After`. |
+| `system.unavailable` | 503 | The replica cannot serve safely. `details.reason` says why, for example Postgres unreachable or a failed fork check. A write refused while the lead's writes are closed keeps `details.reason` `fork_check_failed` and adds `details.cause` (`fork_check_failed` or `journal_key_changed`), `details.detail` (`chain_unverified`, `no_previous_key`, `previous_key_mismatch`, `cross_sig_invalid`, `previous_chain_unverified`, or null) and `details.remedy`, the sentence the operator follows, which is also the message; an MCP tool error carries the same `details`, and every answer carries the `OML-Writes-Closed` header meanwhile ([ADR-0002](../adr/ADR-0002-postgresql-system-of-record.md) d7k). Retryable, with `Retry-After`. |
 
 Review unavailability is not an API error. When no reviewer can approve, writes still land held. `oml doctor` reports it.
 

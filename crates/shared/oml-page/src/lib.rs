@@ -8,6 +8,7 @@
 
 pub mod digest;
 pub mod web;
+pub mod writes_closed;
 
 /// How many characters of a client-supplied string a page shows.
 pub const CLIENT_STRING_CHARS: usize = 64;

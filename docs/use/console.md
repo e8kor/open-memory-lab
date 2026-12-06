@@ -14,6 +14,15 @@ the person's own keys, `<user>-web` and `<user>-review`
 The Personal side shows the person's own work; the Administration side, for an admin, sits under
 its own inverted bar.
 
+## Writes paused on the server
+
+While the server refuses every write, after a start whose journal check failed or whose journal
+signing key changed with no rotation it could record, every page that reads the API shows
+**Writes are paused on this server** above its header bars: the sentence that says what the
+operator does, and the code of the cause. Reading continues; a form that writes is refused with
+the same sentence. The sign-in page shows no banner
+([ADR-0002](../adr/ADR-0002-postgresql-system-of-record.md) d7k).
+
 ## To do: what waits for a verdict
 
 1. **Read the badge.** Every page carries **To do · N** beside the account name: the held versions

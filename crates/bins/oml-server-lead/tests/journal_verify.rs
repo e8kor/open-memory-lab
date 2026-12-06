@@ -1049,6 +1049,16 @@ async fn a_run_on_the_running_server_that_finds_a_failing_event_closes_writes() 
     let (status, _, ready) = send(&router, "GET", "/readyz", &[], None).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{ready}");
     assert_eq!(ready["checks"]["fork_check"], "failed");
+    assert_eq!(
+        ready["checks"]["journal_chain"], "chain_unverified",
+        "{ready}"
+    );
+    let (status, headers, _) = send(&router, "GET", "/healthz", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers["oml-writes-closed"], "fork_check_failed; detail=chain_unverified",
+        "the one writes-open state names the run's detail"
+    );
     drop(store);
     drop_db(&db).await;
 }

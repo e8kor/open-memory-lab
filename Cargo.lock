@@ -4239,6 +4239,7 @@ dependencies = [
  "oml-delta-log",
  "oml-former-names",
  "oml-guardrail",
+ "oml-page",
  "oml-passage",
  "oml-pg",
  "oml-scan",

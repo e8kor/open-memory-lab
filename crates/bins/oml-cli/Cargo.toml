@@ -52,6 +52,9 @@ zeroize.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]
+# The doctor's remedy sentences are asserted equal to the server's table,
+# which the default CLI does not link (ADR-0002 d7k).
+oml-page.workspace = true
 bech32.workspace = true
 tar.workspace = true
 axum.workspace = true

@@ -201,7 +201,6 @@ pub struct JournalKeyRuns {
     verifier: Option<Arc<dyn JournalVerifier>>,
     runs: Mutex<VecDeque<Arc<Run>>>,
     last_full: Mutex<Option<Instant>>,
-    closed: Mutex<Option<&'static str>>,
 }
 
 impl JournalKeyRuns {
@@ -430,10 +429,10 @@ where
     /// lead never signs on top of a chain it knows fails (ADR-0002 d7j);
     /// they reopen only at a start whose check passes.
     fn close_writes_chain_unverified(&self) {
-        self.app.set_writes_open(false);
-        if let Ok(mut closed) = self.journal_runs.closed.lock() {
-            *closed = Some(CHAIN_UNVERIFIED);
-        }
+        self.app.close_writes(oml_app::app::WritesClosed {
+            cause: oml_app::app::WritesClosedCause::ForkCheckFailed,
+            detail: Some(CHAIN_UNVERIFIED),
+        });
         tracing::error!(
             event = "journal_chain_unverified",
             "WRITES CLOSED — a journal verification found an event that does not verify; doctor names journal.chain_unverified, and writes reopen only at a start whose check passes (ADR-0002 d7j)"
@@ -481,15 +480,11 @@ where
                 return Err(ApiError::unavailable("journal_verifier_unconfigured"));
             };
             let mut body = verifier.status();
-            let writes_open = st.app.writes_open();
-            let closed = st.journal_runs.closed.lock().ok().and_then(|c| *c);
-            let detail = if writes_open {
-                Value::Null
-            } else if let Some(closed) = closed {
-                json!(closed)
-            } else {
-                st.journal_key.map_or(Value::Null, |d| json!(d))
-            };
+            let closed = st.app.writes_closed();
+            let writes_open = closed.is_none();
+            let detail = closed
+                .and_then(|c| c.detail)
+                .map_or(Value::Null, |d| json!(d));
             let last_run = st
                 .journal_runs
                 .runs

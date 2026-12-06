@@ -1,417 +1,287 @@
-//! `oml doctor --journal-key [--rotation <file>] [--full]` (ADR-0002 d7i):
-//! the pre-flight of a journal key rotation, run as root on the server's host
-//! against the running server, and the check of a rehearsal after its
-//! restart. It reads the deployment token the lead wrote at its start to
-//! `<operator.token_dir>/deployment.token`, starts one verification run,
-//! polls it once a second with a progress line, and prints the result and
-//! the journal lines.
+//! `oml admin journal-key rotate`, the cross-sign helper (ADR-0002, the note
+//! of 2026-12-05, d7h): on the host that holds the old keyring, with no
+//! server, it signs d7c's rotation message
+//! `oml-signing-key-rotation:<new_key_id>:<new_public_key_hex>` with the old
+//! key, verifies the signature under the old public key, and renders the two
+//! settings the lead reads, `journal.previous_public_key` and
+//! `journal.previous_key_cross_sig`.
 //!
-//! `--rotation` reads the cross-sign helper's output (d7h) in any of its
-//! three forms: `json` directly, `toml` by its `[journal]` table, and `env`
-//! by its two `OML_JOURNAL__` lines; in `toml` and `env` the new key's id and
-//! public key are read from the comment line. A file it cannot parse, or one
-//! with no new public key, is refused before any call, naming the line.
+//! It reads no setting, no `OML_URL` and no API key, and opens no
+//! connection. No private key, old or new, reaches any string this module
+//! returns; a refusal names the file and the fault, never the file's
+//! content. The only file it writes is a new keyring that did not exist,
+//! made as the lead makes one (ADR-0023 d4: 32 random bytes as hex, mode
+//! 0600, created new and never overwritten).
 
+use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::path::Path;
-use std::time::Duration;
 
-use serde_json::{Value, json};
+use ed25519_dalek::{Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use serde_json::json;
+use zeroize::Zeroizing;
 
-use crate::client::{CliError, Client};
+use crate::verify::fingerprint;
 
-/// What `--rotation` names: the two settings the restart will read, and
-/// the new key they name.
+/// The one line on stderr after a rotation is printed: the next step.
+pub const NEXT_STEP: &str = "Set both settings for the server, run oml doctor --journal-key --rotation <file> against the running server, then install the new keyring and restart.";
+
+/// How the two settings are printed (`--format`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// Three lines an `EnvironmentFile` reads as they stand.
+    Env,
+    /// The comment and a `[journal]` table, a configuration file's form.
+    Toml,
+    /// One JSON object of the six fields.
+    Json,
+}
+
+/// A refusal of d7h, by its name: the helper exits 1 with the reason on
+/// stderr and nothing on stdout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// `keyring_unreadable`, `keyring_permissions`, `keyring_corrupt`,
+    /// `new_key_ambiguous`, `public_key_invalid` or `same_key`.
+    pub reason: &'static str,
+    /// What was refused, naming the file and the fault, never its content.
+    pub message: String,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.reason, self.message)
+    }
+}
+
+impl Refusal {
+    fn new(reason: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            reason,
+            message: message.into(),
+        }
+    }
+}
+
+/// A verified rotation: public keys and the cross-signature only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rotation {
-    pub new_key_id: Option<String>,
-    pub new_public_key: String,
-    pub previous_public_key: String,
-    pub previous_key_cross_sig: String,
+    old: VerifyingKey,
+    new: VerifyingKey,
+    /// The old key's signature over the new key's rotation message, as 128
+    /// lowercase hex characters.
+    cross_sig: String,
+}
+
+/// The rotation message of d7c naming `new`.
+fn rotation_message(new: &VerifyingKey) -> Vec<u8> {
+    format!(
+        "oml-signing-key-rotation:{}:{}",
+        fingerprint(new),
+        hex::encode(new.to_bytes())
+    )
+    .into_bytes()
+}
+
+/// Reads `old` and the new key, exactly one of `new_keyring` (a keyring
+/// file, read when it exists and created when it does not) and
+/// `new_public_key` (the new key's 64 hex characters, its private key on
+/// another host), signs the rotation message with the old key, and verifies
+/// the signature under the old public key before anything is returned
+/// (d7h).
+///
+/// # Errors
+/// The [`Refusal`] that names why.
+pub fn rotate(
+    old: &Path,
+    new_keyring: Option<&Path>,
+    new_public_key: Option<&str>,
+) -> Result<Rotation, Refusal> {
+    if new_keyring.is_some() == new_public_key.is_some() {
+        return Err(Refusal::new(
+            "new_key_ambiguous",
+            "name exactly one of --new-keyring and --new-public-key",
+        ));
+    }
+    let old_key = read_keyring(old)?;
+    let new_public = match new_keyring {
+        Some(path) if path.exists() => read_keyring(path)?.verifying_key(),
+        Some(path) => create_keyring(path)?.verifying_key(),
+        None => parse_public_key(new_public_key.unwrap_or_default())?,
+    };
+    let old_public = old_key.verifying_key();
+    if old_public == new_public {
+        return Err(Refusal::new(
+            "same_key",
+            "the new key is the old key; a rotation names a different key",
+        ));
+    }
+    let message = rotation_message(&new_public);
+    let sig = old_key.sign(&message);
+    // Printed only once the old public key verifies it (d7h).
+    if old_public.verify(&message, &sig).is_err() {
+        return Err(Refusal::new(
+            "keyring_corrupt",
+            format!(
+                "{}: the cross-signature made with its key does not verify",
+                old.display()
+            ),
+        ));
+    }
+    Ok(Rotation {
+        old: old_public,
+        new: new_public,
+        cross_sig: hex::encode(sig.to_bytes()),
+    })
 }
 
 impl Rotation {
-    /// The `rotation` member of the verify route's body.
+    /// The old key's 64 hex characters, `journal.previous_public_key`.
     #[must_use]
-    pub fn body(&self) -> Value {
-        json!({
-            "new_public_key": self.new_public_key,
-            "previous_public_key": self.previous_public_key,
-            "previous_key_cross_sig": self.previous_key_cross_sig,
-        })
+    pub fn previous_public_key(&self) -> String {
+        hex::encode(self.old.to_bytes())
     }
-}
 
-/// The comment line every form but `json` starts with (d7h).
-const COMMENT: &str = "# journal key rotation:";
-
-fn is_hex(text: &str, len: usize) -> bool {
-    text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-fn refused(path: &str, line: Option<usize>, why: &str) -> CliError {
-    match line {
-        Some(n) => CliError::local(format!("the rotation file {path}: line {n}: {why}")),
-        None => CliError::local(format!("the rotation file {path}: {why}")),
+    /// `journal.previous_key_cross_sig`, 128 hex characters.
+    #[must_use]
+    pub fn cross_sig(&self) -> &str {
+        &self.cross_sig
     }
-}
 
-/// The new key's id and public key from the comment line `# journal key
-/// rotation: old <old id> -> new <new id> <new public key hex>`.
-fn comment_keys(line: &str) -> Option<(String, String)> {
-    let rest = line.strip_prefix(COMMENT)?.trim();
-    let (_, new) = rest.split_once("-> new ")?;
-    let mut words = new.split_whitespace();
-    let id = words.next()?.to_owned();
-    let key = words.next()?.to_owned();
-    Some((id, key))
-}
+    /// The comment line every form but `json` starts with: it carries the
+    /// new key's id and public key, so the pre-flight reads the new key from
+    /// any form (d7i, 605-13).
+    #[must_use]
+    pub fn comment(&self) -> String {
+        format!(
+            "# journal key rotation: old {} -> new {} {}",
+            fingerprint(&self.old),
+            fingerprint(&self.new),
+            hex::encode(self.new.to_bytes())
+        )
+    }
 
-/// Parses the helper's output, `text` read from `path`, in its `json`,
-/// `toml` or `env` form.
-///
-/// # Errors
-///
-/// A form it cannot read, a missing setting or new public key, or a value
-/// that is not the hex it must be, naming the file and, where one is to
-/// blame, the line.
-pub fn parse_rotation(path: &str, text: &str) -> Result<Rotation, CliError> {
-    let trimmed = text.trim_start();
-    let rotation = if trimmed.starts_with('{') {
-        let value: Value = serde_json::from_str(text)
-            .map_err(|e| refused(path, Some(e.line()), &format!("not JSON: {e}")))?;
-        let field = |name: &str| -> Result<String, CliError> {
-            value[name]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| refused(path, None, &format!("no {name}")))
-        };
-        Rotation {
-            new_key_id: value["new_key_id"].as_str().map(str::to_owned),
-            new_public_key: field("new_public_key")?,
-            previous_public_key: field("previous_public_key")?,
-            previous_key_cross_sig: field("previous_key_cross_sig")?,
+    /// The rotation printed in `format`, ending with a newline.
+    #[must_use]
+    pub fn render(&self, format: Format) -> String {
+        let previous = self.previous_public_key();
+        match format {
+            Format::Env => format!(
+                "{}\nOML_JOURNAL__PREVIOUS_PUBLIC_KEY={previous}\nOML_JOURNAL__PREVIOUS_KEY_CROSS_SIG={}\n",
+                self.comment(),
+                self.cross_sig
+            ),
+            Format::Toml => format!(
+                "{}\n[journal]\nprevious_public_key = \"{previous}\"\nprevious_key_cross_sig = \"{}\"\n",
+                self.comment(),
+                self.cross_sig
+            ),
+            Format::Json => {
+                let doc = json!({
+                    "old_key_id": fingerprint(&self.old),
+                    "old_public_key": previous,
+                    "new_key_id": fingerprint(&self.new),
+                    "new_public_key": hex::encode(self.new.to_bytes()),
+                    "previous_public_key": previous,
+                    "previous_key_cross_sig": self.cross_sig,
+                });
+                format!(
+                    "{}\n",
+                    serde_json::to_string_pretty(&doc).unwrap_or_default()
+                )
+            }
         }
-    } else {
-        let mut new: Option<(String, String)> = None;
-        let mut previous_public_key: Option<String> = None;
-        let mut cross_sig: Option<String> = None;
-        let mut table: Option<String> = None;
-        for (index, raw) in text.lines().enumerate() {
-            let n = index + 1;
-            let line = raw.trim();
-            if line.is_empty() {
-                continue;
-            }
-            if line.starts_with(COMMENT) {
-                new = Some(comment_keys(line).ok_or_else(|| {
-                    refused(
-                        path,
-                        Some(n),
-                        "the comment names no new key id and public key",
-                    )
-                })?);
-                continue;
-            }
-            if line.starts_with('#') {
-                continue;
-            }
-            if line.starts_with('[') {
-                table = Some(
-                    line.trim_matches(|c| c == '[' || c == ']')
-                        .trim()
-                        .to_owned(),
-                );
-                continue;
-            }
-            let (name, value) = line
-                .split_once('=')
-                .ok_or_else(|| refused(path, Some(n), "not a setting line"))?;
-            let (name, value) = (name.trim(), value.trim().trim_matches('"'));
-            let setting = match (table.as_deref(), name) {
-                (None, "OML_JOURNAL__PREVIOUS_PUBLIC_KEY")
-                | (Some("journal"), "previous_public_key") => &mut previous_public_key,
-                (None, "OML_JOURNAL__PREVIOUS_KEY_CROSS_SIG")
-                | (Some("journal"), "previous_key_cross_sig") => &mut cross_sig,
-                _ => {
-                    return Err(refused(
-                        path,
-                        Some(n),
-                        &format!("{name} is not a journal key setting"),
-                    ));
-                }
-            };
-            *setting = Some(value.to_owned());
-        }
-        let (new_key_id, new_public_key) = new.ok_or_else(|| {
-            refused(
-                path,
-                None,
-                "no new public key: the helper's comment line is missing",
-            )
-        })?;
-        Rotation {
-            new_key_id: Some(new_key_id),
-            new_public_key,
-            previous_public_key: previous_public_key
-                .ok_or_else(|| refused(path, None, "no previous public key setting"))?,
-            previous_key_cross_sig: cross_sig
-                .ok_or_else(|| refused(path, None, "no previous key cross-signature setting"))?,
-        }
-    };
-    if !is_hex(&rotation.new_public_key, 64) {
-        return Err(refused(
-            path,
-            None,
-            "the new public key is not 64 hex characters",
-        ));
     }
-    if !is_hex(&rotation.previous_public_key, 64) {
-        return Err(refused(
-            path,
-            None,
-            "the previous public key is not 64 hex characters",
-        ));
-    }
-    if !is_hex(&rotation.previous_key_cross_sig, 128) {
-        return Err(refused(
-            path,
-            None,
-            "the cross-signature is not 128 hex characters",
-        ));
-    }
-    Ok(rotation)
 }
 
-/// Reads and parses the rotation file at `path`.
-///
-/// # Errors
-///
-/// As [`parse_rotation`], and a file that cannot be read, named by path and
-/// the I/O error's kind.
-pub fn read_rotation(path: &Path) -> Result<Rotation, CliError> {
-    let shown = path.display().to_string();
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| refused(&shown, None, &format!("cannot be read: {}", e.kind())))?;
-    parse_rotation(&shown, &text)
-}
-
-/// The deployment token of the server's current start, from
-/// `<dir>/deployment.token` (the note of 2026-12-06 on ADR-0097 answer 13).
-/// Only root and the server's user read the file; the token is sent and
-/// never printed.
-///
-/// # Errors
-///
-/// The file cannot be read or holds no token.
-pub fn deployment_token(dir: &Path) -> Result<String, CliError> {
-    let path = dir.join("deployment.token");
-    let text = std::fs::read_to_string(&path).map_err(|e| {
-        CliError::local(format!(
-            "cannot read the deployment token {}: {} (oml doctor --journal-key runs as root on the server's host, with --token-dir naming the server's operator.token_dir)",
-            path.display(),
-            e.kind()
-        ))
+/// A keyring file as the lead reads one (ADR-0023 d4): refused when group
+/// or others can read it, or when it is not 64 hex characters.
+fn read_keyring(path: &Path) -> Result<SigningKey, Refusal> {
+    let meta = std::fs::metadata(path).map_err(|e| {
+        Refusal::new(
+            "keyring_unreadable",
+            format!("{}: {}", path.display(), e.kind()),
+        )
     })?;
-    let token = text.trim();
-    if token.is_empty() {
-        return Err(CliError::local(format!(
-            "{} holds no token",
-            path.display()
-        )));
-    }
-    Ok(token.to_owned())
-}
-
-/// The run's progress line.
-#[must_use]
-pub fn progress_line(run: &Value) -> String {
-    format!(
-        "journal.verify {}: {} of {} chains verified, {} events",
-        run["state"].as_str().unwrap_or("?"),
-        run["chains"]["verified"],
-        run["chains"]["total"],
-        run["events_verified"],
-    )
-}
-
-/// The doctor's journal lines from the status route and the finished run
-/// (ADR-0002 d7i, d7j), and whether they pass: with `rotation`, the run
-/// passed; without, the run passed, writes are open and no chain is
-/// refused.
-#[must_use]
-pub fn journal_lines(status: &Value, run: &Value, rotation: bool) -> (Vec<String>, bool) {
-    let mut lines = Vec::new();
-    let passed = run["state"] == "passed";
-    if passed {
-        lines.push(format!(
-            "ok journal.verify: passed, {} chains, {} events verified",
-            run["chains"]["verified"], run["events_verified"]
-        ));
-    } else {
-        lines.push(format!(
-            "fail journal.verify: {}: {}",
-            run["state"].as_str().unwrap_or("?"),
-            run["detail"].as_str().unwrap_or("no detail")
-        ));
-    }
-    let writes_open = status["writes_open"].as_bool().unwrap_or(false);
-    if status["detail"] == "chain_unverified" {
-        lines.push(
-            "critical journal.chain_unverified: a check of the journal found an event that does not verify, and writes are closed until a start whose check passes; run oml audit verify-chain to find the first event that fails, and restore from a backup taken before it"
-                .to_owned(),
-        );
-    }
-    let refused = status["chains"]["refused"].as_u64().unwrap_or(0);
-    lines.push(format!(
-        "{} journal.key: {} ({}), writes {}, chains {} current, {} rotated at start, {} refused",
-        if writes_open && refused == 0 {
-            "ok"
-        } else {
-            "fail"
-        },
-        status["key_id"].as_str().unwrap_or("?"),
-        status["public_key"].as_str().unwrap_or("?"),
-        if writes_open { "open" } else { "closed" },
-        status["chains"]["current"],
-        status["chains"]["rotated_at_start"],
-        refused,
-    ));
-    let checkpoints = &status["checkpoints"];
-    if let Some(ignored) = checkpoints["ignored"].as_object()
-        && !ignored.is_empty()
+    #[cfg(unix)]
     {
-        let reasons: Vec<String> = ignored.iter().map(|(r, n)| format!("{r} {n}")).collect();
-        lines.push(format!(
-            "warn journal.checkpoint_ignored: the last start verified chains in full past checkpoints it did not trust ({})",
-            reasons.join(", ")
-        ));
-    }
-    lines.push(format!(
-        "info journal.checkpoint_behind: the most events any chain held past its checkpoint at the last start: {}",
-        checkpoints["behind"].as_u64().unwrap_or(0)
-    ));
-    let write_failed = checkpoints["write_failed"].as_u64().unwrap_or(0);
-    if write_failed > 0 {
-        lines.push(format!(
-            "warn journal.checkpoint_write_failed: {write_failed} checkpoints could not be written at the last start; the next start verifies more (read the start log's journal_checkpoint_write_failed lines)"
-        ));
-    }
-    let ok = passed && (rotation || (writes_open && refused == 0));
-    (lines, ok)
-}
-
-/// The pre-flight: one run, polled once a second, then the journal lines;
-/// `Ok(true)` when it passes.
-///
-/// # Errors
-///
-/// The server refused a call, or could not be reached.
-pub fn run(
-    client: &Client,
-    token: &str,
-    rotation: Option<&Rotation>,
-    full: bool,
-    json_out: bool,
-) -> Result<bool, CliError> {
-    let mut body = json!({ "full": full });
-    if let Some(rotation) = rotation {
-        body["rotation"] = rotation.body();
-    }
-    let (_, started) = client.post_operator("/v2/operator/journal-key/verify", &body, token)?;
-    let run_id = started["run_id"]
-        .as_str()
-        .ok_or_else(|| CliError::local("the server answered no run_id".to_owned()))?
-        .to_owned();
-    let mut last_line = String::new();
-    let run = loop {
-        let (_, run) =
-            client.get_operator(&format!("/v2/operator/journal-key/verify/{run_id}"), token)?;
-        if run["state"] != "running" {
-            break run;
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = meta.permissions().mode();
+        if mode & 0o077 != 0 {
+            return Err(Refusal::new(
+                "keyring_permissions",
+                format!(
+                    "{} has mode {:o}; a keyring is read only when its owner alone can read it (chmod 600)",
+                    path.display(),
+                    mode & 0o777
+                ),
+            ));
         }
-        let line = progress_line(&run);
-        if !json_out && line != last_line {
-            println!("{line}");
-            last_line = line;
-        }
-        std::thread::sleep(Duration::from_secs(1));
+    }
+    #[cfg(not(unix))]
+    let _ = &meta;
+    let text = Zeroizing::new(std::fs::read(path).map_err(|e| {
+        Refusal::new(
+            "keyring_unreadable",
+            format!("{}: {}", path.display(), e.kind()),
+        )
+    })?);
+    let corrupt = || {
+        Refusal::new(
+            "keyring_corrupt",
+            format!("{}: not 64 hex characters", path.display()),
+        )
     };
-    let (_, status) = client.get_operator("/v2/operator/journal-key", token)?;
-    let (lines, ok) = journal_lines(&status, &run, rotation.is_some());
-    if json_out {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({ "run": run, "status": status, "ok": ok }))
-                .unwrap_or_default()
-        );
-    } else {
-        for line in lines {
-            println!("{line}");
-        }
+    let trimmed = text.trim_ascii();
+    if trimmed.len() != 64 {
+        return Err(corrupt());
     }
-    Ok(ok)
+    let mut seed = Zeroizing::new([0_u8; 32]);
+    hex::decode_to_slice(trimmed, seed.as_mut_slice()).map_err(|_| corrupt())?;
+    Ok(SigningKey::from_bytes(&seed))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// A new keyring at `path`, as the lead creates one: 32 random bytes as hex,
+/// mode 0600, created new, so an existing file is never overwritten.
+fn create_keyring(path: &Path) -> Result<SigningKey, Refusal> {
+    let unwritable = |e: std::io::Error| {
+        Refusal::new(
+            "keyring_unreadable",
+            format!("{}: cannot be created: {}", path.display(), e.kind()),
+        )
+    };
+    let mut seed = Zeroizing::new([0_u8; 32]);
+    getrandom::getrandom(seed.as_mut_slice()).map_err(|e| {
+        Refusal::new(
+            "keyring_unreadable",
+            format!("{}: no random bytes for a new key: {e}", path.display()),
+        )
+    })?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    crate::owner_only::open_options(&mut options);
+    let mut file = options.open(path).map_err(unwritable)?;
+    crate::owner_only::restrict(&file).map_err(unwritable)?;
+    let mut text = Zeroizing::new(hex::encode(seed.as_slice()));
+    text.push('\n');
+    file.write_all(text.as_bytes()).map_err(unwritable)?;
+    file.sync_all().map_err(unwritable)?;
+    Ok(SigningKey::from_bytes(&seed))
+}
 
-    const NEW: &str = "1111111111111111111111111111111111111111111111111111111111111111";
-    const OLD: &str = "2222222222222222222222222222222222222222222222222222222222222222";
-    const NEW_ID: &str = "3333333333333333333333333333333333333333333333333333333333333333";
-
-    fn sig() -> String {
-        "ab".repeat(64)
+/// `--new-public-key`: 64 hex characters naming an Ed25519 point.
+fn parse_public_key(value: &str) -> Result<VerifyingKey, Refusal> {
+    let invalid = || {
+        Refusal::new(
+            "public_key_invalid",
+            "--new-public-key is not an Ed25519 public key in 64 hex characters",
+        )
+    };
+    let value = value.trim();
+    if value.len() != 64 {
+        return Err(invalid());
     }
-
-    fn comment() -> String {
-        format!("# journal key rotation: old 4444 -> new {NEW_ID} {NEW}")
-    }
-
-    /// ADR-0002 d7i (605-13): `json` directly, `toml` by its `[journal]`
-    /// table, `env` by its two lines, the new key read from the comment in
-    /// the last two; a file with no comment is refused, naming what is
-    /// missing, and a bad line is named by number.
-    #[test]
-    fn the_doctor_reads_each_of_the_helpers_three_forms_with_the_env_forms_new_key_from_its_comment()
-     {
-        let want = Rotation {
-            new_key_id: Some(NEW_ID.to_owned()),
-            new_public_key: NEW.to_owned(),
-            previous_public_key: OLD.to_owned(),
-            previous_key_cross_sig: sig(),
-        };
-        let env = format!(
-            "{}\nOML_JOURNAL__PREVIOUS_PUBLIC_KEY={OLD}\nOML_JOURNAL__PREVIOUS_KEY_CROSS_SIG={}\n",
-            comment(),
-            sig()
-        );
-        assert_eq!(parse_rotation("r.env", &env).expect("env"), want);
-        let toml = format!(
-            "{}\n[journal]\nprevious_public_key = \"{OLD}\"\nprevious_key_cross_sig = \"{}\"\n",
-            comment(),
-            sig()
-        );
-        assert_eq!(parse_rotation("r.toml", &toml).expect("toml"), want);
-        let json = json!({
-            "old_key_id": "4444", "old_public_key": OLD,
-            "new_key_id": NEW_ID, "new_public_key": NEW,
-            "previous_public_key": OLD, "previous_key_cross_sig": sig(),
-        })
-        .to_string();
-        assert_eq!(parse_rotation("r.json", &json).expect("json"), want);
-
-        let no_comment = format!(
-            "OML_JOURNAL__PREVIOUS_PUBLIC_KEY={OLD}\nOML_JOURNAL__PREVIOUS_KEY_CROSS_SIG={}\n",
-            sig()
-        );
-        let refused = parse_rotation("r.env", &no_comment).expect_err("no new key");
-        assert!(
-            format!("{refused:?}").contains("no new public key"),
-            "{refused:?}"
-        );
-        let stray = format!("{}\nSOMETHING_ELSE=1\n", comment());
-        let refused = parse_rotation("r.env", &stray).expect_err("a stray line");
-        assert!(format!("{refused:?}").contains("line 2"), "{refused:?}");
-    }
+    let mut raw = [0_u8; 32];
+    hex::decode_to_slice(value, &mut raw).map_err(|_| invalid())?;
+    VerifyingKey::from_bytes(&raw).map_err(|_| invalid())
 }
