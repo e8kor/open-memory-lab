@@ -7,7 +7,7 @@ answers: why PostgreSQL is the sole system of record and commit point; why each 
 
 # ADR-0002 — PostgreSQL is the system of record: one commit point, per-tenant signed chains, a synchronous journal domain
 
-**Status:** accepted design · 2026-10-29 · [ADR-0023](ADR-0023-install-profiles-and-cluster-mode.md) d13 supersedes d6's every-replica-loads-the-key statement — the signing key is the lead's alone; the attests-the-deployment boundary stands · amended 2026-12-03 by the operator (d7: the fork check reads each event under the key in force at its seq, and the lead journals a key rotation at start; #466), with the build's readings taken autonomously overnight, for operator confirmation (at the end of this record) · amended 2026-12-05 by the operator's choice of four pieces for the rotation: a cross-sign helper, a pre-flight, a checkpointed verify and a banner (d7h to d7k, proposed the same day for the operator to accept; #604; at the end of this record)
+**Status:** accepted design · 2026-10-29 · [ADR-0023](ADR-0023-install-profiles-and-cluster-mode.md) d13 supersedes d6's every-replica-loads-the-key statement — the signing key is the lead's alone; the attests-the-deployment boundary stands · amended 2026-12-03 by the operator (d7: the fork check reads each event under the key in force at its seq, and the lead journals a key rotation at start; #466), with the build's readings taken autonomously overnight, for operator confirmation (at the end of this record) · amended 2026-12-05 by the operator's choice of four pieces for the rotation: a cross-sign helper, a pre-flight, a checkpointed verify and a banner (d7h to d7k, decided by the operator on 2026-12-06; #604; at the end of this record)
 
 **Release:** partly in v0.1.0; the rest not built ([releases](../changelog.md))
 
@@ -201,7 +201,7 @@ overnight, for operator confirmation**.
     leaves the new key's signature on the forged head and an extra event in the state an operator
     restores from.
 
-### Note of 2026-12-05: the rotation is made, checked and explained in four pieces (#604; proposed)
+### Note of 2026-12-05: the rotation is made, checked and explained in four pieces (#604; decided by the operator on 2026-12-06)
 
 The operator answered N20 and N21 on 2026-12-05 by asking that the rotation be performant and
 easy to run, and chose all four pieces: a CLI helper that makes the cross-signature, so the old key
@@ -209,8 +209,9 @@ never leaves the operator's host; a pre-flight, `oml doctor --journal-key` plus 
 rehearsal, that checks the chain and the settings before the restart; a checkpointed full-chain
 verify that reports progress per tenant; and a console banner while writes are closed, with the
 same remedy text in API errors. That choice is **decided by the operator, 2026-12-05**. d7h to d7k
-specify the four pieces and are **proposed 2026-12-05, for the operator to accept**; the questions
-they leave are under "For the operator" at the end of this note.
+specify the four pieces, written 2026-12-05 and **decided by the operator on 2026-12-06**, who
+accepted each recommendation listed under "Decided by the operator on 2026-12-06" at the end of
+this note.
 
 - **d7h — The cross-sign helper, `oml admin journal-key rotate`.** It runs on the host that holds
   the old keyring, with no server: it reads no setting, no `OML_URL` and no API key, and opens no
@@ -373,20 +374,19 @@ start reads, on the running server, while it serves.
 `a_refused_write_carries_the_remedy_for_its_detail`,
 `every_console_page_shows_the_writes_paused_banner_with_the_remedy`.
 
-#### For the operator
+#### Decided by the operator on 2026-12-06
 
-Each question has a recommendation; d7h to d7k take it.
+The operator accepted each recommendation of 2026-12-05; d7h to d7k take each one.
 
-1. **The checkpoint serves every start (d7j), not only a rotation's.** This amends d7's full check
-   at each start. *Recommendation:* every start, with `--full` on each rehearsal. The cost: an
-   owner-role edit below a checkpoint goes unseen until the next full check.
-2. **The helper's name.** `oml admin journal-key rotate` sits under `admin` but needs no admin key
-   and contacts no server. *Recommendation:* keep the name the operator gave.
-3. **The helper creates the new keyring when it does not exist (d7h).** *Recommendation:* yes, so
-   one command makes the new key and its settings; `--new-public-key` covers a key made elsewhere.
-4. **The pre-flight writes checkpoints on the running server, signed by the old key (d7i).**
-   *Recommendation:* yes, so the restart verifies only what was written since.
-5. **Where a full check runs.** *Recommendation:* on each rehearsal (`--full` on the copy) and on
-   demand; no scheduled full check on the running server.
-6. **The banner shows to every person, not only to admins (d7k).** *Recommendation:* yes; every
-   write anyone attempts is refused, and the sentence says who acts.
+1. **The checkpoint serves every start (d7j),** not only a rotation's, which amends d7's full check
+   at each start; `--full` runs on each rehearsal. The cost stands: an owner-role edit below a
+   checkpoint goes unseen until the next full check.
+2. **The helper keeps the name `oml admin journal-key rotate`,** though it needs no admin key and
+   contacts no server.
+3. **The helper creates the new keyring when it does not exist (d7h);** `--new-public-key` covers
+   a key made elsewhere.
+4. **The pre-flight writes checkpoints on the running server, signed by the old key (d7i),** so
+   the restart verifies only what was written since.
+5. **A full check runs on each rehearsal (`--full` on the copy) and on demand,** with no scheduled
+   full check on the running server.
+6. **The banner shows to every person, not only to admins (d7k).**

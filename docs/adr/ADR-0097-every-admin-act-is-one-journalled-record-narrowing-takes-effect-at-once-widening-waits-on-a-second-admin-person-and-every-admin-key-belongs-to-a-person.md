@@ -13,7 +13,7 @@ brief's recommendations, and this record re-derives every rule that rested on th
 recommendations (marked **re-derived** where it appears). The operator answered the five tensions
 those answers created, and three readings, the same day; each answer is recorded where it applies
 and marked **decided by the operator, 2026-11-25**. Readings this record takes beyond the answers
-were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator). Amended 2026-11-29 by the operator (the order of #539 and v0.9.0's two rollbacks; the amendment of 2026-11-29 at the end of this record). Readings of 2026-12-04 for the review of #594 (N15 to N18 and the root-reach row's marker), taken autonomously overnight, for operator confirmation, at the end of this record; N15 and N16 confirmed by the operator on 2026-12-05. Amended 2026-12-05 by the operator's decision that a disabled person's linked keys pass to a successor, the admin by default, with the act specified as S1 to S10, proposed the same day for the operator to accept (#603; at the end of this record).
+were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator). Amended 2026-11-29 by the operator (the order of #539 and v0.9.0's two rollbacks; the amendment of 2026-11-29 at the end of this record). Readings of 2026-12-04 for the review of #594 (N15 to N18 and the root-reach row's marker), taken autonomously overnight, for operator confirmation, at the end of this record; N15 and N16 confirmed by the operator on 2026-12-05. Amended 2026-12-05 by the operator's decision that a disabled person's linked keys pass to a successor, the admin by default, with the act specified as S1 to S10, decided by the operator on 2026-12-06 (#603; at the end of this record).
 
 **Release:** built in v0.8.6; four pieces were built in v0.8.5 (d27). Not built in v0.8.6: the
 production migration's root-reach rows (keys, grants and connections in another person's root made
@@ -1543,7 +1543,7 @@ as autonomously as possible over this night"). It amends the build of answer 33 
   already reads says whether an act waits on this person as a reviewer, and adding one to
   `GET /v2/todo/counts` would move the same walk into the badge read that every page makes.
 
-## Amendment of 2026-12-05: a disabled person's linked keys pass to a successor (#603; proposed)
+## Amendment of 2026-12-05: a disabled person's linked keys pass to a successor (#603; decided by the operator on 2026-12-06)
 
 The operator decided on 2026-12-05, answering N14 and N19 of ADR-0085 ("management should be
 passed to successor, for now, by default to admin"; the choice was *re-link + manage*). The
@@ -1556,9 +1556,9 @@ decision is **decided by the operator, 2026-12-05**:
   regains `tip` only if the successor's standing allows (ADR-0085 R1, R4).
 - Until the act takes effect, N14's and N19's refusals stay.
 
-Everything below the decision is this record's specification of it, **proposed 2026-12-05, for
-the operator to accept**. The questions it leaves are listed under "For the operator" at the end of
-this amendment, each with a recommendation. ADR-0085 R8 records what the re-link changes on the
+Everything below the decision is this record's specification of it, written 2026-12-05 and
+**decided by the operator on 2026-12-06**, who accepted each recommendation listed under "Decided by
+the operator on 2026-12-06" at the end of this amendment. ADR-0085 R8 records what the re-link changes on the
 read and review paths.
 
 - **S1 — The keys the act covers.** At the act's seq, every key of the tenant whose link to the
@@ -1721,29 +1721,22 @@ no read to authentication: the linked person and the re-link's seq are on the ke
 `enabling_the_person_leaves_the_relink_in_force`,
 `doctor_names_keys_linked_to_a_disabled_person_with_no_relink`.
 
-### For the operator
+### Decided by the operator on 2026-12-06
 
-Each question has a recommendation; the specification above takes it.
+The operator accepted each recommendation of 2026-12-05; the specification above takes each one.
 
-1. **The class split (S4).** The re-link to the acting admin person is consent at once; to another
-   person it is widening, then that person's acceptance. *Recommendation:* as specified. The
-   alternative, widening for every re-link, leaves a one-admin-at-hand disable with its keys under
-   N14 and N19 until a second admin confirms.
-2. **The default successor (S3).** *Recommendation:* the acting admin person. The alternative is
-   the longest-standing admin person, who then has to accept separately.
-3. **Person-used keys pause until rotated (S5).** *Recommendation:* yes. Without the pause, the
-   departed person's copy of the value would act as the successor, approvals included.
-4. **Agent and service keys keep their value (S5).** *Recommendation:* yes, with S8's notice; the
-   alternative, rotating every covered key at the re-link, stops each agent until someone installs
-   the new value.
-5. **No "no successor" option at the disable (S2).** *Recommendation:* none. To end a key, the
-   successor revokes it, which narrows at once.
-6. **A self-deactivation passes nothing until an admin acts (S2).** *Recommendation:* as specified,
-   with `keys.disabled_person_unmanaged` naming the person. The alternative is a server act at the
-   deactivation, re-linking to the longest-standing admin person and pending their acceptance.
-7. **Enabling the person again leaves the re-link in force.** *Recommendation:* as specified, with
-   a re-link back offered on the enable form. An automatic return would move keys whose
-   management the successor may already have changed.
+1. **The class split (S4).** The re-link to the acting admin person is consent, effective at once;
+   to another person it is widening, then that person's acceptance.
+2. **The default successor (S3)** is the acting admin person.
+3. **A person-used key pauses until rotated (S5),** so the departed person's copy of its value
+   never acts as the successor.
+4. **Agent and service keys keep their value (S5),** and the successor's notice (S8) says the
+   departed person may still hold it.
+5. **No "no successor" option at the disable (S2).** To end a key, the successor revokes it, which
+   narrows at once.
+6. **A self-deactivation passes nothing until an admin acts (S2),** and
+   `keys.disabled_person_unmanaged` names the person meanwhile.
+7. **Enabling the person again leaves the re-link in force,** and the enable form offers a re-link
+   back to the person.
 8. **The rotation of a paused key by a successor who is not an admin waits on one admin person
-   (S5).** *Recommendation:* yes, since the rotation hands that person a credential under grants
-   they did not hold.
+   (S5).**
