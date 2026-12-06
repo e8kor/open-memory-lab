@@ -14855,7 +14855,11 @@ async fn a_disable_relinks_a_linked_key_past_the_link_guard_and_its_rotation_lif
         .expect("a read")
         .expect("the key");
     let ops_root = store
-        .resolve_name(tenant, oml_app::domain::name::NamedKind::Workspace, &name("ops"))
+        .resolve_name(
+            tenant,
+            oml_app::domain::name::NamedKind::Workspace,
+            &name("ops"),
+        )
         .await
         .expect("a read")
         .expect("ops's root");
