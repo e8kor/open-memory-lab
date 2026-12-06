@@ -201,21 +201,23 @@ branch that reserved later renumbers.
 | migration | 0077 | `main` |  | admin backfill under each tenant | used |
 | migration | 0078 | `main` |  | sole admin replayed from the admin entry events | used |
 | migration | 0079 | `main` |  | sole admin replayed again with sign ups and unseen changes | used |
-| migration | 0080 | `bulk090/integrate` |  | releases, release members and withdrawals (L-A; ADR-0085 d1-d4, d9; #414) | reserved |
-| migration | 0081 | `bulk090/integrate` |  | key bindings, the release member index and recall_events.release_id (L-B; ADR-0085 d5-d7; #415) | reserved |
-| migration | 0082 | `bulk090/integrate` |  | test runs and the test_runs meter (L-D; ADR-0086 d1-d5; #419) | reserved |
-| migration | 0083 | `bulk090/integrate` |  | release gates, recorded against the manifest digest (L-A; ADR-0086 d6; #420) | reserved |
-| migration | 0084 | `bulk090/integrate` |  | impact report cache, gate lists and running gate records (L-D; ADR-0087; ADR-0086 d6; #421, #420) | reserved |
-| migration | 0085 | `bulk090/integrate` |  | import erasure notices (L-C; ADR-0084 d13; #470) | reserved |
-| migration | 0086 | `bulk090/integrate` |  | a same-server copy's import row has no upload (L-E; ADR-0084 d14, C1; #471) | reserved |
-| migration | 0087 | `bulk090/integrate` |  | an import rollback's member fixes and their held marks (L-E; ADR-0089 d2, decision 7; #472) | reserved |
-| migration | 0088 | `bulk090/integrate` |  | an import's ledger and imported keys are per source workspace (fix round; ADR-0084 d8, d14; imports-1) | reserved |
-| migration | 0089 | `bulk090/integrate` |  | a pending gate-list proposal or ladder move ends withdrawn or rejected (fix round; ADR-0086 F1-1; gates-6) | reserved |
-| migration | 0090 | `bulk091/integrate` | #531 | server heartbeat days, recovery's coverage (B1a; ADR-0097 d19, answer 35) | reserved |
+| migration | 0080 | `main` |  | releases | used |
+| migration | 0081 | `main` |  | key bindings | used |
+| migration | 0082 | `main` |  | test runs | used |
+| migration | 0083 | `main` |  | release gates | used |
+| migration | 0084 | `main` |  | impact reports and gate lists | used |
+| migration | 0085 | `main` |  | import erasure notices | used |
+| migration | 0086 | `main` |  | import copies | used |
+| migration | 0087 | `main` |  | import rollbacks | used |
+| migration | 0088 | `main` |  | import ledger per source workspace | used |
+| migration | 0089 | `main` |  | proposals withdrawn or rejected | used |
+| migration | 0090 | `main` |  | server heartbeat days | used |
 | migration | 0091 | `bulk091/integrate` |  | reserved for v0.9.1 admin acts lane B1a, second | reserved |
-| migration | 0092 | `bulk091/integrate` |  | recall_events.kind: an MCP resources/read is logged as kind resource_read (#479) | reserved |
+| migration | 0092 | `main` |  | recall events kind | used |
 | migration | 0093 | `bulk091/integrate` |  | reserved for v0.9.1 recall and bindings lane B2, second | reserved |
-| migration | 0094 | `bulk091/integrate` |  | reserved for v0.9.1 review lane B3 | reserved |
-| migration | 0095 | `bulk091/integrate` |  | reserved for v0.9.1 review lane B3, second | reserved |
-| migration | 0096 | `bulk091/integrate` |  | reserved for v0.9.1 hygiene lane B4 | reserved |
-| migration | 0097 | `bulk091/integrate` |  | reserved for v0.9.1 console lane B1b | reserved |
+| migration | 0094 | `main` |  | memory decided at | used |
+| migration | 0095 | `main` |  | memory approver person | used |
+| migration | 0096 | `main` |  | claim key state probe | used |
+| migration | 0097 | `main` |  | usage daily test runs | used |
+| migration | 0098 | `bulk092/integrate` |  | reserved for v0.9.2 successor re-link lane (#603) | reserved |
+| migration | 0099 | `bulk092/integrate` |  | reserved for v0.9.2 journal verification checkpoint lane (#604) | reserved |
