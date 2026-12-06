@@ -1231,6 +1231,44 @@ enum AdminCommand {
         #[arg(long, conflicts_with = "record_held")]
         rates: bool,
     },
+    /// The journal signing key's rotation, on the host that holds the keys;
+    /// needs no admin key and contacts no server.
+    JournalKey {
+        #[command(subcommand)]
+        command: JournalKeyCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum JournalKeyCommand {
+    /// Cross-sign a new journal key with the old keyring and print the two
+    /// settings the server reads, journal.previous_public_key and
+    /// journal.previous_key_cross_sig; reads no setting, no URL and no API
+    /// key, and never prints a private key. A --new-keyring that does not
+    /// exist is created 0600; an existing one is read, never overwritten.
+    Rotate {
+        /// The keyring file whose key signed the journal.
+        #[arg(long)]
+        old_keyring: PathBuf,
+        /// The new keyring file: read when it exists, created when not.
+        #[arg(long)]
+        new_keyring: Option<PathBuf>,
+        /// The new key's public key, 64 hex characters, when its keyring is
+        /// on another host.
+        #[arg(long)]
+        new_public_key: Option<String>,
+        /// env (the default), toml or json.
+        #[arg(long, value_enum, default_value_t = RotateFormat::Env)]
+        format: RotateFormat,
+    },
+}
+
+/// `oml admin journal-key rotate --format`.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum RotateFormat {
+    Env,
+    Toml,
+    Json,
 }
 
 #[derive(Subcommand)]
@@ -2233,6 +2271,29 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 },
             ),
         });
+    }
+    // The rotation helper runs on the keyring's host with no server: it
+    // reads no setting, no URL and no API key, so it runs before the stored
+    // credentials are loaded (ADR-0002 d7h).
+    if let Command::Admin {
+        command:
+            AdminCommand::JournalKey {
+                command:
+                    JournalKeyCommand::Rotate {
+                        old_keyring,
+                        new_keyring,
+                        new_public_key,
+                        format,
+                    },
+            },
+    } = &cli.command
+    {
+        return Ok(run_journal_key_rotate(
+            old_keyring,
+            new_keyring.as_deref(),
+            new_public_key.as_deref(),
+            *format,
+        ));
     }
     let stored = creds::load();
     match &cli.command {
@@ -6368,6 +6429,36 @@ fn run_investigate(
     Ok(ExitCode::SUCCESS)
 }
 
+/// `oml admin journal-key rotate` (ADR-0002 d7h): the settings on stdout
+/// and the next step on stderr, or the refusal's name on stderr, nothing on
+/// stdout and exit 1.
+fn run_journal_key_rotate(
+    old_keyring: &std::path::Path,
+    new_keyring: Option<&std::path::Path>,
+    new_public_key: Option<&str>,
+    format: RotateFormat,
+) -> ExitCode {
+    use oml_cli::journal_key::{Format, NEXT_STEP, rotate};
+    match rotate(old_keyring, new_keyring, new_public_key) {
+        Ok(rotation) => {
+            print!(
+                "{}",
+                rotation.render(match format {
+                    RotateFormat::Env => Format::Env,
+                    RotateFormat::Toml => Format::Toml,
+                    RotateFormat::Json => Format::Json,
+                })
+            );
+            eprintln!("{NEXT_STEP}");
+            ExitCode::SUCCESS
+        }
+        Err(refusal) => {
+            eprintln!("refused: {refusal}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn run_admin(
     cli: &Cli,
     stored: &Credentials,
@@ -6506,6 +6597,23 @@ fn run_admin(
                 println!("{}", release_printed(&response));
             }
             return Ok(ExitCode::SUCCESS);
+        }
+        // `run` answers the helper before any credential is read.
+        AdminCommand::JournalKey {
+            command:
+                JournalKeyCommand::Rotate {
+                    old_keyring,
+                    new_keyring,
+                    new_public_key,
+                    format,
+                },
+        } => {
+            return Ok(run_journal_key_rotate(
+                old_keyring,
+                new_keyring.as_deref(),
+                new_public_key.as_deref(),
+                *format,
+            ));
         }
         AdminCommand::Fixes { all } => {
             let state = if *all { "all" } else { "unconfirmed" };
