@@ -262,8 +262,8 @@ this note. It was revised on 2026-12-06 after the independent review of #605 (fi
     on the host, reads it. Every bearer key, the `maintenance` and admin keys of every tenant
     included, and every per-tenant operator token are refused `access.verb_ceiling`, so no tenant
     learns the deployment's tenant count or another tenant's chain state. This amends ADR-0097
-    answer 13 (a second token, deployment-wide) and leaves d18's list of `maintenance` routes as it
-    is.
+    answer 13 (a second token, deployment-wide; its note of 2026-12-06, taken by the design lane,
+    for operator confirmation) and leaves d18's list of `maintenance` routes as it is.
   - **What it is.** Not an admin act: it seals nothing on any chain, journals nothing, and runs
     while writes are closed. `POST` answers 202 `{run_id}`, and the run's `GET` answers `{state:
     running | passed | failed, chains: {total, verified}, events_verified, detail}`; tenant ids go
@@ -291,7 +291,11 @@ this note. It was revised on 2026-12-06 after the independent review of #605 (fi
     ignores every checkpoint and verifies each chain from seq 1.
   - **The deployer's rehearsal (605-3).** Every rehearsal of ADR-0058 d6 restores the dump into a
     throwaway cluster, boots the new lead on it, runs `oml doctor --journal-key --full` against it,
-    and the live restart waits on its pass. When the deploy changes the journal key, the rehearsal
+    and the live restart waits on its pass. When that check finds a break, the deployer runs `oml
+    doctor --journal-key --full` against the live server too, so the live lead deletes its rows
+    above the break and closes writes (d7j); no restart of the live lead, by the deployer or by
+    hand, comes before that run, since a restart would trust the live row above the break. When
+    the deploy changes the journal key, the rehearsal
     boots with the new keyring and the two settings the live restart will use, and the pre-flight
     against the running server runs before the dump, so the dump carries fresh checkpoints. The
     deployer lives in the operator's repository; this record names its contract.
@@ -417,6 +421,7 @@ hour.
 `a_checkpoint_with_another_names_map_is_still_checked_for_signature_and_hash`,
 `a_run_that_finds_a_failing_event_deletes_the_checkpoint_above_it`,
 `a_run_on_the_running_server_that_finds_a_failing_event_closes_writes`,
+`a_rehearsal_break_runs_the_full_check_against_the_live_server_before_any_restart`,
 `a_start_stopped_mid_check_resumes_from_its_last_checkpoint`,
 `a_changed_former_name_map_reads_the_prefix_for_names_without_verifying_signatures`,
 `a_full_verify_ignores_every_checkpoint`,

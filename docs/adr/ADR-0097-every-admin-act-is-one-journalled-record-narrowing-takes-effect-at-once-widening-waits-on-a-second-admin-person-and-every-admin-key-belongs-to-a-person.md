@@ -13,7 +13,7 @@ brief's recommendations, and this record re-derives every rule that rested on th
 recommendations (marked **re-derived** where it appears). The operator answered the five tensions
 those answers created, and three readings, the same day; each answer is recorded where it applies
 and marked **decided by the operator, 2026-11-25**. Readings this record takes beyond the answers
-were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator). Amended 2026-11-29 by the operator (the order of #539 and v0.9.0's two rollbacks; the amendment of 2026-11-29 at the end of this record). Readings of 2026-12-04 for the review of #594 (N15 to N18 and the root-reach row's marker), taken autonomously overnight, for operator confirmation, at the end of this record; N15 and N16 confirmed by the operator on 2026-12-05. Amended 2026-12-05 by the operator's decision that a disabled person's linked keys pass to a successor, the admin by default, with the act specified as S1 to S11, decided by the operator on 2026-12-06 and revised the same day after the review of #605 (#603; at the end of this record). Amended 2026-12-06 by a deployment operator token for the journal-key routes (answer 13; ADR-0002 d7i; at the end of this record).
+were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator). Amended 2026-11-29 by the operator (the order of #539 and v0.9.0's two rollbacks; the amendment of 2026-11-29 at the end of this record). Readings of 2026-12-04 for the review of #594 (N15 to N18 and the root-reach row's marker), taken autonomously overnight, for operator confirmation, at the end of this record; N15 and N16 confirmed by the operator on 2026-12-05. Amended 2026-12-05 by the operator's decision that a disabled person's linked keys pass to a successor, the admin by default, with the act specified as S1 to S11, decided by the operator on 2026-12-06 and revised the same day after the review of #605 (#603; at the end of this record). Amended 2026-12-06 by a deployment operator token for the journal-key routes (answer 13; ADR-0002 d7i; taken by the design lane, for operator confirmation; at the end of this record).
 
 **Release:** built in v0.8.6; four pieces were built in v0.8.5 (d27). Not built in v0.8.6: the
 production migration's root-reach rows (keys, grants and connections in another person's root made
@@ -1577,8 +1577,12 @@ re-link changes on the read and review paths.
     qualifies.
   - **(c) Keys counted through a covered key.** A user key counts as the linked person of the
     tenant key that issued it (d12's counted walk). From the re-link's seq, a user key issued
-    through an (a) key before that seq counts as no person: it keeps working for what its grants
-    allow, and approves nothing and counts in no two-person check as anyone. *Reading:* the
+    through an (a) key before that seq counts as no person: the seq of its `key.issued` is compared
+    with the re-link's seq recorded on the (a) key's row, and a lower one counts as no person. It
+    keeps working for what its grants allow. It counts in no two-person check as anyone; d12's acts
+    that need a counted person (instruction verdicts, fix settlements, ratifications) refuse it as
+    they refuse any key that counts as no person; and a knowledge verdict by it is refused
+    `access.verb_ceiling`, `details.reason: counts_as_no_person`, so it approves nothing. *Reading:* the
     conservative choice, since its value is not the successor's and no one confirmed that it acts
     as the successor; pausing it would stop work its holder, a third party, still does. A user key
     the (a) key issues after the re-link counts as the successor, as any key it issues.
@@ -1619,8 +1623,9 @@ re-link changes on the read and review paths.
     own actor passes. It is safe because no covered key gives the actor a credential or a reach
     without a second person: every (a) key pauses until a rotation that a second admin person
     confirms (S5), except under `sole_admin`; the (b) keys are agent and service keys, which
-    approve nothing and read, inside their own grants, nothing the actor does not read already,
-    since an admin person reads every workspace's tip (ADR-0085 R1(a)); and the (c) keys count as
+    approve only knowledge, at key level (ADR-0001 R2), where the issuer person enters no check, and
+    read, inside their own grants, nothing the actor does not read already, since an admin person
+    reads every workspace's tip (ADR-0085 R1(a)); and the (c) keys count as
     no person. The act may come from the actor's console session or from their person-linked
     admin key (d21), as every admin act may. From a session it records the provider subject and
     the session's age, as d7's acceptance events do; from a bearer key it records `via: bearer`
@@ -1739,7 +1744,9 @@ re-link changes on the read and review paths.
   - a rotation by a caller who no longer manages the key: `access.verb_ceiling`,
     `details.reason: not_key_manager` (S5);
   - a settlement through the key of a proposal it made: `access.verb_ceiling`,
-    `details.reason: own_proposal` (S7).
+    `details.reason: own_proposal` (S7);
+  - a knowledge verdict by a key that counts as no person under S1(c): `access.verb_ceiling`,
+    `details.reason: counts_as_no_person`.
 - **S11 — A reversed disable of an admin person undoes the re-link (605-6, decided by the operator,
   2026-12-06).** A `relink_keys` act taken in the commit of `disable_admin` (d8) takes effect at
   once, as S4 says. When that act against an admin is settled reversed, by a contest's settlement
@@ -1791,6 +1798,8 @@ the issuer person and the re-link's seq are on the key row read today (ADR-0085,
 `an_issued_agent_key_keeps_its_value_and_reads_at_tip_where_the_successor_qualifies`,
 `an_issued_agent_key_reads_as_latest_where_the_successor_does_not_qualify`,
 `a_user_key_issued_through_a_relinked_key_counts_as_no_person`,
+`a_knowledge_verdict_by_a_user_key_counting_as_no_person_is_refused`,
+`a_user_key_issued_through_a_relinked_key_after_the_relink_counts_as_the_successor`,
 `a_relinked_key_never_ratifies_a_proposal_it_made_before_the_relink`,
 `a_confirmation_refuses_changed_since_when_the_keys_person_changed`,
 `a_reversed_disable_of_an_admin_returns_the_keys_and_lifts_only_unrotated_pauses`,
@@ -1836,13 +1845,19 @@ the review of #605 (items 9 and 10); the specification above takes each one.
     return to the restored admin person, a paused key is unpaused only if it was never rotated,
     and every step is journalled.
 
-## Note of 2026-12-06: a deployment operator token for the journal-key routes (amends answer 13; ADR-0002 d7i)
+## Note of 2026-12-06: a deployment operator token for the journal-key routes (amends answer 13; ADR-0002 d7i; taken by the design lane, for operator confirmation)
 
-Written 2026-12-06 to close finding 605-5 of the review of #605, within the operator's decisions of
-that day on ADR-0002 d7h to d7k. The pre-flight and the journal-key status (ADR-0002 d7i) act on
+Written 2026-12-06 to close finding 605-5 of the review of #605. It amends answer 13 and changes who
+may run the pre-flight that ADR-0002 d7i first gave to a `maintenance` or admin key, so it is
+**taken by the design lane, for operator confirmation**. The pre-flight and the journal-key status (ADR-0002 d7i) act on
 every tenant's chain, so no tenant's key may reach them. At each start the lead writes, beside
 answer 13's per-tenant operator tokens, one deployment token under the same rules: a 0600 file only
-root reads, bound to that process start, never printed, logged or journalled. Only
-`/v2/operator/journal-key*` accepts it, and those routes refuse every bearer key and every
-per-tenant token. d18's list of `maintenance` routes is unchanged: a `maintenance` key reaches no
-journal-key route.
+root reads, bound to that process start, never printed, logged or journalled. The file is
+`deployment.token` in `operator.token_dir`, beside the per-tenant `<tenant>.token` files, written
+as they are written; the server keeps only its SHA-256 digest in memory, as it keeps the per-tenant
+tokens'. The caller presents it in the `OML-Operator-Token` header, the header answer 13's routes
+read. Only `/v2/operator/journal-key*` accepts it, and those routes refuse every bearer key and
+every per-tenant token. A start that cannot write it logs `deployment_token_write_failed`, and
+`oml doctor` warns `operator.deployment_token_unwritten`, as `operator.token_unwritten` warns for
+the per-tenant tokens; the journal-key routes then accept no caller until a start writes it. d18's
+list of `maintenance` routes is unchanged: a `maintenance` key reaches no journal-key route.
