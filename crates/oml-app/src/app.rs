@@ -31,6 +31,7 @@ mod release_fixes;
 mod release_notes;
 mod release_todo;
 mod releases;
+mod relink;
 pub use journal_key::{JournalKeyOutcome, JournalKeyRefusal, PreviousJournalKey};
 pub use release_fixes::RELEASE_READ_REASON_MAX_BYTES;
 pub use release_notes::{BindingCounts, ConsumerKey, Consumers, NotedItem, ReleaseNotes, Restored};
@@ -71,6 +72,7 @@ pub use pages::{
 };
 pub use public::{PublicNodeStats, PublicStats};
 pub use release_todo::{RELEASE_TODO_MAX, ReleaseTodo, UnreleasedRow};
+pub use relink::RelinkSummary;
 pub use rescan::{
     RESCAN_MAX_EVENTS, RescanHit, RescanReport, STRANDED_SKILLS_NAMED, StrandedSkill,
 };
@@ -3747,6 +3749,8 @@ where
             issuer_person: None,
             binding: oml_domain::binding::KeyBinding::default(),
             linked_person_disabled: false,
+            issued_seq: 0,
+            relinked: None,
         };
         (record, value)
     }
@@ -6334,6 +6338,15 @@ where
                 ))
             })?;
         let public_reach = self.public_reach_of(&record, &access).await?;
+        let linked_person = match record.linked_user {
+            Some(root) => self
+                .journal
+                .workspace(tenant_id, root)
+                .await?
+                .filter(|w| w.user_root)
+                .map(|w| w.name),
+            None => None,
+        };
         Ok(KeyDetail {
             key: record,
             user,
@@ -6341,6 +6354,7 @@ where
             guardrail_scope,
             access,
             public_reach,
+            linked_person,
         })
     }
 
@@ -6783,6 +6797,19 @@ where
                 return Ok(None);
             };
             match self.journal.key(key.tenant_id, issuer).await? {
+                // A user key issued through a re-linked key before the
+                // re-link counts as no person: its issuance's seq is below
+                // the re-link's recorded on the issuer's row (ADR-0097,
+                // amendment of 2026-12-05, S1(c)).
+                Some(next)
+                    if next.linked_user.is_some()
+                        && next
+                            .relinked
+                            .as_ref()
+                            .is_some_and(|r| key.issued_seq < r.seq) =>
+                {
+                    return Ok(None);
+                }
                 Some(next) => walk.push(next),
                 None => return Ok(None),
             }
@@ -7818,6 +7845,7 @@ where
             .await?
             .filter(|t| t.workspace_id == workspace_id)
             .ok_or(AppError::NotFound)?;
+        relink::refuse_own_proposal(key, proposal.proposer_key_id)?;
         if ratifier_is_proposer(
             proposal.proposer_key_id,
             &proposal.proposer_principal,
@@ -10273,6 +10301,14 @@ where
             return Err(AppError::CountsAsNoPerson {
                 act: "instruction verdict",
             });
+        }
+        // A user key issued through a re-linked key before the re-link
+        // approves nothing, knowledge included (ADR-0097, amendment of
+        // 2026-12-05, S1(c), S10).
+        if verdict == Verdict::Approve && self.relink_uncounted(key).await? {
+            return Err(AppError::Relink(
+                crate::types::RelinkRefusal::CountsAsNoPerson,
+            ));
         }
 
         let mut payload = json!({
@@ -14268,6 +14304,7 @@ where
             self.refuse_crossing_edge(key.tenant_id, claim.workspace_id, edge.workspace_id)
                 .await?;
         }
+        relink::refuse_own_proposal(key, edge.proposer_key_id)?;
         if ratifier_is_proposer(
             edge.proposer_key_id,
             &edge.proposer_principal,
@@ -14587,6 +14624,7 @@ where
         for key_id in &key_ids {
             closure.add_key_id(*key_id);
         }
+        relink::refuse_own_proposal(key, edge.proposer_key_id)?;
         check_ratifier(
             &Ratifier {
                 role: key.role,

@@ -436,6 +436,9 @@ Kind: table.
 | `suspended_at` | `timestamp with time zone` | null |  |  |
 | `issuer_person` | `text` | null |  | The person the issuing key counted as at issuance, since v0.8.6 N1). |
 | `binding` | `jsonb` | not null | `'{"kind": "tip"}'::jsonb` | What the key reads through: tip, latest or a pin per workspace. |
+| `relinked_seq` | `bigint` | null |  | The seq of the key.relinked or key.issuer_relinked in force: a user key issued through this key before it counts as no person (S1(c), S6). |
+| `relinked_from` | `text` | null |  | The disabled person the key passed from to a successor, while that re-link is in force (S6). |
+| `relinked_act_id` | `uuid` | null |  |  |
 
 Checks:
 
@@ -447,11 +450,12 @@ Checks:
 - `api_keys_link_pending`: `CHECK (link_pending_user_id IS NULL OR linked_user_id IS NULL AND user_root_id IS NULL AND credential <> 'session'::text)`
 - `api_keys_linked_user`: `CHECK (linked_user_id IS NULL OR user_root_id IS NULL AND credential <> 'session'::text)`
 - `api_keys_profile`: `CHECK (profile IS NULL OR profile = 'curator'::text AND role = 'reviewer'::text AND used_by = 'agent'::text)`
+- `api_keys_relinked`: `CHECK (relinked_seq IS NULL AND relinked_from IS NULL AND relinked_act_id IS NULL OR relinked_seq IS NOT NULL AND relinked_from IS NOT NULL AND relinked_act_id IS NOT NULL)`
 - `api_keys_requests_per_minute_check`: `CHECK (requests_per_minute >= 1 AND requests_per_minute <= 1000000)`
 - `api_keys_role_check`: `CHECK (role = ANY (ARRAY['reader'::text, 'contributor'::text, 'submitter'::text, 'reviewer'::text, 'admin'::text, 'operator'::text, 'maintenance'::text]))`
 - `api_keys_session_user`: `CHECK ((credential = 'session'::text) = (session_for IS NOT NULL))`
-- `api_keys_suspended_cause_check`: `CHECK (suspended_cause = ANY (ARRAY['against_admin'::text, 'unlinked'::text]))`
-- `api_keys_suspension`: `CHECK (suspended_cause IS NULL AND suspended_act_id IS NULL AND suspended_at IS NULL OR suspended_cause = 'unlinked'::text AND suspended_act_id IS NULL AND suspended_at IS NOT NULL OR suspended_cause = 'against_admin'::text AND suspended_act_id IS NOT NULL AND suspended_at IS NOT NULL)`
+- `api_keys_suspended_cause_check`: `CHECK (suspended_cause = ANY (ARRAY['against_admin'::text, 'unlinked'::text, 'relink'::text]))`
+- `api_keys_suspension`: `CHECK (suspended_cause IS NULL AND suspended_act_id IS NULL AND suspended_at IS NULL OR suspended_cause = 'unlinked'::text AND suspended_act_id IS NULL AND suspended_at IS NOT NULL OR (suspended_cause = ANY (ARRAY['against_admin'::text, 'relink'::text])) AND suspended_act_id IS NOT NULL AND suspended_at IS NOT NULL)`
 - `api_keys_used_by_check`: `CHECK (used_by = ANY (ARRAY['agent'::text, 'person'::text, 'service'::text]))`
 
 Keys:
@@ -1361,7 +1365,7 @@ Kind: table.
 
 Checks:
 
-- `notices_kind_check`: `CHECK (kind = ANY (ARRAY['act_against_admin'::text, 'offensive_narrowing'::text, 'root_reach'::text, 'recovery'::text, 'settlement'::text, 'import_erasure'::text]))`
+- `notices_kind_check`: `CHECK (kind = ANY (ARRAY['act_against_admin'::text, 'offensive_narrowing'::text, 'root_reach'::text, 'recovery'::text, 'settlement'::text, 'import_erasure'::text, 'relinked_keys'::text]))`
 
 Keys:
 

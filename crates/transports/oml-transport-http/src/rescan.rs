@@ -101,6 +101,29 @@ fn report_json(
                 .collect(),
         );
         obj.insert("public_ineligible".to_owned(), json!(public.ineligible));
+        // The re-link's doctor lines (ADR-0097, amendment of 2026-12-05).
+        for (field, value) in [
+            ("admin_relinks_pending", json!(fixes.relinks_pending)),
+            (
+                "admin_relink_oldest_pending_seconds",
+                json!(fixes.relink_oldest_pending_seconds),
+            ),
+            (
+                "keys_disabled_person_unmanaged",
+                json!(fixes.keys_disabled_person_unmanaged),
+            ),
+            (
+                "keys_disabled_persons_unmanaged",
+                json!(fixes.disabled_persons_unmanaged),
+            ),
+            ("keys_relink_paused", json!(fixes.keys_relink_paused)),
+            (
+                "keys_relink_paused_oldest_seconds",
+                json!(fixes.relink_paused_oldest_seconds),
+            ),
+        ] {
+            obj.insert(field.to_owned(), value);
+        }
         // Doctor's `skill.held_successor_stranded` (ADR-0080 R21; #481).
         obj.insert(
             "stranded_skills".to_owned(),

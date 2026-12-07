@@ -1235,10 +1235,7 @@ async fn a_reviewer_tip_key_reads_as_latest_once_its_issuer_loses_reviewer() {
 async fn a_reviewer_tip_key_reads_as_latest_once_its_issuer_is_disabled() {
     let r = rig_over(MemStore::new().keeping_sole_admin()).await;
     let (key, _, alice) = issued_by_ops(&r, true).await;
-    r.app
-        .disable_web_user_with_reason(&alice, &name("ops"), Some("ops left"))
-        .await
-        .expect("ops is disabled");
+    counted::disable_keys_unpassed(&r.app, r.admin(), &alice, "ops", "ops left").await;
     refused_none_published(&r, &key).await;
 }
 
@@ -1264,10 +1261,7 @@ async fn a_disabled_admin_persons_linked_latest_key_no_longer_reads_the_tip() {
         .await;
     assert!(hits.contains(&r.approved), "an admin person reads the tip");
     let alice = r.admin_session("alice").await;
-    r.app
-        .disable_web_user_with_reason(&alice, &name("ops"), Some("ops left"))
-        .await
-        .expect("ops is disabled");
+    counted::disable_keys_unpassed(&r.app, r.admin(), &alice, "ops", "ops left").await;
     refused_none_published(&r, &own).await;
 }
 
@@ -2809,10 +2803,7 @@ async fn a_disabled_persons_linked_tenant_keys_read_as_latest_and_run_no_test_ag
         .await
         .expect("a tip run while pat is enabled");
     let alice = r.admin_session("alice").await;
-    r.app
-        .disable_web_user_with_reason(&alice, &name("pat"), Some("pat left"))
-        .await
-        .expect("pat is disabled");
+    counted::disable_keys_unpassed(&r.app, r.admin(), &alice, "pat", "pat left").await;
     refused_none_published(&r, &at_tip).await;
     let err = r
         .app
@@ -2923,10 +2914,7 @@ async fn a_disabled_persons_linked_tenant_key_exports_no_history_and_reads_no_ca
         .await
         .expect("a candidate run while pat is enabled");
     let alice = r.admin_session("alice").await;
-    r.app
-        .disable_web_user_with_reason(&alice, &name("pat"), Some("pat left"))
-        .await
-        .expect("pat is disabled");
+    counted::disable_keys_unpassed(&r.app, r.admin(), &alice, "pat", "pat left").await;
     let err = r
         .app
         .export_workspace(pat.value.as_str(), by_name("shared"), &history())
@@ -3026,10 +3014,7 @@ async fn a_disabled_persons_linked_reviewer_key_reads_no_held_row_and_posts_no_v
         "the held row while rhea is enabled"
     );
     let alice = r.admin_session("alice").await;
-    r.app
-        .disable_web_user_with_reason(&alice, &name("rhea"), Some("rhea left"))
-        .await
-        .expect("rhea is disabled");
+    counted::disable_keys_unpassed(&r.app, r.admin(), &alice, "rhea", "rhea left").await;
     let refused = |what: &str, err: AppError| {
         assert!(
             err.to_string().contains("person_disabled"),
@@ -3082,10 +3067,7 @@ async fn a_disabled_persons_linked_key_cuts_ratifies_overrides_and_confirms_noth
     let rhea = rhea.as_str();
     publish_at(&r, "shared", "1.0.0").await;
     let alice = r.admin_session("alice").await;
-    r.app
-        .disable_web_user_with_reason(&alice, &name("rhea"), Some("rhea left"))
-        .await
-        .expect("rhea is disabled");
+    counted::disable_keys_unpassed(&r.app, r.admin(), &alice, "rhea", "rhea left").await;
     let nil = Uuid::nil();
     // Every path is tried, and each one not refused is named.
     let not_refused = std::cell::RefCell::new(Vec::<String>::new());
@@ -3242,10 +3224,7 @@ async fn a_disabled_persons_linked_key_widens_no_binding_and_acknowledges_no_wit
         .await
         .expect("rhea widens her own key");
     let alice = r.admin_session("alice").await;
-    r.app
-        .disable_web_user_with_reason(&alice, &name("rhea"), Some("rhea left"))
-        .await
-        .expect("rhea is disabled");
+    counted::disable_keys_unpassed(&r.app, r.admin(), &alice, "rhea", "rhea left").await;
     let not_refused = std::cell::RefCell::new(Vec::<String>::new());
     let refused = |what: &str, err: Option<AppError>| match err {
         Some(err) if err.to_string().contains("person_disabled") => {}

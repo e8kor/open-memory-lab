@@ -58,6 +58,15 @@ struct Sealer {
 }
 
 impl Sealer {
+    /// The same identity, as the re-link's effect seals with it.
+    fn relink(&self) -> super::relink::RelinkSealer {
+        super::relink::RelinkSealer {
+            tenant_id: self.tenant_id,
+            principal: self.principal.clone(),
+            key_id: self.key_id,
+        }
+    }
+
     fn of(key: &KeyRecord) -> Self {
         Self {
             tenant_id: key.tenant_id,
@@ -1005,6 +1014,11 @@ where
             };
             self.push_link(by, act.act_id, links, event_type, payload, fold)?;
         }
+        // A reversed disable of an admin person undoes the re-link taken in
+        // its commit (ADR-0097, amendment of 2026-12-05, S11).
+        if !confirm && act.act == AdminActKind::DisableAdmin {
+            self.relink_reversal(&by.relink(), act, links).await?;
+        }
         match (confirm, contested) {
             // A contest restored the entry; the confirmed act applies again.
             (true, true) => self.reapply_standing(entry_key, by, act, links).await?,
@@ -1071,8 +1085,12 @@ where
                     links,
                     event_types::WEB_USER_ENABLED,
                     json!({ "user": user.as_str() }),
-                    MetadataFold::UserEnabled { user },
+                    MetadataFold::UserEnabled { user: user.clone() },
                 )?;
+                // Enabling the person declines a pending re-link of them, in
+                // the enable's commit (ADR-0097, amendment of 2026-12-05, S4).
+                self.relink_declines_on_enable(&by.relink(), &user, links)
+                    .await?;
             }
             return Ok(());
         }

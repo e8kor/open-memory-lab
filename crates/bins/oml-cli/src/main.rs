@@ -561,6 +561,19 @@ enum KeysCommand {
         #[arg(long)]
         reason: String,
     },
+    /// Pass a disabled person's linked keys, and the agent and service keys
+    /// they issued, to a successor in one admin act; journals relink_keys.
+    Relink {
+        /// The disabled person's user name.
+        #[arg(long = "from")]
+        from: String,
+        /// The person the keys pass to; the acting admin person when absent.
+        #[arg(long = "to")]
+        to: Option<String>,
+        /// Why; required, scanned and journalled with the act.
+        #[arg(long)]
+        reason: String,
+    },
     /// Revoke one connector-key connection and journal connection.revoked.
     Disconnect {
         /// Connector key id or name.
@@ -1519,6 +1532,22 @@ enum WebCommand {
         /// Why: required to remove another admin person's entry.
         #[arg(long)]
         reason: Option<String>,
+    },
+    /// Disable a person: every entry of theirs signs in to nothing and their
+    /// sessions end; journals web.user_disabled. Their linked keys, and the
+    /// agent and service keys they issued, pass to a successor in the same
+    /// commit, paused until rotated where linked.
+    Disable {
+        /// The person's user name.
+        user: String,
+        /// The person the keys pass to; the acting admin person when
+        /// absent. Another person accepts on the console's To do page, and a
+        /// second admin person confirms with oml admin confirm <act>.
+        #[arg(long)]
+        successor: Option<String>,
+        /// Why; scanned and journalled with the act.
+        #[arg(long)]
+        reason: String,
     },
     /// List the tenant's allowed emails.
     List,
@@ -2670,6 +2699,27 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     "key {} linked to {person}, pending: {person} accepts it on the console's Keys page",
                     field(&response, "name")
                 );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Keys {
+            command: KeysCommand::Relink { from, to, reason },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let mut body = json!({ "reason": reason });
+            if let Some(to) = to {
+                body["successor"] = json!(to);
+            }
+            let (_, response) = client.post(
+                &format!("/v2/web/users/{}/relink-keys", segment(from)?),
+                &body,
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&response);
+            } else {
+                println!("{}", relink_line(&response["relink"]));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -7009,6 +7059,27 @@ fn run_web(cli: &Cli, stored: &Credentials, command: &WebCommand) -> Result<Exit
                 println!("removed {email}; the user's agent keys keep working");
             }
         }
+        WebCommand::Disable {
+            user,
+            successor,
+            reason,
+        } => {
+            let mut body = json!({ "reason": reason });
+            if let Some(successor) = successor {
+                body["successor"] = json!(successor);
+            }
+            let (_, result) = client.post(
+                &format!("/v2/web/users/{}/disable", segment(user)?),
+                &body,
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&result);
+            } else {
+                println!("disabled {user}; its sessions ended");
+                println!("{}", relink_line(&result["relink"]));
+            }
+        }
         WebCommand::List => {
             let mut items: Vec<Value> = Vec::new();
             let mut path = "/v2/web/emails".to_owned();
@@ -7030,6 +7101,29 @@ fn run_web(cli: &Cli, stored: &Credentials, command: &WebCommand) -> Result<Exit
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// One line for a `relink_keys` act's answer (ADR-0097, amendment of
+/// 2026-12-05, S9): what passed, to whom, and what it waits on.
+fn relink_line(relink: &Value) -> String {
+    if relink.is_null() {
+        return "no key passed: the person has no linked key and issued none".to_owned();
+    }
+    let count = |field: &str| relink[field].as_u64().unwrap_or(0);
+    let successor = relink["successor"].as_str().unwrap_or("?");
+    let act = relink["act_id"].as_str().unwrap_or("?");
+    let what = format!(
+        "{} linked key(s), paused until rotated, and {} issued key(s) pass to {successor}; {} user key(s) issued through them count as no person",
+        count("linked"),
+        count("issued"),
+        count("uncounted")
+    );
+    match relink["state"].as_str() {
+        Some("pending_confirmation") => format!(
+            "{what} once a second admin person confirms (oml admin confirm {act}) and {successor} accepts on the console's To do page"
+        ),
+        _ => format!("{what} (act {act})"),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -9730,7 +9824,7 @@ fn stranded_skills_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 43] = [
+    const LINES: [(&str, &str, &str); 46] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -9820,6 +9914,21 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "admin_acts_sole_admin",
             "admin.act_sole_admin",
             "admin act(s) took effect at once because the tenant has only ever had one admin person; a second admin person reviews them with oml admin acts --state effective",
+        ),
+        (
+            "admin_relinks_pending",
+            "admin.relink_pending",
+            "re-link(s) of a disabled person's keys wait on a second admin person or on the successor's acceptance; a second admin person confirms with oml admin confirm <act>, and the successor accepts on the console's To do page",
+        ),
+        (
+            "keys_disabled_person_unmanaged",
+            "keys.disabled_person_unmanaged",
+            "key(s) linked to or issued by a disabled person have no re-link in force, so they read as latest and review nothing; an admin passes them with oml keys relink --from <user> --reason <why>",
+        ),
+        (
+            "keys_relink_paused",
+            "keys.relink_paused",
+            "re-linked key(s) authenticate nothing until their successor rotates them on the console's Keys page or with oml keys rotate <key>",
         ),
         (
             "admin_acts_without_reason",
@@ -10026,6 +10135,28 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
                     format!("warn {line}: {n} {what}; the oldest is {oldest} s old")
+                }
+                Some(n) if *field == "admin_relinks_pending" => {
+                    let oldest = report
+                        .get("admin_relink_oldest_pending_seconds")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    format!("warn {line}: {n} {what}; the oldest is {oldest} s old")
+                }
+                Some(n) if *field == "keys_relink_paused" => {
+                    let oldest = report
+                        .get("keys_relink_paused_oldest_seconds")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    format!("warn {line}: {n} {what}; the oldest is {oldest} s old")
+                }
+                Some(n) if *field == "keys_disabled_person_unmanaged" => {
+                    let persons: Vec<&str> = report
+                        .get("keys_disabled_persons_unmanaged")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    format!("warn {line}: {n} {what}; persons: {}", persons.join(", "))
                 }
                 Some(n) if *field == "fixes_unconfirmed" => {
                     let oldest = report
@@ -11618,6 +11749,9 @@ mod tests {
                 "admin.act_pending_confirmation: not read; an admin key reads it".to_owned(),
                 "admin.erase_shred_pending: not read; an admin key reads it".to_owned(),
                 "admin.act_sole_admin: not read; an admin key reads it".to_owned(),
+                "admin.relink_pending: not read; an admin key reads it".to_owned(),
+                "keys.disabled_person_unmanaged: not read; an admin key reads it".to_owned(),
+                "keys.relink_paused: not read; an admin key reads it".to_owned(),
                 "admin.act_without_reason: not read; an admin key reads it".to_owned(),
                 "admin.act_expired: not read; an admin key reads it".to_owned(),
                 "admin.narrowing_burst: not read; an admin key reads it".to_owned(),

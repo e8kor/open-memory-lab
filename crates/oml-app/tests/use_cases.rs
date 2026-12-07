@@ -6655,6 +6655,8 @@ async fn operator_key(store: &MemStore, tenant: Uuid) -> String {
         issuer_person: None,
         binding: oml_domain::binding::KeyBinding::default(),
         linked_person_disabled: false,
+        issued_seq: 0,
+        relinked: None,
     };
     seal_onto(
         store,

@@ -24,7 +24,10 @@ class Notice:
     Attributes:
         notice_id (UUID):
         kind (NoticeKind): import_erasure since v0.9.0: its detail names the target's artifact_id and version alone, and
-            act_id is null (ADR-0084 d13).
+            act_id is null (ADR-0084 d13). relinked_keys since v0.9.2: to the successor, its detail naming the departed
+            person, each key (key_id, name, role, used_by, binding, kind linked or issued, paused) and the keys kept; listed
+            until each paused key is rotated or revoked and each other key revoked or kept, never dismissed (ADR-0097,
+            amendment of 2026-12-05, S8).
         act_id (None | UUID): The admin act the notice tells about.
         detail (NoticeDetail): The act's kind, its target and the person the acting key counted as.
         at (datetime.datetime):

@@ -536,6 +536,56 @@ where
         finish(&rid, inner.await)
     }
 
+    /// `POST /v2/admin/acts/{act}/accept`: the named successor accepts a
+    /// pending re-link from their own console session (ADR-0097, amendment
+    /// of 2026-12-05, S4, S9).
+    pub(crate) async fn admin_act_accept_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path(act): Path<String>,
+        headers: HeaderMap,
+    ) -> Response {
+        let inner = async {
+            st.require_writes_open()?;
+            let acting = acting(&headers, None)?;
+            let id = act_id(&act)?;
+            let act = retry_chain(|| st.app.accept_relink(acting.bearer(), id))
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(StatusCode::OK, &admin_act_json(&act)))
+        };
+        finish(&rid, inner.await)
+    }
+
+    /// `POST /v2/web/notices/{notice}/keys/{key}/keep`: the successor keeps
+    /// a key a `relinked_keys` notice names that is not paused (S8).
+    pub(crate) async fn notice_keep_key_route(
+        State(st): State<Self>,
+        rid: Rid,
+        Path((notice, key)): Path<(String, String)>,
+        headers: HeaderMap,
+    ) -> Response {
+        let inner = async {
+            st.require_writes_open()?;
+            let acting = acting(&headers, None)?;
+            let notice_id = Uuid::parse_str(&notice).map_err(|_| {
+                ApiError::validation("notice is a notice id")
+                    .with_details(json!({ "field": "notice" }))
+            })?;
+            let key_id = Uuid::parse_str(&key).map_err(|_| {
+                ApiError::validation("key is a key id").with_details(json!({ "field": "key" }))
+            })?;
+            retry_chain(|| st.app.keep_relinked_key(acting.bearer(), notice_id, key_id))
+                .await
+                .map_err(|e| map_app_error(e, ErrorContext::Write))?;
+            Ok(json_response(
+                StatusCode::OK,
+                &json!({ "notice_id": notice_id, "key_id": key_id, "kept": true }),
+            ))
+        };
+        finish(&rid, inner.await)
+    }
+
     /// `POST /v2/admin/acts/{act}/decline {reason?}`: a pending act never
     /// takes effect, and a `sole_admin` act is revoked.
     pub(crate) async fn admin_act_decline_route(

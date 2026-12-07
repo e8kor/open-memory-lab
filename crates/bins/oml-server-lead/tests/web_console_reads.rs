@@ -761,9 +761,12 @@ async fn the_review_pages_reads_cost_the_gate_and_their_own_verbs_store_calls() 
     );
     // Measured 2026-11-13 over the in-memory store: the gate's one call
     // and the listing's three; the key list's eleven, as the Keys page
-    // pays them; the named read's three.
+    // pays them; the named read's three. Since v0.9.2 the key list reads the
+    // keys passed to the person from a disabled one, linked to them or
+    // issued under them, two calls more (ADR-0097, amendment of 2026-12-05,
+    // S9; measured 2026-12-06).
     assert_eq!(held.store_calls(), 4, "{}", held.line);
-    assert_eq!(keys.store_calls(), 12, "{}", keys.line);
+    assert_eq!(keys.store_calls(), 14, "{}", keys.line);
     assert_eq!(named.store_calls(), 4, "{}", named.line);
     // The held listing at 200 a page costs what it costs at 50: the page
     // size changes no store call.

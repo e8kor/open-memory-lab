@@ -3647,7 +3647,7 @@ paths:
       tags: [web]
       operationId: disableWebUser
       summary: Disable a person, ending their sessions and cutting off their agent keys.
-      description: 'Requires: admin key role (ADR-0068 d8; ADR-0070 d5). For a person the tenant holds who is not an admin: web.user_disabled, which disables every entry of the user and ends their sessions, then one key.denied on universe for each live bearer and connector key of their root. A user no entry holds, or an admin''s, answers access.not_found and journals nothing. A live admin key whose row names the person''s root, which no verb makes and no denial cuts off, answers 409 workspace.admin_key_under_root naming it and journals nothing (since v0.7.1). A key gone between the listing and its denial is skipped and left out of keys_cut_off. The body is empty: no reason is journalled in this build, so a reason is refused rather than dropped. A resubmission under the same Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again, the key claimed before the act and its outcome recorded after the act''s last commit, so a resubmission while the first attempt holds the key waits up to 5 s for its answer, then is idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4). Since v0.6.4.'
+      description: 'Requires: admin key role (ADR-0068 d8; ADR-0070 d5). For a person the tenant holds who is not an admin: web.user_disabled, which disables every entry of the user and ends their sessions, then one key.denied on universe for each live bearer and connector key of their root. A user no entry holds, or an admin''s, answers access.not_found and journals nothing. A live admin key whose row names the person''s root, which no verb makes and no denial cuts off, answers 409 workspace.admin_key_under_root naming it and journals nothing (since v0.7.1). A key gone between the listing and its denial is skipped and left out of keys_cut_off. In the same commit, after web.user_disabled, the person''s linked keys and the agent and service keys they issued pass to successor, the acting admin person when absent, in one admin.act relink_keys: to the acting admin person it is consent and takes effect at once, each linked key key.relinked and key.suspended cause relink (paused until rotated) and each issued key key.issuer_relinked, with a relinked_keys notice to the successor; to another person it is widening and waits, pending_confirmation, on a second admin person (POST /v2/admin/acts/{act}/confirm) and the successor''s acceptance (POST /v2/admin/acts/{act}/accept). relink is null when no key is covered (ADR-0097, amendment of 2026-12-05, S2 to S9; since v0.9.2). A resubmission under the same Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again, the key claimed before the act and its outcome recorded after the act''s last commit, so a resubmission while the first attempt holds the key waits up to 5 s for its answer, then is idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4). Since v0.6.4.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
@@ -3661,7 +3661,9 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              properties: {}
+              properties:
+                reason: { type: string, description: "The admin's reason, scanned and journalled with the act; required when the person is an admin person (ADR-0097 d8, d26) or has a key the re-link covers, which is consent or widening." }
+                successor: { type: string, pattern: '^[a-z]([a-z0-9-]{0,54}[a-z0-9])?$', description: "The person the disabled person's linked keys, and the agent and service keys they issued, pass to; the acting admin person when absent. Refused request.validation, details.field successor, details.reason successor_unknown, successor_disabled or successor_is_target, journalling neither act (ADR-0097, amendment of 2026-12-05, S3, S10). Since v0.9.2." }
       responses:
         '200':
           description: Disabled.
@@ -3672,10 +3674,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [keys_cut_off, journal_seq]
+                required: [keys_cut_off, journal_seq, relink]
                 properties:
                   keys_cut_off: { type: integer, description: The agent keys denied on universe. }
                   journal_seq: { type: integer, description: The seq of web.user_disabled. }
+                  relink: { $ref: '#/components/schemas/Relink' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         default: { $ref: '#/components/responses/Error' }
@@ -3703,6 +3706,8 @@ paths:
               required: [outcome]
               properties:
                 outcome: { type: string, enum: [deleted] }
+                reason: { type: string, description: "The admin's reason, required when the person has a key the re-link covers. Since v0.9.2." }
+                successor: { type: string, pattern: '^[a-z]([a-z0-9-]{0,54}[a-z0-9])?$', description: "As POST /v2/web/users/{user}/disable's successor. Since v0.9.2." }
       responses:
         '200':
           description: Closed.
@@ -3713,9 +3718,62 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [journal_seq]
+                required: [journal_seq, relink]
                 properties:
                   journal_seq: { type: integer, description: The seq of web.deletion_closed. }
+                  relink: { $ref: '#/components/schemas/Relink' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/web/users/{user}/relink-keys:
+    post:
+      tags: [web]
+      operationId: relinkWebUserKeys
+      summary: Pass a disabled person's linked keys, and the agent and service keys they issued, to a successor.
+      description: 'Requires: admin key role (ADR-0097, amendment of 2026-12-05, S2, S9). The standalone relink_keys act for a person already disabled: one disabled before v0.9.2, one who deactivated their own account, or one whose earlier act was declined or expired. successor is the acting admin person when absent: then the act is consent and takes effect at once (200); to another person it is widening and waits (202) on a second admin person and the successor''s acceptance from their own console session. Refused, journalling nothing, with request.validation: a person who is not disabled (details.reason person_not_disabled), one with no covered key (no_linked_keys), a re-link of them pending already (relink_pending), and a successor that is unknown, disabled or the person (details.field successor). reason is required, scanned and journalled with the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since v0.9.2.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { name: user, in: path, required: true, schema: { type: string, pattern: '^[a-z]([a-z0-9-]{0,54}[a-z0-9])?$' }, description: The disabled person's user name. }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: { successor: alice, reason: rhea left the team }
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                successor: { type: string, pattern: '^[a-z]([a-z0-9-]{0,54}[a-z0-9])?$' }
+                reason: { type: string }
+      responses:
+        '200':
+          description: The keys passed at once.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [relink]
+                properties:
+                  relink: { $ref: '#/components/schemas/Relink' }
+        '202':
+          description: The act waits on a second admin person and the successor's acceptance.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [relink]
+                properties:
+                  relink: { $ref: '#/components/schemas/Relink' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         default: { $ref: '#/components/responses/Error' }
@@ -3789,6 +3847,37 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Notice' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/web/notices/{notice}/keys/{key}/keep:
+    post:
+      tags: [web]
+      operationId: keepRelinkedKey
+      summary: The successor keeps a key a relinked_keys notice names that is not paused.
+      description: 'Requires: a key that counts as a recipient of the relinked_keys notice, the successor. Journals notice.key_kept; the notice leaves To do once each paused key it names is rotated or revoked and each other key revoked or kept (ADR-0097, amendment of 2026-12-05, S8). A paused or revoked key is refused request.validation, details.reason paused_or_revoked, since a paused key is rotated or revoked, never kept. A notice that is not the person''s, or a key it does not name, answers access.not_found. No body. Since v0.9.2.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { name: notice, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: key, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Kept.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notice_id, key_id, kept]
+                properties:
+                  notice_id: { type: string, format: uuid }
+                  key_id: { type: string, format: uuid }
+                  kept: { type: boolean }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         default: { $ref: '#/components/responses/Error' }
@@ -5132,12 +5221,36 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         default: { $ref: '#/components/responses/Error' }
 
+  /v2/admin/acts/{act}/accept:
+    post:
+      tags: [admin]
+      operationId: acceptAdminAct
+      summary: The named successor accepts a pending re-link of a disabled person's keys.
+      description: 'Requires: the console session of the person a pending relink_keys act names as successor (ADR-0097, amendment of 2026-12-05, S4). A bearer key or an OAuth connection is refused access.verb_ceiling, details.reason session_only; any other person''s session, the actor''s and the confirming admin''s included, details.reason not_successor. The acceptance records the provider subject and the session''s age (d7). Read after the chain head, a person enabled since, a successor disabled since or covered keys that changed answer request.validation, details.reason changed_since with details.detail target_enabled, successor_disabled or keys_changed, and the act waits. The act takes effect here when a second admin person confirmed it already, or the tenant is sole_admin; otherwise the acceptance is kept in the act''s confirmations, journalled as admin.act with the state unchanged. Decline at POST /v2/admin/acts/{act}/decline, the successor''s own session included. No body. Since v0.9.2.'
+      parameters:
+        - { $ref: '#/components/parameters/XRequestId' }
+        - { $ref: '#/components/parameters/XCorrelationId' }
+        - { $ref: '#/components/parameters/Traceparent' }
+        - { name: act, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The act, confirmed if it took effect, else still pending with the acceptance kept.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            X-Correlation-Id: { $ref: '#/components/headers/XCorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAct' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
+
   /v2/admin/acts/{act}/decline:
     post:
       tags: [admin]
       operationId: declineAdminAct
       summary: Decline a pending admin act, which then never takes effect, or undo a widening act a sole_admin tenant took at once.
-      description: 'Requires: admin key role, the act''s own actor included. Declining is narrowing (ADR-0097 d3), journalled as an admin.act decline_act of its own before the declined act''s admin.act with state declined. In the same commit the decline undoes what the act applied, each event naming the decline''s act_id: a key the act issued is revoked (key.revoked, a pending issuance''s key included), grants it added are revoked (grant.revoked), a connect code it minted is voided (connection.code_voided) or the connection opened from it revoked (connection.revoked), a raised limit is set back to the limits the act found (key.limits_set), and an admin flag is taken off its entry (web.email_changed) under the last-admin guard (ADR-0097 d10, the operator''s decision of 2026-11-27). Declined is final (ADR-0097 d23). Refused with request.validation, details.field act and details.reason: not_pending (already settled, or took effect and is not widening under sole_admin) or expired. reason is optional and scanned. Since v0.8.6.'
+      description: 'Requires: admin key role, the act''s own actor included; for a pending relink_keys act, also the named successor''s own console session (ADR-0097, amendment of 2026-12-05, S9). Declining is narrowing (ADR-0097 d3), journalled as an admin.act decline_act of its own before the declined act''s admin.act with state declined. In the same commit the decline undoes what the act applied, each event naming the decline''s act_id: a key the act issued is revoked (key.revoked, a pending issuance''s key included), grants it added are revoked (grant.revoked), a connect code it minted is voided (connection.code_voided) or the connection opened from it revoked (connection.revoked), a raised limit is set back to the limits the act found (key.limits_set), and an admin flag is taken off its entry (web.email_changed) under the last-admin guard (ADR-0097 d10, the operator''s decision of 2026-11-27). Declined is final (ADR-0097 d23). Refused with request.validation, details.field act and details.reason: not_pending (already settled, or took effect and is not widening under sole_admin) or expired. reason is optional and scanned. Since v0.8.6.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
@@ -6050,11 +6163,22 @@ components:
       required: [notice_id, kind, act_id, detail, at, dismissed_at]
       properties:
         notice_id: { type: string, format: uuid }
-        kind: { type: string, enum: [act_against_admin, offensive_narrowing, root_reach, recovery, settlement, import_erasure], description: 'import_erasure since v0.9.0: its detail names the target''s artifact_id and version alone, and act_id is null (ADR-0084 d13).' }
+        kind: { type: string, enum: [act_against_admin, offensive_narrowing, root_reach, recovery, settlement, import_erasure, relinked_keys], description: 'import_erasure since v0.9.0: its detail names the target''s artifact_id and version alone, and act_id is null (ADR-0084 d13). relinked_keys since v0.9.2: to the successor, its detail naming the departed person, each key (key_id, name, role, used_by, binding, kind linked or issued, paused) and the keys kept; listed until each paused key is rotated or revoked and each other key revoked or kept, never dismissed (ADR-0097, amendment of 2026-12-05, S8).' }
         act_id: { type: [string, 'null'], format: uuid, description: The admin act the notice tells about. }
         detail: { type: object, description: 'The act''s kind, its target and the person the acting key counted as.' }
         at: { type: string, format: date-time }
         dismissed_at: { type: [string, 'null'], format: date-time }
+    Relink:
+      type: [object, 'null']
+      description: "The relink_keys act a disable or a standalone re-link took; null where no key was covered (ADR-0097, amendment of 2026-12-05, S9). Since v0.9.2."
+      required: [act_id, state, successor, linked, issued, uncounted]
+      properties:
+        act_id: { type: string, format: uuid }
+        state: { type: string, enum: [effective, pending_confirmation, confirmed] }
+        successor: { type: string }
+        linked: { type: integer, minimum: 0, description: The linked keys that pass and pause until rotated. }
+        issued: { type: integer, minimum: 0, description: The agent and service keys whose issuer person is re-pointed. }
+        uncounted: { type: integer, minimum: 0, description: "The user keys issued through a linked key, which count as no person from the re-link." }
     AdminAct:
       type: object
       description: "One admin act (ADR-0097 d2): the confirm screen of d23 reads target (the key's role, principal, used_by, the root's person as user, and principal_names_person where the principal spells a person's name) and grants. Since v0.8.6."
@@ -8490,6 +8614,10 @@ components:
       required: [key_id, name, role, default_workspace_id, used_by]
       properties:
         binding: { $ref: '#/components/schemas/KeyBinding' }
+        linked_person: { type: [string, 'null'], description: "The person a tenant key's accepted link names; with issuer_person, who manages the key, as the admin Keys page shows Managed by (ADR-0097, amendment of 2026-12-05, S9). Since v0.9.2." }
+        issuer_person: { type: [string, 'null'], description: "The person the issuing key counted as at issuance, or the successor a re-link re-pointed it to (S1(b)). Since v0.9.2." }
+        relinked_from: { type: [string, 'null'], description: "The disabled person the key passed from, while that re-link is in force (S6). Since v0.9.2." }
+        paused: { type: [string, 'null'], description: "relink while the key authenticates nothing until its successor rotates it (S5). Since v0.9.2." }
         key_id: { type: string }
         name: { type: string, description: "Unique in the key's namespace, never changed, never released (ADR-0026 d1, d10)." }
         role: { $ref: '#/components/schemas/Role' }
@@ -8867,6 +8995,8 @@ components:
         without_recall: { type: boolean, description: "Whether the key is a contributor without recall: a contributor key holding a submitter grant on a node that no reader grant of it reaches, before its deny masks, never a session key the server holds for a person; the console marks it no recall (ADR-0093 d3, as read on 2026-11-20; since v0.8.4)." }
         binding: { $ref: '#/components/schemas/KeyBinding', description: "What the key reads through; a client reads an answer without it, from a server before v0.9.1, as unknown (ADR-0085 d7, note of 2026-12-03). Since v0.9.1." }
         issued_by: { type: [string, 'null'], format: uuid, description: "The id of the key that issued the key; null for a key the server issued itself, such as a session key. The Personal Keys page acts as the <user>-web session key on a key it issued, and as <user>-review otherwise (ADR-0085 d7, note of 2026-12-03). Since v0.9.1." }
+        relinked_from: { type: [string, 'null'], description: "For a key passed to this person from a disabled one, that person's user name; such keys are listed beside the person's own (ADR-0097, amendment of 2026-12-05, S8, S9). Since v0.9.2." }
+        paused: { type: [string, 'null'], description: "relink while the key authenticates nothing until its successor rotates it (S5). Since v0.9.2." }
         grants:
           type: array
           items:

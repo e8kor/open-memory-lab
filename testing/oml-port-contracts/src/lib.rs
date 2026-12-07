@@ -359,6 +359,14 @@ impl ChainRig {
         .expect("workspace commit")
     }
 
+    /// [`Self::issue_key`], answering `key` as the store reads it back: with
+    /// the seq of its issuance, which the store records (ADR-0097,
+    /// amendment of 2026-12-05, S1(c)).
+    pub async fn issued<S: JournalStore>(&mut self, store: &S, mut key: KeyRecord) -> KeyRecord {
+        key.issued_seq = self.issue_key(store, key.clone()).await.seq;
+        key
+    }
+
     /// Commit one `key.issued` folding `key`.
     pub async fn issue_key<S: JournalStore>(&mut self, store: &S, key: KeyRecord) -> CommitReceipt {
         self.commit(
@@ -827,6 +835,8 @@ pub fn key_record(tenant_id: Uuid, key_id: Uuid, role: Role, issued_by: Option<U
         issuer_person: None,
         binding: oml_app::domain::binding::KeyBinding::default(),
         linked_person_disabled: false,
+        issued_seq: 0,
+        relinked: None,
     }
 }
 
@@ -2521,7 +2531,7 @@ pub async fn the_review_queue_serves_no_row_its_own_person_wrote_outside_their_r
                 ..base
             },
         };
-        rig.issue_key(store, reviewer.clone()).await;
+        let reviewer = rig.issued(store, reviewer).await;
         if n % 3 == 1 {
             let payload = || json!({ "key_id": reviewer.key_id.to_string() });
             rig.commit(
@@ -2599,7 +2609,7 @@ pub async fn the_review_queue_serves_no_row_its_own_person_wrote_outside_their_r
     loop {
         fresh += 1;
         let reviewer = key_record(t, Uuid::from_u128(fresh), Role::Reviewer, None);
-        rig.issue_key(store, reviewer.clone()).await;
+        let reviewer = rig.issued(store, reviewer).await;
         let listed: Vec<Uuid> = store
             .review_held(t, &reviewer.principal, reviewer.key_id, &all, None, 10)
             .await
@@ -3136,22 +3146,35 @@ pub async fn journal_key_lookup_by_hash<S: JournalStore>(store: &S) {
         issuer_person: None,
         binding: oml_app::domain::binding::KeyBinding::default(),
         linked_person_disabled: false,
+        issued_seq: 0,
+        relinked: None,
     };
-    rig.commit(
-        store,
-        event_types::KEY_ISSUED,
-        json!({ "key_id": record.key_id.to_string(), "value_disclosed": false }),
-        MetadataFold::KeyIssued(record.clone()),
-        None,
-    )
-    .await
-    .expect("commit key");
+    let issued = rig
+        .commit(
+            store,
+            event_types::KEY_ISSUED,
+            json!({ "key_id": record.key_id.to_string(), "value_disclosed": false }),
+            MetadataFold::KeyIssued(record.clone()),
+            None,
+        )
+        .await
+        .expect("commit key");
     let found = store
         .key_by_hash("sha256:feed")
         .await
         .expect("lookup")
         .expect("the key resolves");
-    assert_eq!(found, record);
+    // The store records the seq of the key's own issuance, which a re-link
+    // compares a user key's against (ADR-0097, amendment of 2026-12-05,
+    // S1(c)).
+    assert_eq!(found.issued_seq, issued.seq);
+    assert_eq!(
+        KeyRecord {
+            issued_seq: 0,
+            ..found
+        },
+        record
+    );
     assert_eq!(
         store.key_by_hash("sha256:beef").await.expect("lookup"),
         None
@@ -3172,7 +3195,7 @@ pub async fn a_revoked_key_no_longer_resolves_by_its_hash<S: JournalStore>(store
         Role::Contributor,
         None,
     );
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     assert_eq!(
         store
             .key_by_hash(key.key_hash.as_deref().expect("a bearer key"))
@@ -3239,7 +3262,7 @@ pub async fn key_default_set_sets_a_live_keys_default_and_refuses_anything_else<
     .await
     .expect("a node");
     let key = key_record(t, Uuid::from_u128(0xD5_0002), Role::Reader, None);
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let set = |key_id, default_workspace| {
         (
             event_types::KEY_DEFAULT_SET,
@@ -3289,8 +3312,8 @@ pub async fn key_converted_makes_a_live_admin_key_a_maintenance_key_and_refuses_
     rig.seed_chain(store, 0).await;
     let admin = key_record(rig.tenant_id, Uuid::from_u128(0xC0), Role::Admin, None);
     let reader = key_record(rig.tenant_id, Uuid::from_u128(0xC1), Role::Reader, None);
-    rig.issue_key(store, admin.clone()).await;
-    rig.issue_key(store, reader.clone()).await;
+    let admin = rig.issued(store, admin).await;
+    let reader = rig.issued(store, reader).await;
     let convert = |key_id: Uuid| {
         (
             event_types::KEY_CONVERTED,
@@ -3352,7 +3375,7 @@ pub async fn a_keys_limits_fold_with_its_issuance_and_are_replaced_by_key_limits
         pending_act: None,
         ..key_record(rig.tenant_id, Uuid::from_u128(0xE0), Role::Reader, None)
     };
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let hash = key.key_hash.clone().expect("a bearer key");
     assert_eq!(
         store.key_by_hash(&hash).await.expect("lookup"),
@@ -3397,7 +3420,7 @@ pub async fn a_keys_limits_fold_with_its_issuance_and_are_replaced_by_key_limits
     );
 
     let revoked = key_record(rig.tenant_id, Uuid::from_u128(0xE1), Role::Reader, None);
-    rig.issue_key(store, revoked.clone()).await;
+    let revoked = rig.issued(store, revoked).await;
     rig.revoke_key(store, revoked.key_id).await.expect("revoke");
     let session = KeyRecord {
         credential: Credential::Session,
@@ -3411,7 +3434,7 @@ pub async fn a_keys_limits_fold_with_its_issuance_and_are_replaced_by_key_limits
             None,
         )
     };
-    rig.issue_key(store, session.clone()).await;
+    let session = rig.issued(store, session).await;
     let head = store
         .chain_head(rig.tenant_id)
         .await
@@ -3447,7 +3470,7 @@ pub async fn an_admin_key_is_stored_with_no_limit_and_takes_none_from_key_limits
     rig.seed_chain(store, 0).await;
     let later = EventTime::parse("2030-06-01T12:30:00.250000Z").expect("a fixture instant");
     let admin = key_record(rig.tenant_id, Uuid::from_u128(0xF0), Role::Admin, None);
-    rig.issue_key(store, admin.clone()).await;
+    let admin = rig.issued(store, admin).await;
     let head = store
         .chain_head(rig.tenant_id)
         .await
@@ -3900,7 +3923,15 @@ pub async fn grants_and_denials_round_trip_through_their_folds_and_key_access<S:
         Some(admin.key_id),
     );
     let admin_issued = rig.issue_key(store, admin.clone()).await;
+    let admin = KeyRecord {
+        issued_seq: admin_issued.seq,
+        ..admin
+    };
     let agent_issued = rig.issue_key(store, agent.clone()).await;
+    let agent = KeyRecord {
+        issued_seq: agent_issued.seq,
+        ..agent
+    };
 
     // Grant ids run against epoch order, and the deny list against id
     // order: the read must keep the journal's order, not sort by id.
@@ -4011,6 +4042,10 @@ pub async fn a_grant_epoch_is_its_event_seq<S: JournalStore>(store: &S) {
         .await; // seq 4
     let key = key_record(t, Uuid::from_u128(0xD20), Role::Contributor, None);
     let issued = rig.issue_key(store, key.clone()).await; // seq 5
+    let key = KeyRecord {
+        issued_seq: issued.seq,
+        ..key
+    };
     rig.filler(store).await; // seq 6
     rig.filler(store).await; // seq 7
     let granted = rig
@@ -4077,7 +4112,7 @@ pub async fn a_grant_or_denial_the_schema_refuses_commits_nothing<S: JournalStor
     rig.create_workspace(store, workspace_record(t, node, None, "universe"))
         .await;
     let key = key_record(t, Uuid::from_u128(0xD30), Role::Contributor, None);
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let mut other = ChainRig::new(20);
     other.seed_chain(store, 0).await;
     let foreign_node = Uuid::from_u128(0xB31);
@@ -4218,7 +4253,11 @@ pub async fn a_lifted_denial_masks_nothing_and_its_lift_moves_the_permission_epo
     let key = key_record(t, Uuid::from_u128(0xD460), Role::Contributor, None);
     let other_key = key_record(t, Uuid::from_u128(0xD461), Role::Contributor, None);
     let issued = rig.issue_key(store, key.clone()).await;
-    rig.issue_key(store, other_key.clone()).await;
+    let key = KeyRecord {
+        issued_seq: issued.seq,
+        ..key
+    };
+    let other_key = rig.issued(store, other_key).await;
     let denial = |id: u128, node| KeyDenial {
         denial_id: Uuid::from_u128(id),
         node,
@@ -7739,7 +7778,7 @@ pub async fn workspace_names_are_unique_per_namespace_and_resolve_in_their_own<S
         name: Some(name("alice-laptop")),
         ..key_record(t, Uuid::from_u128(0xD310), Role::Contributor, None)
     };
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     assert_eq!(
         store
             .key(t, key.key_id)
@@ -7780,7 +7819,7 @@ pub async fn a_grants_create_flag_is_stored_and_read_back<S: JournalStore>(store
     let universe = workspace_record(t, Uuid::from_u128(0xB3A0), None, "universe");
     rig.create_workspace(store, universe.clone()).await;
     let key = key_record(t, Uuid::from_u128(0xD3A0), Role::Contributor, None);
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let flagged = Grant {
         grant_id: Uuid::from_u128(0xF3A0),
         node: universe.workspace_id,
@@ -8006,7 +8045,7 @@ pub async fn a_name_resolves_to_its_rows_id_in_the_callers_tenant_and_to_nothing
         name: Some(name("claude-laptop")),
         ..key_record(ta, Uuid::from_u128(0xD320), Role::Contributor, None)
     };
-    a.issue_key(store, laptop.clone()).await;
+    let laptop = a.issued(store, laptop).await;
     let their_root = Uuid::from_u128(0xB330);
     b.create_workspace(store, workspace_record(tb, their_root, None, "universe"))
         .await;
@@ -8074,7 +8113,7 @@ pub async fn a_revoked_keys_name_still_resolves<S: JournalStore>(store: &S) {
         name: Some(name("claude-laptop")),
         ..key_record(t, Uuid::from_u128(0xD340), Role::Contributor, None)
     };
-    rig.issue_key(store, laptop.clone()).await;
+    let laptop = rig.issued(store, laptop).await;
     rig.revoke_key(store, laptop.key_id).await.expect("revoke");
     assert_eq!(
         store
@@ -8125,7 +8164,7 @@ pub async fn a_revoked_keys_name_still_resolves<S: JournalStore>(store: &S) {
         name: Some(name("claude-laptop-2")),
         ..reissued
     };
-    rig.issue_key(store, renamed.clone()).await;
+    let renamed = rig.issued(store, renamed).await;
     assert_eq!(
         store
             .key_by_hash(renamed.key_hash.as_deref().expect("a bearer key"))
@@ -8211,7 +8250,7 @@ pub async fn a_crew_record_round_trips_and_only_its_own_tenants_rows_name_it<S: 
         crew_id: Some(redline.crew_id),
         ..key_record(ta, Uuid::from_u128(0xD350), Role::Contributor, None)
     };
-    a.issue_key(store, member.clone()).await;
+    let member = a.issued(store, member).await;
     assert_eq!(
         store
             .key_by_hash(member.key_hash.as_deref().expect("a bearer key"))
@@ -8468,7 +8507,7 @@ pub async fn a_key_reads_by_its_id_in_its_tenant_a_revoked_one_with_the_at_of_it
         name: Some(name("claude-laptop")),
         ..key_record(ta, Uuid::from_u128(0xD430), Role::Admin, None)
     };
-    a.issue_key(store, key.clone()).await;
+    let key = a.issued(store, key).await;
     assert_eq!(
         store.key(ta, key.key_id).await.expect("read"),
         Some(key.clone())
@@ -8518,7 +8557,7 @@ pub async fn every_row_a_creation_folds_is_named_and_a_key_with_no_name_is_liste
     };
     rig.issue_key(store, named).await;
     let unnamed = key_record(t, Uuid::from_u128(0xD451), Role::Contributor, None);
-    rig.issue_key(store, unnamed.clone()).await;
+    let unnamed = rig.issued(store, unnamed).await;
     assert_eq!(
         store.unnamed_rows(t).await.expect("read"),
         UnnamedRows {
@@ -8724,7 +8763,7 @@ impl EdgeWorld {
             Role::Reviewer,
             None,
         );
-        rig.issue_key(store, proposer.clone()).await;
+        let proposer = rig.issued(store, proposer).await;
         Self {
             rig,
             root,
@@ -11213,7 +11252,7 @@ pub async fn a_console_link_waits_on_its_persons_acceptance<S: JournalStore>(sto
         used_by: UsedBy::Person,
         ..key_record(t, Uuid::from_u128(0x4A10), Role::Reviewer, None)
     };
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let read = || async {
         let k = store.key(t, key.key_id).await.expect("read").expect("key");
         (k.linked_user, k.link_pending)
@@ -11323,7 +11362,7 @@ pub async fn a_console_link_waits_on_its_persons_acceptance<S: JournalStore>(sto
         used_by: UsedBy::Person,
         ..key_record(bt, Uuid::from_u128(0x4A11), Role::Admin, None)
     };
-    boot.issue_key(store, ceremony.clone()).await;
+    let ceremony = boot.issued(store, ceremony).await;
     boot.commit(
         store,
         event_types::KEY_LINKED_PERSON,
@@ -11372,7 +11411,7 @@ pub async fn a_public_set_folds_the_flag_and_every_access_read_names_the_public_
     rig.create_workspace(store, workspace_record(t, shared, Some(root), "shared"))
         .await;
     let key = key_record(t, Uuid::from_u128(0x4C02), Role::Reader, None);
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let read = store
         .key_access(t, key.key_id)
         .await
@@ -11491,7 +11530,7 @@ pub async fn a_linked_tenant_key_reads_with_its_persons_disabled_state<S: Journa
         used_by: UsedBy::Person,
         ..key_record(t, Uuid::from_u128(0x5873), Role::Reader, None)
     };
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     rig.commit(
         store,
         event_types::KEY_LINKED_PERSON,
@@ -11731,7 +11770,7 @@ pub async fn an_admin_act_moves_once_and_its_confirmation_lets_the_pending_key_i
     )
     .await
     .expect("the act");
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let held = store.key(t, key.key_id).await.expect("read").expect("key");
     assert_eq!(held.pending_act, Some(act_id));
     let stored = store
@@ -11855,8 +11894,8 @@ pub async fn the_authentication_table_counts_a_key_a_day_and_a_recovery_settles_
     let t = rig.tenant_id;
     let admin = key_record(t, Uuid::from_u128(0x5001), Role::Admin, None);
     let agent = key_record(t, Uuid::from_u128(0x5002), Role::Contributor, None);
-    rig.issue_key(store, admin.clone()).await;
-    rig.issue_key(store, agent.clone()).await;
+    let admin = rig.issued(store, admin).await;
+    let agent = rig.issued(store, agent).await;
     for _ in 0..2 {
         store
             .record_authentication(t, admin.key_id, "2026-01-01", 1)
@@ -12803,8 +12842,8 @@ pub async fn key_issued_with_credential_connection_stores_no_hash<S: ConnectionS
     let mut rig = ChainRig::new(310);
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
-    let key = connector_key(t, Uuid::from_u128(0xD3100));
-    rig.issue_key(store, key.clone()).await;
+    let mut key = connector_key(t, Uuid::from_u128(0xD3100));
+    key.issued_seq = rig.issue_key(store, key.clone()).await.seq;
     let read = store.key(t, key.key_id).await.expect("read");
     assert_eq!(read, Some(key.clone()));
     let read = read.expect("the connector key reads back");
@@ -12859,7 +12898,7 @@ pub async fn minting_a_code_voids_the_keys_earlier_unredeemed_code_in_the_same_c
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3110));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let (c1, c2, c3) = (
         Uuid::from_u128(0xC3111),
         Uuid::from_u128(0xC3112),
@@ -12951,7 +12990,7 @@ pub async fn connection_revoked_voids_every_code_of_the_key_from_which_no_connec
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3120));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let (c1, c2) = (Uuid::from_u128(0xC3121), Uuid::from_u128(0xC3122));
     let (open, pending) = (Uuid::from_u128(0xE3121), Uuid::from_u128(0xE3122));
     rig.opened_connection(store, key.key_id, c1, open, None, None)
@@ -13007,7 +13046,7 @@ pub async fn key_revoked_voids_the_keys_unredeemed_codes<S: ConnectionStore>(sto
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3130));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let (c1, c2) = (Uuid::from_u128(0xC3131), Uuid::from_u128(0xC3132));
     rig.opened_connection(store, key.key_id, c1, Uuid::from_u128(0xE3131), None, None)
         .await;
@@ -13050,8 +13089,8 @@ pub async fn a_keys_connections_are_listed_in_every_state_and_no_other_keys<S: C
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3180));
     let other = connector_key(t, Uuid::from_u128(0xD3181));
-    rig.issue_key(store, key.clone()).await;
-    rig.issue_key(store, other.clone()).await;
+    let key = rig.issued(store, key).await;
+    let other = rig.issued(store, other).await;
     let (c1, c2, c3) = (
         Uuid::from_u128(0xC3181),
         Uuid::from_u128(0xC3182),
@@ -13102,7 +13141,7 @@ pub async fn connection_opened_revokes_the_keys_earlier_open_connection_as_repla
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3140));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let (c1, c2) = (Uuid::from_u128(0xC3141), Uuid::from_u128(0xC3142));
     let (first, second) = (Uuid::from_u128(0xE3141), Uuid::from_u128(0xE3142));
     let r1 = rig
@@ -13200,7 +13239,7 @@ pub async fn connection_opened_for_a_revoked_key_is_refused_and_commits_nothing<
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3150));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let (code, connection) = (Uuid::from_u128(0xC3151), Uuid::from_u128(0xE3151));
     rig.authorized_connection(store, key.key_id, code, connection, None)
         .await;
@@ -13238,7 +13277,7 @@ pub async fn connection_opened_for_a_voided_code_is_refused_and_commits_nothing<
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3160));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let (spent, newer) = (Uuid::from_u128(0xC3161), Uuid::from_u128(0xC3162));
     let connection = Uuid::from_u128(0xE3161);
     rig.authorized_connection(store, key.key_id, spent, connection, None)
@@ -13284,7 +13323,7 @@ pub async fn connection_opened_for_an_expired_authorization_code_is_refused_and_
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3170));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let (code, connection) = (Uuid::from_u128(0xC3171), Uuid::from_u128(0xE3171));
     rig.mint_code(store, connect_code(code, key.key_id), None)
         .await
@@ -13349,7 +13388,7 @@ pub async fn a_tenants_codes_and_connections_are_invisible_and_unwritable_from_a
     b.seed_chain(store, 0).await;
     let (ta, tb) = (a.tenant_id, b.tenant_id);
     let key = connector_key(ta, Uuid::from_u128(0xD3180));
-    a.issue_key(store, key.clone()).await;
+    let key = a.issued(store, key).await;
     let (opened_code, live_code, foreign_code) = (
         Uuid::from_u128(0xC3181),
         Uuid::from_u128(0xC3182),
@@ -13441,7 +13480,7 @@ pub async fn connect_takes_the_request_stamps_its_client_and_creates_the_authori
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3200));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let client = authorized_connection(Uuid::nil(), Uuid::nil(), Uuid::nil()).client_id;
     store
         .oauth_client_insert(oauth_client(&client, ClientKind::Cimd))
@@ -13544,7 +13583,7 @@ pub async fn a_refused_connect_leaves_the_authorization_row_and_connected_at_unc
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3210));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let (first, second) = (Uuid::from_u128(0xE3211), Uuid::from_u128(0xE3212));
     let code = Uuid::from_u128(0xC3211);
     rig.authorized_connection(store, key.key_id, code, first, None)
@@ -13627,7 +13666,7 @@ pub async fn a_code_is_spent_by_exactly_one_of_two_racing_correct_entries<S: Con
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3400));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let code = connect_code(Uuid::from_u128(0xC3401), key.key_id);
     let minted = rig
         .mint_code(store, code.clone(), None)
@@ -13677,7 +13716,7 @@ pub async fn an_expired_or_voided_code_is_not_spent<S: ConnectionStore>(store: &
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3410));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let code = connect_code(Uuid::from_u128(0xC3411), key.key_id);
     rig.mint_code(store, code.clone(), None)
         .await
@@ -13754,7 +13793,7 @@ pub async fn connection_opened_redeems_by_the_code_digest_and_inserts_the_minted
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3420));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let (code, connection) = (Uuid::from_u128(0xC3421), Uuid::from_u128(0xE3421));
     rig.authorized_connection(store, key.key_id, code, connection, None)
         .await;
@@ -13856,7 +13895,7 @@ async fn opened_fixture<S: ConnectionStore>(store: &S, seed: u64) -> (ChainRig, 
     let t = rig.tenant_id;
     let n = u128::from(seed) << 4;
     let key = connector_key(t, Uuid::from_u128(0xD0000 + n));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let connection = Uuid::from_u128(0xE0000 + n);
     rig.opened_connection(
         store,
@@ -14113,7 +14152,7 @@ pub async fn a_refresh_reads_its_connections_key_as_expired_from_the_keys_expiry
         expiry: Some(expiry.clone()),
         ..connector_key(t, Uuid::from_u128(0xD3520))
     };
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let connection = Uuid::from_u128(0xE3520);
     rig.opened_connection(
         store,
@@ -14267,7 +14306,7 @@ pub async fn connect_after_cancel_finds_no_authorization_row<S: ConnectionStore>
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3470));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let (code, connection) = (Uuid::from_u128(0xC3471), Uuid::from_u128(0xE3471));
     rig.mint_code(store, connect_code(code, key.key_id), None)
         .await
@@ -14322,7 +14361,7 @@ pub async fn the_sweep_removes_a_lapsed_authorized_connection_and_a_request_a_da
     rig.seed_chain(store, 0).await;
     let t = rig.tenant_id;
     let key = connector_key(t, Uuid::from_u128(0xD3480));
-    rig.issue_key(store, key.clone()).await;
+    let key = rig.issued(store, key).await;
     let connection = Uuid::from_u128(0xE3481);
     rig.authorized_connection(
         store,

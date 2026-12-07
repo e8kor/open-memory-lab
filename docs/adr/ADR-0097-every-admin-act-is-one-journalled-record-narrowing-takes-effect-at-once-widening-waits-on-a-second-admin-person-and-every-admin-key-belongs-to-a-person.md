@@ -1861,3 +1861,53 @@ every per-tenant token. A start that cannot write it logs `deployment_token_writ
 `oml doctor` warns `operator.deployment_token_unwritten`, as `operator.token_unwritten` warns for
 the per-tenant tokens; the journal-key routes then accept no caller until a start writes it. d18's
 list of `maintenance` routes is unchanged: a `maintenance` key reaches no journal-key route.
+
+## Note of 2026-12-06: the re-link's build readings (#603; taken by the build lane, for operator confirmation)
+
+The build of the amendment of 2026-12-05 took the readings below where the specification is silent.
+Each is the conservative one and is **taken by the build lane, for operator confirmation**.
+
+- **B1 — One act name, its class read from its successor.** d2 gives an act whose class depends on
+  its target two names (`revoke_key`, `revoke_admin_key`); S2 and S4 name one act, `relink_keys`,
+  whose class depends on its successor. The build keeps the one name: the record's class is consent
+  when `target.successor` is the actor person and widening otherwise, and the `class` column and
+  `admin.act.class` carry it. *Rejected:* a second name, which S2's journal shape does not have.
+- **B2 — No default successor for a key that counts as no person.** An acting admin key that
+  counts as no person has no person to default to (S3); the act is refused `successor_unknown` and
+  the admin names a successor.
+- **B3 — The successor does not confirm the admin step.** The second admin person who confirms is
+  neither the actor nor the named successor, refused `own_act`: one admin alone does not choose the
+  person a key acts as (S4), and an admin successor accepting and confirming would be one.
+- **B4 — A covered key makes the disable's reason required.** The re-link is consent or widening,
+  both of which require a reason (d26), so a disable or a closed deletion of a person with a covered
+  key without one is refused `AdminActReasonRequired` and journals neither act. The close route
+  takes `reason` and `successor` for this.
+- **B5 — S11 undoes every re-link in force that was taken in the disable's commit.** The undo
+  reads the re-link acts whose target names the disable's act and that are effective or confirmed;
+  a re-link still pending at the reversal is declined by the enable, as S4 says.
+- **B6 — The ask and the notice are one kind.** A named successor's "Accept management" item is a
+  `relinked_keys` notice written in the act's commit with `pending: true`, listed while the act
+  waits; the notice the effect writes lists each key with its name, role, `used_by`, binding,
+  kind (`linked` or `issued`) and whether it is paused. A key's grants and last authentication are
+  not copied into the notice; the Keys page shows the key as it stands.
+- **B7 — Keep is an event per key.** Keep journals `notice.key_kept {notice_id, key_id}`, and the
+  notice is listed while a paused key it names is live and paused, or another key it names is live
+  and not kept; it is never dismissed. A paused key is refused Keep, `paused_or_revoked`.
+- **B8 — The console counts after the post.** The disable form names the consequence in words and
+  the successor; the counts come back in the answer's `relink`. "Pass linked keys" is offered on
+  every disabled person's row, and the API refuses a person with no covered key by name. Reading the
+  counts before the post would add per-person key reads to the Users page.
+- **B9 — A paused key's rotation is its linked person's alone.** Every other caller, another admin
+  person included, is refused `not_key_manager` while the key is paused by a re-link (S5).
+- **B10 — `own_proposal` names the key itself.** A re-linked key's settlement of a proposal it
+  made is refused `own_proposal`. The ladder's and the edges' same-person checks still read the
+  proposing key's person now, which after the re-link is the successor, so the successor's own key
+  is refused there as the same person; S7's "a key of their own" ratifying such a proposal is
+  therefore not open in this build, the conservative side. The release and gate-list checks read
+  the proposer person recorded at the proposal and admit it.
+- **B11 — S7's `changed_since`** is read as the key's re-link act being newer than the pending act;
+  a re-link a reversal has cleared is not seen there.
+- **Not built: the enable form's re-link back (item 7).** The product has no route that enables a
+  person who is not an admin; only a contest or a reversed settlement enables an admin person. The
+  standalone act refuses a person who is not disabled, so a re-link back to an enabled person waits
+  on that route. `enabling_a_person_who_is_not_an_admin_leaves_the_relink_in_force` is not built.

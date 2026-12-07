@@ -6,6 +6,7 @@ class NoticeKind(StrEnum):
     IMPORT_ERASURE = "import_erasure"
     OFFENSIVE_NARROWING = "offensive_narrowing"
     RECOVERY = "recovery"
+    RELINKED_KEYS = "relinked_keys"
     ROOT_REACH = "root_reach"
     SETTLEMENT = "settlement"
 

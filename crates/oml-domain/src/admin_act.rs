@@ -237,6 +237,13 @@ pub enum AdminActKind {
     // Consent (d7).
     /// Linking a key to a person, pending until that person accepts.
     LinkKey,
+    /// Passing a disabled person's linked keys, and the agent and service
+    /// keys they issued, to a successor person (amendment of 2026-12-05,
+    /// S2, S4). Consent when the successor is the acting admin person, the
+    /// act being that consent; widening, then the successor's acceptance,
+    /// when it is another person. [`AdminActKind::class`] answers the
+    /// consent case; the record's class reads its successor.
+    RelinkKeys,
     // Against an admin (d8).
     /// Revoking a key of another admin person (d14).
     RevokeAdminKey,
@@ -299,6 +306,7 @@ pub const ADMIN_ACT_KINDS: &[AdminActKind] = &[
     AdminActKind::WidenExportPolicy,
     AdminActKind::AllowExport,
     AdminActKind::LinkKey,
+    AdminActKind::RelinkKeys,
     AdminActKind::RevokeAdminKey,
     AdminActKind::UnflagAdmin,
     AdminActKind::RemoveAdmin,
@@ -349,7 +357,7 @@ impl AdminActKind {
             | K::WidenFederationPolicy
             | K::WidenExportPolicy
             | K::AllowExport => AdminActClass::Widening,
-            K::LinkKey => AdminActClass::Consent,
+            K::LinkKey | K::RelinkKeys => AdminActClass::Consent,
             K::RevokeAdminKey
             | K::UnflagAdmin
             | K::RemoveAdmin
@@ -401,6 +409,7 @@ impl AdminActKind {
             K::WidenExportPolicy => "widen_export_policy",
             K::AllowExport => "allow_export",
             K::LinkKey => "link_key",
+            K::RelinkKeys => "relink_keys",
             K::RevokeAdminKey => "revoke_admin_key",
             K::UnflagAdmin => "unflag_admin",
             K::RemoveAdmin => "remove_admin",
@@ -435,6 +444,20 @@ impl AdminActKind {
                 | AdminActKind::DisableAdmin
                 | AdminActKind::ChangeAdmin
         )
+    }
+
+    /// The class of an act of this kind whose successor is `successor` and
+    /// whose actor counts as `actor`: `relink_keys` to another person than
+    /// its actor is widening (amendment of 2026-12-05, S4), and every other
+    /// act keeps [`AdminActKind::class`].
+    #[must_use]
+    pub fn class_for(self, successor: Option<&str>, actor: Option<&str>) -> AdminActClass {
+        match self {
+            AdminActKind::RelinkKeys if successor.is_none() || successor != actor => {
+                AdminActClass::Widening
+            }
+            _ => self.class(),
+        }
     }
 
     /// Whether the act requires a reason on the wire (ADR-0097 d26):
@@ -540,6 +563,25 @@ mod tests {
         assert_eq!(K::WidenExportPolicy.class(), AdminActClass::Widening);
         assert_eq!(K::AllowExport.class(), AdminActClass::Widening);
         assert_eq!(K::NarrowExportPolicy.class(), AdminActClass::Narrowing);
+    }
+
+    #[test]
+    fn a_relink_to_its_actor_is_consent_and_to_another_person_widening() {
+        let k = AdminActKind::RelinkKeys;
+        assert_eq!(k.as_str(), "relink_keys");
+        assert_eq!(
+            k.class_for(Some("ana"), Some("ana")),
+            AdminActClass::Consent
+        );
+        assert_eq!(
+            k.class_for(Some("bo"), Some("ana")),
+            AdminActClass::Widening
+        );
+        assert_eq!(k.class_for(Some("bo"), None), AdminActClass::Widening);
+        assert_eq!(
+            AdminActKind::LinkKey.class_for(Some("bo"), Some("ana")),
+            AdminActClass::Consent
+        );
     }
 
     #[test]

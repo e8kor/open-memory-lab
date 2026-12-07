@@ -51,6 +51,14 @@ class KeyIssued:
             key an admin issued at tip while its tenant had one person (decision 4 of 2026-11-29), and reviewer_tip a key an
             admin or a reviewer of its workspace issued at tip (R1 of 2026-12-01): the server's marks and never a caller's.
             Since v0.9.0.
+        linked_person (None | str | Unset): The person a tenant key's accepted link names; with issuer_person, who
+            manages the key, as the admin Keys page shows Managed by (ADR-0097, amendment of 2026-12-05, S9). Since v0.9.2.
+        issuer_person (None | str | Unset): The person the issuing key counted as at issuance, or the successor a re-
+            link re-pointed it to (S1(b)). Since v0.9.2.
+        relinked_from (None | str | Unset): The disabled person the key passed from, while that re-link is in force
+            (S6). Since v0.9.2.
+        paused (None | str | Unset): relink while the key authenticates nothing until its successor rotates it (S5).
+            Since v0.9.2.
         principal (str | Unset):
         crew_id (None | str | Unset): The key's crew record, as key.issued journals it; null when none was named
             (ADR-0026 d8).
@@ -101,6 +109,10 @@ class KeyIssued:
     default_workspace_id: None | str
     used_by: KeyUsedByType1 | KeyUsedByType2Type1 | KeyUsedByType3Type1 | None
     binding: KeyBinding | Unset = UNSET
+    linked_person: None | str | Unset = UNSET
+    issuer_person: None | str | Unset = UNSET
+    relinked_from: None | str | Unset = UNSET
+    paused: None | str | Unset = UNSET
     principal: str | Unset = UNSET
     crew_id: None | str | Unset = UNSET
     user: None | Unset | WhoamiRef = UNSET
@@ -152,6 +164,30 @@ class KeyIssued:
         binding: dict[str, Any] | Unset = UNSET
         if not isinstance(self.binding, Unset):
             binding = self.binding.to_dict()
+
+        linked_person: None | str | Unset
+        if isinstance(self.linked_person, Unset):
+            linked_person = UNSET
+        else:
+            linked_person = self.linked_person
+
+        issuer_person: None | str | Unset
+        if isinstance(self.issuer_person, Unset):
+            issuer_person = UNSET
+        else:
+            issuer_person = self.issuer_person
+
+        relinked_from: None | str | Unset
+        if isinstance(self.relinked_from, Unset):
+            relinked_from = UNSET
+        else:
+            relinked_from = self.relinked_from
+
+        paused: None | str | Unset
+        if isinstance(self.paused, Unset):
+            paused = UNSET
+        else:
+            paused = self.paused
 
         principal = self.principal
 
@@ -282,6 +318,14 @@ class KeyIssued:
         )
         if binding is not UNSET:
             field_dict["binding"] = binding
+        if linked_person is not UNSET:
+            field_dict["linked_person"] = linked_person
+        if issuer_person is not UNSET:
+            field_dict["issuer_person"] = issuer_person
+        if relinked_from is not UNSET:
+            field_dict["relinked_from"] = relinked_from
+        if paused is not UNSET:
+            field_dict["paused"] = paused
         if principal is not UNSET:
             field_dict["principal"] = principal
         if crew_id is not UNSET:
@@ -395,6 +439,42 @@ class KeyIssued:
             binding = UNSET
         else:
             binding = KeyBinding.from_dict(_binding)
+
+        def _parse_linked_person(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        linked_person = _parse_linked_person(d.pop("linked_person", UNSET))
+
+        def _parse_issuer_person(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        issuer_person = _parse_issuer_person(d.pop("issuer_person", UNSET))
+
+        def _parse_relinked_from(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        relinked_from = _parse_relinked_from(d.pop("relinked_from", UNSET))
+
+        def _parse_paused(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        paused = _parse_paused(d.pop("paused", UNSET))
 
         principal = d.pop("principal", UNSET)
 
@@ -620,6 +700,10 @@ class KeyIssued:
             default_workspace_id=default_workspace_id,
             used_by=used_by,
             binding=binding,
+            linked_person=linked_person,
+            issuer_person=issuer_person,
+            relinked_from=relinked_from,
+            paused=paused,
             principal=principal,
             crew_id=crew_id,
             user=user,
