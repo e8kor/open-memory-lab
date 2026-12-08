@@ -16,9 +16,10 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oml_app::domain::{
@@ -141,6 +142,9 @@ pub struct TenantCheck {
     /// A break was found and the row at or above it could not be deleted
     /// (d7j): the next start would trust that row.
     pub invalidate_failed: bool,
+    /// The marker of a break the check found could not be written (J6): a
+    /// restart would forget the break.
+    pub marker_unwritten: bool,
     /// The row a deferring check would write, and whether it replaces
     /// the stored one: the caller writes it with [`ChainVerifier::write`]
     /// once it knows it keeps it (the note of 2026-12-08, J4).
@@ -158,6 +162,7 @@ pub struct ChainVerifier<'a> {
     every: u64,
     on_break: Option<&'a (dyn Fn() + Send + Sync)>,
     defer: bool,
+    markers: Option<&'a Path>,
 }
 
 fn break_seq(error: &VerifyError, window_first: u64) -> u64 {
@@ -193,6 +198,7 @@ impl<'a> ChainVerifier<'a> {
             every: CHECKPOINT_EVERY,
             on_break: None,
             defer: false,
+            markers: None,
         }
     }
 
@@ -210,6 +216,15 @@ impl<'a> ChainVerifier<'a> {
     #[must_use]
     pub fn every(mut self, every: u64) -> Self {
         self.every = every.max(1);
+        self
+    }
+
+    /// Writes a tenant's chain-unverified marker under `dir`, the server's
+    /// `operator.token_dir`, at every break a check finds, before it deletes
+    /// the row above it (J6; journal-8).
+    #[must_use]
+    pub fn markers(mut self, dir: Option<&'a Path>) -> Self {
+        self.markers = dir;
         self
     }
 
@@ -354,6 +369,7 @@ impl<'a> ChainVerifier<'a> {
             former_count: 0,
             write_failures: 0,
             invalidate_failed: false,
+            marker_unwritten: false,
             pending: None,
             ms: 0,
             result: Err(ChainFailure::NoChain),
@@ -371,6 +387,12 @@ impl<'a> ChainVerifier<'a> {
         }
         if let Some(from) = delete_from {
             check.pending = None;
+            // The marker first, whatever the delete then does: a deleted
+            // row is validly signed, so a database writer could put it back
+            // and the next start would trust it (J6, journal-8).
+            if let Some(dir) = self.markers {
+                check.marker_unwritten = !mark(dir, tenant, from);
+            }
             check.invalidate_failed = !self.invalidate(tenant, from).await;
         }
         check.ms = started.elapsed().as_millis();
@@ -604,6 +626,33 @@ impl<'a> ChainVerifier<'a> {
     }
 }
 
+/// Writes `tenant`'s marker under `dir`, logging it by the tenant alone;
+/// false, logged `journal_unverified_marker_unwritten`, where it cannot
+/// (J6).
+fn mark(dir: &Path, tenant: Uuid, seq: u64) -> bool {
+    match write_marker(dir, tenant, seq) {
+        Ok(()) => {
+            tracing::error!(
+                event = "journal_unverified_marker_written",
+                tenant = %tenant,
+                seq,
+                "a chain-unverified marker written: every start keeps writes closed until a passing oml doctor --journal-key --full removes it (ADR-0002 d7j, J6)"
+            );
+            true
+        }
+        Err(kind) => {
+            tracing::error!(
+                event = "journal_unverified_marker_unwritten",
+                tenant = %tenant,
+                seq,
+                error = %kind,
+                "the chain-unverified marker could not be written, so a restart would trust the checkpoint above the break: writes stay closed for this process; do not restart; fix operator.token_dir and run oml doctor --journal-key --full again (ADR-0002 d7j, J6)"
+            );
+            false
+        }
+    }
+}
+
 /// Counts and keeps the former names `event` still holds once read
 /// through the map (ADR-0091 d4).
 fn note_names(check: &mut TenantCheck, event: &SignedEnvelope) {
@@ -626,6 +675,164 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The suffix of a tenant's chain-unverified marker under
+/// `operator.token_dir` (the note of 2026-12-08 on ADR-0002, J6).
+pub const MARKER_SUFFIX: &str = ".chain_unverified";
+
+/// The file `tenant`'s chain-unverified marker is written to under `dir`.
+#[must_use]
+pub fn marker_path(dir: &Path, tenant: Uuid) -> PathBuf {
+    dir.join(format!("{tenant}{MARKER_SUFFIX}"))
+}
+
+/// Writes `tenant`'s chain-unverified marker under `dir`, for a break a
+/// check found at `seq` (J6; journal-8): mode 0600 in
+/// a 0700 directory, written beside its final name and renamed, so a start
+/// reads it whole or not at all. It holds the tenant id and the seq.
+///
+/// # Errors
+///
+/// The directory or the file cannot be written, named by the I/O error's
+/// kind alone: no path is in the reason, which the log carries.
+pub fn write_marker(dir: &Path, tenant: Uuid, seq: u64) -> Result<(), String> {
+    let kind = |e: std::io::Error| e.kind().to_string();
+    std::fs::create_dir_all(dir).map_err(kind)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(kind)?;
+    }
+    let staged = dir.join(format!("{tenant}{MARKER_SUFFIX}.new"));
+    let _ = std::fs::remove_file(&staged);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    {
+        use std::io::Write as _;
+        let mut file = options.open(&staged).map_err(kind)?;
+        file.write_all(format!("tenant {tenant}\nseq {seq}\n").as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(kind)?;
+    }
+    std::fs::rename(&staged, marker_path(dir, tenant)).map_err(|e| {
+        let _ = std::fs::remove_file(&staged);
+        kind(e)
+    })
+}
+
+/// The chain-unverified markers under a directory (J6): the tenants they
+/// name, and the count of marker files whose name is no tenant id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Markers {
+    pub tenants: Vec<Uuid>,
+    pub unparsed: u64,
+}
+
+impl Markers {
+    /// Every marker file found.
+    #[must_use]
+    pub fn count(&self) -> u64 {
+        self.tenants.len() as u64 + self.unparsed
+    }
+
+    /// The markers naming no tenant of `known`, the unparsed ones included.
+    #[must_use]
+    pub fn unknown(&self, known: &[Uuid]) -> u64 {
+        self.tenants.iter().filter(|t| !known.contains(t)).count() as u64 + self.unparsed
+    }
+}
+
+/// The markers under `dir`; a directory that does not exist holds none.
+///
+/// # Errors
+///
+/// The directory cannot be read, named by the I/O error's kind.
+pub fn read_markers(dir: &Path) -> Result<Markers, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Markers::default()),
+        Err(e) => return Err(e.kind().to_string()),
+    };
+    let mut markers = Markers::default();
+    for entry in entries {
+        let entry = entry.map_err(|e| e.kind().to_string())?;
+        let name = entry.file_name();
+        let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(MARKER_SUFFIX)) else {
+            continue;
+        };
+        match Uuid::parse_str(stem) {
+            Ok(tenant) => markers.tenants.push(tenant),
+            Err(_) => markers.unparsed += 1,
+        }
+    }
+    markers.tenants.sort_unstable();
+    Ok(markers)
+}
+
+/// What a start found of the markers (J6), for its writes-open state.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MarkerFinding {
+    pub markers: u64,
+    pub unknown: u64,
+    /// The directory could not be read: writes stay closed.
+    pub unread: bool,
+}
+
+impl MarkerFinding {
+    /// Whether the start keeps writes closed as `chain_unverified`.
+    #[must_use]
+    pub fn closes(&self) -> bool {
+        self.markers > 0 || self.unread
+    }
+}
+
+/// The start's read of the markers under `dir`, before it opens writes:
+/// each named in the log by its tenant alone, with whether the start found
+/// that tenant (J6).
+#[must_use]
+pub fn start_markers(dir: &Path, tenants: &[Uuid]) -> MarkerFinding {
+    match read_markers(dir) {
+        Ok(markers) => {
+            for tenant in &markers.tenants {
+                tracing::error!(
+                    event = "journal_unverified_marker",
+                    tenant = %tenant,
+                    known = tenants.contains(tenant),
+                    "a chain-unverified marker: a check found a break, so writes stay closed until a passing oml doctor --journal-key --full removes the marker (ADR-0002 d7j, J6)"
+                );
+            }
+            if markers.unparsed > 0 {
+                tracing::error!(
+                    event = "journal_unverified_marker",
+                    unparsed = markers.unparsed,
+                    "chain-unverified markers whose name is no tenant id: writes stay closed until the operator removes them (ADR-0002 d7j, J6)"
+                );
+            }
+            MarkerFinding {
+                markers: markers.count(),
+                unknown: markers.unknown(tenants),
+                unread: false,
+            }
+        }
+        Err(kind) => {
+            tracing::error!(
+                event = "journal_unverified_markers_unread",
+                error = %kind,
+                "the chain-unverified markers could not be read, so writes stay closed; fix operator.token_dir and restart (ADR-0002 d7j, J6)"
+            );
+            MarkerFinding {
+                markers: 0,
+                unknown: 0,
+                unread: true,
+            }
+        }
+    }
+}
+
 /// What the start's checks found of the checkpoints: the rows ignored by
 /// reason, the most events any chain held past its checkpoint, and the rows
 /// that could not be written, for doctor's `journal.checkpoint_*` lines.
@@ -636,6 +843,8 @@ pub struct CheckpointStats {
     pub write_failed: u64,
     /// Rows above a break the start found that it could not delete (J3).
     pub invalidate_failed: u64,
+    /// Markers of those deletes the start could not write (J6).
+    pub marker_unwritten: u64,
 }
 
 impl CheckpointStats {
@@ -648,6 +857,7 @@ impl CheckpointStats {
         self.behind = self.behind.max(check.behind);
         self.write_failed += check.write_failures;
         self.invalidate_failed += u64::from(check.invalidate_failed);
+        self.marker_unwritten += u64::from(check.marker_unwritten);
     }
 
     /// The counts as the status route answers them.
@@ -763,6 +973,12 @@ pub struct LeadJournalVerifier {
     chains: KeyChains,
     stats: CheckpointStats,
     every: u64,
+    /// The server's `operator.token_dir`, where the chain-unverified
+    /// markers live (J6), and the tenants the last enumeration found.
+    markers: Option<PathBuf>,
+    known: Mutex<Vec<Uuid>>,
+    /// Markers this process could not write, the start's and the runs'.
+    marker_unwritten: AtomicU64,
 }
 
 impl LeadJournalVerifier {
@@ -776,6 +992,7 @@ impl LeadJournalVerifier {
         chains: KeyChains,
         stats: CheckpointStats,
     ) -> Self {
+        let marker_unwritten = AtomicU64::new(stats.marker_unwritten);
         Self {
             store,
             signing,
@@ -783,7 +1000,75 @@ impl LeadJournalVerifier {
             chains,
             stats,
             every: CHECKPOINT_EVERY,
+            markers: None,
+            known: Mutex::new(Vec::new()),
+            marker_unwritten,
         }
+    }
+
+    /// Keeps the chain-unverified markers under `dir`, the server's
+    /// `operator.token_dir`, for `tenants`, the ones its start found: a run
+    /// writes one where a delete above a break fails, and a passing full
+    /// run removes those of the tenants it verified (J6).
+    #[must_use]
+    pub fn markers(mut self, dir: Option<PathBuf>, tenants: Vec<Uuid>) -> Self {
+        self.markers = dir;
+        self.known = Mutex::new(tenants);
+        self
+    }
+
+    /// Removes the markers of `verified`, the tenants a passing full run
+    /// verified; a marker naming any other stays (J6).
+    fn clear_markers(&self, verified: &[Uuid]) {
+        let Some(dir) = &self.markers else { return };
+        let markers = match read_markers(dir) {
+            Ok(markers) => markers,
+            Err(kind) => {
+                tracing::error!(
+                    event = "journal_unverified_markers_unread",
+                    error = %kind,
+                    "the chain-unverified markers could not be read, so a passing full run removed none (ADR-0002 d7j, J6)"
+                );
+                return;
+            }
+        };
+        for tenant in markers.tenants.iter().filter(|t| verified.contains(t)) {
+            match std::fs::remove_file(marker_path(dir, *tenant)) {
+                Ok(()) => tracing::info!(
+                    event = "journal_unverified_marker_removed",
+                    tenant = %tenant,
+                    "a passing full run removed the tenant's chain-unverified marker; writes reopen at the next start (ADR-0002 d7j, J6)"
+                ),
+                Err(e) => tracing::error!(
+                    event = "journal_unverified_marker_unremoved",
+                    tenant = %tenant,
+                    error = %e.kind(),
+                    "a passing full run could not remove the tenant's chain-unverified marker, so the next start keeps writes closed (ADR-0002 d7j, J6)"
+                ),
+            }
+        }
+    }
+
+    /// The status route's marker counts (J6): on disk now, of those naming
+    /// no tenant the server holds, whether the directory could be read,
+    /// and the markers this process could not write.
+    fn marker_status(&self) -> Value {
+        let (markers, unknown, unread) = match &self.markers {
+            None => (0, 0, false),
+            Some(dir) => match read_markers(dir) {
+                Ok(markers) => {
+                    let known = self.known.lock().map(|k| k.clone()).unwrap_or_default();
+                    (markers.count(), markers.unknown(&known), false)
+                }
+                Err(_) => (0, 0, true),
+            },
+        };
+        json!({
+            "markers": markers,
+            "markers_unknown": unknown,
+            "markers_unread": unread,
+            "marker_unwritten": self.marker_unwritten.load(Ordering::SeqCst),
+        })
     }
 
     /// Checkpoints every `every` events in place of [`CHECKPOINT_EVERY`].
@@ -831,9 +1116,13 @@ impl LeadJournalVerifier {
             }
         };
         progress.total.store(tenants.len() as u64, Ordering::SeqCst);
+        if let Ok(mut known) = self.known.lock() {
+            known.clone_from(&tenants);
+        }
         let verifier = ChainVerifier::new(&self.store, &self.signing, self.previous)
             .every(self.every)
-            .on_break(&*on_break);
+            .on_break(&*on_break)
+            .markers(self.markers.as_deref());
         let keys = KeySet::new(vec![lead]);
         let started = Instant::now();
         let (mut broke, mut unread, mut events) = (false, false, 0_u64);
@@ -844,6 +1133,9 @@ impl LeadJournalVerifier {
             events += check.events;
             if check.invalidate_failed {
                 progress.invalidate_failed.fetch_add(1, Ordering::SeqCst);
+            }
+            if check.marker_unwritten {
+                self.marker_unwritten.fetch_add(1, Ordering::SeqCst);
             }
             match &check.result {
                 Ok(_) => {
@@ -881,9 +1173,22 @@ impl LeadJournalVerifier {
         } else if unread {
             failed("journal_unread", false)
         } else {
+            // Only a passing full run vouches for every chain from seq 1,
+            // so only it removes a marker (J6).
+            if request.full {
+                self.clear_markers(&tenants);
+            }
             RunOutcome::Passed
         }
     }
+}
+
+/// `base` with `more`'s members added.
+fn merged(mut base: Value, more: Value) -> Value {
+    if let (Some(base), Value::Object(more)) = (base.as_object_mut(), more) {
+        base.extend(more);
+    }
+    base
 }
 
 impl JournalVerifier for LeadJournalVerifier {
@@ -897,7 +1202,7 @@ impl JournalVerifier for LeadJournalVerifier {
                 "rotated_at_start": self.chains.rotated_at_start,
                 "refused": self.chains.refused,
             },
-            "checkpoints": self.stats.to_json(),
+            "checkpoints": merged(self.stats.to_json(), self.marker_status()),
         })
     }
 

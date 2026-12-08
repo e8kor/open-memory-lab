@@ -87,10 +87,14 @@ def sync_detailed(
     chain_unverified (a run found an event that does not verify, d7j) or the start's journal key
     refusal, or null. checkpoints are the start's: rows ignored by reason, the most events any chain
     held past its checkpoint (behind), rows that could not be written (write_failed), and rows above a
-    break that could not be deleted (invalidate_failed); last_run is the latest run. oml doctor
-    --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_invalidate_failed,
-    journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it.
-    Since v0.9.2.
+    break that could not be deleted (invalidate_failed); markers counts the chain-unverified markers in
+    operator.token_dir now, markers_unknown those naming no tenant the server holds, markers_unread
+    whether they could be read, and marker_unwritten those this process could not write (the note of
+    2026-12-08, J6); last_run is the latest run. oml doctor --journal-key prints journal.verify,
+    journal.chain_unverified, journal.checkpoint_invalidate_failed, journal.unverified_marker,
+    journal.unverified_marker_unknown, journal.unverified_marker_unread,
+    journal.unverified_marker_unwritten, journal.checkpoint_ignored, journal.checkpoint_behind and
+    journal.checkpoint_write_failed from it. Since v0.9.2.
 
     Args:
         x_request_id (str | Unset):
@@ -136,10 +140,14 @@ def sync(
     chain_unverified (a run found an event that does not verify, d7j) or the start's journal key
     refusal, or null. checkpoints are the start's: rows ignored by reason, the most events any chain
     held past its checkpoint (behind), rows that could not be written (write_failed), and rows above a
-    break that could not be deleted (invalidate_failed); last_run is the latest run. oml doctor
-    --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_invalidate_failed,
-    journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it.
-    Since v0.9.2.
+    break that could not be deleted (invalidate_failed); markers counts the chain-unverified markers in
+    operator.token_dir now, markers_unknown those naming no tenant the server holds, markers_unread
+    whether they could be read, and marker_unwritten those this process could not write (the note of
+    2026-12-08, J6); last_run is the latest run. oml doctor --journal-key prints journal.verify,
+    journal.chain_unverified, journal.checkpoint_invalidate_failed, journal.unverified_marker,
+    journal.unverified_marker_unknown, journal.unverified_marker_unread,
+    journal.unverified_marker_unwritten, journal.checkpoint_ignored, journal.checkpoint_behind and
+    journal.checkpoint_write_failed from it. Since v0.9.2.
 
     Args:
         x_request_id (str | Unset):
@@ -180,10 +188,14 @@ async def asyncio_detailed(
     chain_unverified (a run found an event that does not verify, d7j) or the start's journal key
     refusal, or null. checkpoints are the start's: rows ignored by reason, the most events any chain
     held past its checkpoint (behind), rows that could not be written (write_failed), and rows above a
-    break that could not be deleted (invalidate_failed); last_run is the latest run. oml doctor
-    --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_invalidate_failed,
-    journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it.
-    Since v0.9.2.
+    break that could not be deleted (invalidate_failed); markers counts the chain-unverified markers in
+    operator.token_dir now, markers_unknown those naming no tenant the server holds, markers_unread
+    whether they could be read, and marker_unwritten those this process could not write (the note of
+    2026-12-08, J6); last_run is the latest run. oml doctor --journal-key prints journal.verify,
+    journal.chain_unverified, journal.checkpoint_invalidate_failed, journal.unverified_marker,
+    journal.unverified_marker_unknown, journal.unverified_marker_unread,
+    journal.unverified_marker_unwritten, journal.checkpoint_ignored, journal.checkpoint_behind and
+    journal.checkpoint_write_failed from it. Since v0.9.2.
 
     Args:
         x_request_id (str | Unset):
@@ -227,10 +239,14 @@ async def asyncio(
     chain_unverified (a run found an event that does not verify, d7j) or the start's journal key
     refusal, or null. checkpoints are the start's: rows ignored by reason, the most events any chain
     held past its checkpoint (behind), rows that could not be written (write_failed), and rows above a
-    break that could not be deleted (invalidate_failed); last_run is the latest run. oml doctor
-    --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_invalidate_failed,
-    journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it.
-    Since v0.9.2.
+    break that could not be deleted (invalidate_failed); markers counts the chain-unverified markers in
+    operator.token_dir now, markers_unknown those naming no tenant the server holds, markers_unread
+    whether they could be read, and marker_unwritten those this process could not write (the note of
+    2026-12-08, J6); last_run is the latest run. oml doctor --journal-key prints journal.verify,
+    journal.chain_unverified, journal.checkpoint_invalidate_failed, journal.unverified_marker,
+    journal.unverified_marker_unknown, journal.unverified_marker_unread,
+    journal.unverified_marker_unwritten, journal.checkpoint_ignored, journal.checkpoint_behind and
+    journal.checkpoint_write_failed from it. Since v0.9.2.
 
     Args:
         x_request_id (str | Unset):
