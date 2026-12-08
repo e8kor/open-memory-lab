@@ -399,7 +399,11 @@ impl<'a> ChainVerifier<'a> {
             if attempt > 0 {
                 tokio::time::sleep(Duration::from_millis(100 << attempt)).await;
             }
-            match self.store.delete_journal_checkpoint_from(tenant, from).await {
+            match self
+                .store
+                .delete_journal_checkpoint_from(tenant, from)
+                .await
+            {
                 Ok(_) => return true,
                 Err(e) => last = e.to_string(),
             }

@@ -594,7 +594,12 @@ async fn a_start_refused_journal_key_changed_writes_no_checkpoint_and_deletes_th
     // One tenant verifies, the other is broken below its row.
     let (good, broken) = (one, other);
     assert_eq!(
-        tamper(&db, "DELETE FROM journal_verified WHERE tenant_id = $1", good).await,
+        tamper(
+            &db,
+            "DELETE FROM journal_verified WHERE tenant_id = $1",
+            good
+        )
+        .await,
         1
     );
     assert!(
@@ -612,7 +617,10 @@ async fn a_start_refused_journal_key_changed_writes_no_checkpoint_and_deletes_th
         cross_sig: Some(cross_sign_rotation(&old, &new.verifying_key())),
     };
     let refused = start(&store, &new, None, Some(previous)).await;
-    let failure = refused.fork_check.as_ref().expect_err("the start is refused");
+    let failure = refused
+        .fork_check
+        .as_ref()
+        .expect_err("the start is refused");
     assert!(failure.contains("journal_key_changed"), "{failure}");
     drop(refused);
     assert_eq!(

@@ -15,8 +15,10 @@ const TOKEN: &str = "omlop_deployment_token_under_test";
 
 /// An empty directory of this test's own, holding `deployment.token`.
 fn token_dir(test: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("oml-cli-journal-doctor-{test}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "oml-cli-journal-doctor-{test}-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     std::fs::write(dir.join("deployment.token"), format!("{TOKEN}\n")).expect("the token");
@@ -112,6 +114,9 @@ fn the_journal_key_doctor_refuses_a_redirect() {
         "the redirect's host is never called: {:?}",
         reached.lock().expect("the requests")
     );
-    assert!(stderr.contains("redirect"), "the refusal names it: {stderr}");
+    assert!(
+        stderr.contains("redirect"),
+        "the refusal names it: {stderr}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
