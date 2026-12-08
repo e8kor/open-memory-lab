@@ -283,7 +283,9 @@ this note. It was revised on 2026-12-06 after the independent review of #605 (fi
     key is not its own, else `same_key`; and every tenant's chain verifies from its checkpoint
     (d7j) to its head under the key in force, else `previous_chain_unverified`. Each tenant it
     verifies gets its checkpoint written, signed by the running key, so the restart verifies only
-    what was written after the pre-flight.
+    what was written after the pre-flight. (*The note of 2026-12-08, J1:* the restart no longer
+    trusts those rows, which the old key signed on chains that hold no rotation yet, and verifies
+    each chain whole before its rotation.)
   - **After the restart, against the rehearsal.** With no `--rotation`, the run verifies every
     chain under the key in force, and `GET /v2/operator/journal-key` answers `{key_id,
     public_key, writes_open, chains: {current, rotated_at_start, refused}, detail}`. The doctor

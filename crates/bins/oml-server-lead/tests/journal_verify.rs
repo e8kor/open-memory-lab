@@ -568,6 +568,67 @@ async fn a_previous_key_checkpoint_past_a_rotation_whose_event_type_was_edited_i
     drop_db(&db).await;
 }
 
+/// d7j B5, as the note of 2026-12-08 (J4) amends it: a start refused
+/// `journal_key_changed` writes no checkpoint, though d7g's check verified
+/// a tenant before another failed; and it deletes the row at or above the
+/// break it found, which the next start would otherwise trust.
+#[tokio::test]
+async fn a_start_refused_journal_key_changed_writes_no_checkpoint_and_deletes_the_row_above_its_break()
+ {
+    let old = key();
+    let Some((db, store, one)) = seeded(&old, 1).await else {
+        return;
+    };
+    let other = oml_server_lead::lead_app(&store, old.clone())
+        .bootstrap_tenant(&oml_app::types::BootstrapRequest {
+            tenant_name: oml_app::domain::name::Name::parse("second-tenant").expect("a name"),
+            admin_key_name: oml_app::domain::name::Name::parse("root-admin").expect("a name"),
+            admin_principal: "platform/second".to_owned(),
+        })
+        .await
+        .expect("a second tenant")
+        .tenant_id;
+    let started = start(&store, &old, None, None).await;
+    started.fork_check.as_ref().expect("both chains verify");
+    drop(started);
+    // One tenant verifies, the other is broken below its row.
+    let (good, broken) = (one, other);
+    assert_eq!(
+        tamper(&db, "DELETE FROM journal_verified WHERE tenant_id = $1", good).await,
+        1
+    );
+    assert!(
+        store
+            .journal_checkpoint(broken)
+            .await
+            .expect("a read")
+            .is_some()
+    );
+    assert_eq!(tamper(&db, BREAK_SEQ_2, broken).await, 1);
+
+    let new = key();
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(cross_sign_rotation(&old, &new.verifying_key())),
+    };
+    let refused = start(&store, &new, None, Some(previous)).await;
+    let failure = refused.fork_check.as_ref().expect_err("the start is refused");
+    assert!(failure.contains("journal_key_changed"), "{failure}");
+    drop(refused);
+    assert_eq!(
+        store.journal_checkpoint(good).await.expect("a read"),
+        None,
+        "the refused start writes no row"
+    );
+    assert_eq!(
+        store.journal_checkpoint(broken).await.expect("a read"),
+        None,
+        "the row above the break is deleted"
+    );
+    drop(store);
+    drop_db(&db).await;
+}
+
 /// d7j: a row whose `head_hash` is not the stored event's at its seq,
 /// recomputed from its bytes, is ignored `hash_mismatch`; so is one past
 /// the head, `beyond_head`.

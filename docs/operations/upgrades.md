@@ -103,8 +103,10 @@ from the lake has no checkpoint; a dump carries its rows.
 Each start also writes a deployment token, `deployment.token`, in `operator.token_dir` beside the
 tenants' operator tokens. Run as root on the host, `oml doctor --journal-key --rotation <file>`
 reads it, checks against the running server what the restart will (the previous key is the running
-key, the cross-signature names the new key, and every chain verifies), and writes each tenant's
-checkpoint, so the restart under the new key verifies only what was written since. `oml doctor
+key, the cross-signature names the new key, and every chain verifies), so a break is found before
+the restart. The restart under the new key still verifies each chain whole before its rotation: a
+checkpoint the old key signed is trusted only below a rotation that retired it, and the chain holds
+none yet (ADR-0002, the note of 2026-12-08, J1). `oml doctor
 --journal-key --full` ignores every checkpoint and verifies each chain from its first event, at most
 once an hour; the rehearsal runs it against its copy before the live restart.
 

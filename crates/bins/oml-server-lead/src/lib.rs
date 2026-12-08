@@ -1852,8 +1852,12 @@ pub async fn journal_key_at_start_counted(
     let mut chains = journal_verify::KeyChains::default();
     let mut refused: Option<oml_app::app::JournalKeyRefusal> = None;
     let mut details = Vec::new();
+    // d7g's rows wait until the start's refusal is known: a refused start
+    // writes none (B5 as the note of 2026-12-08, J4, amends it).
+    let mut pending = Vec::new();
     for tenant_id in tenants {
-        let verified = previous_chain_verified(store, signing_key, *tenant_id, previous).await;
+        let verified =
+            previous_chain_verified(store, signing_key, *tenant_id, previous, &mut pending).await;
         let outcome = match verified {
             Err(refusal) => Ok(Err(refusal)),
             Ok(verified) => {
@@ -1883,6 +1887,12 @@ pub async fn journal_key_at_start_counted(
             }
         }
     }
+    if refused.is_none() {
+        let writer = journal_verify::ChainVerifier::new(store, signing_key, None);
+        for (row, replace) in &pending {
+            writer.write(row, *replace).await;
+        }
+    }
     let result = match refused {
         None => Ok(()),
         Some(refusal) => Err((refusal, details.join("; "))),
@@ -1896,12 +1906,15 @@ pub async fn journal_key_at_start_counted(
 /// its head the answer; `None` where no rotation is due or the check could
 /// not read the chain, which the app's start then reads whole; and
 /// `previous_chain_unverified` where it found an event that does not
-/// verify, which deletes the checkpoint above it.
+/// verify, which deletes the checkpoint above it. The row a passing check
+/// would write is pushed to `pending`, written once the start is known not
+/// to be refused (J4).
 async fn previous_chain_verified(
     store: &PgStore,
     signing_key: &SigningKey,
     tenant_id: Uuid,
     previous: Option<oml_app::app::PreviousJournalKey>,
+    pending: &mut Vec<(oml_pg::JournalCheckpoint, bool)>,
 ) -> Result<Option<oml_app::domain::ChainHead>, oml_app::app::JournalKeyRefusal> {
     use oml_app::ed25519_dalek::Verifier as _;
     use oml_app::ports::JournalStore as _;
@@ -1931,7 +1944,8 @@ async fn previous_chain_verified(
         return Ok(None);
     }
     let verifier =
-        journal_verify::ChainVerifier::new(store, signing_key, Some(previous.public_key));
+        journal_verify::ChainVerifier::new(store, signing_key, Some(previous.public_key))
+            .deferring();
     let check = verifier
         .check_tenant(
             tenant_id,
@@ -1941,7 +1955,10 @@ async fn previous_chain_verified(
         )
         .await;
     match check.result {
-        Ok(verified) => Ok(Some(verified)),
+        Ok(verified) => {
+            pending.extend(check.pending);
+            Ok(Some(verified))
+        }
         Err(journal_verify::ChainFailure::Unread(_)) => Ok(None),
         Err(_) => Err(oml_app::app::JournalKeyRefusal::PreviousChainUnverified),
     }
@@ -2984,9 +3001,8 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
     let (journal_key, key_chains) =
         journal_key_at_start_counted(store, &signing_key, &tenants, previous_key).await;
     // Every chain from its trusted checkpoint (ADR-0002 d7j). A start
-    // refused journal_key_changed reads every chain whole and touches no
-    // checkpoint, so the rows a pre-flight wrote under the previous key
-    // still serve the start that has the settings.
+    // refused journal_key_changed reads every chain whole here and writes
+    // no checkpoint (B5, as J4 of the note of 2026-12-08 amends it).
     let checks = if journal_key.is_ok() {
         journal_verify::startup_checks(
             &journal_verify::ChainVerifier::new(

@@ -141,6 +141,10 @@ pub struct TenantCheck {
     /// A break was found and the row at or above it could not be deleted
     /// (d7j): the next start would trust that row.
     pub invalidate_failed: bool,
+    /// The row a deferring check would write, and whether it replaces
+    /// the stored one: the caller writes it with [`ChainVerifier::write`]
+    /// once it knows it keeps it (the note of 2026-12-08, J4).
+    pub pending: Option<(JournalCheckpoint, bool)>,
     pub ms: u128,
     pub result: Result<ChainHead, ChainFailure>,
 }
@@ -153,6 +157,7 @@ pub struct ChainVerifier<'a> {
     names_map: String,
     every: u64,
     on_break: Option<&'a (dyn Fn() + Send + Sync)>,
+    defer: bool,
 }
 
 fn break_seq(error: &VerifyError, window_first: u64) -> u64 {
@@ -187,6 +192,7 @@ impl<'a> ChainVerifier<'a> {
             names_map: names_map_digest(),
             every: CHECKPOINT_EVERY,
             on_break: None,
+            defer: false,
         }
     }
 
@@ -205,6 +211,27 @@ impl<'a> ChainVerifier<'a> {
     pub fn every(mut self, every: u64) -> Self {
         self.every = every.max(1);
         self
+    }
+
+    /// Writes no row: each check keeps the last row it would write in
+    /// [`TenantCheck::pending`], for d7g's check before a rotation, whose
+    /// start may yet be refused `journal_key_changed` and then writes none.
+    /// A break's delete is not deferred: a row kept above it would be
+    /// trusted by the next start (B5 as the note of 2026-12-08, J4, amends
+    /// it).
+    #[must_use]
+    pub fn deferring(mut self) -> Self {
+        self.defer = true;
+        self
+    }
+
+    /// Writes `row`, or keeps it pending when the verifier defers.
+    async fn record(&self, check: &mut TenantCheck, row: JournalCheckpoint, replace: bool) {
+        if self.defer {
+            check.pending = Some((row, replace));
+        } else if !self.write(&row, replace).await {
+            check.write_failures += 1;
+        }
     }
 
     /// The running map's digest in place of [`names_map_digest`], as a
@@ -286,7 +313,7 @@ impl<'a> ChainVerifier<'a> {
 
     /// Writes `row`, logging `journal_checkpoint_write_failed` when it
     /// cannot: nothing else changes, and the next check verifies more.
-    async fn write(&self, row: &JournalCheckpoint, replace: bool) -> bool {
+    pub async fn write(&self, row: &JournalCheckpoint, replace: bool) -> bool {
         match self.store.write_journal_checkpoint(row, replace).await {
             Ok(_) => true,
             Err(e) => {
@@ -327,6 +354,7 @@ impl<'a> ChainVerifier<'a> {
             former_count: 0,
             write_failures: 0,
             invalidate_failed: false,
+            pending: None,
             ms: 0,
             result: Err(ChainFailure::NoChain),
         };
@@ -342,6 +370,7 @@ impl<'a> ChainVerifier<'a> {
             on_break();
         }
         if let Some(from) = delete_from {
+            check.pending = None;
             check.invalidate_failed = !self.invalidate(tenant, from).await;
         }
         check.ms = started.elapsed().as_millis();
@@ -555,9 +584,7 @@ impl<'a> ChainVerifier<'a> {
             verified = end;
             if end.seq < head.seq {
                 let row = self.checkpoint_row(&end, &names_for(check));
-                if !self.write(&row, replace).await {
-                    check.write_failures += 1;
-                }
+                self.record(check, row, replace).await;
             }
             carried = window.pop();
         }
@@ -568,9 +595,7 @@ impl<'a> ChainVerifier<'a> {
             });
         }
         let row = self.checkpoint_row(&head, &names_for(check));
-        if !self.write(&row, replace).await {
-            check.write_failures += 1;
-        }
+        self.record(check, row, replace).await;
         Ok(head)
     }
 }
