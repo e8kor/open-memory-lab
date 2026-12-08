@@ -492,6 +492,82 @@ async fn a_checkpoint_signed_by_the_previous_key_past_its_rotation_is_ignored() 
     drop_db(&db).await;
 }
 
+/// d7j (605-2, as the fix of 2026-12-08 reads it): on a chain that holds
+/// no rotation naming the previous key as old, as on every tenant created
+/// after the rotation, a row that key signed is ignored `retired_key`, and
+/// the chain is verified from seq 1.
+#[tokio::test]
+async fn a_previous_key_checkpoint_on_a_chain_created_after_the_rotation_is_ignored() {
+    let old = key();
+    let new = key();
+    // The tenant is created under the new key: its chain names no rotation.
+    let Some((db, store, tenant)) = seeded(&new, 1).await else {
+        return;
+    };
+    let at = head(&store, tenant).await;
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(cross_sign_rotation(&old, &new.verifying_key())),
+    };
+    let forged = ChainVerifier::new(&store, &old, None).checkpoint_row(&at, &names_map_digest());
+    store
+        .write_journal_checkpoint(&forged, true)
+        .await
+        .expect("the row is written");
+    let started = start(&store, &new, None, Some(previous)).await;
+    started.fork_check.as_ref().expect("the chain verifies");
+    let check = &started.journal_checks[0];
+    assert_eq!(check.checkpoint, CheckpointUse::Ignored("retired_key"));
+    assert_eq!(check.from_seq, 1, "verified in full: {check:?}");
+    drop(started);
+    drop(store);
+    drop_db(&db).await;
+}
+
+/// d7j (605-2, as the fix of 2026-12-08 reads it): the rotations are read
+/// by their `event_type` column, so a chain whose rotation row's column was
+/// edited reads as holding none; a row the previous key signed past that
+/// rotation is then ignored `retired_key` and the chain is verified from
+/// seq 1, never trusted for want of the rotation.
+#[tokio::test]
+async fn a_previous_key_checkpoint_past_a_rotation_whose_event_type_was_edited_is_ignored() {
+    let old = key();
+    let Some((db, store, tenant)) = seeded(&old, 1).await else {
+        return;
+    };
+    let new = key();
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(cross_sign_rotation(&old, &new.verifying_key())),
+    };
+    let rotated = start(&store, &new, None, Some(previous)).await;
+    rotated.fork_check.as_ref().expect("the rotation verifies");
+    drop(rotated);
+    let past = head(&store, tenant).await;
+    let by_old = ChainVerifier::new(&store, &old, None);
+    store
+        .write_journal_checkpoint(&by_old.checkpoint_row(&past, &names_map_digest()), true)
+        .await
+        .expect("the row is written");
+    assert_eq!(
+        tamper(
+            &db,
+            "UPDATE journal SET event_type = 'system.other' \
+             WHERE tenant_id = $1 AND event_type = 'system.signing_key_rotated'",
+            tenant,
+        )
+        .await,
+        1
+    );
+    let started = start(&store, &new, None, Some(previous)).await;
+    let check = &started.journal_checks[0];
+    assert_eq!(check.checkpoint, CheckpointUse::Ignored("retired_key"));
+    assert_eq!(check.from_seq, 1, "verified in full: {check:?}");
+    drop(started);
+    drop(store);
+    drop_db(&db).await;
+}
+
 /// d7j: a row whose `head_hash` is not the stored event's at its seq,
 /// recomputed from its bytes, is ignored `hash_mismatch`; so is one past
 /// the head, `beyond_head`.

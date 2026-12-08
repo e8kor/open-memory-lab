@@ -7,7 +7,8 @@
 //! to the journal-key routes.
 //!
 //! A row is trusted only when its signature verifies under the lead's key,
-//! or under `journal.previous_public_key` below the rotation that retires it;
+//! or under `journal.previous_public_key` below the rotation that retires it
+//! and over an event that key signed;
 //! its seq is at most the head's; and the stored event at its seq hashes to
 //! its `head_hash`. Any other row is ignored, named in the log, and costs a
 //! full check. A check that finds a chain failing at seq `s` deletes the
@@ -133,6 +134,9 @@ pub struct TenantCheck {
     pub former_names: Vec<String>,
     pub former_count: usize,
     pub write_failures: u64,
+    /// A break was found and the row at or above it could not be deleted
+    /// (d7j): the next start would trust that row.
+    pub invalidate_failed: bool,
     pub ms: u128,
     pub result: Result<ChainHead, ChainFailure>,
 }
@@ -219,12 +223,17 @@ impl<'a> ChainVerifier<'a> {
     ) -> Result<Result<SignedEnvelope, &'static str>, String> {
         let message = checkpoint_message(row.tenant_id, row.seq, &row.head_hash, &row.names_map);
         let sig = Signature::from_bytes(&row.sig);
+        let mut by_previous = None;
         if self.signing.verifying_key().verify(&message, &sig).is_err() {
             let Some(previous) = self.previous.filter(|p| p.verify(&message, &sig).is_ok()) else {
                 return Ok(Err("signature_unknown"));
             };
             // A retired key vouches for nothing it did not sign: only below
-            // the rotation that names it as old.
+            // the rotation that names it as old, and only over an event it
+            // signed. A chain that holds no such rotation, as every tenant
+            // created after it, or one whose rotation row was edited out of
+            // the index, trusts no row it signed (the note of 2026-12-08,
+            // J1).
             let previous_hex = hex(previous.as_bytes());
             let retired_at = rotations.iter().find(|r| {
                 r.envelope
@@ -233,9 +242,10 @@ impl<'a> ChainVerifier<'a> {
                     .and_then(Value::as_str)
                     == Some(previous_hex.as_str())
             });
-            if retired_at.is_some_and(|r| row.seq >= r.envelope.seq) {
+            if !retired_at.is_some_and(|r| row.seq < r.envelope.seq) {
                 return Ok(Err("retired_key"));
             }
+            by_previous = Some(previous);
         }
         if row.seq > head.seq {
             return Ok(Err("beyond_head"));
@@ -249,6 +259,9 @@ impl<'a> ChainVerifier<'a> {
             .find(|e| e.envelope.seq == row.seq);
         match event {
             Some(event) if Sha256Hash::digest(&event.signed_bytes).0 == row.head_hash => {
+                if by_previous.is_some_and(|p| p.verify(&event.signed_bytes, &event.sig).is_err()) {
+                    return Ok(Err("retired_key"));
+                }
                 Ok(Ok(event))
             }
             _ => Ok(Err("hash_mismatch")),
@@ -297,6 +310,7 @@ impl<'a> ChainVerifier<'a> {
             former_names: Vec::new(),
             former_count: 0,
             write_failures: 0,
+            invalidate_failed: false,
             ms: 0,
             result: Err(ChainFailure::NoChain),
         };
