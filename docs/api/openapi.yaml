@@ -3783,7 +3783,7 @@ paths:
       tags: [web]
       operationId: enableWebUser
       summary: Enable a disabled person who is not an admin, so they sign in again.
-      description: 'Requires: admin key role (ADR-0097, note of 2026-12-08, E1 to E5). One enable_user act, widening: it takes effect at once under sole_admin, marked (200), and otherwise waits (202) on a second admin person, who confirms it at POST /v2/admin/acts/{act}/confirm. In the commit it takes effect the person''s entries sign in again (web.user_enabled) and a pending re-link of them is declined. A re-link in force stays: the keys stay with their successor. With relink_back true, the same commit begins, for each person who holds keys an earlier re-link passed from this person, a relink_keys act passing them back, widening, which a second admin person confirms (marked under sole_admin) and the enabled person accepts from their own console session; relink_back lists those acts, empty while the enable waits. The keys the disable cut off on universe stay cut off: each is lifted by its own act. Refused, journalling nothing, with request.validation: a person who is not disabled (details.reason person_not_disabled), an admin person (admin_person), a person whose own deletion request closed their account (deletion_closed), and an enable of them pending already (enable_pending); a name no entry holds is access.not_found. reason is required outside sole_admin, scanned and journalled with the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since v0.9.2.'
+      description: 'Requires: admin key role (ADR-0097, note of 2026-12-08, E1 to E5). One enable_user act, widening: it takes effect at once under sole_admin, marked (200), and otherwise waits (202) on a second admin person, who confirms it at POST /v2/admin/acts/{act}/confirm. In the commit it takes effect the person''s entries sign in again (web.user_enabled) and a pending re-link of them is declined. A re-link in force stays: the keys stay with their successor. With relink_back true, the same commit begins, for each person who holds keys an earlier re-link passed from this person, a relink_keys act passing them back, widening, which a second admin person confirms (marked under sole_admin) and the enabled person accepts from their own console session; relink_back lists those acts, empty while the enable waits; a holder whose own re-link is pending is skipped, begins no act, and is listed in relink_back_skipped. The keys the disable cut off on universe stay cut off: each is lifted by its own act. Refused, journalling nothing, with request.validation: a person who is not disabled (details.reason person_not_disabled), an admin person (admin_person), a person whose own deletion request closed their account (deletion_closed), and an enable of them pending already (enable_pending); a name no entry holds is access.not_found. reason is required outside sole_admin, scanned and journalled with the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since v0.9.2.'
       parameters:
         - { $ref: '#/components/parameters/XRequestId' }
         - { $ref: '#/components/parameters/XCorrelationId' }
@@ -6225,8 +6225,8 @@ components:
         uncounted: { type: integer, minimum: 0, description: "The user keys issued through a linked key, which count as no person from the re-link." }
     UserEnabled:
       type: object
-      description: "What POST /v2/web/users/{user}/enable did (ADR-0097, note of 2026-12-08, E1, E5): the enable_user act, its state, the seq of its last event, and the re-links back it began, empty while it waits. Since v0.9.2."
-      required: [act_id, state, journal_seq, relink_back]
+      description: "What POST /v2/web/users/{user}/enable did (ADR-0097, note of 2026-12-08, E1, E5): the enable_user act, its state, the seq of its last event, the re-links back it began, and the holders it skipped, both empty while it waits. Since v0.9.2."
+      required: [act_id, state, journal_seq, relink_back, relink_back_skipped]
       properties:
         act_id: { type: string, format: uuid }
         state: { type: string, enum: [effective, pending_confirmation] }
@@ -6235,6 +6235,10 @@ components:
           type: array
           description: "The relink_keys acts passing keys back to the person, one for each person who holds keys an earlier re-link passed from them; each waits on the person's acceptance."
           items: { $ref: '#/components/schemas/Relink' }
+        relink_back_skipped:
+          type: array
+          description: "The holders of such keys the enable began no re-link back for, because a re-link of their own keys was pending; the keys stay with them, and oml doctor names them under keys.relink_back_skipped."
+          items: { type: string }
     AdminAct:
       type: object
       description: "One admin act (ADR-0097 d2): the confirm screen of d23 reads target (the key's role, principal, used_by, the root's person as user, and principal_names_person where the principal spells a person's name) and grants. Since v0.8.6."

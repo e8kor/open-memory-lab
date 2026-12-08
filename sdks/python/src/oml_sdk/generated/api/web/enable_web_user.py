@@ -106,12 +106,14 @@ def sync_detailed(
     begins, for each person who holds keys an earlier re-link passed from this person, a relink_keys act
     passing them back, widening, which a second admin person confirms (marked under sole_admin) and the
     enabled person accepts from their own console session; relink_back lists those acts, empty while the
-    enable waits. The keys the disable cut off on universe stay cut off: each is lifted by its own act.
-    Refused, journalling nothing, with request.validation: a person who is not disabled (details.reason
-    person_not_disabled), an admin person (admin_person), a person whose own deletion request closed
-    their account (deletion_closed), and an enable of them pending already (enable_pending); a name no
-    entry holds is access.not_found. reason is required outside sole_admin, scanned and journalled with
-    the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since v0.9.2.
+    enable waits; a holder whose own re-link is pending is skipped, begins no act, and is listed in
+    relink_back_skipped. The keys the disable cut off on universe stay cut off: each is lifted by its
+    own act. Refused, journalling nothing, with request.validation: a person who is not disabled
+    (details.reason person_not_disabled), an admin person (admin_person), a person whose own deletion
+    request closed their account (deletion_closed), and an enable of them pending already
+    (enable_pending); a name no entry holds is access.not_found. reason is required outside sole_admin,
+    scanned and journalled with the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since
+    v0.9.2.
 
     Args:
         user (str):
@@ -165,12 +167,14 @@ def sync(
     begins, for each person who holds keys an earlier re-link passed from this person, a relink_keys act
     passing them back, widening, which a second admin person confirms (marked under sole_admin) and the
     enabled person accepts from their own console session; relink_back lists those acts, empty while the
-    enable waits. The keys the disable cut off on universe stay cut off: each is lifted by its own act.
-    Refused, journalling nothing, with request.validation: a person who is not disabled (details.reason
-    person_not_disabled), an admin person (admin_person), a person whose own deletion request closed
-    their account (deletion_closed), and an enable of them pending already (enable_pending); a name no
-    entry holds is access.not_found. reason is required outside sole_admin, scanned and journalled with
-    the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since v0.9.2.
+    enable waits; a holder whose own re-link is pending is skipped, begins no act, and is listed in
+    relink_back_skipped. The keys the disable cut off on universe stay cut off: each is lifted by its
+    own act. Refused, journalling nothing, with request.validation: a person who is not disabled
+    (details.reason person_not_disabled), an admin person (admin_person), a person whose own deletion
+    request closed their account (deletion_closed), and an enable of them pending already
+    (enable_pending); a name no entry holds is access.not_found. reason is required outside sole_admin,
+    scanned and journalled with the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since
+    v0.9.2.
 
     Args:
         user (str):
@@ -219,12 +223,14 @@ async def asyncio_detailed(
     begins, for each person who holds keys an earlier re-link passed from this person, a relink_keys act
     passing them back, widening, which a second admin person confirms (marked under sole_admin) and the
     enabled person accepts from their own console session; relink_back lists those acts, empty while the
-    enable waits. The keys the disable cut off on universe stay cut off: each is lifted by its own act.
-    Refused, journalling nothing, with request.validation: a person who is not disabled (details.reason
-    person_not_disabled), an admin person (admin_person), a person whose own deletion request closed
-    their account (deletion_closed), and an enable of them pending already (enable_pending); a name no
-    entry holds is access.not_found. reason is required outside sole_admin, scanned and journalled with
-    the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since v0.9.2.
+    enable waits; a holder whose own re-link is pending is skipped, begins no act, and is listed in
+    relink_back_skipped. The keys the disable cut off on universe stay cut off: each is lifted by its
+    own act. Refused, journalling nothing, with request.validation: a person who is not disabled
+    (details.reason person_not_disabled), an admin person (admin_person), a person whose own deletion
+    request closed their account (deletion_closed), and an enable of them pending already
+    (enable_pending); a name no entry holds is access.not_found. reason is required outside sole_admin,
+    scanned and journalled with the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since
+    v0.9.2.
 
     Args:
         user (str):
@@ -276,12 +282,14 @@ async def asyncio(
     begins, for each person who holds keys an earlier re-link passed from this person, a relink_keys act
     passing them back, widening, which a second admin person confirms (marked under sole_admin) and the
     enabled person accepts from their own console session; relink_back lists those acts, empty while the
-    enable waits. The keys the disable cut off on universe stay cut off: each is lifted by its own act.
-    Refused, journalling nothing, with request.validation: a person who is not disabled (details.reason
-    person_not_disabled), an admin person (admin_person), a person whose own deletion request closed
-    their account (deletion_closed), and an enable of them pending already (enable_pending); a name no
-    entry holds is access.not_found. reason is required outside sole_admin, scanned and journalled with
-    the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since v0.9.2.
+    enable waits; a holder whose own re-link is pending is skipped, begins no act, and is listed in
+    relink_back_skipped. The keys the disable cut off on universe stay cut off: each is lifted by its
+    own act. Refused, journalling nothing, with request.validation: a person who is not disabled
+    (details.reason person_not_disabled), an admin person (admin_person), a person whose own deletion
+    request closed their account (deletion_closed), and an enable of them pending already
+    (enable_pending); a name no entry holds is access.not_found. reason is required outside sole_admin,
+    scanned and journalled with the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since
+    v0.9.2.
 
     Args:
         user (str):
