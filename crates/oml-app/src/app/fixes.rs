@@ -1898,6 +1898,7 @@ where
             linked_person_disabled: false,
             issued_seq: 0,
             relinked: None,
+            relink_window: None,
         }
     }
 
@@ -2362,6 +2363,13 @@ pub struct FixStats {
     /// oldest pause's age in seconds (`keys.relink_paused`, S5).
     pub keys_relink_paused: u64,
     pub relink_paused_oldest_seconds: u64,
+    /// Keys an enable asked to pass back that a holder still holds with no
+    /// re-link back begun, because a re-link of the holder's own was
+    /// pending at the enable or the re-link back was declined, and those
+    /// holders (`keys.relink_back_skipped`, a warning; the fix lane's
+    /// reading F4, relink-5).
+    pub keys_relink_back_skipped: u64,
+    pub relink_back_skipped_holders: Vec<String>,
     /// Whether the tenant has never had two live admin persons.
     pub sole_admin: bool,
     /// Acts journalled with no reason (`admin.act_without_reason`).
@@ -2712,6 +2720,64 @@ where
                 stats
                     .disabled_persons_unmanaged
                     .push(person.as_str().to_owned());
+            }
+        }
+        // An enable's re-link back a holder still owes (relink-5).
+        let acts = self.journal.admin_acts(tenant_id, None).await?;
+        for enable in acts.iter().filter(|a| {
+            a.act == oml_domain::admin_act::AdminActKind::EnableUser
+                && matches!(
+                    a.state,
+                    oml_domain::admin_act::AdminActState::Effective
+                        | oml_domain::admin_act::AdminActState::Confirmed
+                )
+                && a.target.get("relink_back") == Some(&serde_json::Value::Bool(true))
+        }) {
+            let Some(user) = enable
+                .target
+                .get("user")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|u| oml_domain::name::Name::parse(u).ok())
+            else {
+                continue;
+            };
+            if !self.person_signs_in(tenant_id, &user).await? {
+                continue;
+            }
+            let enable_id = enable.act_id.to_string();
+            for holder in self.relink_holders_of(tenant_id, &user).await? {
+                let begun = acts.iter().any(|a| {
+                    a.act == oml_domain::admin_act::AdminActKind::RelinkKeys
+                        && matches!(
+                            a.state_at(&now),
+                            oml_domain::admin_act::AdminActState::PendingConfirmation
+                                | oml_domain::admin_act::AdminActState::Effective
+                                | oml_domain::admin_act::AdminActState::Confirmed
+                        )
+                        && a.target
+                            .get("enable_act_id")
+                            .and_then(serde_json::Value::as_str)
+                            == Some(enable_id.as_str())
+                        && a.target.get("person").and_then(serde_json::Value::as_str)
+                            == Some(holder.as_str())
+                });
+                if begun {
+                    continue;
+                }
+                let covered = self.relink_back_covered(tenant_id, &holder, &user).await?;
+                let n = (covered.linked.len() + covered.issued.len()) as u64;
+                if n > 0 {
+                    stats.keys_relink_back_skipped += n;
+                    if !stats
+                        .relink_back_skipped_holders
+                        .iter()
+                        .any(|h| h == holder.as_str())
+                    {
+                        stats
+                            .relink_back_skipped_holders
+                            .push(holder.as_str().to_owned());
+                    }
+                }
             }
         }
         for key in self.journal.live_keys(tenant_id).await? {

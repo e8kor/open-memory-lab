@@ -9,9 +9,9 @@ use std::sync::atomic::Ordering;
 
 use oml_pg::MIGRATOR;
 use oml_test_pg::{DB_N, drop_db, mint_database, owner_url, run_tag};
-use sqlx::Connection;
 use sqlx::migrate::Migrate;
 use sqlx::postgres::PgConnection;
+use sqlx::{Connection, Executor};
 use uuid::Uuid;
 
 /// The migration that adds the re-link.
@@ -201,6 +201,291 @@ async fn the_rows_before_0098_keep_their_state_and_a_relink_pause_needs_its_act(
     .execute(&mut conn)
     .await
     .expect("the successor's notice kind");
+    drop(conn);
+    drop_db(&db).await;
+}
+
+/// A partition of every partitioned table for `tenant`, as the store's
+/// tenant DDL makes one (ADR-0034 d11), read off the catalog.
+async fn partition_for(conn: &mut PgConnection, tenant: Uuid) {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT c.relname::text FROM pg_partitioned_table p JOIN pg_class c ON c.oid = p.partrelid \
+          WHERE c.relnamespace = 'public'::regnamespace ORDER BY 1",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .expect("partitioned tables");
+    let policy = "USING (tenant_id = NULLIF(current_setting('oml.tenant_id', true), '')::uuid) \
+                  WITH CHECK (tenant_id = NULLIF(current_setting('oml.tenant_id', true), '')::uuid)";
+    for table in tables {
+        let p = format!("{table}_t_{}", tenant.simple());
+        for statement in [
+            format!("CREATE TABLE {p} (LIKE {table} INCLUDING ALL)"),
+            format!("ALTER TABLE {p} ENABLE ROW LEVEL SECURITY"),
+            format!("ALTER TABLE {p} FORCE ROW LEVEL SECURITY"),
+            format!("CREATE POLICY tenant_isolation ON {p} {policy}"),
+            format!("ALTER TABLE {table} ATTACH PARTITION {p} FOR VALUES IN ('{tenant}')"),
+        ] {
+            conn.execute(statement.as_str())
+                .await
+                .unwrap_or_else(|e| panic!("{statement}: {e}"));
+        }
+    }
+}
+
+/// A tenant with three user roots and one key accepted-linked to rhea's,
+/// every migration applied: the tenant, the roots by name, and the key.
+async fn guarded(db: &str) -> (PgConnection, Uuid, [(Uuid, &'static str); 3], Uuid) {
+    let mut conn = PgConnection::connect(&owner_url(db))
+        .await
+        .expect("connect");
+    sqlx::query("SELECT set_config('oml.serving_role', $1, false)")
+        .bind(format!("{db}_serving"))
+        .execute(&mut conn)
+        .await
+        .expect("set the serving role");
+    conn.ensure_migrations_table()
+        .await
+        .expect("migrations table");
+    for migration in MIGRATOR.iter() {
+        conn.apply(migration).await.expect("the migrations apply");
+    }
+    let tenant = Uuid::from_u128(0xA0981);
+    as_tenant(&mut conn, Some(tenant)).await;
+    sqlx::query("INSERT INTO tenants (id, name) VALUES ($1, 'acme')")
+        .bind(tenant)
+        .execute(&mut conn)
+        .await
+        .expect("tenant row");
+    partition_for(&mut conn, tenant).await;
+    let universe = Uuid::from_u128(0xA0982);
+    sqlx::query(
+        "INSERT INTO workspaces (id, tenant_id, parent_id, name, status, user_root) \
+         VALUES ($1, $2, NULL, 'universe', 'protected', false)",
+    )
+    .bind(universe)
+    .bind(tenant)
+    .execute(&mut conn)
+    .await
+    .expect("universe");
+    let roots = [
+        (Uuid::from_u128(0xA0983), "rhea"),
+        (Uuid::from_u128(0xA0984), "alice"),
+        (Uuid::from_u128(0xA0985), "mallory"),
+    ];
+    for (id, name) in roots {
+        sqlx::query(
+            "INSERT INTO workspaces (id, tenant_id, parent_id, name, status, user_root) \
+             VALUES ($1, $2, $3, $4, 'development', true)",
+        )
+        .bind(id)
+        .bind(tenant)
+        .bind(universe)
+        .bind(name)
+        .execute(&mut conn)
+        .await
+        .expect("a root");
+    }
+    let key = Uuid::from_u128(0xA0986);
+    sqlx::query(
+        "INSERT INTO api_keys (id, tenant_id, name, role, principal, issued_seq, credential, \
+                               used_by) \
+         VALUES ($1, $2, 'rheas-key', 'reviewer', 'rhea', 1, 'bearer', 'person')",
+    )
+    .bind(key)
+    .bind(tenant)
+    .execute(&mut conn)
+    .await
+    .expect("a key");
+    for sql in [
+        "UPDATE api_keys SET link_pending_user_id = $2 WHERE id = $1",
+        "UPDATE api_keys SET linked_user_id = $2, link_pending_user_id = NULL WHERE id = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(key)
+            .bind(roots[0].0)
+            .execute(&mut conn)
+            .await
+            .expect("the link");
+    }
+    (conn, tenant, roots, key)
+}
+
+/// An admin act row as its fold writes it.
+async fn act_row(
+    conn: &mut PgConnection,
+    tenant: Uuid,
+    id: Uuid,
+    act: &str,
+    state: &str,
+    target: serde_json::Value,
+    seq: i64,
+) {
+    sqlx::query(
+        "INSERT INTO admin_acts (tenant_id, id, act, class, target, actor_key_id, state, \
+                                 sole_admin, created_at, seq) \
+         VALUES ($1, $2, $3, 'widening', $4, $2, $5, false, now(), $6)",
+    )
+    .bind(tenant)
+    .bind(id)
+    .bind(act)
+    .bind(target)
+    .bind(state)
+    .bind(seq)
+    .execute(&mut *conn)
+    .await
+    .unwrap_or_else(|e| panic!("act {act}: {e}"));
+}
+
+/// The update a re-link's fold runs: the link to `to`, the re-link in force
+/// from `from` by `act` at `seq`.
+async fn relink_to(
+    conn: &mut PgConnection,
+    key: Uuid,
+    to: Uuid,
+    from: &str,
+    act: Uuid,
+    seq: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE api_keys SET linked_user_id = $2, relinked_seq = $3, relinked_from = $4, \
+                             relinked_act_id = $5 WHERE id = $1",
+    )
+    .bind(key)
+    .bind(to)
+    .bind(seq)
+    .bind(from)
+    .bind(act)
+    .execute(&mut *conn)
+    .await
+    .map(|_| ())
+}
+
+/// The update a reversal's fold runs: the link to `to`, the re-link cleared.
+async fn return_to(conn: &mut PgConnection, key: Uuid, to: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE api_keys SET linked_user_id = $2, relinked_seq = NULL, relinked_from = NULL, \
+                             relinked_act_id = NULL WHERE id = $1",
+    )
+    .bind(key)
+    .bind(to)
+    .execute(&mut *conn)
+    .await
+    .map(|_| ())
+}
+
+/// data-2: the link guard moves a key only on a relink_keys act in effect,
+/// folded at or before the update, to the root of the successor it names,
+/// from the person it names; a pending or declined act, another root, another
+/// person and a later act are each refused.
+#[tokio::test]
+async fn the_link_guard_moves_a_key_only_to_the_successor_of_a_relink_act_in_effect() {
+    let db = db_name("guard_relink");
+    if !mint_database(&db).await {
+        return;
+    }
+    let (mut conn, tenant, roots, key) = guarded(&db).await;
+    let [(_, _), (alice, _), (mallory, _)] = roots;
+    let names = serde_json::json!({ "person": "rhea", "successor": "alice" });
+    let (pending, declined, ok) = (
+        Uuid::from_u128(0xAC1),
+        Uuid::from_u128(0xAC2),
+        Uuid::from_u128(0xAC3),
+    );
+    act_row(
+        &mut conn,
+        tenant,
+        pending,
+        "relink_keys",
+        "pending_confirmation",
+        names.clone(),
+        10,
+    )
+    .await;
+    act_row(
+        &mut conn,
+        tenant,
+        declined,
+        "relink_keys",
+        "declined",
+        names.clone(),
+        11,
+    )
+    .await;
+    act_row(&mut conn, tenant, ok, "relink_keys", "effective", names, 20).await;
+    for (act, to, from, seq, why) in [
+        (pending, alice, "rhea", 30, "an act still pending"),
+        (declined, alice, "rhea", 30, "a declined act"),
+        (ok, mallory, "rhea", 30, "a root the act does not name"),
+        (ok, alice, "sam", 30, "a person the act does not name"),
+        (ok, alice, "rhea", 15, "an act folded after the update"),
+    ] {
+        assert!(
+            relink_to(&mut conn, key, to, from, act, seq).await.is_err(),
+            "refused: {why}"
+        );
+    }
+    relink_to(&mut conn, key, alice, "rhea", ok, 30)
+        .await
+        .expect("the act's own move is admitted");
+    drop(conn);
+    drop_db(&db).await;
+}
+
+/// data-1: the link guard returns a re-linked key only to the root of its
+/// relinked_from, and only where its re-link was taken with a disable of an
+/// admin person settled reversed; a return to a third root, or before the
+/// reversal, is refused.
+#[tokio::test]
+async fn the_link_guard_returns_a_key_only_to_relinked_from_after_a_reversal() {
+    let db = db_name("guard_return");
+    if !mint_database(&db).await {
+        return;
+    }
+    let (mut conn, tenant, roots, key) = guarded(&db).await;
+    let [(rhea, _), (alice, _), (mallory, _)] = roots;
+    let (disable, relink) = (Uuid::from_u128(0xAD1), Uuid::from_u128(0xAD2));
+    act_row(
+        &mut conn,
+        tenant,
+        disable,
+        "disable_admin",
+        "effective",
+        serde_json::json!({ "user": "rhea" }),
+        10,
+    )
+    .await;
+    act_row(
+        &mut conn,
+        tenant,
+        relink,
+        "relink_keys",
+        "effective",
+        serde_json::json!({ "person": "rhea", "successor": "alice",
+                            "disable_act_id": disable.to_string() }),
+        11,
+    )
+    .await;
+    relink_to(&mut conn, key, alice, "rhea", relink, 12)
+        .await
+        .expect("re-linked");
+    assert!(
+        return_to(&mut conn, key, rhea).await.is_err(),
+        "refused: the disable is not reversed"
+    );
+    sqlx::query("UPDATE admin_acts SET state = 'settled' WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant)
+        .bind(disable)
+        .execute(&mut conn)
+        .await
+        .expect("settled reversed");
+    assert!(
+        return_to(&mut conn, key, mallory).await.is_err(),
+        "refused: a root other than relinked_from's"
+    );
+    return_to(&mut conn, key, rhea)
+        .await
+        .expect("the return to relinked_from is admitted");
     drop(conn);
     drop_db(&db).await;
 }

@@ -1672,6 +1672,11 @@ where
                             .iter()
                             .map(|r| relink_json(Some(r)))
                             .collect::<Vec<_>>(),
+                        "relink_back_skipped": done
+                            .relink_back_skipped
+                            .iter()
+                            .map(|h| h.as_str())
+                            .collect::<Vec<_>>(),
                     }),
                 ))
             })

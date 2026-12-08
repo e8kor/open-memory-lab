@@ -121,6 +121,14 @@ fn report_json(
                 "keys_relink_paused_oldest_seconds",
                 json!(fixes.relink_paused_oldest_seconds),
             ),
+            (
+                "keys_relink_back_skipped",
+                json!(fixes.keys_relink_back_skipped),
+            ),
+            (
+                "keys_relink_back_skipped_holders",
+                json!(fixes.relink_back_skipped_holders),
+            ),
         ] {
             obj.insert(field.to_owned(), value);
         }

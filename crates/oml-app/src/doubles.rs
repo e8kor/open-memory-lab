@@ -1344,6 +1344,7 @@ fn fold_poc_event(
                     linked_person_disabled: false,
                     issued_seq: 0,
                     relinked: None,
+                    relink_window: None,
                 },
             );
         }
@@ -2669,6 +2670,15 @@ fn apply_fold(
                 )));
             };
             key.linked_user = Some(to_root);
+            // A reversal keeps the window the re-link held the key, from
+            // the earliest re-link a reversal returned (S11; the fix lane's
+            // reading F2), as the Postgres fold does.
+            if relink.is_none()
+                && let Some(old) = &key.relinked
+            {
+                let from = key.relink_window.map_or(old.seq, |(f, _)| f.min(old.seq));
+                key.relink_window = Some((from, seq));
+            }
             key.relinked =
                 relink.map(|(from, act_id)| crate::types::KeyRelink { seq, from, act_id });
         }

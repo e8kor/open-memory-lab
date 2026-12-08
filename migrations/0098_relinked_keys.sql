@@ -7,8 +7,15 @@
 -- seq of that event, the departed person's user name and the relink_keys
 -- act. A user key whose key.issued seq is below its issuing key's
 -- relinked_seq counts as no person (S1(c)). A reversed disable of an admin
--- person clears all three (S11). Null on every existing row: no key was
--- re-linked before this migration, so there is nothing to fill.
+-- person clears all three (S11).
+--
+-- api_keys.relink_window_from, relink_window_until: the window a reversed
+-- re-link held a linked key, kept by the reversal that clears the three
+-- above (S11; ADR-0097, note of 2026-12-08, the fix lane's reading F2): a
+-- user key issued through the key in that window counts as no person, since
+-- the successor holds its value. A second reversal widens it from the
+-- earliest re-link. Null on every existing row: no key was re-linked before
+-- this migration, so there is nothing to fill.
 --
 -- api_keys.suspended_cause widens to `relink`, with its act: a re-linked
 -- linked key authenticates nothing until the successor rotates it (S5).
@@ -16,27 +23,38 @@
 --
 -- notices.kind widens to `relinked_keys`, the successor's To do notice (S8).
 --
--- api_keys_link_guard (0064) admits one more change of linked_user_id: from
--- one person's root to another's in the update that records the re-link in
--- force, named by a relink_keys act the same transaction folded, and back
--- in the update that clears it, a reversed disable's return (S6, S11). Every
--- other change it refused, it still refuses.
+-- api_keys_link_guard (0064) admits two more changes of linked_user_id
+-- (S6, S11; the fix lane's readings F7 and F8, data-1 and data-2):
+--   * a re-link: the link moves to the root of the successor of the
+--     relink_keys act the update records, an act in effect (effective or
+--     confirmed) folded at or before the update's seq, which names the
+--     key's old person as relinked_from;
+--   * a reversal's return: the update clears the re-link and moves the link
+--     back to the root of relinked_from, where the re-link's act was taken
+--     in the commit of a disable_admin act that is settled with no confirming
+--     person, as a reversed settlement is.
+-- Every other change it refused, it still refuses.
 --
--- Two indexes serve the disable's reads, a person's linked keys by
--- (tenant_id, linked_user_id) and their issued keys by
--- (tenant_id, issuer_person) (the bottleneck register's row).
+-- Three indexes serve the disable's reads: a person's linked keys by
+-- (tenant_id, linked_user_id), their issued keys by (tenant_id,
+-- issuer_person), and the user keys each linked key issued, walked by
+-- (tenant_id, issued_by) (the bottleneck register's row; data-5).
 --
 -- Every value is derived from the journal: key.relinked,
 -- key.issuer_relinked, key.suspended and notice.written rebuild it
 -- (ADR-0090 d18).
 --
--- No row is read or written per tenant here: three nullable columns, three
--- checks replaced, one added, and two indexes, so FORCE row security has no
--- fill to run under. What it costs a live database: the column adds take no
--- rewrite; each check is added NOT VALID and validated by one scan of its
--- table under this migration's lock, api_keys and notices holding a few rows
--- per person and per admin act; each index is built by one scan of
--- api_keys under SHARE, which reads do not wait on.
+-- No row is read or written per tenant here: five nullable columns, three
+-- checks replaced, two added, and three indexes, so FORCE row security has
+-- no fill to run under. What it costs a live database, stated: the ADD
+-- COLUMN and ADD/DROP CONSTRAINT statements take ACCESS EXCLUSIVE on
+-- api_keys and on notices, and every later statement runs under those locks
+-- until the migration commits. Each check is added NOT VALID and validated
+-- by one scan of its table, and each index is built by one scan of api_keys,
+-- all under that lock, so every key lookup and every authentication waits
+-- for the whole migration, reads included, not only for the column adds.
+-- api_keys holds a few rows per person and notices a few per admin act, so
+-- the scans are short; lock_timeout bounds the wait for the locks.
 
 SET LOCAL lock_timeout = '5s';
 
@@ -48,14 +66,27 @@ COMMENT ON COLUMN api_keys.relinked_seq IS
     'The seq of the key.relinked or key.issuer_relinked in force: a user key issued through this key before it counts as no person (ADR-0097 S1(c), S6).';
 COMMENT ON COLUMN api_keys.relinked_from IS
     'The disabled person the key passed from to a successor, while that re-link is in force (ADR-0097 S6).';
+ALTER TABLE api_keys
+    ADD COLUMN relink_window_from bigint,
+    ADD COLUMN relink_window_until bigint;
+COMMENT ON COLUMN api_keys.relink_window_from IS
+    'The seq of the earliest re-link a reversal returned the key from: a user key issued through it from this seq until relink_window_until counts as no person (ADR-0097 S11).';
+COMMENT ON COLUMN api_keys.relink_window_until IS
+    'The seq of the latest reversal that returned the key (ADR-0097 S11).';
 
--- lint:allow validate api_keys holds a few rows per person, so the scans under this migration's lock are short
+-- lint:allow validate api_keys holds a few rows per person and notices a few per admin act, so each scan under this migration's ACCESS EXCLUSIVE locks on both is short
 ALTER TABLE api_keys
     ADD CONSTRAINT api_keys_relinked CHECK (
         (relinked_seq IS NULL AND relinked_from IS NULL AND relinked_act_id IS NULL)
         OR (relinked_seq IS NOT NULL AND relinked_from IS NOT NULL
             AND relinked_act_id IS NOT NULL)) NOT VALID;
 ALTER TABLE api_keys VALIDATE CONSTRAINT api_keys_relinked;
+ALTER TABLE api_keys
+    ADD CONSTRAINT api_keys_relink_window CHECK (
+        (relink_window_from IS NULL AND relink_window_until IS NULL)
+        OR (relink_window_from IS NOT NULL AND relink_window_until IS NOT NULL
+            AND relink_window_from < relink_window_until)) NOT VALID;
+ALTER TABLE api_keys VALIDATE CONSTRAINT api_keys_relink_window;
 
 ALTER TABLE api_keys DROP CONSTRAINT api_keys_suspended_cause_check;
 ALTER TABLE api_keys ADD CONSTRAINT api_keys_suspended_cause_check
@@ -106,26 +137,59 @@ BEGIN
                         WHERE k.tenant_id = OLD.tenant_id AND k.id <> OLD.id) THEN
         RETURN NEW;
     END IF;
-    -- A re-link: an accepted link moves to another person's root in the
-    -- update that records it, named by a relink_keys act (ADR-0097 S6) ...
+    -- A re-link: an accepted link moves to the root of the successor of the
+    -- relink_keys act the update records, an act in effect folded at or
+    -- before this seq, which names the key's old person as relinked_from
+    -- (ADR-0097 S6) ...
     IF OLD.linked_user_id IS NOT NULL
        AND NEW.relinked_act_id IS NOT NULL
        AND NEW.relinked_seq IS DISTINCT FROM OLD.relinked_seq
        AND EXISTS (SELECT 1 FROM admin_acts a
                     WHERE a.tenant_id = OLD.tenant_id AND a.id = NEW.relinked_act_id
-                      AND a.act = 'relink_keys') THEN
+                      AND a.act = 'relink_keys'
+                      AND a.state IN ('effective', 'confirmed')
+                      AND a.seq <= NEW.relinked_seq
+                      AND a.target ->> 'person' = NEW.relinked_from
+                      AND NEW.linked_user_id = (
+                          SELECT w.id FROM workspaces w
+                           WHERE w.tenant_id = OLD.tenant_id AND w.user_root
+                             AND w.name::text = a.target ->> 'successor')) THEN
         RETURN NEW;
     END IF;
-    -- ... and its return by a reversed disable, which clears it (S11).
+    -- ... and its return by a reversed disable, which clears it: back to the
+    -- root of relinked_from, the re-link's act taken in the commit of a
+    -- disable_admin act settled with no confirming person (S11).
     IF OLD.linked_user_id IS NOT NULL AND OLD.relinked_act_id IS NOT NULL
-       AND NEW.relinked_act_id IS NULL AND NEW.relinked_seq IS NULL THEN
+       AND NEW.relinked_act_id IS NULL AND NEW.relinked_seq IS NULL
+       AND NEW.relinked_from IS NULL
+       AND NEW.linked_user_id = (
+           SELECT w.id FROM workspaces w
+            WHERE w.tenant_id = OLD.tenant_id AND w.user_root
+              AND w.name::text = OLD.relinked_from)
+       AND EXISTS (SELECT 1 FROM admin_acts a
+                     JOIN admin_acts d ON d.tenant_id = a.tenant_id
+                      AND d.id::text = a.target ->> 'disable_act_id'
+                    WHERE a.tenant_id = OLD.tenant_id AND a.id = OLD.relinked_act_id
+                      AND a.act = 'relink_keys'
+                      AND d.act = 'disable_admin' AND d.state = 'settled'
+                      AND d.confirmed_by_person IS NULL) THEN
         RETURN NEW;
     END IF;
     RAISE EXCEPTION 'api_keys_link_guard: a key acts for a person only once that person accepts its link'
         USING ERRCODE = 'check_violation';
 END $$;
 
+COMMENT ON FUNCTION oml_api_keys_link_guard() IS
+    'Refuses an insert of api_keys with a link or a pending link; any change of issued_by; and an update that sets '
+    'linked_user_id other than to NULL, from the link pending to the same root, on the bootstrap ceremony''s first '
+    'admin key while it holds no link and is its tenant''s only key, to the root of the successor of a relink_keys '
+    'act in effect that the update records with the act''s person as relinked_from, or back to the root of '
+    'relinked_from in the update that clears a re-link taken with a disable_admin act settled reversed '
+    '(0064, 0098; ADR-0085 d16; ADR-0097 S6, S11).';
+
 CREATE INDEX api_keys_linked_user ON api_keys (tenant_id, linked_user_id)
     WHERE linked_user_id IS NOT NULL;
 CREATE INDEX api_keys_issuer_person ON api_keys (tenant_id, issuer_person)
     WHERE issuer_person IS NOT NULL;
+CREATE INDEX api_keys_issued_by ON api_keys (tenant_id, issued_by)
+    WHERE issued_by IS NOT NULL;

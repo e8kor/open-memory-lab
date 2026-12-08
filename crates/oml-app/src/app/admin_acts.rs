@@ -350,6 +350,19 @@ where
         if reason.is_none() && act.requires_reason() && !sole_admin {
             return Err(AppError::AdminActReasonRequired);
         }
+        // A widening act naming a key records the key's person, which its
+        // confirmation reads again (S7; the fix lane's reading F1).
+        let mut target = target;
+        if class == AdminActClass::Widening
+            && act != AdminActKind::RelinkKeys
+            && let Some(key_id) = target
+                .get("key_id")
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+            && let Some(key) = self.journal.key(tenant_id, key_id).await?
+        {
+            target["key_person"] = self.key_person_snapshot(&key).await?;
+        }
         // During a freeze both parties lose widening and the initiator acts
         // against an admin (ADR-0097 d8).
         self.check_freeze(

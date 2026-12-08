@@ -210,13 +210,16 @@ impl World {
         sqlx::query(
             "INSERT INTO admin_acts (tenant_id, id, act, class, target, actor_key_id, state, \
                                      sole_admin, created_at, seq) \
-             VALUES ($1, $2, 'relink_keys', 'consent', '{}'::jsonb, $3, 'effective', false, \
-                     now(), $4)",
+             VALUES ($1, $2, 'relink_keys', 'consent', \
+                     jsonb_build_object('person', $5::text, 'successor', $6::text), $3, \
+                     'effective', false, now(), $4)",
         )
         .bind(self.tenant)
         .bind(act)
         .bind(key)
         .bind(seq)
+        .bind(from)
+        .bind(to)
         .execute(&mut *conn)
         .await
         .expect("the relink act");
@@ -474,6 +477,181 @@ async fn migration_0100_fills_the_proposer_person_of_rows_written_before_it() {
             "{table} {id}, again"
         );
     }
+    drop(conn);
+    drop_db(&db).await;
+}
+
+/// An owner connection to `db` with every migration before 0100 applied.
+async fn before_0100(db: &str) -> PgConnection {
+    let mut conn = PgConnection::connect(&owner_url(db))
+        .await
+        .expect("connect");
+    sqlx::query("SELECT set_config('oml.serving_role', $1, false)")
+        .bind(format!("{db}_serving"))
+        .execute(&mut conn)
+        .await
+        .expect("set the serving role");
+    conn.ensure_migrations_table()
+        .await
+        .expect("migrations table");
+    for migration in MIGRATOR.iter().filter(|m| m.version < PROPOSER_PERSON) {
+        conn.apply(migration).await.expect("the migrations apply");
+    }
+    conn
+}
+
+/// Applies 0100 as its owner, with no tenant named.
+async fn apply_0100(conn: &mut PgConnection) {
+    as_tenant(conn, None).await;
+    let migration = MIGRATOR
+        .iter()
+        .find(|m| m.version == PROPOSER_PERSON)
+        .expect("migration 0100");
+    conn.apply(migration).await.expect("0100 applies");
+}
+
+/// data-6: 0100's walk counts the cases where it and `counted_person_of`
+/// could part as `counted_person_of` counts them (`COUNTED_PERSON_DEPTH`
+/// 32, `app.rs`): a user key 31 steps below a linked key counts as its
+/// person, one 32 or 33 steps below as no person; a user key with no issuer
+/// and one whose issuer the tenant does not hold count as no person; and a
+/// user key issued through a key inside the window a reversed re-link held
+/// it counts as no person, while one issued before or after that window
+/// counts as the key's person (S1(c), S11).
+#[tokio::test]
+async fn migration_0100_counts_the_walks_edge_cases_as_counted_person_of_does() {
+    let db = db_name("edges");
+    if !mint_database(&db).await {
+        return;
+    }
+    let mut conn = before_0100(&db).await;
+    let mut acme = World::new(Uuid::from_u128(0xA101));
+    acme.seed(&mut conn, "acme").await;
+    let sam = acme.root("sam");
+    let rheas = acme.key(&mut conn, None, None, None, 2).await;
+    acme.link(&mut conn, rheas, "rhea").await;
+    // A chain of user keys under rhea's linked key, 33 deep.
+    let mut chain = Vec::new();
+    let mut issuer = rheas;
+    for step in 0..33_i64 {
+        issuer = acme
+            .key(&mut conn, None, Some(sam), Some(issuer), 3 + step)
+            .await;
+        chain.push(issuer);
+    }
+    let orphan = acme.key(&mut conn, None, Some(sam), None, 40).await;
+    let dangling = acme
+        .key(
+            &mut conn,
+            None,
+            Some(sam),
+            Some(Uuid::from_u128(0xDEAD)),
+            41,
+        )
+        .await;
+    let returned = acme.key(&mut conn, None, None, None, 42).await;
+    acme.link(&mut conn, returned, "rhea").await;
+    run(
+        &mut conn,
+        "UPDATE api_keys SET relink_window_from = 50, relink_window_until = 60 WHERE id = $1",
+        &[returned],
+    )
+    .await;
+    let early = acme
+        .key(&mut conn, None, Some(sam), Some(returned), 45)
+        .await;
+    let inside = acme
+        .key(&mut conn, None, Some(sam), Some(returned), 55)
+        .await;
+    let late = acme
+        .key(&mut conn, None, Some(sam), Some(returned), 65)
+        .await;
+    let mut expected: Vec<(Uuid, Option<&str>, &str)> = Vec::new();
+    for (key, person, why) in [
+        (chain[30], Some("rhea"), "31 steps below the linked key"),
+        (chain[31], None, "32 steps below"),
+        (chain[32], None, "33 steps below"),
+        (orphan, None, "no issuer"),
+        (dangling, None, "an issuer the tenant does not hold"),
+        (early, Some("rhea"), "issued before the window"),
+        (inside, None, "issued inside the window"),
+        (late, Some("rhea"), "issued after the window"),
+    ] {
+        let id = acme.transition(&mut conn, key, 100).await;
+        expected.push((id, person, why));
+    }
+    apply_0100(&mut conn).await;
+    as_tenant(&mut conn, Some(acme.tenant)).await;
+    for (id, person, why) in &expected {
+        assert_eq!(
+            person_of(&mut conn, "workspace_transitions", *id)
+                .await
+                .as_deref(),
+            *person,
+            "{why}"
+        );
+    }
+    drop(conn);
+    drop_db(&db).await;
+}
+
+/// data-4: the column's twin class for rows proposed before 0100 is derived
+/// (ADR-0090 d4): a rebuild replays their events, which carry no proposer
+/// person and leave it NULL, then runs 0100's backfill, which fills exactly
+/// what the live upgrade filled from the same key rows.
+#[tokio::test]
+async fn a_rebuild_that_runs_0100s_backfill_after_the_replay_fills_what_the_upgrade_filled() {
+    let db = db_name("twin");
+    if !mint_database(&db).await {
+        return;
+    }
+    let mut conn = before_0100(&db).await;
+    let mut acme = World::new(Uuid::from_u128(0xA102));
+    acme.seed(&mut conn, "acme").await;
+    let session = acme.key(&mut conn, Some("sam"), None, None, 1).await;
+    let rheas = acme.key(&mut conn, None, None, None, 2).await;
+    acme.link(&mut conn, rheas, "rhea").await;
+    let moved = acme.key(&mut conn, None, None, None, 3).await;
+    acme.link(&mut conn, moved, "rhea").await;
+    let through = acme
+        .key(&mut conn, None, Some(acme.root("sam")), Some(rheas), 5)
+        .await;
+    acme.relink(&mut conn, moved, "rhea", "alice", 50).await;
+    let mut rows = Vec::new();
+    for (key, seq) in [
+        (session, 10),
+        (rheas, 11),
+        (moved, 40),
+        (moved, 60),
+        (through, 12),
+    ] {
+        rows.push(acme.transition(&mut conn, key, seq).await);
+    }
+    apply_0100(&mut conn).await;
+    as_tenant(&mut conn, Some(acme.tenant)).await;
+    let mut live = Vec::new();
+    for id in &rows {
+        live.push(person_of(&mut conn, "workspace_transitions", *id).await);
+    }
+    assert!(live.iter().any(Option::is_some), "the upgrade filled rows");
+    // The replay of events that carry no proposer person leaves each NULL.
+    sqlx::query("UPDATE workspace_transitions SET proposer_person = NULL WHERE tenant_id = $1")
+        .bind(acme.tenant)
+        .execute(&mut conn)
+        .await
+        .expect("as the replay leaves them");
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = $1")
+        .bind(PROPOSER_PERSON)
+        .execute(&mut conn)
+        .await
+        .expect("forget 0100");
+    apply_0100(&mut conn).await;
+    as_tenant(&mut conn, Some(acme.tenant)).await;
+    let mut rebuilt = Vec::new();
+    for id in &rows {
+        rebuilt.push(person_of(&mut conn, "workspace_transitions", *id).await);
+    }
+    assert_eq!(rebuilt, live, "the twin's rows equal the live rows");
     drop(conn);
     drop_db(&db).await;
 }

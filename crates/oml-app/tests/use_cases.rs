@@ -6657,6 +6657,7 @@ async fn operator_key(store: &MemStore, tenant: Uuid) -> String {
         linked_person_disabled: false,
         issued_seq: 0,
         relinked: None,
+        relink_window: None,
     };
     seal_onto(
         store,

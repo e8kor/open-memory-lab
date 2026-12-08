@@ -9,16 +9,27 @@
 -- (0080) and gate_lists.proposer_person (0084) already do; NULL for a key
 -- that counted as no person. The same-person checks read it, so a key
 -- re-linked to a successor after its proposal is not read as the
--- successor's (ADR-0097 S7). The proposal's fold writes it from the
--- workspace.status_proposed, claim_edge.proposed and brief_edge.proposed
--- events, which carry it; nothing changes it after.
+-- successor's (ADR-0097 S7). For a row proposed from this release on, the
+-- proposal's fold writes it from the workspace.status_proposed,
+-- claim_edge.proposed and brief_edge.proposed events, which carry it;
+-- nothing changes it after. An event written before this migration carries
+-- none, so a row it proposed is filled by the backfill below and by nothing
+-- the journal holds: its twin class is derived (ADR-0090 d4, the row added
+-- 2026-12-08; ADR-0097, note of 2026-12-08, the fix lane's reading F9): a
+-- rebuild replays the event, which leaves the column NULL, and then runs this
+-- backfill over the rebuilt rows, as the live upgrade ran it.
 --
 -- Backfill: every row written before this migration takes the person its
 -- proposing key counts as when the migration runs, walked as
 -- counted_person_of walks it: up issued_by while a key is a user key and no
 -- session key, at most 31 steps, to a session key's session_for or a
--- tenant key's linked person; a user key with no issuer, or one issued
--- through a re-linked key before its re-link, counts as no person (S1(c)).
+-- tenant key's linked person; a user key with no issuer, an issuer the
+-- tenant does not hold, a chain past 31 steps, one issued through a
+-- re-linked key before its re-link, or one issued through a key in the
+-- window a reversed re-link held it, counts as no person (S1(c), S11).
+-- 0098's re-link columns are NULL on every row a release upgrade brings
+-- here, since no server runs between the two; the re-link clauses serve a
+-- database that ran this release's server before 0100, as a rebuild does.
 -- Where the linked key the walk ends at carries a re-link whose seq is above
 -- the proposal's, the row takes relinked_from, the person the key acted for
 -- then (S6). A row the walk counts as no person stays NULL and reads as no
@@ -89,6 +100,7 @@ BEGIN
                 ), counted AS (
                     SELECT w.start_id AS key_id, w.below_seq, k.session_for::text AS session_for,
                            k.linked_user_id, k.relinked_seq, k.relinked_from,
+                           k.relink_window_from, k.relink_window_until,
                            (SELECT u.name::text FROM workspaces u
                              WHERE u.tenant_id = t AND u.id = k.linked_user_id) AS linked_name
                       FROM walk w
@@ -103,6 +115,9 @@ BEGIN
                                 AND c.relinked_seq > r.proposed_seq
                                THEN c.relinked_from
                            WHEN c.relinked_seq IS NOT NULL AND c.below_seq < c.relinked_seq THEN NULL
+                           WHEN c.relink_window_from IS NOT NULL
+                                AND c.below_seq >= c.relink_window_from
+                                AND c.below_seq < c.relink_window_until THEN NULL
                            ELSE c.linked_name
                        END AS person
                   FROM workspace_transitions r
@@ -128,6 +143,7 @@ BEGIN
                 ), counted AS (
                     SELECT w.start_id AS key_id, w.below_seq, k.session_for::text AS session_for,
                            k.linked_user_id, k.relinked_seq, k.relinked_from,
+                           k.relink_window_from, k.relink_window_until,
                            (SELECT u.name::text FROM workspaces u
                              WHERE u.tenant_id = t AND u.id = k.linked_user_id) AS linked_name
                       FROM walk w
@@ -146,6 +162,9 @@ BEGIN
                                                        LIMIT 1)
                                THEN c.relinked_from
                            WHEN c.relinked_seq IS NOT NULL AND c.below_seq < c.relinked_seq THEN NULL
+                           WHEN c.relink_window_from IS NOT NULL
+                                AND c.below_seq >= c.relink_window_from
+                                AND c.below_seq < c.relink_window_until THEN NULL
                            ELSE c.linked_name
                        END AS person
                   FROM claim_edges r
@@ -171,6 +190,7 @@ BEGIN
                 ), counted AS (
                     SELECT w.start_id AS key_id, w.below_seq, k.session_for::text AS session_for,
                            k.linked_user_id, k.relinked_seq, k.relinked_from,
+                           k.relink_window_from, k.relink_window_until,
                            (SELECT u.name::text FROM workspaces u
                              WHERE u.tenant_id = t AND u.id = k.linked_user_id) AS linked_name
                       FROM walk w
@@ -189,6 +209,9 @@ BEGIN
                                                        LIMIT 1)
                                THEN c.relinked_from
                            WHEN c.relinked_seq IS NOT NULL AND c.below_seq < c.relinked_seq THEN NULL
+                           WHEN c.relink_window_from IS NOT NULL
+                                AND c.below_seq >= c.relink_window_from
+                                AND c.below_seq < c.relink_window_until THEN NULL
                            ELSE c.linked_name
                        END AS person
                   FROM brief_edges r

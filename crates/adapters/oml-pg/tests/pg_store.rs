@@ -3152,7 +3152,8 @@ async fn poc_rows(conn: &mut PgConnection, tenant: Uuid, renamed: bool) -> Vec<S
                  - 'session_for' - 'guardrail_scope' - 'profile' - 'expires_at' \
                  - 'requests_per_minute' - 'linked_user_id' - 'link_pending_user_id' - 'pending_act_id' \
                  - 'suspended_cause' - 'suspended_act_id' - 'suspended_at' - 'issuer_person' \
-                 - 'binding' - 'relinked_seq' - 'relinked_from' - 'relinked_act_id'"
+                 - 'binding' - 'relinked_seq' - 'relinked_from' - 'relinked_act_id' \
+                 - 'relink_window_from' - 'relink_window_until'"
             }
             // 0014 adds covers, subtree for every grant it finds (ADR-0044
             // d12); 0071 adds may_create, false for every grant it finds
@@ -14549,6 +14550,211 @@ async fn pats_linked_key(
         .await
         .expect("pat accepts");
     (key.key_id, key.value, ops)
+}
+
+/// A console caller of `capacity` for `user`, from a session opened now.
+async fn pg_caller(
+    app: &PgApp,
+    store: &PgStore,
+    user: &str,
+    domain: &str,
+    capacity: oml_app::app::Capacity,
+) -> oml_app::app::Caller {
+    let entry = oml_app::ports::WebStore::web_entry_by_email(
+        store,
+        &oml_app::domain::web::Email::parse(&format!("{user}@{domain}"))
+            .expect("an email")
+            .digest(),
+    )
+    .await
+    .expect("a read")
+    .expect("the entry");
+    let token = app
+        .web_session_open(&entry, 3600, None)
+        .await
+        .expect("the session opens")
+        .token;
+    let session = app
+        .web_session(&token)
+        .await
+        .expect("a read")
+        .expect("a live session");
+    app.web_caller(&session, capacity)
+        .await
+        .expect("the caller")
+}
+
+/// On PostgreSQL a reversed disable of an admin person returns the person's
+/// linked key past the link guard, to the root of the person it was
+/// re-linked from, and keeps the window the re-link held it (ADR-0097 S11;
+/// migration 0098's guard and window; the fix lane's readings F2 and F7).
+#[tokio::test]
+async fn a_reversed_disable_returns_the_key_past_the_link_guard_and_keeps_its_window() {
+    use oml_app::app::Capacity;
+    use oml_app::types::Bearer;
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    let store = fresh_store(&created).await;
+    let clock = FixedClock::new();
+    let app: PgApp = App::new(
+        store.clone(),
+        MemSigner::new(oml_port_contracts::TEST_SEED),
+        clock.clone(),
+        SeqIdGen::new(),
+        MarkerScanner::default(),
+    );
+    let acme = bootstrap_pg(&app, "acme").await;
+    let admin = acme.admin_key.value.as_str();
+    let team = workspace_pg(&app, admin, "team", acme.root_workspace_id).await;
+    let (_, _, ops) = pats_linked_key(&app, admin, team, "acme.example").await;
+    let (dee, _) = app
+        .allow_web_email(
+            admin,
+            &oml_app::types::WebEmailRequest {
+                email: oml_app::domain::web::Email::parse("dee@acme.example").expect("an email"),
+                user: name("dee"),
+                admin: true,
+            },
+        )
+        .await
+        .expect("dee, a second admin person");
+    app.web_ensure_keys(&dee).await.expect("dee's session keys");
+    let key = app
+        .issue_key_with_reason(
+            admin,
+            &oml_app::types::IssueKeyRequest {
+                profile: None,
+                role: Role::Reader,
+                name: name("dee-team"),
+                principal: "dee/team".to_owned(),
+                used_by: Some(oml_app::domain::UsedBy::Person),
+                default_workspace: Some(team.into()),
+                crew: None,
+                grants: vec![oml_app::types::GrantRequest {
+                    node: team.into(),
+                    role: Role::Reader,
+                    deny: Vec::new(),
+                    covers: Covers::Subtree,
+                    create: false,
+                }],
+                connect_code: false,
+                user: None,
+                guardrail_scope: None,
+                expiry: None,
+                requests_per_minute: None,
+                person: None,
+                create_workspaces: Vec::new(),
+                binding: None,
+            },
+            Some("dee's key"),
+        )
+        .await
+        .expect("dee's key");
+    app.link_key_to_person(
+        Bearer::Session(&ops),
+        key.key_id.into(),
+        &name("dee"),
+        Some("dee holds it"),
+    )
+    .await
+    .expect("linked, pending");
+    let dee_web = pg_caller(&app, &store, "dee", "acme.example", Capacity::Web).await;
+    app.accept_key_link(Bearer::Session(&dee_web), key.key_id.into())
+        .await
+        .expect("dee accepts");
+    app.disable_web_user_relinking(&ops, &name("dee"), None, Some("dee left"))
+        .await
+        .expect("dee is disabled and the key passes to ops");
+    let tenant = acme.tenant_id;
+    let disable = store
+        .admin_acts(tenant, None)
+        .await
+        .expect("acts")
+        .into_iter()
+        .find(|a| a.act.as_str() == "disable_admin")
+        .expect("the disable");
+    let relinked = store
+        .key(tenant, key.key_id)
+        .await
+        .expect("a read")
+        .expect("the key")
+        .relinked
+        .expect("the re-link in force");
+    clock.advance(25 * 3600);
+    app.operator_settle(tenant, disable.act_id, false)
+        .await
+        .expect("the operator settles it reversed");
+    let dee_root = store
+        .resolve_name(tenant, NamedKind::Workspace, &name("dee"))
+        .await
+        .expect("a read")
+        .expect("dee's root");
+    let returned = store
+        .key(tenant, key.key_id)
+        .await
+        .expect("a read")
+        .expect("the key");
+    assert_eq!(returned.linked_user, Some(dee_root), "back with dee");
+    assert!(returned.relinked.is_none());
+    let (from, until) = returned.relink_window.expect("the window kept");
+    assert_eq!(from, relinked.seq);
+    assert!(until > from, "until the reversal's seq");
+    drop_dbs(&created).await;
+}
+
+/// On PostgreSQL the undo of an accepted re-link back, in the commit of a
+/// declined `sole_admin` enable, returns the key past the link guard to the
+/// holder, re-linked from the person again by the first act (the fix lane's
+/// readings F6 and F8).
+#[tokio::test]
+async fn a_declined_enable_returns_a_relinked_back_key_past_the_link_guard() {
+    use oml_app::app::Capacity;
+    use oml_app::types::Bearer;
+    if !splits().await {
+        return;
+    }
+    let created = Mutex::new(Vec::new());
+    let store = fresh_store(&created).await;
+    let app = app_over_pg(&store);
+    let acme = bootstrap_pg(&app, "acme").await;
+    let admin = acme.admin_key.value.as_str();
+    let team = workspace_pg(&app, admin, "team", acme.root_workspace_id).await;
+    let (key_id, _, ops) = pats_linked_key(&app, admin, team, "acme.example").await;
+    let disabled = app
+        .disable_web_user_relinking(&ops, &name("pat"), None, Some("pat left"))
+        .await
+        .expect("pat is disabled and the key passes to ops");
+    let first = disabled.relink.expect("a re-link").act_id;
+    let enabled = app
+        .enable_web_user(&ops, &name("pat"), None, true)
+        .await
+        .expect("enabled at once under sole_admin");
+    let back = enabled.relink_back[0].act_id;
+    let pat_web = pg_caller(&app, &store, "pat", "acme.example", Capacity::Web).await;
+    app.accept_relink(Bearer::Session(&pat_web), back)
+        .await
+        .expect("pat accepts the keys back");
+    app.decline_admin_act(Bearer::Session(&ops), enabled.act_id, Some("too soon"))
+        .await
+        .expect("the enable is declined");
+    let tenant = acme.tenant_id;
+    let ops_root = store
+        .resolve_name(tenant, NamedKind::Workspace, &name("ops"))
+        .await
+        .expect("a read")
+        .expect("ops's root");
+    let key = store
+        .key(tenant, key_id)
+        .await
+        .expect("a read")
+        .expect("the key");
+    assert_eq!(key.linked_user, Some(ops_root), "back with ops");
+    let relinked = key.relinked.expect("the first re-link in force again");
+    assert_eq!(relinked.from, name("pat"));
+    assert_eq!(relinked.act_id, first);
+    drop_dbs(&created).await;
 }
 
 /// Over the serving login under forced row security, a tenant key linked to
