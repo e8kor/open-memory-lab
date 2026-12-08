@@ -1414,3 +1414,222 @@ async fn a_full_verify_ignores_every_checkpoint() {
     drop(store);
     drop_db(&db).await;
 }
+
+// ---------------------------------------------------------------------------
+// The chain-unverified marker (d7j; the note of 2026-12-08 on ADR-0002, J6)
+// ---------------------------------------------------------------------------
+
+/// Every delete of a checkpoint in `db` fails, as a lock timeout or a
+/// dropped connection would fail it.
+async fn refuse_checkpoint_deletes(db: &str) {
+    let (head, _) = base_url()
+        .rsplit_once('/')
+        .map(|(h, p)| (h.to_owned(), p.to_owned()))
+        .expect("DATABASE_URL names a database path");
+    let mut superuser = PgConnection::connect(&format!("{head}/{db}"))
+        .await
+        .expect("the superuser connects");
+    superuser
+        .execute(
+            "CREATE FUNCTION refuse_checkpoint_delete() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RAISE EXCEPTION 'test: the delete fails'; END $$; \
+             CREATE TRIGGER refuse_checkpoint_delete BEFORE DELETE ON journal_verified \
+             FOR EACH ROW EXECUTE FUNCTION refuse_checkpoint_delete()",
+        )
+        .await
+        .expect("the delete is made to fail");
+    superuser.close().await.expect("close");
+}
+
+fn marker(dir: &std::path::Path, tenant: Uuid) -> std::path::PathBuf {
+    dir.join(format!("{tenant}.chain_unverified"))
+}
+
+/// What `router`'s `/readyz` and status route say of the writes, read with
+/// the deployment token `dir` holds.
+async fn writes(router: &Router, dir: &std::path::Path) -> (Value, Value) {
+    let token = deployment_token(dir);
+    let (_, _, ready) = send(router, "GET", "/readyz", &[], None).await;
+    let (status, _, journal) = send(
+        router,
+        "GET",
+        "/v2/operator/journal-key",
+        &[("oml-operator-token", &token)],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{journal}");
+    (ready, journal)
+}
+
+/// J6 (#615): a run that finds a break and cannot delete the checkpoint
+/// above it writes the tenant's marker beside the deployment token, 0600,
+/// naming the tenant alone; the restart that follows trusts the surviving
+/// row and would verify past the break, but reads the marker before it
+/// opens writes and keeps them closed as `chain_unverified`.
+#[tokio::test]
+async fn a_restart_after_a_failed_delete_above_a_break_keeps_writes_closed_by_its_marker() {
+    let signing = key();
+    let Some((db, store, tenant)) = seeded(&signing, 2).await else {
+        return;
+    };
+    let dir = token_dir();
+    let started = start(&store, &signing, Some(&dir), None).await;
+    started.fork_check.as_ref().expect("the chain verifies");
+    assert_eq!(tamper(&db, BREAK_SEQ_2, tenant).await, 1);
+    refuse_checkpoint_deletes(&db).await;
+    let done = run(
+        &started.router,
+        &deployment_token(&dir),
+        json!({ "full": true }),
+    )
+    .await;
+    assert_eq!(done["checkpoint_invalidate_failed"], 1, "{done}");
+    drop(started);
+
+    // The restart: the row above the break survives, so its check passes.
+    let restarted = start(&store, &signing, Some(&dir), None).await;
+    let (ready, journal) = writes(&restarted.router, &dir).await;
+    assert_eq!(journal["writes_open"], false, "{journal}");
+    assert_eq!(journal["detail"], "chain_unverified", "{journal}");
+    assert_eq!(
+        ready["checks"]["journal_chain"], "chain_unverified",
+        "{ready}"
+    );
+    assert!(
+        restarted.fork_check.is_err(),
+        "the start names the marker: {:?}",
+        restarted.fork_check
+    );
+    assert_eq!(journal["checkpoints"]["markers"], 1, "{journal}");
+    let path = marker(&dir, tenant);
+    let text = std::fs::read_to_string(&path).expect("the marker is written");
+    assert!(text.contains(&tenant.to_string()), "{text}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&path)
+            .expect("its mode")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "the marker is owner-only");
+    }
+    drop(restarted);
+    drop(store);
+    drop_db(&db).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// J6 (#615): a start reads the markers before it opens writes, and only a
+/// passing full run, `oml doctor --journal-key --full`'s, removes them; the
+/// start after it opens writes.
+#[tokio::test]
+async fn a_passing_full_run_removes_the_marker_and_the_next_start_opens_writes() {
+    let signing = key();
+    let Some((db, store, tenant)) = seeded(&signing, 1).await else {
+        return;
+    };
+    let dir = token_dir();
+    std::fs::create_dir_all(&dir).expect("the token directory");
+    std::fs::write(marker(&dir, tenant), format!("tenant {tenant}\n")).expect("a marker");
+    let started = start(&store, &signing, Some(&dir), None).await;
+    let (_, journal) = writes(&started.router, &dir).await;
+    assert_eq!(journal["writes_open"], false, "{journal}");
+    assert_eq!(journal["detail"], "chain_unverified", "{journal}");
+
+    let token = deployment_token(&dir);
+    let partial = run(&started.router, &token, json!({ "full": false })).await;
+    assert_eq!(partial["state"], "passed", "{partial}");
+    assert!(
+        marker(&dir, tenant).exists(),
+        "a run that is not full leaves the marker"
+    );
+    let full = run(&started.router, &token, json!({ "full": true })).await;
+    assert_eq!(full["state"], "passed", "{full}");
+    assert!(
+        !marker(&dir, tenant).exists(),
+        "a passing full run removes the marker"
+    );
+    let (_, journal) = writes(&started.router, &dir).await;
+    assert_eq!(journal["checkpoints"]["markers"], 0, "{journal}");
+    drop(started);
+
+    let restarted = start(&store, &signing, Some(&dir), None).await;
+    restarted.fork_check.as_ref().expect("no marker is left");
+    let (_, journal) = writes(&restarted.router, &dir).await;
+    assert_eq!(journal["writes_open"], true, "{journal}");
+    drop(restarted);
+    drop(store);
+    drop_db(&db).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// J6 (#615): a marker naming a tenant the server does not hold, as a
+/// removed tenants row would leave it, is named and keeps writes closed; a
+/// passing full run, which verified no chain of that tenant, leaves it.
+#[tokio::test]
+async fn a_marker_for_a_tenant_the_server_does_not_hold_is_named_and_keeps_writes_closed() {
+    let signing = key();
+    let Some((db, store, _)) = seeded(&signing, 1).await else {
+        return;
+    };
+    let dir = token_dir();
+    std::fs::create_dir_all(&dir).expect("the token directory");
+    let unknown = Uuid::from_u128(0x0193_a5c0_0000_7000_8000_0000_0000_0042);
+    std::fs::write(marker(&dir, unknown), format!("tenant {unknown}\n")).expect("a marker");
+    let started = start(&store, &signing, Some(&dir), None).await;
+    assert!(started.fork_check.is_err(), "{:?}", started.fork_check);
+    let (_, journal) = writes(&started.router, &dir).await;
+    assert_eq!(journal["writes_open"], false, "{journal}");
+    assert_eq!(journal["detail"], "chain_unverified", "{journal}");
+    assert_eq!(journal["checkpoints"]["markers"], 1, "{journal}");
+    assert_eq!(journal["checkpoints"]["markers_unknown"], 1, "{journal}");
+
+    let full = run(
+        &started.router,
+        &deployment_token(&dir),
+        json!({ "full": true }),
+    )
+    .await;
+    assert_eq!(full["state"], "passed", "{full}");
+    assert!(
+        marker(&dir, unknown).exists(),
+        "no run verified that tenant's chain, so its marker stays"
+    );
+    drop(started);
+    drop(store);
+    drop_db(&db).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// J6 (#615): a marker that cannot be written is named, and writes stay
+/// closed for the process: the run that found the break counts it on the
+/// status route.
+#[tokio::test]
+async fn a_marker_that_cannot_be_written_is_named_and_writes_stay_closed() {
+    let signing = key();
+    let Some((db, store, tenant)) = seeded(&signing, 2).await else {
+        return;
+    };
+    let dir = token_dir();
+    let started = start(&store, &signing, Some(&dir), None).await;
+    started.fork_check.as_ref().expect("the chain verifies");
+    assert_eq!(tamper(&db, BREAK_SEQ_2, tenant).await, 1);
+    refuse_checkpoint_deletes(&db).await;
+    // A directory in the marker's place: no file can be renamed over it.
+    std::fs::create_dir_all(marker(&dir, tenant).join("in-the-way")).expect("a blocker");
+    let done = run(
+        &started.router,
+        &deployment_token(&dir),
+        json!({ "full": true }),
+    )
+    .await;
+    assert_eq!(done["checkpoint_invalidate_failed"], 1, "{done}");
+    let (_, journal) = writes(&started.router, &dir).await;
+    assert_eq!(journal["writes_open"], false, "{journal}");
+    assert_eq!(journal["checkpoints"]["marker_unwritten"], 1, "{journal}");
+    drop(started);
+    drop(store);
+    drop_db(&db).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

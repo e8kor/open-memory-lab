@@ -3009,7 +3009,8 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
                 store,
                 &signing_key,
                 previous_key.map(|p| p.public_key),
-            ),
+            )
+            .markers(host.token_dir.as_deref()),
             &tenants,
         )
         .await
@@ -3024,6 +3025,26 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
         }
     };
     let (fork_check, former_names) = (checks.fork.clone(), checks.former_names.clone());
+    // The chain-unverified markers, read before writes open: a break whose
+    // checkpoint a check could not delete keeps writes closed across every
+    // restart until a passing full run removes its marker (ADR-0002 d7j,
+    // the note of 2026-12-08, J6).
+    let markers = host
+        .token_dir
+        .as_deref()
+        .map(|dir| journal_verify::start_markers(dir, &tenants))
+        .unwrap_or_default();
+    let fork_check = match fork_check {
+        Ok(()) if markers.closes() => Err(if markers.unread {
+            "chain_unverified: the chain-unverified markers could not be read".to_owned()
+        } else {
+            format!(
+                "chain_unverified: {} chain-unverified markers ({} naming no tenant this server holds); a passing oml doctor --journal-key --full removes them",
+                markers.markers, markers.unknown
+            )
+        }),
+        other => other,
+    };
     let fork_check = match &journal_key {
         Ok(()) => fork_check,
         Err((refusal, detail)) => {
@@ -3063,7 +3084,8 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
         previous_key.map(|p| p.public_key),
         key_chains,
         checks.stats.clone(),
-    );
+    )
+    .markers(host.token_dir.clone(), tenants.clone());
     let app = lead_app(store, signing_key)
         .with_brief_max_tokens(brief_max_tokens)
         .with_search(search);
@@ -3159,6 +3181,10 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
         (Err((refusal, _)), _) => app.close_writes(oml_app::app::WritesClosed {
             cause: oml_app::app::WritesClosedCause::JournalKeyChanged,
             detail: Some(refusal.as_str()),
+        }),
+        (Ok(()), Err(_)) if markers.closes() => app.close_writes(oml_app::app::WritesClosed {
+            cause: oml_app::app::WritesClosedCause::ForkCheckFailed,
+            detail: Some(oml_transport_http::journal_key::CHAIN_UNVERIFIED),
         }),
         (Ok(()), Err(_)) => app.close_writes(oml_app::app::WritesClosed::FORK_CHECK_FAILED),
         (Ok(()), Ok(_)) => app.set_writes_open(true),

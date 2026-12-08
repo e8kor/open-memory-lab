@@ -268,6 +268,9 @@ pub fn journal_lines(status: &Value, run: &Value, rotation: bool) -> (Vec<String
             "critical journal.checkpoint_invalidate_failed: {invalidate_failed} checkpoints above a failing event could not be deleted, so the next start would trust them and skip the break; do not restart: fix the database fault (read the lead log's journal_checkpoint_invalidate_failed lines) and run oml doctor --journal-key --full again, which deletes them"
         ));
     }
+    let markers = marker_lines(&status["checkpoints"]);
+    let marked = !markers.is_empty();
+    lines.extend(markers);
     let refused = status["chains"]["refused"].as_u64().unwrap_or(0);
     lines.push(format!(
         "{} journal.key: {} ({}), writes {}, chains {} current, {} rotated at start, {} refused",
@@ -303,8 +306,43 @@ pub fn journal_lines(status: &Value, run: &Value, rotation: bool) -> (Vec<String
             "warn journal.checkpoint_write_failed: {write_failed} checkpoints could not be written at the last start; the next start verifies more (read the start log's journal_checkpoint_write_failed lines)"
         ));
     }
-    let ok = passed && invalidate_failed == 0 && (rotation || (writes_open && refused == 0));
+    let ok =
+        passed && invalidate_failed == 0 && !marked && (rotation || (writes_open && refused == 0));
     (lines, ok)
+}
+
+/// The critical lines of the chain-unverified markers (ADR-0002 d7j, the
+/// note of 2026-12-08, J6), from the status route's `checkpoints`, read
+/// after the run: a passing full run has removed those of the tenants it
+/// verified.
+fn marker_lines(checkpoints: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    let count = |name: &str| checkpoints[name].as_u64().unwrap_or(0);
+    let markers = count("markers");
+    if markers > 0 {
+        lines.push(format!(
+            "critical journal.unverified_marker: {markers} chain-unverified markers in operator.token_dir: a check found a break whose checkpoint it could not delete, so every start keeps writes closed (chain_unverified); fix the database fault (read the lead log's journal_unverified_marker lines), restore from a backup taken before the break where oml audit verify-chain finds one, and run oml doctor --journal-key --full, whose pass removes them; writes reopen at the next start"
+        ));
+    }
+    let unknown = count("markers_unknown");
+    if unknown > 0 {
+        lines.push(format!(
+            "critical journal.unverified_marker_unknown: {unknown} chain-unverified markers name no tenant this server holds, so no run removes them and writes stay closed; find why the tenant is gone (a removed tenants row hides its chain), and remove the marker by hand only once its removal is known to be intended"
+        ));
+    }
+    if checkpoints["markers_unread"].as_bool().unwrap_or(false) {
+        lines.push(
+            "critical journal.unverified_marker_unread: the chain-unverified markers in operator.token_dir could not be read, so writes stay closed; fix the directory's owner and mode and restart"
+                .to_owned(),
+        );
+    }
+    let unwritten = count("marker_unwritten");
+    if unwritten > 0 {
+        lines.push(format!(
+            "critical journal.unverified_marker_unwritten: {unwritten} chain-unverified markers could not be written, so a restart would trust the checkpoint above a break and reopen writes; do not restart: fix operator.token_dir (read the lead log's journal_unverified_marker_unwritten lines) and run oml doctor --journal-key --full again"
+        ));
+    }
+    lines
 }
 
 /// The start's rows above a break it could not delete, from the status
@@ -466,5 +504,55 @@ mod tests {
                 .any(|l| l.starts_with("critical journal.checkpoint_invalidate_failed")),
             "{lines:?}"
         );
+    }
+
+    /// ADR-0002 d7j (journal-6, J6): a chain-unverified marker, one naming
+    /// no tenant, an unreadable marker directory and a marker that could not
+    /// be written are each a critical line, and the doctor fails on any.
+    #[test]
+    fn the_doctor_names_each_chain_unverified_marker_state_as_critical() {
+        let status = |markers: Value| {
+            let mut checkpoints = json!({"ignored": {}, "behind": 0, "write_failed": 0, "invalidate_failed": 0,
+                "markers": 0, "markers_unknown": 0, "markers_unread": false, "marker_unwritten": 0});
+            for (k, v) in markers.as_object().expect("an object") {
+                checkpoints[k] = v.clone();
+            }
+            json!({
+                "writes_open": true, "detail": null, "key_id": "k", "public_key": "p",
+                "chains": {"current": 1, "rotated_at_start": 0, "refused": 0},
+                "checkpoints": checkpoints,
+            })
+        };
+        let passed = json!({
+            "state": "passed", "chains": {"total": 1, "verified": 1}, "events_verified": 0,
+            "checkpoint_invalidate_failed": 0,
+        });
+        let (_, ok) = journal_lines(&status(json!({})), &passed, false);
+        assert!(ok, "no marker, no critical line");
+        for (field, value, line) in [
+            ("markers", json!(1), "critical journal.unverified_marker:"),
+            (
+                "markers_unknown",
+                json!(1),
+                "critical journal.unverified_marker_unknown:",
+            ),
+            (
+                "markers_unread",
+                json!(true),
+                "critical journal.unverified_marker_unread:",
+            ),
+            (
+                "marker_unwritten",
+                json!(1),
+                "critical journal.unverified_marker_unwritten:",
+            ),
+        ] {
+            let (lines, ok) = journal_lines(&status(json!({ field: value })), &passed, false);
+            assert!(!ok, "{field}: {lines:?}");
+            assert!(
+                lines.iter().any(|l| l.starts_with(line)),
+                "{field}: {lines:?}"
+            );
+        }
     }
 }

@@ -145,7 +145,21 @@ Routes: `POST /v2/web/users/{user}/relink-keys` and `/enable`; `POST /v2/admin/a
 
 Doctor lines: `admin.relink_pending`, `keys.disabled_person_unmanaged`, `keys.relink_paused`,
 `operator.deployment_token_unwritten`, `fork_check`, `journal.chain_unverified`,
-`journal.checkpoint_ignored` and `journal.checkpoint_write_failed`.
+`journal.checkpoint_ignored`, `journal.checkpoint_write_failed`, `journal.checkpoint_invalidate_failed`,
+`journal.unverified_marker`, `journal.unverified_marker_unknown`, `journal.unverified_marker_unread` and
+`journal.unverified_marker_unwritten`.
+
+`oml operator settle` and `oml operator recover` now refuse a server that is neither `https` nor a loopback address
+(`insecure_server`) and follow no redirect, as `oml doctor --journal-key` does: name the server by its `https` URL, or
+run them on the host against `http://127.0.0.1:<port>` (ADR-0002, the note of 2026-12-08, J7).
+
+### Chain-unverified markers in `operator.token_dir`
+
+A check that finds a break and cannot delete the checkpoint above it now writes
+`<operator.token_dir>/<tenant id>.chain_unverified`, mode 0600, beside `deployment.token`. Every start reads these
+markers before it opens writes and keeps writes closed (`chain_unverified`) while any is present; a passing
+`oml doctor --journal-key --full` removes those of the tenants it verified, and the start after it opens writes. A
+backup or migration of the token directory keeps the markers with it (ADR-0002, the note of 2026-12-08, J6).
 
 ### Check a journal key rotation before the restart
 

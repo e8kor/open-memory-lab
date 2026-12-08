@@ -253,7 +253,9 @@ key take over each chain; a rotation without it stops the server at start (`jour
 A refusal names its reason: `keyring_unreadable`, `keyring_permissions`, `keyring_corrupt`, `new_key_ambiguous`,
 `public_key_invalid` or `same_key` from the helper; `previous_key_mismatch`, `cross_sig_invalid`,
 `previous_chain_unverified` or `chain_unverified` from the check. A break (`chain_unverified`) closes writes on the
-running server: read [Failure modes](failure-modes.md) before any restart.
+running server: read [Failure modes](failure-modes.md) before any restart. A break whose checkpoint could not be
+deleted also leaves a marker per tenant in `operator.token_dir`, which keeps writes closed at every start until a passing
+`oml doctor --journal-key --full` removes it (`journal.unverified_marker`).
 
 ## Revoke a key
 

@@ -119,10 +119,11 @@ def sync_detailed(
     previous_chain_unverified. A run that finds an event that does not verify closes writes at once
     through the one writes-open state, detail chain_unverified, until a start whose check passes, before
     it checks the next tenant, and deletes that tenant's checkpoint at or above it; a delete that fails
-    three times is counted in checkpoint_invalidate_failed (the note of 2026-12-08, J2, J3). One run at
-    a time per deployment: a second is refused journal.verify_running (409, retryable). A full run
-    starts at most once an hour per process, a placeholder: an earlier one is refused
-    journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
+    three times is counted in checkpoint_invalidate_failed and leaves a chain-unverified marker in
+    operator.token_dir, which keeps writes closed at every start until a passing full run removes it
+    (the note of 2026-12-08, J2, J3, J6). One run at a time per deployment: a second is refused
+    journal.verify_running (409, retryable). A full run starts at most once an hour per process, a
+    placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
 
     Args:
         x_request_id (str | Unset):
@@ -183,10 +184,11 @@ def sync(
     previous_chain_unverified. A run that finds an event that does not verify closes writes at once
     through the one writes-open state, detail chain_unverified, until a start whose check passes, before
     it checks the next tenant, and deletes that tenant's checkpoint at or above it; a delete that fails
-    three times is counted in checkpoint_invalidate_failed (the note of 2026-12-08, J2, J3). One run at
-    a time per deployment: a second is refused journal.verify_running (409, retryable). A full run
-    starts at most once an hour per process, a placeholder: an earlier one is refused
-    journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
+    three times is counted in checkpoint_invalidate_failed and leaves a chain-unverified marker in
+    operator.token_dir, which keeps writes closed at every start until a passing full run removes it
+    (the note of 2026-12-08, J2, J3, J6). One run at a time per deployment: a second is refused
+    journal.verify_running (409, retryable). A full run starts at most once an hour per process, a
+    placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
 
     Args:
         x_request_id (str | Unset):
@@ -242,10 +244,11 @@ async def asyncio_detailed(
     previous_chain_unverified. A run that finds an event that does not verify closes writes at once
     through the one writes-open state, detail chain_unverified, until a start whose check passes, before
     it checks the next tenant, and deletes that tenant's checkpoint at or above it; a delete that fails
-    three times is counted in checkpoint_invalidate_failed (the note of 2026-12-08, J2, J3). One run at
-    a time per deployment: a second is refused journal.verify_running (409, retryable). A full run
-    starts at most once an hour per process, a placeholder: an earlier one is refused
-    journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
+    three times is counted in checkpoint_invalidate_failed and leaves a chain-unverified marker in
+    operator.token_dir, which keeps writes closed at every start until a passing full run removes it
+    (the note of 2026-12-08, J2, J3, J6). One run at a time per deployment: a second is refused
+    journal.verify_running (409, retryable). A full run starts at most once an hour per process, a
+    placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
 
     Args:
         x_request_id (str | Unset):
@@ -304,10 +307,11 @@ async def asyncio(
     previous_chain_unverified. A run that finds an event that does not verify closes writes at once
     through the one writes-open state, detail chain_unverified, until a start whose check passes, before
     it checks the next tenant, and deletes that tenant's checkpoint at or above it; a delete that fails
-    three times is counted in checkpoint_invalidate_failed (the note of 2026-12-08, J2, J3). One run at
-    a time per deployment: a second is refused journal.verify_running (409, retryable). A full run
-    starts at most once an hour per process, a placeholder: an earlier one is refused
-    journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
+    three times is counted in checkpoint_invalidate_failed and leaves a chain-unverified marker in
+    operator.token_dir, which keeps writes closed at every start until a passing full run removes it
+    (the note of 2026-12-08, J2, J3, J6). One run at a time per deployment: a second is refused
+    journal.verify_running (409, retryable). A full run starts at most once an hour per process, a
+    placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
 
     Args:
         x_request_id (str | Unset):
