@@ -11728,6 +11728,11 @@ async fn the_admin_operations_answer_the_admin_role_alone() {
             "/v2/web/users/alice/deletion/close",
             Some(json!({ "outcome": "deleted" })),
         ),
+        (
+            "POST",
+            "/v2/web/users/alice/enable",
+            Some(json!({ "reason": "back" })),
+        ),
     ] {
         for call in [Call::auth(&agent), web_call(&web)] {
             let call = match &body {
@@ -11869,6 +11874,45 @@ async fn the_admin_operations_answer_the_admin_role_alone() {
     assert_eq!(disabled["keys_cut_off"], 1, "{disabled}");
     let (status, _, _) = send(&rig.router, "GET", "/v2/whoami", web_call(&web)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "the session ended");
+    // The enable is its own widening act: taken at once in a tenant that
+    // has had one admin person, and refused by name for a person who is not
+    // disabled (ADR-0097, note of 2026-12-08, E1, E3).
+    let (status, _, enabled) = send(
+        &rig.router,
+        "POST",
+        "/v2/web/users/alice/enable",
+        Call::auth(&rig.admin)
+            .idem("enable-1")
+            .body(json!({ "reason": "back from leave", "relink_back": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{enabled}");
+    assert_eq!(enabled["state"], "effective", "{enabled}");
+    assert_eq!(enabled["relink_back"], json!([]), "{enabled}");
+    let (status, _, refused) = send(
+        &rig.router,
+        "POST",
+        "/v2/web/users/alice/enable",
+        Call::auth(&rig.admin)
+            .idem("enable-2")
+            .body(json!({ "reason": "again" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_envelope(&refused, "request.validation");
+    assert_eq!(
+        refused["error"]["details"]["reason"], "person_not_disabled",
+        "{refused}"
+    );
+    let again = rig.signed_in("alice@example.com", "alice", false).await;
+    let (status, _, _) = send(
+        &rig.router,
+        "GET",
+        "/v2/whoami",
+        web_call(&credential(&again, "web")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "alice signs in again");
     drop_db(&rig.db_name).await;
 }
 

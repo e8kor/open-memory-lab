@@ -1513,6 +1513,17 @@ pub struct Relinked {
     pub relink: Relink,
 }
 
+/// `POST /v2/web/users/{user}/enable`'s answer (openapi.yaml
+/// `UserEnabled`; ADR-0097, note of 2026-12-08, E1, E5).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct UserEnabled {
+    pub act_id: String,
+    pub state: String,
+    pub journal_seq: i64,
+    #[serde(default)]
+    pub relink_back: Vec<Relink>,
+}
+
 /// `POST /v2/web/notices/{notice}/keys/{key}/keep`'s answer.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct KeyKept {
@@ -4540,6 +4551,35 @@ impl<T: Transport> Client<T> {
         self.post(
             call,
             format!("/v2/web/users/{}/relink-keys", encode(user)),
+            idempotency_key,
+            &body,
+        )
+        .await
+    }
+
+    /// `POST /v2/web/users/{user}/enable {reason, relink_back}`: a disabled
+    /// person who is not an admin signs in again, by a widening act; with
+    /// `relink_back` the keys an earlier re-link passed from them go back,
+    /// each holder's by a re-link they accept (ADR-0097, note of
+    /// 2026-12-08, E1, E5).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn enable_web_user(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        user: &str,
+        reason: &str,
+        relink_back: bool,
+    ) -> Result<UserEnabled, Error> {
+        let mut body = serde_json::json!({ "relink_back": relink_back });
+        if !reason.is_empty() {
+            body["reason"] = serde_json::json!(reason);
+        }
+        self.post(
+            call,
+            format!("/v2/web/users/{}/enable", encode(user)),
             idempotency_key,
             &body,
         )

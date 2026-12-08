@@ -1048,6 +1048,11 @@ where
                 }
             }
             _ if !took_effect => {}
+            // A declined `sole_admin` enable disables the person again
+            // (d10; the note of 2026-12-08, E1).
+            AdminActKind::EnableUser => {
+                self.enable_undo(admin, act, undo.decline_id, links).await?;
+            }
             AdminActKind::AddGrant => {
                 let Some(key) = live else { return Ok(()) };
                 let held = self
@@ -1675,6 +1680,18 @@ where
                 .expect("the act's own link")
         };
         match act.act {
+            // The person read again after the chain head: one enabled, or
+            // made an admin person, since the act is not enabled by it
+            // (ADR-0097, note of 2026-12-08, E4).
+            AdminActKind::EnableUser => {
+                if let Some(change) = self.enable_changed(tenant_id, act).await? {
+                    return Err(AppError::Relink(crate::types::RelinkRefusal::ChangedSince(
+                        change,
+                    )));
+                }
+                let prev = last(links);
+                self.enable_effect(admin, act, &prev, links).await?;
+            }
             AdminActKind::IssueKey | AdminActKind::AddGrant => {
                 let key_id = key_id.ok_or_else(|| {
                     AppError::StoredResponse(format!("admin act {} names no key", act.act_id))

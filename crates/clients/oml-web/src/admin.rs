@@ -48,7 +48,13 @@ pub const PEOPLE_ACTIONS: &[&str] = &[
 ];
 
 /// The users page's acts (ADR-0068 d5, d6, d8).
-pub const USERS_ACTIONS: &[&str] = &["set_quota", "disable_user", "close_deletion", "relink_keys"];
+pub const USERS_ACTIONS: &[&str] = &[
+    "set_quota",
+    "disable_user",
+    "close_deletion",
+    "relink_keys",
+    "enable_user",
+];
 
 /// The quotas `POST /v2/web/users/{user}/quota` takes (ADR-0068 d5). The
 /// route takes no `text_bytes` or `writes_per_month`, which the account's
@@ -472,6 +478,13 @@ fn users_notice(fields: &Fields) -> Option<&'static str> {
         "relink_waits" => Some(
             "The keys pass once the named successor accepts in their To do and a second admin person confirms the act.",
         ),
+        "enabled" => Some(
+            "Enabled: the person signs in again. Keys a re-link passed stay with their successor.",
+        ),
+        "enabled_back" => Some(
+            "Enabled: the person signs in again. The keys pass back once the person accepts in their To do.",
+        ),
+        "enable_waits" => Some("The enable waits on another admin person."),
         _ => None,
     }
 }
@@ -541,15 +554,28 @@ pub async fn users_page(
             _ => "",
         };
         // A disabled person's keys pass on their own act (S2): the API
-        // refuses a person with no covered key by name.
+        // refuses a person with no covered key by name. The person is
+        // enabled by an act of its own, which offers the re-link back
+        // (ADR-0097, note of 2026-12-08, E1, E5).
         let disable = if u.disabled {
-            form(
-                USERS_PATH,
-                "relink_keys",
-                &csrf,
-                &hidden("user", &u.user),
-                "Pass linked keys",
-                false,
+            format!(
+                "{}{}",
+                form(
+                    USERS_PATH,
+                    "relink_keys",
+                    &csrf,
+                    &hidden("user", &u.user),
+                    "Pass linked keys",
+                    false,
+                ),
+                form(
+                    USERS_PATH,
+                    "enable_user",
+                    &csrf,
+                    &hidden("user", &u.user),
+                    "Enable",
+                    false,
+                )
             )
         } else {
             form(
@@ -666,6 +692,33 @@ fn user_confirmation(session: &Session, action: &str, user: &str, persons: &[&st
     page(session, "Confirm", USERS_PATH, None, &body)
 }
 
+/// The confirmation of enabling a disabled person, which records nothing:
+/// the consequence in words, the reason, and the offer to pass back the
+/// keys a re-link passed from the person (ADR-0097, note of 2026-12-08, E1,
+/// E5).
+fn enable_confirmation(session: &Session, user: &str) -> Response {
+    let mut body = format!(
+        r#"<h1>Enable {}?</h1><p class="oml-consequence">The person signs in again. Enabling waits on another admin person, except in a tenant that has only had one admin person.</p><p class="desc">Keys a re-link passed to a successor stay with that successor. Passing them back asks the person to accept them in their own To do, and each linked key pauses until the person rotates it. Keys the disable cut off stay cut off.</p>"#,
+        short(user)
+    );
+    body.push_str(&form(
+        USERS_PATH,
+        "enable_user",
+        &session.csrf(),
+        &format!(
+            r#"{}{}<label class="oml-check"><input type="checkbox" name="relink_back" value="yes"> Pass back the keys a re-link passed from this person</label>{}{}"#,
+            hidden("user", user),
+            input("reason", "Reason", "", true),
+            hidden("confirm", "yes"),
+            acts::nonce_field()
+        ),
+        "Enable the person",
+        true,
+    ));
+    let _ = write!(body, r#"<p><a href="{USERS_PATH}">Keep them disabled</a></p>"#);
+    page(session, "Confirm", USERS_PATH, None, &body)
+}
+
 /// Whether `user` is a name under the creation grammar, the API's own.
 fn is_user(user: &str) -> bool {
     let b = user.as_bytes();
@@ -693,6 +746,7 @@ pub async fn users_act(
         USERS_ACTIONS,
         |a, n| match a {
             "set_quota" => matches!(n, "user" | "quota" | "limit" | "reason"),
+            "enable_user" => matches!(n, "user" | "confirm" | "reason" | "relink_back"),
             _ => matches!(n, "user" | "confirm" | "successor" | "reason"),
         },
         &calls,
@@ -704,7 +758,11 @@ pub async fn users_act(
         return acts::invalid("user names a person", &calls);
     };
     // Disabling and closing are confirmed first, and fail closed: nothing
-    // acts without the confirmation's own field.
+    // acts without the confirmation's own field. An enable names no
+    // successor, so its confirmation lists no person.
+    if action == "enable_user" && !yes(&fields, "confirm") {
+        return enable_confirmation(&session, user);
+    }
     if action != "set_quota" && !yes(&fields, "confirm") {
         // The live persons a successor is chosen from (S9).
         let credential = session.credential(Capacity::Admin);
@@ -792,6 +850,25 @@ pub async fn users_act(
             .relink_web_user_keys(&call, &key, user, successor, reason.unwrap_or_default())
             .await
             .map(|r| relink_done(Some(&r.relink), "passed")),
+        ("enable_user", _) => web
+            .api
+            .enable_web_user(
+                &call,
+                &key,
+                user,
+                reason.unwrap_or_default(),
+                yes(&fields, "relink_back"),
+            )
+            .await
+            .map(|e| {
+                if e.state == "pending_confirmation" {
+                    "enable_waits".to_owned()
+                } else if e.relink_back.is_empty() {
+                    "enabled".to_owned()
+                } else {
+                    "enabled_back".to_owned()
+                }
+            }),
         _ => web
             .api
             .close_web_deletion_relinking(&call, &key, user, successor, reason.unwrap_or_default())

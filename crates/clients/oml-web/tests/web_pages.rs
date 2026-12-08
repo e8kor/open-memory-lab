@@ -3942,6 +3942,71 @@ async fn disabling_a_person_is_confirmed_first_and_nothing_acts_until_it_is() {
     assert!(!page.contains("<h1>Keys</h1>"), "her session ended: {page}");
 }
 
+/// A disabled person's row offers Enable; its confirmation records
+/// nothing, asks the reason and offers the re-link back, and the confirmed
+/// enable lets the person sign in again (ADR-0097, note of 2026-12-08, E1,
+/// E5).
+#[tokio::test]
+async fn enabling_a_person_is_confirmed_first_and_offers_the_relink_back() {
+    let rig = rig().await;
+    let _alice = signed_in(&rig, "sub-1", EMAIL).await;
+    rig.allow("boss@example.com", "boss", true).await;
+    let admin = signed_in(&rig, "sub-boss", "boss@example.com").await;
+    let (status, _, body) = act(
+        &rig,
+        &admin,
+        "/web/admin/users",
+        &[
+            ("action", "disable_user"),
+            ("user", "alice"),
+            ("confirm", "yes"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let (_, _, page) = send(&rig.router, get("/web/admin/users", Some(&admin))).await;
+    assert!(
+        page.contains(r#"name="action" value="enable_user""#),
+        "{page}"
+    );
+    let head = rig.head().await;
+    let (status, _, page) = act(
+        &rig,
+        &admin,
+        "/web/admin/users",
+        &[("action", "enable_user"), ("user", "alice")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("<h1>Enable alice?</h1>"), "{page}");
+    assert!(page.contains(r#"name="relink_back" value="yes""#), "{page}");
+    assert!(
+        page.contains("Pass back the keys a re-link passed from this person"),
+        "{page}"
+    );
+    assert_eq!(rig.head().await, head, "the confirmation records nothing");
+    let (status, headers, body) = act(
+        &rig,
+        &admin,
+        "/web/admin/users",
+        &[
+            ("action", "enable_user"),
+            ("user", "alice"),
+            ("reason", "back from leave"),
+            ("relink_back", "yes"),
+            ("confirm", "yes"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    // The test tenant has had one admin person, so the enable takes effect
+    // at once, marked (d10); alice holds no key a re-link passed.
+    assert_eq!(headers[header::LOCATION], "/web/admin/users?done=enabled");
+    let cookie = signed_in(&rig, "sub-1", EMAIL).await;
+    let (_, _, page) = send(&rig.router, get("/web/keys", Some(&cookie))).await;
+    assert!(page.contains("<h1>Keys</h1>"), "she signs in again: {page}");
+}
+
 #[tokio::test]
 async fn the_start_page_shows_a_credential_once_and_carries_its_one_script() {
     let rig = rig().await;

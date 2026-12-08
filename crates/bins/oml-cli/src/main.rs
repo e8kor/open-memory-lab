@@ -1549,6 +1549,23 @@ enum WebCommand {
         #[arg(long)]
         reason: String,
     },
+    /// Enable a disabled person who is not an admin: their entries sign in
+    /// again; journals web.user_enabled. Widening: it waits on a second
+    /// admin person, who confirms with oml admin confirm <act>, except in a
+    /// tenant that has only had one admin person. The keys a re-link passed
+    /// from the person stay with their successor unless --relink-back.
+    Enable {
+        /// The person's user name.
+        user: String,
+        /// Why; scanned and journalled with the act.
+        #[arg(long)]
+        reason: String,
+        /// Pass back the keys an earlier re-link passed from the person;
+        /// the person accepts on the console's To do page, and a second
+        /// admin person confirms with oml admin confirm <act>.
+        #[arg(long)]
+        relink_back: bool,
+    },
     /// List the tenant's allowed emails.
     List,
 }
@@ -7080,6 +7097,26 @@ fn run_web(cli: &Cli, stored: &Credentials, command: &WebCommand) -> Result<Exit
                 println!("{}", relink_line(&result["relink"]));
             }
         }
+        WebCommand::Enable {
+            user,
+            reason,
+            relink_back,
+        } => {
+            let body = json!({ "reason": reason, "relink_back": relink_back });
+            let (_, result) = client.post(
+                &format!("/v2/web/users/{}/enable", segment(user)?),
+                &body,
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&result);
+            } else {
+                println!("{}", enable_line(user, &result));
+                for relink in result["relink_back"].as_array().into_iter().flatten() {
+                    println!("{}", relink_line(relink));
+                }
+            }
+        }
         WebCommand::List => {
             let mut items: Vec<Value> = Vec::new();
             let mut path = "/v2/web/emails".to_owned();
@@ -7101,6 +7138,19 @@ fn run_web(cli: &Cli, stored: &Credentials, command: &WebCommand) -> Result<Exit
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// One line for an `enable_user` act's answer (ADR-0097, note of
+/// 2026-12-08, E1): enabled, or waiting on a second admin person.
+fn enable_line(user: &str, result: &Value) -> String {
+    let act = result["act_id"].as_str().unwrap_or("?");
+    if result["state"] == "pending_confirmation" {
+        format!(
+            "enabling {user} waits on a second admin person: oml admin confirm {act} --reason <why>"
+        )
+    } else {
+        format!("enabled {user}; they sign in again, and keys a re-link passed stay with their successor")
+    }
 }
 
 /// One line for a `relink_keys` act's answer (ADR-0097, amendment of

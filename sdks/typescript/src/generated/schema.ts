@@ -1750,6 +1750,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/web/users/{user}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enable a disabled person who is not an admin, so they sign in again.
+         * @description Requires: admin key role (ADR-0097, note of 2026-12-08, E1 to E5). One enable_user act, widening: it takes effect at once under sole_admin, marked (200), and otherwise waits (202) on a second admin person, who confirms it at POST /v2/admin/acts/{act}/confirm. In the commit it takes effect the person's entries sign in again (web.user_enabled) and a pending re-link of them is declined. A re-link in force stays: the keys stay with their successor. With relink_back true, the same commit begins, for each person who holds keys an earlier re-link passed from this person, a relink_keys act passing them back, widening, which a second admin person confirms (marked under sole_admin) and the enabled person accepts from their own console session; relink_back lists those acts, empty while the enable waits. The keys the disable cut off on universe stay cut off: each is lifted by its own act. Refused, journalling nothing, with request.validation: a person who is not disabled (details.reason person_not_disabled), an admin person (admin_person), a person whose own deletion request closed their account (deletion_closed), and an enable of them pending already (enable_pending); a name no entry holds is access.not_found. reason is required outside sole_admin, scanned and journalled with the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since v0.9.2.
+         */
+        post: operations["enableWebUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/web/session/end": {
         parameters: {
             query?: never;
@@ -2968,6 +2988,16 @@ export interface components {
             /** @description The user keys issued through a linked key, which count as no person from the re-link. */
             uncounted: number;
         } | null;
+        /** @description What POST /v2/web/users/{user}/enable did (ADR-0097, note of 2026-12-08, E1, E5): the enable_user act, its state, the seq of its last event, and the re-links back it began, empty while it waits. Since v0.9.2. */
+        UserEnabled: {
+            /** Format: uuid */
+            act_id: string;
+            /** @enum {string} */
+            state: "effective" | "pending_confirmation";
+            journal_seq: number;
+            /** @description The relink_keys acts passing keys back to the person, one for each person who holds keys an earlier re-link passed from them; each waits on the person's acceptance. */
+            relink_back: components["schemas"]["Relink"][];
+        };
         /** @description One admin act (ADR-0097 d2): the confirm screen of d23 reads target (the key's role, principal, used_by, the root's person as user, and principal_names_person where the principal spells a person's name) and grants. Since v0.8.6. */
         AdminAct: {
             /** Format: uuid */
@@ -11433,6 +11463,71 @@ export interface operations {
                     "application/json": {
                         relink: components["schemas"]["Relink"];
                     };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    enableWebUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+                /** @description Claims an idempotency record (key_id, workspace, idem_key) before side effects. On the provider ring the workspace component is the RESOLVED target — the body's workspace, else the key's default_workspace (ADR-0039 d7); for supersede the workspace component is the fixed nil value (ADR-0025 d10), and the record is looked up after step 1 of the supersede rule and before step 2, so a committed supersession always replays, and claimed only after step 2 passes. The request digest is SHA-256 over the RFC 8785 JSON of {method, route, path_params, body} (docs/api/http-api.md, Idempotency). Replay of the same request returns the stored response with header Idempotency-Replay: true; the same key with a different request digest is refused (idempotency.digest_mismatch). A committed record is retained for at least 24 hours — the replay-window setting may only raise that floor — and after it expires the same key is processed as a fresh request (expiry-then-reprocess is documented behavior, not a defect). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The disabled person's user name. */
+                user: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "reason": "rhea is back from leave",
+                 *       "relink_back": true
+                 *     }
+                 */
+                "application/json": {
+                    reason?: string;
+                    /**
+                     * @description Pass back the keys an earlier re-link passed from this person, each holder's by a relink_keys act the person accepts.
+                     * @default false
+                     */
+                    relink_back?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The person is enabled at once, under sole_admin. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserEnabled"];
+                };
+            };
+            /** @description The enable waits on a second admin person. */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserEnabled"];
                 };
             };
             403: components["responses"]["Forbidden"];
