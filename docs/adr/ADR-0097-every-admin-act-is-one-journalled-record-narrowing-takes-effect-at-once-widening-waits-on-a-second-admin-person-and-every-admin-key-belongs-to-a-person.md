@@ -2131,4 +2131,11 @@ confirmation**.
   which fills exactly those rows from it and no other. *Not built:* the lake writer's staging of the
   table and the rebuild itself, which ADR-0090 designs and this build does not have; the table is
   what they read. *Rejected:* re-running the backfill at the rebuild (F9), for the reasons above.
+- **F13 — A superseded re-link act moves no key (data-11, re-review of #614).** A `relink_keys` act
+  stays `effective` after a later act supersedes it: a re-link back (E5) or a second re-link. The
+  guard's re-link branch admits only an act begun after the key's last re-link (`relinked_seq`) and
+  its last reversal (`relink_window_until`). The one exception is F6's undo: where the key's re-link
+  in force is a re-link back whose enable is declined, the update may cite the act that re-link
+  back superseded, which names the re-link back's successor as its person and its person as its
+  successor.
 

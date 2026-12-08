@@ -30,7 +30,11 @@
 --     key the act lists as linked, on an act in effect (effective or
 --     confirmed) folded at or before the update's seq, which names the key's
 --     old person as relinked_from, and whose disable, where it was taken with
---     one, was not settled reversed (data-9);
+--     one, was not settled reversed (data-9); the act must be newer than the
+--     key's last re-link (relinked_seq) and last reversal
+--     (relink_window_until), so a superseded act moves nothing, except where
+--     the key's re-link in force is a re-link back whose enable was declined
+--     and the act cited is the one it superseded, F6's undo (data-11);
 --   * a reversal's return: the update clears the re-link and moves the link
 --     back to the root of relinked_from, where the re-link's act was taken
 --     in the commit of a disable_admin act whose settlement recorded
@@ -151,6 +155,24 @@ BEGIN
                       AND a.act = 'relink_keys'
                       AND a.state IN ('effective', 'confirmed')
                       AND a.seq <= NEW.relinked_seq
+                      -- An act newer than the key's last re-link and its
+                      -- last reversal, so a superseded act moves nothing,
+                      -- except the undo of a re-link back in the commit of
+                      -- its declined enable, which cites the act the re-link
+                      -- back superseded (data-11, F6, F13).
+                      AND (a.seq > COALESCE(OLD.relinked_seq, 0)
+                               AND a.seq > COALESCE(OLD.relink_window_until, 0)
+                           OR EXISTS (
+                               SELECT 1 FROM admin_acts b
+                                 JOIN admin_acts e ON e.tenant_id = b.tenant_id
+                                  AND e.id::text = b.target ->> 'enable_act_id'
+                                WHERE b.tenant_id = OLD.tenant_id
+                                  AND b.id = OLD.relinked_act_id
+                                  AND b.act = 'relink_keys'
+                                  AND b.target ->> 'back' = 'true'
+                                  AND b.target ->> 'person' = a.target ->> 'successor'
+                                  AND b.target ->> 'successor' = a.target ->> 'person'
+                                  AND e.act = 'enable_user' AND e.state = 'declined'))
                       AND a.target ->> 'person' = NEW.relinked_from
                       AND a.target -> 'linked' ? OLD.id::text
                       AND OLD.linked_user_id = (

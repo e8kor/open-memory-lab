@@ -614,3 +614,77 @@ async fn the_link_guard_moves_only_a_key_its_act_lists_and_never_after_a_reversa
     drop(conn);
     drop_db(&db).await;
 }
+
+/// data-11: a re-link act a later one superseded moves the key no more. After
+/// a re-link back, citing the first act again is refused; only the undo of
+/// that re-link back, in the commit of its declined enable, cites it.
+#[tokio::test]
+async fn the_link_guard_refuses_a_superseded_relink_act_except_for_a_declined_enables_undo() {
+    let db = db_name("guard_superseded");
+    if !mint_database(&db).await {
+        return;
+    }
+    let (mut conn, tenant, roots, key) = guarded(&db).await;
+    let [(rhea, _), (alice, _), _] = roots;
+    let (first, back, enable) = (
+        Uuid::from_u128(0xAF1),
+        Uuid::from_u128(0xAF2),
+        Uuid::from_u128(0xAF3),
+    );
+    act_row(
+        &mut conn,
+        tenant,
+        first,
+        "relink_keys",
+        "effective",
+        serde_json::json!({ "person": "rhea", "successor": "alice",
+                            "linked": [key.to_string()] }),
+        10,
+    )
+    .await;
+    relink_to(&mut conn, key, alice, "rhea", first, 11)
+        .await
+        .expect("the first re-link");
+    act_row(
+        &mut conn,
+        tenant,
+        enable,
+        "enable_user",
+        "effective",
+        serde_json::json!({ "user": "rhea", "relink_back": true }),
+        20,
+    )
+    .await;
+    act_row(
+        &mut conn,
+        tenant,
+        back,
+        "relink_keys",
+        "confirmed",
+        serde_json::json!({ "person": "alice", "successor": "rhea", "back": true,
+                            "linked": [key.to_string()],
+                            "enable_act_id": enable.to_string() }),
+        21,
+    )
+    .await;
+    relink_to(&mut conn, key, rhea, "alice", back, 22)
+        .await
+        .expect("the re-link back");
+    assert!(
+        relink_to(&mut conn, key, alice, "rhea", first, 30)
+            .await
+            .is_err(),
+        "refused: the first act was superseded by the re-link back"
+    );
+    sqlx::query("UPDATE admin_acts SET state = 'declined' WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant)
+        .bind(enable)
+        .execute(&mut conn)
+        .await
+        .expect("the enable declined");
+    relink_to(&mut conn, key, alice, "rhea", first, 31)
+        .await
+        .expect("the declined enable's undo cites the first act");
+    drop(conn);
+    drop_db(&db).await;
+}
