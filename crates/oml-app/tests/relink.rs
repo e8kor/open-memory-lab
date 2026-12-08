@@ -586,11 +586,25 @@ async fn a_declined_relink_leaves_the_keys_refused_as_n14_and_n19_say() {
 /// Seals one event on the tenant's head and commits it with `fold`: a state
 /// no use case of this build reaches, built beneath them through the store.
 async fn seal_onto(r: &Rig, event_type: &str, payload: Value, fold: MetadataFold) -> u64 {
+    seal_onto_store(r.store.clone(), r.tenant(), event_type, payload, fold).await
+}
+
+/// [`seal_onto`] on a store handle it owns, so a racing commit can run it.
+async fn seal_onto_store(
+    store: MemStore,
+    tenant: Uuid,
+    event_type: &str,
+    payload: Value,
+    fold: MetadataFold,
+) -> u64 {
     static FIXTURE: AtomicU64 = AtomicU64::new(0);
-    let events = r.journal().await;
+    let events = store
+        .events_range(tenant, 1, 100_000)
+        .await
+        .expect("journal");
     let last = events.last().expect("a chain");
     let draft = EventDraft {
-        tenant_id: r.tenant(),
+        tenant_id: tenant,
         event_id: Uuid::from_u128(
             0x5E11_0000 + u128::from(FIXTURE.fetch_add(1, Ordering::Relaxed)),
         ),
@@ -603,7 +617,7 @@ async fn seal_onto(r: &Rig, event_type: &str, payload: Value, fold: MetadataFold
     let envelope = next_envelope(Some(last), draft).expect("a lawful draft");
     let event = sign(envelope, &SigningKey::from_bytes(&TEST_SEED)).expect("signing");
     let seq = event.envelope.seq;
-    r.store
+    store
         .commit(CommitRequest {
             outbox: OutboxRow {
                 event_id: event.envelope.event_id,
@@ -1643,4 +1657,515 @@ async fn an_acceptance_reads_the_successors_standing_after_the_chain_head() {
         root_of(&r.key(key.key_id).await),
         Some(root(&r, "rhea").await)
     );
+}
+
+// -- The enable (ADR-0097, note of 2026-12-08, E1 to E5) ----------------------
+
+impl Rig {
+    async fn enable(
+        &self,
+        actor: &str,
+        user: &str,
+        reason: Option<&str>,
+        relink_back: bool,
+    ) -> Result<oml_app::app::UserEnabled, AppError> {
+        let session = self.session(actor, Capacity::Admin).await;
+        self.app
+            .enable_web_user(&session, &name(user), reason, relink_back)
+            .await
+    }
+
+    /// Whether every entry of `user` is disabled.
+    async fn disabled(&self, user: &str) -> bool {
+        self.store
+            .web_entry_by_email(&entry_req(user, false).email.digest())
+            .await
+            .expect("a read")
+            .expect("the entry")
+            .disabled_at
+            .is_some()
+    }
+}
+
+/// Enabling a person who is not an admin gives their sign-in back and leaves
+/// the re-link in force: the key stays with the successor, re-linked from
+/// the person (item 7, decided by the operator, 2026-12-08).
+#[tokio::test]
+async fn enabling_a_person_who_is_not_an_admin_leaves_the_relink_in_force() {
+    let (r, key) = sole().await;
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    assert!(r.disabled("rhea").await);
+    let enabled = r
+        .enable("alice", "rhea", Some("back from leave"), false)
+        .await
+        .expect("enabled");
+    assert_eq!(enabled.state, AdminActState::Effective);
+    assert!(enabled.relink_back.is_empty());
+    assert!(!r.disabled("rhea").await, "rhea signs in again");
+    let record = r.key(key.key_id).await;
+    assert_eq!(root_of(&record), Some(root(&r, "alice").await));
+    assert_eq!(
+        record.relinked.map(|k| k.from),
+        Some(name("rhea")),
+        "the re-link stays in force"
+    );
+}
+
+/// The enable is widening: outside `sole_admin` it waits on a second admin
+/// person, its actor confirms nothing, and it requires a reason (E1).
+#[tokio::test]
+async fn an_enable_is_widening_and_waits_on_a_second_admin_person() {
+    let (r, _) = two().await;
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    let before = r.journal().await.len();
+    let err = r.enable("alice", "rhea", None, false).await.unwrap_err();
+    assert!(matches!(err, AppError::AdminActReasonRequired), "{err:?}");
+    assert_eq!(r.journal().await.len(), before, "nothing journalled");
+    let enabled = r
+        .enable("alice", "rhea", Some("back from leave"), false)
+        .await
+        .expect("asked");
+    assert_eq!(enabled.state, AdminActState::PendingConfirmation);
+    let act = r.last_act("enable_user").await;
+    assert_eq!(act.class(), AdminActClass::Widening);
+    assert!(!act.sole_admin);
+    assert!(r.disabled("rhea").await, "nothing applied while it waits");
+    let alice = r.session("alice", Capacity::Admin).await;
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&alice), act.act_id, Some("me"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::AdminAct(AdminActRefusal::OwnAct)),
+        "{err:?}"
+    );
+    let bob = r.session("bob", Capacity::Admin).await;
+    let done = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("welcome back"))
+        .await
+        .expect("bob confirms");
+    assert_eq!(done.state, AdminActState::Confirmed);
+    assert!(!r.disabled("rhea").await);
+    let events = r.journal().await;
+    let enabled_event = events
+        .iter()
+        .rev()
+        .find(|e| e.envelope.event_type == event_types::WEB_USER_ENABLED)
+        .expect("web.user_enabled");
+    assert_eq!(
+        enabled_event.envelope.payload["act_id"],
+        act.act_id.to_string()
+    );
+}
+
+/// Under `sole_admin` the enable takes effect at once, marked, with no
+/// reason required (d10, d26).
+#[tokio::test]
+async fn an_enable_under_sole_admin_takes_effect_at_once_marked() {
+    let (r, _) = sole().await;
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    let before = r.journal().await.len();
+    let enabled = r
+        .enable("alice", "rhea", None, false)
+        .await
+        .expect("enabled");
+    assert_eq!(enabled.state, AdminActState::Effective);
+    let act = r.last_act("enable_user").await;
+    assert!(act.sole_admin);
+    assert_eq!(act.class(), AdminActClass::Widening);
+    let types = types_after(&r.journal().await, before);
+    assert_eq!(types[0], event_types::ADMIN_ACT, "the act leads");
+    assert!(types.iter().any(|t| t == event_types::WEB_USER_ENABLED));
+    assert!(!r.disabled("rhea").await);
+}
+
+/// Declining an enable taken under `sole_admin` disables the person again in
+/// the decline's commit (d10).
+#[tokio::test]
+async fn a_declined_sole_admin_enable_disables_the_person_again() {
+    let (r, _) = sole().await;
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    r.enable("alice", "rhea", None, false)
+        .await
+        .expect("enabled");
+    let act = r.last_act("enable_user").await;
+    let alice = r.session("alice", Capacity::Admin).await;
+    let before = r.journal().await.len();
+    r.app
+        .decline_admin_act(Bearer::Session(&alice), act.act_id, Some("too soon"))
+        .await
+        .expect("declined");
+    assert!(r.disabled("rhea").await, "disabled again");
+    let types = types_after(&r.journal().await, before);
+    assert!(
+        types.iter().any(|t| t == event_types::WEB_USER_DISABLED),
+        "{types:?}"
+    );
+}
+
+/// The enable offers the re-link back: in its commit it begins, for the
+/// person who now holds the keys, a `relink_keys` act to the enabled
+/// person, widening, its admin step marked under `sole_admin` (E5).
+#[tokio::test]
+async fn the_enable_offers_the_relink_back_as_widening_to_the_enabled_person() {
+    let (r, key) = sole().await;
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    let enabled = r
+        .enable("alice", "rhea", None, true)
+        .await
+        .expect("enabled");
+    let [back] = enabled.relink_back.as_slice() else {
+        panic!("one re-link back: {:?}", enabled.relink_back);
+    };
+    assert_eq!(back.successor, name("rhea"));
+    assert_eq!((back.linked, back.issued), (1, 0));
+    assert_eq!(back.state, AdminActState::PendingConfirmation);
+    let act = r.last_act("relink_keys").await;
+    assert_eq!(act.act_id, back.act_id);
+    assert_eq!(act.class(), AdminActClass::Widening);
+    assert!(act.sole_admin);
+    assert_eq!(act.target["person"], "alice");
+    assert_eq!(act.target["back"], true);
+    assert_eq!(act.target["linked"], json!([key.key_id.to_string()]));
+    assert_eq!(
+        root_of(&r.key(key.key_id).await),
+        Some(root(&r, "alice").await),
+        "nothing moves before rhea accepts"
+    );
+}
+
+/// The re-link back takes effect at the enabled person's acceptance from
+/// their own session, and the key pauses until they rotate it (S4, S5).
+#[tokio::test]
+async fn the_relink_back_waits_on_the_enabled_persons_acceptance_and_pauses_the_keys() {
+    let (r, key) = sole().await;
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    let enabled = r
+        .enable("alice", "rhea", None, true)
+        .await
+        .expect("enabled");
+    let back = enabled.relink_back[0].act_id;
+    let alice = r.session("alice", Capacity::Web).await;
+    let err = r
+        .app
+        .accept_relink(Bearer::Session(&alice), back)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::Relink(RelinkRefusal::NotSuccessor)),
+        "{err:?}"
+    );
+    let rhea = r.session("rhea", Capacity::Web).await;
+    let done = r
+        .app
+        .accept_relink(Bearer::Session(&rhea), back)
+        .await
+        .expect("rhea accepts");
+    assert_eq!(done.state, AdminActState::Confirmed);
+    let record = r.key(key.key_id).await;
+    assert_eq!(root_of(&record), Some(root(&r, "rhea").await));
+    assert_eq!(
+        record.suspended.map(|s| s.cause),
+        Some(SuspensionCause::Relink),
+        "paused until rhea rotates it"
+    );
+    assert_eq!(record.relinked.map(|k| k.from), Some(name("alice")));
+}
+
+/// An enable of a person who is not disabled is refused
+/// `person_not_disabled`, journalling nothing (E3).
+#[tokio::test]
+async fn an_enable_of_a_person_not_disabled_is_refused() {
+    let (r, _) = sole().await;
+    let before = r.journal().await.len();
+    let err = r.enable("alice", "sam", None, false).await.unwrap_err();
+    assert!(
+        matches!(err, AppError::Relink(RelinkRefusal::PersonNotDisabled)),
+        "{err:?}"
+    );
+    assert_eq!(r.journal().await.len(), before);
+}
+
+/// An admin person is enabled only by a contest or a settlement:
+/// `admin_person` (E3).
+#[tokio::test]
+async fn an_enable_of_an_admin_person_is_refused() {
+    let Three { r, .. } = three().await;
+    r.disable("alice", "carol", None)
+        .await
+        .expect("carol disabled");
+    let before = r.journal().await.len();
+    let err = r
+        .enable("bob", "carol", Some("back"), false)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::Relink(RelinkRefusal::AdminPerson)),
+        "{err:?}"
+    );
+    assert_eq!(r.journal().await.len(), before);
+}
+
+/// A person whose own deletion request closed their account is not
+/// enabled: `deletion_closed` (E3, a reading).
+#[tokio::test]
+async fn an_enable_of_a_person_whose_deletion_was_closed_is_refused() {
+    let (r, _) = sole().await;
+    let web = r.session("sam", Capacity::Web).await;
+    r.app.request_web_deletion(&web).await.expect("requested");
+    let alice = r.session("alice", Capacity::Admin).await;
+    r.app
+        .close_web_deletion_relinking(&alice, &name("sam"), None, Some("as asked"))
+        .await
+        .expect("closed");
+    let before = r.journal().await.len();
+    let err = r.enable("alice", "sam", None, false).await.unwrap_err();
+    assert!(
+        matches!(err, AppError::Relink(RelinkRefusal::DeletionClosed)),
+        "{err:?}"
+    );
+    assert_eq!(r.journal().await.len(), before);
+}
+
+/// A second enable while one waits is refused `enable_pending` (E3).
+#[tokio::test]
+async fn a_second_enable_while_one_is_pending_is_refused() {
+    let (r, _) = two().await;
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    r.enable("alice", "rhea", Some("back"), false)
+        .await
+        .expect("asked");
+    let before = r.journal().await.len();
+    let err = r
+        .enable("bob", "rhea", Some("back too"), false)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::Relink(RelinkRefusal::EnablePending)),
+        "{err:?}"
+    );
+    assert_eq!(r.journal().await.len(), before);
+}
+
+/// The confirmation reads the person after the chain head (lesson (a)): a
+/// person enabled between the confirmation's authentication and its head
+/// read is seen, and the confirmation is refused `changed_since`,
+/// `target_enabled`, journalling nothing of its own (E4).
+#[tokio::test]
+async fn an_enable_confirmation_reads_the_person_after_the_chain_head() {
+    let (r, _) = two().await;
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    r.enable("alice", "rhea", Some("back"), false)
+        .await
+        .expect("asked");
+    let act = r.last_act("enable_user").await;
+    let bob = r.session("bob", Capacity::Admin).await;
+    let (store, tenant) = (r.store.clone(), r.tenant());
+    r.store.before_next_head_read(async move {
+        seal_onto_store(
+            store,
+            tenant,
+            event_types::WEB_USER_ENABLED,
+            json!({ "user": "rhea" }),
+            MetadataFold::UserEnabled { user: name("rhea") },
+        )
+        .await;
+    });
+    let before = r.journal().await.len();
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), act.act_id, Some("go"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::Relink(RelinkRefusal::ChangedSince(RelinkChange::TargetEnabled))
+        ),
+        "{err:?}"
+    );
+    assert_eq!(
+        r.journal().await.len(),
+        before + 1,
+        "only the racing commit"
+    );
+    assert_eq!(
+        r.last_act("enable_user").await.state,
+        AdminActState::PendingConfirmation
+    );
+}
+
+// -- B10: the proposer's recorded person (E6) ---------------------------------
+
+/// The keys and the fact the proposal tests read.
+struct Proposers {
+    r: Rig,
+    /// rhea's linked reviewer key, principal `rhea`.
+    first: IssuedKey,
+    /// rhea's second linked reviewer key, under another principal.
+    second: IssuedKey,
+    /// alice's own linked reviewer key.
+    alices: IssuedKey,
+    /// A fact in `crew` an agent reviewer key approved.
+    fact: Uuid,
+}
+
+/// rhea's two linked reviewer keys, alice's reviewer key and an approved
+/// fact, made while alice is the one admin person; then bob, a second admin
+/// person, who links alice's key to her; both flags eight days old.
+async fn proposers() -> Proposers {
+    let r = rig().await;
+    r.admin_person("alice").await;
+    r.person("rhea").await;
+    r.person("sam").await;
+    let first = r.linked_key("rhea", "alice").await;
+    let second = r
+        .app
+        .issue_key_with_reason(r.admin(), &person_reviewer_req("rhea-two"), Some("a key"))
+        .await
+        .expect("rhea's second key");
+    let alices = r
+        .app
+        .issue_key_with_reason(r.admin(), &person_reviewer_req("alice"), Some("a key"))
+        .await
+        .expect("alice's key");
+    let mut req = agent_req();
+    req.role = Role::Reviewer;
+    req.principal = "vera".to_owned();
+    req.grants = vec![
+        grant_on("crew", Role::Reviewer),
+        grant_on("crew", Role::Reader),
+    ];
+    let agent = r
+        .app
+        .issue_key_with_reason(r.admin(), &req, Some("an agent reviewer"))
+        .await
+        .expect("an agent reviewer");
+    let fact = held_fact(&r, "brief").await;
+    r.app
+        .post_verdict(agent.value.as_str(), fact, Verdict::Approve, None)
+        .await
+        .expect("approved");
+    r.admin_person("bob").await;
+    let bob = r.session("bob", Capacity::Admin).await;
+    for (key, user) in [(&second, "rhea"), (&alices, "alice")] {
+        r.app
+            .link_key_to_person(
+                Bearer::Session(&bob),
+                key.key_id.into(),
+                &name(user),
+                Some("the person holds this key"),
+            )
+            .await
+            .expect("linked");
+        let web = r.session(user, Capacity::Web).await;
+        r.app
+            .accept_key_link(Bearer::Session(&web), key.key_id.into())
+            .await
+            .expect("accepted");
+    }
+    r.clock.advance(8 * DAY);
+    Proposers {
+        r,
+        first,
+        second,
+        alices,
+        fact,
+    }
+}
+
+/// A ladder move rhea's linked key proposed before the re-link is ratified
+/// by alice, the successor, through a key of her own: the proposal recorded
+/// rhea as its person (S7; E6).
+#[tokio::test]
+async fn a_relinked_keys_proposal_is_ratified_by_the_successors_own_key() {
+    let Proposers { r, first, .. } = proposers().await;
+    let proposal = r
+        .app
+        .propose_transition(
+            first.value.as_str(),
+            by_name("crew"),
+            oml_app::domain::WorkspaceStatus::Protected,
+        )
+        .await
+        .expect("rhea's key proposes");
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    let alice = r.session("alice", Capacity::Admin).await;
+    let node = r
+        .app
+        .ratify_transition(
+            Bearer::Session(&alice),
+            by_name("crew"),
+            proposal.transition_id,
+        )
+        .await
+        .expect("alice's own key ratifies");
+    assert_eq!(node.status, oml_app::domain::WorkspaceStatus::Protected);
+}
+
+/// A key of the proposer's own person still ratifies nothing: rhea's second
+/// key is refused rhea's first key's proposal (d17).
+#[tokio::test]
+async fn a_same_person_ratification_is_still_refused() {
+    let Proposers {
+        r, first, second, ..
+    } = proposers().await;
+    let proposal = r
+        .app
+        .propose_transition(
+            first.value.as_str(),
+            by_name("crew"),
+            oml_app::domain::WorkspaceStatus::Protected,
+        )
+        .await
+        .expect("rhea's key proposes");
+    let err = r
+        .app
+        .ratify_transition(
+            second.value.as_str(),
+            by_name("crew"),
+            proposal.transition_id,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::RatifierSamePerson { .. }),
+        "{err:?}"
+    );
+}
+
+/// A brief edge rhea's linked key proposed before the re-link is ratified by
+/// alice's own key: the brief's R2 by person reads the recorded proposer
+/// person, rhea (E6).
+#[tokio::test]
+async fn a_brief_edge_reads_the_proposers_recorded_person() {
+    let Proposers {
+        r,
+        first,
+        alices,
+        fact,
+        ..
+    } = proposers().await;
+    let proposed = r
+        .app
+        .propose_brief_edge(
+            first.value.as_str(),
+            &oml_app::types::ProposeBriefEdge {
+                artifact_id: fact,
+                workspace: by_name("crew"),
+                reason: None,
+            },
+            None,
+        )
+        .await
+        .expect("rhea's key proposes");
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    let ratified = r
+        .app
+        .ratify_brief_edge(alices.value.as_str(), proposed.proposal.edge_id, None)
+        .await
+        .expect("alice's own key ratifies");
+    assert!(ratified.journal_seq.is_some());
 }

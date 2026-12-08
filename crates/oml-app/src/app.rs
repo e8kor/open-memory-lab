@@ -13,6 +13,7 @@ pub mod busy;
 pub use against_admin::{Freeze, OPERATOR_PRINCIPAL, OPERATOR_SETTLE_AFTER_US, UpgradeSweep};
 pub use root_reach::{RootReachSweep, UserRootWriters};
 mod emails;
+mod enable;
 mod export_policy;
 mod exports;
 mod federation;
@@ -72,6 +73,7 @@ pub use pages::{
 };
 pub use public::{PublicNodeStats, PublicStats};
 pub use release_todo::{RELEASE_TODO_MAX, ReleaseTodo, UnreleasedRow};
+pub use enable::UserEnabled;
 pub use relink::RelinkSummary;
 pub use rescan::{
     RESCAN_MAX_EVENTS, RescanHit, RescanReport, STRANDED_SKILLS_NAMED, StrandedSkill,

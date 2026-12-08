@@ -6647,6 +6647,14 @@ pub enum RelinkRefusal {
     OwnProposal,
     /// A knowledge verdict by a user key that counts as no person (S1(c)).
     CountsAsNoPerson,
+    /// An enable of an admin person, whom only a contest or a reversed
+    /// settlement enables (the note of 2026-12-08, E3).
+    AdminPerson,
+    /// An enable of a person whose last disable closed their own deletion
+    /// request (E3, a reading).
+    DeletionClosed,
+    /// A second enable of a person while one is pending (E3).
+    EnablePending,
 }
 
 /// What moved since a re-link was taken (S4, S7): `details.detail`.
@@ -6693,6 +6701,9 @@ impl RelinkRefusal {
             RelinkRefusal::NotKeyManager => "not_key_manager",
             RelinkRefusal::OwnProposal => "own_proposal",
             RelinkRefusal::CountsAsNoPerson => "counts_as_no_person",
+            RelinkRefusal::AdminPerson => "admin_person",
+            RelinkRefusal::DeletionClosed => "deletion_closed",
+            RelinkRefusal::EnablePending => "enable_pending",
         }
     }
 
@@ -6719,7 +6730,10 @@ impl RelinkRefusal {
             | RelinkRefusal::SuccessorIsTarget => Some("successor"),
             RelinkRefusal::PersonNotDisabled
             | RelinkRefusal::NoLinkedKeys
-            | RelinkRefusal::RelinkPending => Some("user"),
+            | RelinkRefusal::RelinkPending
+            | RelinkRefusal::AdminPerson
+            | RelinkRefusal::DeletionClosed
+            | RelinkRefusal::EnablePending => Some("user"),
             RelinkRefusal::ChangedSince(_) => Some("act"),
             _ => None,
         }
@@ -6742,7 +6756,7 @@ impl RelinkRefusal {
             RelinkRefusal::SuccessorDisabled => "the successor is disabled or removed",
             RelinkRefusal::SuccessorIsTarget => "the successor is the disabled person",
             RelinkRefusal::PersonNotDisabled => {
-                "a re-link on its own passes the keys of a disabled person only"
+                "the person is not disabled: a re-link on its own passes a disabled person's keys, and an enable enables a disabled person"
             }
             RelinkRefusal::NoLinkedKeys => "the person has no key a re-link covers",
             RelinkRefusal::RelinkPending => "a re-link of this person is pending already",
@@ -6762,6 +6776,13 @@ impl RelinkRefusal {
             RelinkRefusal::CountsAsNoPerson => {
                 "a user key issued through a re-linked key before the re-link counts as no person and approves nothing"
             }
+            RelinkRefusal::AdminPerson => {
+                "an admin person is enabled only by a contest or a reversed settlement"
+            }
+            RelinkRefusal::DeletionClosed => {
+                "the person's own deletion request closed their account; they sign up again under a new root"
+            }
+            RelinkRefusal::EnablePending => "an enable of this person is pending already",
         }
     }
 }
