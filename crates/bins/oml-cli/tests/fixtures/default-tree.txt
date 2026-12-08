@@ -153,7 +153,7 @@ semver v1.0.28
 serde v1.0.229
 serde_core v1.0.229
 serde_derive v1.0.229
-serde_json v1.0.154
+serde_json v1.0.157
 serde_spanned v0.6.9
 sha2 v0.10.9
 sha2 v0.11.1
