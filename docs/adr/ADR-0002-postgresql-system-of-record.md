@@ -589,3 +589,55 @@ took the readings below, each **taken by the fix lane, for operator confirmation
   --journal-key` refuses, before any call, a server URL that is not `https` unless its host is a
   loopback address (`localhost`, `127.0.0.0/8`, `::1`), naming `insecure_server`; and it follows no
   redirect: a `3xx` answer is refused naming the redirect, and the host it names is never called.
+
+#### Note of 2026-12-08: a break's undeleted checkpoint survives a restart, and the operator token goes only to the server named (taken by the fix lane, for operator confirmation)
+
+The re-verification of #613 found two more defects (journal-6, #615; journal-7, #616). The fix
+lane took the readings below, each **taken by the fix lane, for operator confirmation**.
+
+- **J6 — A marker outside the database keeps writes closed across a restart (journal-6).** J3's
+  state lived in process memory only: a crash, an OOM kill, a systemd restart, the deployer or a
+  reboot erased it, and the next start trusted the surviving row and reopened writes over the
+  break; a database writer restoring a deleted row had the same effect, even after a delete that
+  succeeded, since the deleted row is validly signed by the lead (journal-8). Now every check that
+  finds a break, at a start, in d7g's check before a rotation or in a run on the running server,
+  writes one marker for that tenant outside the database before it deletes the row above the
+  break, whether or not that delete then succeeds, `<operator.token_dir>/<tenant
+  id>.chain_unverified`, mode 0600 in the 0700 directory beside `deployment.token`, holding the
+  tenant id and the break's seq; the log names the tenant alone (`journal_unverified_marker_written`),
+  never the path or the file's text.
+  - **Every start reads the markers before it opens writes.** Any marker keeps writes closed
+    through d7f's one state with cause `fork_check_failed` and detail `chain_unverified`, so the
+    header, the refusals, the banner and `/readyz`'s `journal_chain` give d7k's `chain_unverified`
+    sentence; the start's fork check fails naming the markers, and it signs no name. A marker
+    whose tenant the start does not find, as a removed `tenants` row leaves it, is named
+    (`journal_unverified_marker`, `known: false`) and closes writes like any other: the absence of
+    the tenant proves nothing (J1's reasoning). A directory the start cannot read closes writes
+    too, named `journal_unverified_markers_unread`. A start with no `operator.token_dir` writes
+    and reads no marker.
+  - **Only a passing full run removes them.** A run with `full: true` that passes, `oml doctor
+    --journal-key --full`'s, removes the marker of every tenant whose chain it verified; a run
+    that is not full, or that fails, removes none. A marker naming no tenant the run verified
+    stays: the operator removes it by hand once the tenant's removal is known to be intended. The
+    run reopens no writes: they reopen at the next start, which finds no marker, as d7j says.
+  - **A marker that cannot be written** is logged `journal_unverified_marker_unwritten` (error,
+    the tenant and the I/O error's kind) and counted on the status route; one d7g's check could not
+    write is logged alone, since that start is refused and closed already. Writes are closed already for the process,
+    by the break; the restart would forget it, so the operator does not restart, fixes
+    `operator.token_dir`, and runs `oml doctor --journal-key --full` again.
+  - **Doctor.** The status route's `checkpoints` gains `markers` (on disk now), `markers_unknown`
+    (of those, naming no tenant the server holds), `markers_unread` and `marker_unwritten` (this
+    process). `oml doctor --journal-key` prints `critical journal.unverified_marker`, `critical
+    journal.unverified_marker_unknown`, `critical journal.unverified_marker_unread` and `critical
+    journal.unverified_marker_unwritten`, and fails while any is non-zero.
+  - *Alternative, not taken:* a marker row in the database, which the database fault that made
+    the delete fail, or a writer restoring the row, would defeat; and a forced full check at each
+    start with a marker in place of closed writes, which reopens writes when the stored chain has
+    been restored around the break by the same writer.
+- **J7 — Every operator token goes only to the server named (journal-7).** J5 held the deployment
+  token to `Client::operator`; `oml operator settle` and `oml operator recover` sent the
+  per-tenant operator token through the default client, which follows redirects with the header
+  attached and allows plain `http` to a remote host. Every CLI call that carries an operator
+  token now goes through `Client::operator`: no redirect is followed, and a server that is not
+  `https` and not loopback is refused `insecure_server` before any call. The client's operator
+  calls refuse to send a token from any other client.

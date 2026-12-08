@@ -2579,7 +2579,10 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     token_dir,
                 },
         } => {
-            let client = resolve_url(cli, &stored)?;
+            // The operator token goes only to the server named, over https
+            // or on loopback, and follows no redirect (ADR-0002, the note of
+            // 2026-12-08, J7).
+            let client = Client::operator(resolve_url(cli, &stored)?.server().to_owned())?;
             let tenant = uuid::Uuid::parse_str(tenant)
                 .map_err(|_| CliError::local(format!("{tenant:?} is not a tenant id")))?;
             let token = operator_token(token_dir, tenant)?;
@@ -2628,7 +2631,10 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     token_dir,
                 },
         } => {
-            let client = resolve_url(cli, &stored)?;
+            // The operator token goes only to the server named, over https
+            // or on loopback, and follows no redirect (ADR-0002, the note of
+            // 2026-12-08, J7).
+            let client = Client::operator(resolve_url(cli, &stored)?.server().to_owned())?;
             let tenant = uuid::Uuid::parse_str(tenant)
                 .map_err(|_| CliError::local(format!("{tenant:?} is not a tenant id")))?;
             let token = operator_token(token_dir, tenant)?;

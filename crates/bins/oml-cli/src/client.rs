@@ -58,6 +58,9 @@ pub struct Client {
     agent: ureq::Agent,
     server: String,
     key: Option<String>,
+    /// Built by [`Client::operator`]: the one client that sends an operator
+    /// token (the note of 2026-12-08 on ADR-0002, J5, J7).
+    operator: bool,
 }
 
 impl Client {
@@ -93,14 +96,16 @@ impl Client {
             agent,
             server: server.trim_end_matches('/').to_owned(),
             key,
+            operator: false,
         }
     }
 
-    /// The client of the deployment token's routes (ADR-0002 d7i; the
-    /// note of 2026-12-08 on ADR-0002, J5): it follows no redirect, so the
-    /// token reaches only the server named, and it refuses a server that is
-    /// not `https` unless its host is a loopback address, so the token never
-    /// crosses a network in clear.
+    /// The client of every call that carries an operator token, the
+    /// deployment token's routes and the per-tenant host verbs alike
+    /// (ADR-0002 d7i; ADR-0097 d19; the note of 2026-12-08 on ADR-0002, J5,
+    /// J7): it follows no redirect, so the token reaches only the server
+    /// named, and it refuses a server that is not `https` unless its host is
+    /// a loopback address, so the token never crosses a network in clear.
     ///
     /// # Errors
     ///
@@ -110,7 +115,7 @@ impl Client {
         let server = server.trim_end_matches('/').to_owned();
         if !secure_or_loopback(&server) {
             return Err(CliError::local(format!(
-                "insecure_server: {server} is neither https nor a loopback address, so the deployment token is not sent to it; name the server by its https URL, or run on its host against http://127.0.0.1:<port>"
+                "insecure_server: {server} is neither https nor a loopback address, so the operator token is not sent to it; name the server by its https URL, or run on its host against http://127.0.0.1:<port>"
             )));
         }
         let timeout = Duration::from_secs(30);
@@ -124,6 +129,7 @@ impl Client {
             agent,
             server,
             key: None,
+            operator: true,
         })
     }
 
@@ -340,6 +346,19 @@ impl Client {
         Ok(request.send_json(body.clone()))
     }
 
+    /// An operator token leaves only through [`Client::operator`]'s client
+    /// (the note of 2026-12-08 on ADR-0002, J7): any other refuses before
+    /// it sends.
+    fn operator_only(&self) -> Result<(), CliError> {
+        if self.operator {
+            Ok(())
+        } else {
+            Err(CliError::local(
+                "an operator token is sent only by the operator client, which follows no redirect and refuses plain http to a remote host (Client::operator)",
+            ))
+        }
+    }
+
     /// POST a JSON body to the operator's host route with `token` as its
     /// `OML-Operator-Token` and no key (ADR-0097 d19): the route refuses
     /// any `Authorization` header.
@@ -349,6 +368,7 @@ impl Client {
         body: &Value,
         token: &str,
     ) -> Result<(u16, Value), CliError> {
+        self.operator_only()?;
         let request = self
             .agent
             .post(&format!("{}{path}", self.server))
@@ -360,6 +380,7 @@ impl Client {
     /// no key (ADR-0002 d7i): the journal-key routes refuse any
     /// `Authorization` header.
     pub fn get_operator(&self, path: &str, token: &str) -> Result<(u16, Value), CliError> {
+        self.operator_only()?;
         let request = self
             .agent
             .get(&format!("{}{path}", self.server))
@@ -690,6 +711,23 @@ mod tests {
                 .expect("an answer");
         });
         assert_eq!(agent, format!("oml-cli/{version} hook/session-start"));
+    }
+
+    /// The note of 2026-12-08 on ADR-0002, J7: a client not built by
+    /// `Client::operator` sends no operator token: it refuses before any
+    /// request, so no call path can carry one through the default client.
+    #[test]
+    fn a_client_not_built_for_operator_tokens_refuses_to_send_one() {
+        let client = Client::new("http://127.0.0.1:9".to_owned(), None);
+        for refused in [
+            client.post_operator("/v2/operator/x", &serde_json::json!({}), "omlop_t"),
+            client.get_operator("/v2/operator/x", "omlop_t"),
+        ] {
+            let Err(CliError::Local(why)) = refused else {
+                panic!("refused before any request");
+            };
+            assert!(why.contains("operator client"), "{why}");
+        }
     }
 
     /// The note of 2026-12-08 on ADR-0002, J5: the deployment token's
