@@ -219,6 +219,6 @@ branch that reserved later renumbers.
 | migration | 0095 | `main` |  | memory approver person | used |
 | migration | 0096 | `main` |  | claim key state probe | used |
 | migration | 0097 | `main` |  | usage daily test runs | used |
-| migration | 0098 | `bulk092/integrate` |  | reserved for v0.9.2 successor re-link lane (#603) | reserved |
+| migration | 0098 | `bulk092/integrate` |  | relinked keys | used |
 | migration | 0099 | `bulk092/integrate` |  | journal verified | used |
-| migration | 0100 | `bulk092/integrate` |  | reserved for v0.9.2 follow-up lane: proposer person on ladder moves and edges (B10) | reserved |
+| migration | 0100 | `bulk092/integrate` |  | proposer person | used |
