@@ -7,7 +7,8 @@
 //! to the journal-key routes.
 //!
 //! A row is trusted only when its signature verifies under the lead's key,
-//! or under `journal.previous_public_key` below the rotation that retires it;
+//! or under `journal.previous_public_key` below the rotation that retires it
+//! and over an event that key signed;
 //! its seq is at most the head's; and the stored event at its seq hashes to
 //! its `head_hash`. Any other row is ignored, named in the log, and costs a
 //! full check. A check that finds a chain failing at seq `s` deletes the
@@ -38,6 +39,10 @@ pub const CHECKPOINT_EVERY: u64 = 100_000;
 /// How often a tenant's long check logs `journal_verify_progress`: a
 /// placeholder (ADR-0002 d7j).
 pub const PROGRESS_EVERY: Duration = Duration::from_secs(10);
+
+/// How many times a check tries to delete the row above a break it found
+/// before it names the failure (ADR-0002 d7j; the note of 2026-12-08, J3).
+const INVALIDATE_TRIES: u32 = 3;
 
 /// The events one read pages.
 const PAGE: usize = 1024;
@@ -133,6 +138,13 @@ pub struct TenantCheck {
     pub former_names: Vec<String>,
     pub former_count: usize,
     pub write_failures: u64,
+    /// A break was found and the row at or above it could not be deleted
+    /// (d7j): the next start would trust that row.
+    pub invalidate_failed: bool,
+    /// The row a deferring check would write, and whether it replaces
+    /// the stored one: the caller writes it with [`ChainVerifier::write`]
+    /// once it knows it keeps it (the note of 2026-12-08, J4).
+    pub pending: Option<(JournalCheckpoint, bool)>,
     pub ms: u128,
     pub result: Result<ChainHead, ChainFailure>,
 }
@@ -144,6 +156,8 @@ pub struct ChainVerifier<'a> {
     previous: Option<VerifyingKey>,
     names_map: String,
     every: u64,
+    on_break: Option<&'a (dyn Fn() + Send + Sync)>,
+    defer: bool,
 }
 
 fn break_seq(error: &VerifyError, window_first: u64) -> u64 {
@@ -177,7 +191,19 @@ impl<'a> ChainVerifier<'a> {
             previous,
             names_map: names_map_digest(),
             every: CHECKPOINT_EVERY,
+            on_break: None,
+            defer: false,
         }
+    }
+
+    /// Calls `on_break` the moment a check finds a failing chain, before
+    /// it deletes the row above the break and before the caller checks the
+    /// next tenant: the running server closes writes there (ADR-0002 d7j;
+    /// the note of 2026-12-08, J2).
+    #[must_use]
+    pub fn on_break(mut self, on_break: &'a (dyn Fn() + Send + Sync)) -> Self {
+        self.on_break = Some(on_break);
+        self
     }
 
     /// Checkpoints every `every` events in place of [`CHECKPOINT_EVERY`].
@@ -185,6 +211,27 @@ impl<'a> ChainVerifier<'a> {
     pub fn every(mut self, every: u64) -> Self {
         self.every = every.max(1);
         self
+    }
+
+    /// Writes no row: each check keeps the last row it would write in
+    /// [`TenantCheck::pending`], for d7g's check before a rotation, whose
+    /// start may yet be refused `journal_key_changed` and then writes none.
+    /// A break's delete is not deferred: a row kept above it would be
+    /// trusted by the next start (B5 as the note of 2026-12-08, J4, amends
+    /// it).
+    #[must_use]
+    pub fn deferring(mut self) -> Self {
+        self.defer = true;
+        self
+    }
+
+    /// Writes `row`, or keeps it pending when the verifier defers.
+    async fn record(&self, check: &mut TenantCheck, row: JournalCheckpoint, replace: bool) {
+        if self.defer {
+            check.pending = Some((row, replace));
+        } else if !self.write(&row, replace).await {
+            check.write_failures += 1;
+        }
     }
 
     /// The running map's digest in place of [`names_map_digest`], as a
@@ -219,12 +266,17 @@ impl<'a> ChainVerifier<'a> {
     ) -> Result<Result<SignedEnvelope, &'static str>, String> {
         let message = checkpoint_message(row.tenant_id, row.seq, &row.head_hash, &row.names_map);
         let sig = Signature::from_bytes(&row.sig);
+        let mut by_previous = None;
         if self.signing.verifying_key().verify(&message, &sig).is_err() {
             let Some(previous) = self.previous.filter(|p| p.verify(&message, &sig).is_ok()) else {
                 return Ok(Err("signature_unknown"));
             };
             // A retired key vouches for nothing it did not sign: only below
-            // the rotation that names it as old.
+            // the rotation that names it as old, and only over an event it
+            // signed. A chain that holds no such rotation, as every tenant
+            // created after it, or one whose rotation row was edited out of
+            // the index, trusts no row it signed (the note of 2026-12-08,
+            // J1).
             let previous_hex = hex(previous.as_bytes());
             let retired_at = rotations.iter().find(|r| {
                 r.envelope
@@ -233,9 +285,10 @@ impl<'a> ChainVerifier<'a> {
                     .and_then(Value::as_str)
                     == Some(previous_hex.as_str())
             });
-            if retired_at.is_some_and(|r| row.seq >= r.envelope.seq) {
+            if !retired_at.is_some_and(|r| row.seq < r.envelope.seq) {
                 return Ok(Err("retired_key"));
             }
+            by_previous = Some(previous);
         }
         if row.seq > head.seq {
             return Ok(Err("beyond_head"));
@@ -249,6 +302,9 @@ impl<'a> ChainVerifier<'a> {
             .find(|e| e.envelope.seq == row.seq);
         match event {
             Some(event) if Sha256Hash::digest(&event.signed_bytes).0 == row.head_hash => {
+                if by_previous.is_some_and(|p| p.verify(&event.signed_bytes, &event.sig).is_err()) {
+                    return Ok(Err("retired_key"));
+                }
                 Ok(Ok(event))
             }
             _ => Ok(Err("hash_mismatch")),
@@ -257,7 +313,7 @@ impl<'a> ChainVerifier<'a> {
 
     /// Writes `row`, logging `journal_checkpoint_write_failed` when it
     /// cannot: nothing else changes, and the next check verifies more.
-    async fn write(&self, row: &JournalCheckpoint, replace: bool) -> bool {
+    pub async fn write(&self, row: &JournalCheckpoint, replace: bool) -> bool {
         match self.store.write_journal_checkpoint(row, replace).await {
             Ok(_) => true,
             Err(e) => {
@@ -297,6 +353,8 @@ impl<'a> ChainVerifier<'a> {
             former_names: Vec::new(),
             former_count: 0,
             write_failures: 0,
+            invalidate_failed: false,
+            pending: None,
             ms: 0,
             result: Err(ChainFailure::NoChain),
         };
@@ -306,19 +364,14 @@ impl<'a> ChainVerifier<'a> {
             Err(ChainFailure::NoChain) => Some(1),
             _ => None,
         };
-        if let Some(from) = delete_from
-            && let Err(e) = self
-                .store
-                .delete_journal_checkpoint_from(tenant, from)
-                .await
+        if delete_from.is_some()
+            && let Some(on_break) = self.on_break
         {
-            tracing::warn!(
-                event = "journal_checkpoint_write_failed",
-                tenant = %tenant,
-                seq = from,
-                error = %e,
-                "the checkpoint above a failing event could not be deleted; the check's failure stands (ADR-0002 d7j)"
-            );
+            on_break();
+        }
+        if let Some(from) = delete_from {
+            check.pending = None;
+            check.invalidate_failed = !self.invalidate(tenant, from).await;
         }
         check.ms = started.elapsed().as_millis();
         tracing::info!(
@@ -332,6 +385,37 @@ impl<'a> ChainVerifier<'a> {
             "a tenant's chain checked (ADR-0002 d7j)"
         );
         check
+    }
+
+    /// Deletes `tenant`'s row at `from` or above, at the finding of a break
+    /// there, tried [`INVALIDATE_TRIES`] times. A delete that still fails
+    /// logs `journal_checkpoint_invalidate_failed` and answers false: the
+    /// row survives, and the next start would trust it and skip the break,
+    /// so doctor names it critical (ADR-0002 d7j; the note of 2026-12-08,
+    /// J3).
+    async fn invalidate(&self, tenant: Uuid, from: u64) -> bool {
+        let mut last = String::new();
+        for attempt in 0..INVALIDATE_TRIES {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(100 << attempt)).await;
+            }
+            match self
+                .store
+                .delete_journal_checkpoint_from(tenant, from)
+                .await
+            {
+                Ok(_) => return true,
+                Err(e) => last = e.to_string(),
+            }
+        }
+        tracing::error!(
+            event = "journal_checkpoint_invalidate_failed",
+            tenant = %tenant,
+            seq = from,
+            error = %last,
+            "the checkpoint at or above a failing event could not be deleted, and the next start would trust it and skip the break: writes stay closed; do not restart; fix the database fault and run oml doctor --journal-key --full again, which deletes it (ADR-0002 d7j)"
+        );
+        false
     }
 
     #[allow(
@@ -504,9 +588,7 @@ impl<'a> ChainVerifier<'a> {
             verified = end;
             if end.seq < head.seq {
                 let row = self.checkpoint_row(&end, &names_for(check));
-                if !self.write(&row, replace).await {
-                    check.write_failures += 1;
-                }
+                self.record(check, row, replace).await;
             }
             carried = window.pop();
         }
@@ -517,9 +599,7 @@ impl<'a> ChainVerifier<'a> {
             });
         }
         let row = self.checkpoint_row(&head, &names_for(check));
-        if !self.write(&row, replace).await {
-            check.write_failures += 1;
-        }
+        self.record(check, row, replace).await;
         Ok(head)
     }
 }
@@ -554,6 +634,8 @@ pub struct CheckpointStats {
     pub ignored: BTreeMap<&'static str, u64>,
     pub behind: u64,
     pub write_failed: u64,
+    /// Rows above a break the start found that it could not delete (J3).
+    pub invalidate_failed: u64,
 }
 
 impl CheckpointStats {
@@ -565,6 +647,7 @@ impl CheckpointStats {
         }
         self.behind = self.behind.max(check.behind);
         self.write_failed += check.write_failures;
+        self.invalidate_failed += u64::from(check.invalidate_failed);
     }
 
     /// The counts as the status route answers them.
@@ -574,6 +657,7 @@ impl CheckpointStats {
             "ignored": self.ignored,
             "behind": self.behind,
             "write_failed": self.write_failed,
+            "invalidate_failed": self.invalidate_failed,
         })
     }
 }
@@ -709,7 +793,12 @@ impl LeadJournalVerifier {
         self
     }
 
-    async fn run_inner(&self, request: RunRequest, progress: Arc<RunProgress>) -> RunOutcome {
+    async fn run_inner(
+        &self,
+        request: RunRequest,
+        progress: Arc<RunProgress>,
+        on_break: Arc<dyn Fn() + Send + Sync>,
+    ) -> RunOutcome {
         let lead = self.signing.verifying_key();
         let failed = |detail: &str, break_found: bool| RunOutcome::Failed {
             detail: detail.to_owned(),
@@ -742,8 +831,9 @@ impl LeadJournalVerifier {
             }
         };
         progress.total.store(tenants.len() as u64, Ordering::SeqCst);
-        let verifier =
-            ChainVerifier::new(&self.store, &self.signing, self.previous).every(self.every);
+        let verifier = ChainVerifier::new(&self.store, &self.signing, self.previous)
+            .every(self.every)
+            .on_break(&*on_break);
         let keys = KeySet::new(vec![lead]);
         let started = Instant::now();
         let (mut broke, mut unread, mut events) = (false, false, 0_u64);
@@ -752,6 +842,9 @@ impl LeadJournalVerifier {
                 .check_tenant(*tenant, &keys, request.full, Some(&progress))
                 .await;
             events += check.events;
+            if check.invalidate_failed {
+                progress.invalidate_failed.fetch_add(1, Ordering::SeqCst);
+            }
             match &check.result {
                 Ok(_) => {
                     progress.verified.fetch_add(1, Ordering::SeqCst);
@@ -812,7 +905,8 @@ impl JournalVerifier for LeadJournalVerifier {
         &'a self,
         request: RunRequest,
         progress: Arc<RunProgress>,
+        on_break: Arc<dyn Fn() + Send + Sync>,
     ) -> Pin<Box<dyn Future<Output = RunOutcome> + Send + 'a>> {
-        Box::pin(self.run_inner(request, progress))
+        Box::pin(self.run_inner(request, progress, on_break))
     }
 }

@@ -9,13 +9,15 @@
 //! the key in force, and writes each verified tenant's checkpoint; it seals
 //! nothing on any chain, journals nothing, and runs while writes are closed.
 //! A run that finds an event that does not verify closes writes through the
-//! one writes-open state, with the detail `chain_unverified` (d7j). The
+//! one writes-open state, with the detail `chain_unverified` (d7j), at the
+//! moment it finds it, before it checks the next tenant (the note of
+//! 2026-12-08 on ADR-0002, J2). The
 //! answers carry counts only: tenant ids go to the lead's log alone.
 
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -120,12 +122,14 @@ pub struct RunRequest {
 }
 
 /// A run's counts as it goes: the chains it will verify, those verified,
-/// and the events verified.
+/// the events verified, and the rows above a break it could not delete
+/// (the note of 2026-12-08 on ADR-0002, J3).
 #[derive(Debug, Default)]
 pub struct RunProgress {
     pub total: AtomicU64,
     pub verified: AtomicU64,
     pub events: AtomicU64,
+    pub invalidate_failed: AtomicU64,
 }
 
 /// How a run ended.
@@ -149,11 +153,15 @@ pub trait JournalVerifier: Send + Sync {
     /// rotated_at_start, refused}, checkpoints}`.
     fn status(&self) -> Value;
 
-    /// One run over every tenant's chain, counting into `progress`.
+    /// One run over every tenant's chain, counting into `progress`, and
+    /// calling `on_break` the moment a chain is found failing, before the
+    /// next tenant's check, which closes writes (ADR-0002 d7j; the note of
+    /// 2026-12-08, J2).
     fn run<'a>(
         &'a self,
         request: RunRequest,
         progress: Arc<RunProgress>,
+        on_break: Arc<dyn Fn() + Send + Sync>,
     ) -> Pin<Box<dyn Future<Output = RunOutcome> + Send + 'a>>;
 }
 
@@ -185,6 +193,7 @@ impl Run {
                 "verified": self.progress.verified.load(Ordering::SeqCst),
             },
             "events_verified": self.progress.events.load(Ordering::SeqCst),
+            "checkpoint_invalidate_failed": self.progress.invalidate_failed.load(Ordering::SeqCst),
             "detail": detail,
         })
     }
@@ -403,14 +412,29 @@ where
                 full: sent.full,
             };
             let task_run = Arc::clone(&run);
-            let state = st.clone();
+            // Writes close once, at the first break the run finds (J2).
+            let on_break: Arc<dyn Fn() + Send + Sync> = {
+                let state = st.clone();
+                let closed = AtomicBool::new(false);
+                Arc::new(move || {
+                    if !closed.swap(true, Ordering::SeqCst) {
+                        state.close_writes_chain_unverified();
+                    }
+                })
+            };
             tokio::spawn(async move {
-                let outcome = verifier.run(request, Arc::clone(&task_run.progress)).await;
+                let outcome = verifier
+                    .run(
+                        request,
+                        Arc::clone(&task_run.progress),
+                        Arc::clone(&on_break),
+                    )
+                    .await;
                 if let RunOutcome::Failed {
                     break_found: true, ..
                 } = &outcome
                 {
-                    state.close_writes_chain_unverified();
+                    on_break();
                 }
                 if let Ok(mut slot) = task_run.outcome.lock() {
                     *slot = Some(outcome);

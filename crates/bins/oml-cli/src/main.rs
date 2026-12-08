@@ -4241,7 +4241,10 @@ fn run_journal_key_doctor(
         )
     })?;
     let token = oml_cli::journal_preflight::deployment_token(dir)?;
-    let client = resolve_url(cli, stored)?;
+    // The deployment token goes only to the server named, over https or on
+    // loopback, and follows no redirect (ADR-0002, the note of 2026-12-08,
+    // J5).
+    let client = Client::operator(resolve_url(cli, stored)?.server().to_owned())?;
     let ok =
         oml_cli::journal_preflight::run(&client, &token, rotation.as_ref(), args.full, cli.json)?;
     Ok(if ok {
