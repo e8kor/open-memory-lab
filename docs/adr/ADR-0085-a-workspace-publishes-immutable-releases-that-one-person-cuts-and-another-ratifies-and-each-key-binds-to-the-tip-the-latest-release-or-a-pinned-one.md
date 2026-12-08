@@ -1450,3 +1450,14 @@ default successor, its events, notice and surfaces, are specified in ADR-0097's 
   - *Rejected:* keeping R4 on the issuer at issuance after the re-link, under which an agent key the
     departed person issued never reads at `tip` again whoever manages it, against the operator's
     "regains tip only if the successor's standing allows".
+
+## Note of 2026-12-08: a proposal keeps its proposer's person (B10 of #603; decided by the operator on 2026-12-08)
+
+R8's successor may ratify, through a key of their own, a ladder move or an edge a re-linked key
+proposed before the re-link (ADR-0097 S7). **Decided by the operator, 2026-12-08:** the
+proposer's person is recorded at the proposal, as a release candidate's `proposer_person` is
+(d12), and every same-person check reads that recorded value, so the successor's own key is not
+the departed proposer's person and ratifies, while a key of the proposer's own person is still
+refused and the re-linked key itself still settles nothing it started (`own_proposal`). The
+columns, events, checks and the backfill of earlier rows are specified in ADR-0097's note of
+2026-12-08 (E6, E7).

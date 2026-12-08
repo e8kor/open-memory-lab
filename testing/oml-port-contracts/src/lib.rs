@@ -4771,6 +4771,9 @@ pub fn pending_transition(
         ratifier_key_id: None,
         // Set to the proposal's event instant by `ChainRig::propose_transition`.
         proposed_at: ChainRig::at(0),
+        // The proposer's person the store keeps as committed (ADR-0097, note
+        // of 2026-12-08, E6).
+        proposer_person: oml_app::domain::name::Name::parse("rhea").ok(),
     }
 }
 
@@ -8827,6 +8830,7 @@ impl EdgeWorld {
             proposer_principal: self.proposer.principal.clone(),
             ratifier_key_id: None,
             created_at: ChainRig::at(self.rig.n + 1),
+            proposer_person: oml_app::domain::name::Name::parse("rhea").ok(),
         }
     }
 
@@ -9669,6 +9673,7 @@ pub async fn a_brief_edge_folds_pending_and_its_ratification_records_the_ratifie
         ratifier_key_id: None,
         created_at: ChainRig::at(world.rig.n + 1),
         ratified_seq: None,
+        proposer_person: oml_app::domain::name::Name::parse("rhea").ok(),
     };
     world
         .rig

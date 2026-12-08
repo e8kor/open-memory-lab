@@ -151,6 +151,32 @@ where
         tenant_id: Uuid,
         person: &Name,
     ) -> Result<Covered, AppError> {
+        self.relink_covered_where(tenant_id, person, |_| true).await
+    }
+
+    /// The keys a re-link back from `holder` to `person` covers now
+    /// (ADR-0097, note of 2026-12-08, E5): of the keys a re-link of `holder`
+    /// would cover, those whose re-link in force passed them from `person`.
+    pub(crate) async fn relink_back_covered(
+        &self,
+        tenant_id: Uuid,
+        holder: &Name,
+        person: &Name,
+    ) -> Result<Covered, AppError> {
+        self.relink_covered_where(tenant_id, holder, |k| {
+            k.relinked.as_ref().is_some_and(|r| &r.from == person)
+        })
+        .await
+    }
+
+    /// [`Self::relink_covered`], keeping only the linked and issued keys
+    /// `keep` admits, and walking the user keys from those linked keys.
+    async fn relink_covered_where(
+        &self,
+        tenant_id: Uuid,
+        person: &Name,
+        keep: impl Fn(&KeyRecord) -> bool,
+    ) -> Result<Covered, AppError> {
         let now = self.clock.now();
         let mut covered = Covered::default();
         if let Some(root) = self.signup_root(tenant_id, person).await? {
@@ -159,7 +185,7 @@ where
                 .web_linked_keys(tenant_id, root)
                 .await?
                 .into_iter()
-                .filter(|k| linked_to(k, root, &now))
+                .filter(|k| linked_to(k, root, &now) && keep(k))
                 .collect();
         }
         covered.issued = self
@@ -167,7 +193,7 @@ where
             .web_keys_of_issuer_person(tenant_id, person)
             .await?
             .into_iter()
-            .filter(|k| issued_key(k, &now))
+            .filter(|k| issued_key(k, &now) && keep(k))
             .collect();
         let mut frontier: Vec<Uuid> = covered.linked.iter().map(|k| k.key_id).collect();
         let mut seen: BTreeSet<Uuid> = frontier.iter().copied().collect();
@@ -291,30 +317,7 @@ where
             .await?;
         let mut links = Vec::new();
         if act.record.state == AdminActState::PendingConfirmation {
-            // A named successor who is not the actor is asked first: "Accept
-            // management of <n> keys from <person>" in To do (S8).
-            let mut described: Vec<Value> = covered
-                .linked
-                .iter()
-                .map(|k| describe(k, "linked", true))
-                .collect();
-            described.extend(covered.issued.iter().map(|k| describe(k, "issued", false)));
-            links.push(self.notice_link(
-                &act.event,
-                Some(act.act_id()),
-                super::notices::NoticeSpec {
-                    kind: NoticeKind::RelinkedKeys,
-                    recipients: std::iter::once(successor.clone()).collect(),
-                    detail: json!({
-                        "act_id": act.act_id().to_string(),
-                        "person": person.as_str(),
-                        "successor": successor.as_str(),
-                        "pending": true,
-                        "keys": described,
-                        "kept": [],
-                    }),
-                },
-            )?);
+            links.push(self.relink_ask(&act, &covered, person, &successor)?);
         }
         if act.record.state == AdminActState::Effective {
             links = self
@@ -328,6 +331,113 @@ where
                 .await?;
         }
         Ok(Some((act, links, covered)))
+    }
+
+    /// The ask a pending re-link writes its named successor in its own
+    /// commit, after its envelope: "Accept management of <n> keys from
+    /// <person>" in To do (S8).
+    fn relink_ask(
+        &self,
+        act: &BegunAct,
+        covered: &Covered,
+        person: &Name,
+        successor: &Name,
+    ) -> Result<(SignedEnvelope, MetadataFold), AppError> {
+        let mut described: Vec<Value> = covered
+            .linked
+            .iter()
+            .map(|k| describe(k, "linked", true))
+            .collect();
+        described.extend(covered.issued.iter().map(|k| describe(k, "issued", false)));
+        self.notice_link(
+            &act.event,
+            Some(act.act_id()),
+            super::notices::NoticeSpec {
+                kind: NoticeKind::RelinkedKeys,
+                recipients: std::iter::once(successor.clone()).collect(),
+                detail: json!({
+                    "act_id": act.act_id().to_string(),
+                    "person": person.as_str(),
+                    "successor": successor.as_str(),
+                    "pending": true,
+                    "keys": described,
+                    "kept": [],
+                }),
+            },
+        )
+    }
+
+    /// The re-link back an enable offers (ADR-0097, note of 2026-12-08,
+    /// E5): a `relink_keys` act by `actor` passing to `person` the keys an
+    /// earlier re-link passed from them to `holder`, sealed after `prev`,
+    /// with its ask to `person`, or `None` where `holder` holds none of
+    /// them now. Its successor is never its actor, so it is widening and
+    /// waits on `person`'s acceptance (S4). The enable in whose commit it is
+    /// taken has enabled `person` already, so `person`'s sign-in is not read
+    /// here: the store has not seen that commit yet.
+    pub(crate) async fn begin_relink_back(
+        &self,
+        actor: &KeyRecord,
+        holder: &Name,
+        person: &Name,
+        reason: Option<&str>,
+        prev: &SignedEnvelope,
+        enable_act: Uuid,
+    ) -> Result<Option<(BegunAct, Links, Covered)>, AppError> {
+        let tenant_id = actor.tenant_id;
+        let covered = self.relink_back_covered(tenant_id, holder, person).await?;
+        if covered.is_empty() {
+            return Ok(None);
+        }
+        if !self.relink_pending_of(tenant_id, holder).await?.is_empty() {
+            return Err(AppError::Relink(RelinkRefusal::RelinkPending));
+        }
+        let ids = |keys: &[KeyRecord]| json!(Covered::ids(keys));
+        let act = self
+            .begin_admin_act(
+                actor,
+                AdminActKind::RelinkKeys,
+                json!({
+                    "person": holder.as_str(),
+                    "successor": person.as_str(),
+                    "linked": ids(&covered.linked),
+                    "issued": ids(&covered.issued),
+                    "uncounted": ids(&covered.uncounted),
+                    "back": true,
+                    "enable_act_id": enable_act.to_string(),
+                }),
+                reason,
+                json!({}),
+                Some(prev),
+            )
+            .await?;
+        let links = vec![self.relink_ask(&act, &covered, holder, person)?];
+        Ok(Some((act, links, covered)))
+    }
+
+    /// The persons who hold, by a re-link in force, keys passed from
+    /// `person`: the successor of each effective or confirmed `relink_keys`
+    /// act whose `person` is `person` (E5).
+    pub(crate) async fn relink_holders_of(
+        &self,
+        tenant_id: Uuid,
+        person: &Name,
+    ) -> Result<Vec<Name>, AppError> {
+        let mut holders: Vec<Name> = Vec::new();
+        for act in self.journal.admin_acts(tenant_id, None).await? {
+            if act.act == AdminActKind::RelinkKeys
+                && matches!(
+                    act.state,
+                    AdminActState::Effective | AdminActState::Confirmed
+                )
+                && name_at(&act.target, "person").as_ref() == Some(person)
+                && let Some(successor) = name_at(&act.target, "successor")
+                && !holders.contains(&successor)
+            {
+                holders.push(successor);
+            }
+        }
+        Ok(holders)
     }
 
     /// The effect of `act`, sealed after `prev` (S5, S6, S8): each linked
@@ -467,7 +577,10 @@ where
                 act.act_id
             )));
         };
-        if self.person_signs_in(tenant_id, &person).await? {
+        // A re-link back passes keys from a holder who signs in, so only a
+        // re-link from a disabled person reads the person's state (E5).
+        let back = act.target.get("back") == Some(&Value::Bool(true));
+        if !back && self.person_signs_in(tenant_id, &person).await? {
             return Ok(Err(RelinkChange::TargetEnabled));
         }
         if self.signup_root(tenant_id, &successor).await?.is_none()
@@ -475,7 +588,12 @@ where
         {
             return Ok(Err(RelinkChange::SuccessorDisabled));
         }
-        let covered = self.relink_covered(tenant_id, &person).await?;
+        let covered = if back {
+            self.relink_back_covered(tenant_id, &person, &successor)
+                .await?
+        } else {
+            self.relink_covered(tenant_id, &person).await?
+        };
         if !covered.same_as(&act.target) {
             return Ok(Err(RelinkChange::KeysChanged));
         }

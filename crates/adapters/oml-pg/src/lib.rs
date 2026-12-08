@@ -2517,7 +2517,7 @@ impl PgStore {
 /// `proposed_seq` names in the same statement (ADR-0095, amendment of
 /// 2026-11-24).
 const TRANSITION_COLUMNS: &str = "id, tenant_id, workspace_id, from_status, to_status, state, \
-     proposer_key_id, proposer_principal, ratifier_key_id, \
+     proposer_key_id, proposer_principal, ratifier_key_id, proposer_person::text AS proposer_person, \
      (SELECT to_char(j.at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
         FROM journal j \
        WHERE j.tenant_id = workspace_transitions.tenant_id \
@@ -2550,7 +2550,16 @@ fn transition_from_row(row: &PgRow) -> Result<TransitionRecord, StoreError> {
             let at: String = row.try_get("proposed_at").map_err(backend)?;
             EventTime::parse(&at).map_err(backend)?
         },
+        proposer_person: person_column(row)?,
     })
+}
+
+/// A row's `proposer_person`, read as text: the person the proposing key
+/// counted as at the proposal, `None` for none (ADR-0097, note of
+/// 2026-12-08, E6).
+fn person_column(row: &PgRow) -> Result<Option<Name>, StoreError> {
+    let person: Option<String> = row.try_get("proposer_person").map_err(backend)?;
+    person.map(|p| Name::parse(&p).map_err(backend)).transpose()
 }
 
 fn backend<E: std::fmt::Display>(e: E) -> StoreError {
@@ -3536,7 +3545,7 @@ const KEY_COLUMNS: &str = concat!(
 /// form, as a memory's does.
 const CLAIM_EDGE_COLUMNS: &str = "e.id, e.tenant_id, e.src_artifact_id, e.dst_artifact_id, \
      e.label, e.state, e.proposer_key_id, k.principal AS proposer_principal, \
-     e.ratifier_key_id, \
+     e.ratifier_key_id, e.proposer_person::text AS proposer_person, \
      to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS created_at_signed";
 
@@ -3564,6 +3573,7 @@ fn claim_edge_from_row(row: &PgRow) -> Result<ClaimEdgeRecord, StoreError> {
         proposer_principal: row.try_get("proposer_principal").map_err(backend)?,
         ratifier_key_id: row.try_get("ratifier_key_id").map_err(backend)?,
         created_at: EventTime::parse(&created).map_err(backend)?,
+        proposer_person: person_column(row)?,
     })
 }
 
@@ -3611,6 +3621,7 @@ fn import_from_row(row: &PgRow) -> Result<oml_app::types::ImportRecord, StoreErr
 
 const BRIEF_EDGE_COLUMNS: &str = "e.id, e.tenant_id, e.artifact_id, e.workspace_id, e.state, \
      e.proposer_key_id, k.principal AS proposer_principal, e.ratifier_key_id, e.ratified_seq, \
+     e.proposer_person::text AS proposer_person, \
      to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS created_at_signed";
 
@@ -3640,6 +3651,7 @@ fn brief_edge_from_row(row: &PgRow) -> Result<BriefEdgeRecord, StoreError> {
         ratified_seq: ratified_seq
             .map(|s| u64::try_from(s).map_err(backend))
             .transpose()?,
+        proposer_person: person_column(row)?,
     })
 }
 
@@ -4691,8 +4703,8 @@ async fn propose_claim_edge(
     }
     sqlx::query(
         "INSERT INTO claim_edges (id, tenant_id, src_artifact_id, dst_artifact_id, label, \
-         state, proposer_key_id, ratifier_key_id, created_at) \
-         VALUES ($1, $2, $3, $4, $5, 'pending', $6, NULL, ($7)::timestamptz)",
+         state, proposer_key_id, ratifier_key_id, created_at, proposer_person) \
+         VALUES ($1, $2, $3, $4, $5, 'pending', $6, NULL, ($7)::timestamptz, $8)",
     )
     .bind(edge.edge_id)
     .bind(edge.tenant_id)
@@ -4701,6 +4713,7 @@ async fn propose_claim_edge(
     .bind(&edge.label)
     .bind(edge.proposer_key_id)
     .bind(at.as_str())
+    .bind(edge.proposer_person.as_ref().map(Name::as_str))
     .execute(&mut **tx)
     .await
     .map_err(backend)?;
@@ -4777,8 +4790,8 @@ async fn propose_brief_edge(
     }
     sqlx::query(
         "INSERT INTO brief_edges (id, tenant_id, artifact_id, workspace_id, state, \
-         proposer_key_id, ratifier_key_id, ratified_seq, created_at) \
-         VALUES ($1, $2, $3, $4, 'pending', $5, NULL, NULL, ($6)::timestamptz)",
+         proposer_key_id, ratifier_key_id, ratified_seq, created_at, proposer_person) \
+         VALUES ($1, $2, $3, $4, 'pending', $5, NULL, NULL, ($6)::timestamptz, $7)",
     )
     .bind(edge.edge_id)
     .bind(tenant_id)
@@ -4786,6 +4799,7 @@ async fn propose_brief_edge(
     .bind(edge.workspace_id)
     .bind(edge.proposer_key_id)
     .bind(at.as_str())
+    .bind(edge.proposer_person.as_ref().map(Name::as_str))
     .execute(&mut **tx)
     .await
     .map_err(backend)?;
@@ -6756,7 +6770,8 @@ async fn apply_fold(
             sqlx::query(
                 "INSERT INTO workspace_transitions (id, tenant_id, workspace_id, from_status, \
                  to_status, state, proposer_key_id, proposer_principal, ratifier_key_id, \
-                 proposed_seq) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                 proposed_seq, proposer_person) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             )
             .bind(p.transition_id)
             .bind(tenant_id)
@@ -6768,6 +6783,7 @@ async fn apply_fold(
             .bind(&p.proposer_principal)
             .bind(p.ratifier_key_id)
             .bind(seq)
+            .bind(p.proposer_person.as_ref().map(Name::as_str))
             .execute(&mut **tx)
             .await
             .map_err(backend)?;

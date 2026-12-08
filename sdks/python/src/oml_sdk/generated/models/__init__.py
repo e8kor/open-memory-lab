@@ -145,6 +145,7 @@ from .disable_web_user_body import DisableWebUserBody
 from .disable_web_user_response_200 import DisableWebUserResponse200
 from .document_fields import DocumentFields
 from .edge_page import EdgePage
+from .enable_web_user_body import EnableWebUserBody
 from .error_code import ErrorCode
 from .error_envelope import ErrorEnvelope
 from .error_envelope_error import ErrorEnvelopeError
@@ -587,6 +588,8 @@ from .usage_events_response_200 import UsageEventsResponse200
 from .usage_ledger import UsageLedger
 from .usage_ledger_rows_item import UsageLedgerRowsItem
 from .usage_settings import UsageSettings
+from .user_enabled import UserEnabled
+from .user_enabled_state import UserEnabledState
 from .user_page_act_body import UserPageActBody
 from .user_page_act_body_action import UserPageActBodyAction
 from .verdict_request import VerdictRequest
@@ -792,6 +795,7 @@ __all__ = (
     "DisableWebUserResponse200",
     "DocumentFields",
     "EdgePage",
+    "EnableWebUserBody",
     "ErrorCode",
     "ErrorEnvelope",
     "ErrorEnvelopeError",
@@ -1200,6 +1204,8 @@ __all__ = (
     "UsageLedger",
     "UsageLedgerRowsItem",
     "UsageSettings",
+    "UserEnabled",
+    "UserEnabledState",
     "UserPageActBody",
     "UserPageActBodyAction",
     "VerdictRequest",

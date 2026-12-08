@@ -234,6 +234,10 @@ pub enum AdminActKind {
     /// An admin's allowance of one shared workspace's export under
     /// `own_root`, whatever its `until` (d5; ADR-0084 d10).
     AllowExport,
+    /// Enabling a disabled person who holds no admin flag: their entries
+    /// sign in again (the note of 2026-12-08, E1, a reading: it restores
+    /// reach the disable cut).
+    EnableUser,
     // Consent (d7).
     /// Linking a key to a person, pending until that person accepts.
     LinkKey,
@@ -305,6 +309,7 @@ pub const ADMIN_ACT_KINDS: &[AdminActKind] = &[
     AdminActKind::WidenFederationPolicy,
     AdminActKind::WidenExportPolicy,
     AdminActKind::AllowExport,
+    AdminActKind::EnableUser,
     AdminActKind::LinkKey,
     AdminActKind::RelinkKeys,
     AdminActKind::RevokeAdminKey,
@@ -356,7 +361,8 @@ impl AdminActKind {
             | K::RotateHeldKey
             | K::WidenFederationPolicy
             | K::WidenExportPolicy
-            | K::AllowExport => AdminActClass::Widening,
+            | K::AllowExport
+            | K::EnableUser => AdminActClass::Widening,
             K::LinkKey | K::RelinkKeys => AdminActClass::Consent,
             K::RevokeAdminKey
             | K::UnflagAdmin
@@ -408,6 +414,7 @@ impl AdminActKind {
             K::WidenFederationPolicy => "widen_federation_policy",
             K::WidenExportPolicy => "widen_export_policy",
             K::AllowExport => "allow_export",
+            K::EnableUser => "enable_user",
             K::LinkKey => "link_key",
             K::RelinkKeys => "relink_keys",
             K::RevokeAdminKey => "revoke_admin_key",
@@ -563,6 +570,15 @@ mod tests {
         assert_eq!(K::WidenExportPolicy.class(), AdminActClass::Widening);
         assert_eq!(K::AllowExport.class(), AdminActClass::Widening);
         assert_eq!(K::NarrowExportPolicy.class(), AdminActClass::Narrowing);
+    }
+
+    #[test]
+    fn an_enable_is_widening_and_requires_a_reason() {
+        let k = AdminActKind::EnableUser;
+        assert_eq!(k.as_str(), "enable_user");
+        assert_eq!(k.class(), AdminActClass::Widening);
+        assert_eq!(k.class_for(None, Some("ana")), AdminActClass::Widening);
+        assert!(k.requires_reason());
     }
 
     #[test]
