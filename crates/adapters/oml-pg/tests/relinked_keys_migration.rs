@@ -386,7 +386,8 @@ async fn the_link_guard_moves_a_key_only_to_the_successor_of_a_relink_act_in_eff
     }
     let (mut conn, tenant, roots, key) = guarded(&db).await;
     let [(_, _), (alice, _), (mallory, _)] = roots;
-    let names = serde_json::json!({ "person": "rhea", "successor": "alice" });
+    let names = serde_json::json!({ "person": "rhea", "successor": "alice",
+                                    "linked": [key.to_string()] });
     let (pending, declined, ok) = (
         Uuid::from_u128(0xAC1),
         Uuid::from_u128(0xAC2),
@@ -462,6 +463,7 @@ async fn the_link_guard_returns_a_key_only_to_relinked_from_after_a_reversal() {
         "relink_keys",
         "effective",
         serde_json::json!({ "person": "rhea", "successor": "alice",
+                            "linked": [key.to_string()],
                             "disable_act_id": disable.to_string() }),
         11,
     )
@@ -473,12 +475,7 @@ async fn the_link_guard_returns_a_key_only_to_relinked_from_after_a_reversal() {
         return_to(&mut conn, key, rhea).await.is_err(),
         "refused: the disable is not reversed"
     );
-    sqlx::query("UPDATE admin_acts SET state = 'settled' WHERE tenant_id = $1 AND id = $2")
-        .bind(tenant)
-        .bind(disable)
-        .execute(&mut conn)
-        .await
-        .expect("settled reversed");
+    settle(&mut conn, tenant, disable, "reversed").await;
     assert!(
         return_to(&mut conn, key, mallory).await.is_err(),
         "refused: a root other than relinked_from's"
@@ -486,6 +483,134 @@ async fn the_link_guard_returns_a_key_only_to_relinked_from_after_a_reversal() {
     return_to(&mut conn, key, rhea)
         .await
         .expect("the return to relinked_from is admitted");
+    drop(conn);
+    drop_db(&db).await;
+}
+
+/// Settles the act `id` with `outcome` on its row, as both settlement paths
+/// fold it (data-8).
+async fn settle(conn: &mut PgConnection, tenant: Uuid, id: Uuid, outcome: &str) {
+    sqlx::query(
+        "UPDATE admin_acts SET state = 'settled', \
+                effect = effect || jsonb_build_object('outcome', $3::text) \
+          WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant)
+    .bind(id)
+    .bind(outcome)
+    .execute(&mut *conn)
+    .await
+    .expect("settled");
+}
+
+/// A disable of an admin person and the re-link taken in its commit, which
+/// moved `key` from rhea to alice: the two acts' ids.
+async fn relinked_with_a_disable(
+    conn: &mut PgConnection,
+    tenant: Uuid,
+    key: Uuid,
+    alice: Uuid,
+) -> (Uuid, Uuid) {
+    let (disable, relink) = (Uuid::from_u128(0xAE1), Uuid::from_u128(0xAE2));
+    act_row(
+        conn,
+        tenant,
+        disable,
+        "disable_admin",
+        "effective",
+        serde_json::json!({ "user": "rhea" }),
+        10,
+    )
+    .await;
+    act_row(
+        conn,
+        tenant,
+        relink,
+        "relink_keys",
+        "effective",
+        serde_json::json!({ "person": "rhea", "successor": "alice",
+                            "linked": [key.to_string()],
+                            "disable_act_id": disable.to_string() }),
+        11,
+    )
+    .await;
+    relink_to(conn, key, alice, "rhea", relink, 12)
+        .await
+        .expect("re-linked");
+    (disable, relink)
+}
+
+/// data-8: an upheld disable, settled with no confirming person as an
+/// operator's settlement is, returns no key: the guard reads the outcome
+/// the settlement recorded.
+#[tokio::test]
+async fn the_link_guard_refuses_a_return_after_an_upheld_disable() {
+    let db = db_name("guard_upheld");
+    if !mint_database(&db).await {
+        return;
+    }
+    let (mut conn, tenant, roots, key) = guarded(&db).await;
+    let [(rhea, _), (alice, _), _] = roots;
+    let (disable, _) = relinked_with_a_disable(&mut conn, tenant, key, alice).await;
+    settle(&mut conn, tenant, disable, "upheld").await;
+    assert!(
+        return_to(&mut conn, key, rhea).await.is_err(),
+        "refused: the disable was upheld"
+    );
+    drop(conn);
+    drop_db(&db).await;
+}
+
+/// data-9: a re-link act moves only a key it lists, from its person's root,
+/// and never once its disable is settled reversed: a key linked to a third
+/// person, and a key a reversal returned, are each refused.
+#[tokio::test]
+async fn the_link_guard_moves_only_a_key_its_act_lists_and_never_after_a_reversal() {
+    let db = db_name("guard_stale");
+    if !mint_database(&db).await {
+        return;
+    }
+    let (mut conn, tenant, roots, key) = guarded(&db).await;
+    let [(rhea, _), (alice, _), (mallory, _)] = roots;
+    let mallorys = Uuid::from_u128(0xA0987);
+    sqlx::query(
+        "INSERT INTO api_keys (id, tenant_id, name, role, principal, issued_seq, credential, \
+                               used_by) \
+         VALUES ($1, $2, 'mallorys-key', 'reviewer', 'mallory', 1, 'bearer', 'person')",
+    )
+    .bind(mallorys)
+    .bind(tenant)
+    .execute(&mut conn)
+    .await
+    .expect("mallory's key");
+    for sql in [
+        "UPDATE api_keys SET link_pending_user_id = $2 WHERE id = $1",
+        "UPDATE api_keys SET linked_user_id = $2, link_pending_user_id = NULL WHERE id = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(mallorys)
+            .bind(mallory)
+            .execute(&mut conn)
+            .await
+            .expect("mallory's link");
+    }
+    let (disable, relink) = relinked_with_a_disable(&mut conn, tenant, key, alice).await;
+    assert!(
+        relink_to(&mut conn, mallorys, alice, "rhea", relink, 20)
+            .await
+            .is_err(),
+        "refused: a key the act does not list, linked to another person"
+    );
+    settle(&mut conn, tenant, disable, "reversed").await;
+    return_to(&mut conn, key, rhea)
+        .await
+        .expect("the reversal returns it");
+    assert!(
+        relink_to(&mut conn, key, alice, "rhea", relink, 30)
+            .await
+            .is_err(),
+        "refused: the act's disable was reversed"
+    );
     drop(conn);
     drop_db(&db).await;
 }

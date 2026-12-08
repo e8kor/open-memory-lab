@@ -14344,7 +14344,10 @@ async fn fold_admin_act(
     let from: Vec<String> = from.iter().map(|s| (*s).to_owned()).collect();
     let moved = sqlx::query(
         "UPDATE admin_acts SET state = $3, confirmed_by_person = $4, settled_by_key_id = $5, \
-                settled_at = ($6)::timestamptz, confirm_reason = $8 \
+                settled_at = ($6)::timestamptz, confirm_reason = $8, \
+                effect = CASE WHEN $3 = 'settled' AND $9::text IS NOT NULL \
+                              THEN effect || jsonb_build_object('outcome', $9::text) \
+                              ELSE effect END \
           WHERE tenant_id = $1 AND id = $2 AND state = ANY($7) \
             AND ($3 <> 'declined' OR state = 'pending_confirmation' OR sole_admin \
                  OR target ->> 'timebox' = 'true') \
@@ -14359,6 +14362,12 @@ async fn fold_admin_act(
     .bind(at.as_str())
     .bind(&from)
     .bind(act.confirm_reason.as_deref())
+    // A settlement's outcome, which 0098's link guard reads (data-8).
+    .bind(
+        act.effect
+            .get("outcome")
+            .and_then(serde_json::Value::as_str),
+    )
     .execute(&mut **tx)
     .await
     .map_err(backend)?;

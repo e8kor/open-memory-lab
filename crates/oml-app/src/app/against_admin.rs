@@ -771,6 +771,10 @@ where
         let contested = act.state == AdminActState::Contested;
         act.state = AdminActState::Settled;
         act.confirmed_by_person = if confirm { settler } else { None };
+        // The outcome on the act's row, which migration 0098's link guard
+        // reads before a reversal returns keys (S11; the fix lane's reading
+        // F10, data-8).
+        record_outcome(&mut act, confirm);
         act.settled_by_key_id = Some(admin.key_id);
         let by = Sealer::of(&admin);
         let event = self.seal(
@@ -852,6 +856,7 @@ where
         act.state = AdminActState::Settled;
         act.confirmed_by_person = None;
         act.settled_by_key_id = None;
+        record_outcome(&mut act, confirm);
         let target = target_user(&act);
         let event = self.seal(
             prev.as_ref(),
@@ -1373,4 +1378,15 @@ where
         }
         Ok(())
     }
+}
+
+/// Records a settlement's outcome on the act, `effect.outcome`: `upheld` or
+/// `reversed`, whoever settles (ADR-0097 d8, d19; the fix lane's reading
+/// F10, data-8). The row's `confirmed_by_person` cannot tell them apart: an
+/// operator's settlement names no person either way.
+fn record_outcome(act: &mut AdminActRecord, confirm: bool) {
+    if !act.effect.is_object() {
+        act.effect = json!({});
+    }
+    act.effect["outcome"] = json!(if confirm { "upheld" } else { "reversed" });
 }

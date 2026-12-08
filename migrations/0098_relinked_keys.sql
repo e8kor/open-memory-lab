@@ -25,14 +25,16 @@
 --
 -- api_keys_link_guard (0064) admits two more changes of linked_user_id
 -- (S6, S11; the fix lane's readings F7 and F8, data-1 and data-2):
---   * a re-link: the link moves to the root of the successor of the
---     relink_keys act the update records, an act in effect (effective or
---     confirmed) folded at or before the update's seq, which names the
---     key's old person as relinked_from;
+--   * a re-link: the link moves from the root of the person of the
+--     relink_keys act the update records to the root of its successor, for a
+--     key the act lists as linked, on an act in effect (effective or
+--     confirmed) folded at or before the update's seq, which names the key's
+--     old person as relinked_from, and whose disable, where it was taken with
+--     one, was not settled reversed (data-9);
 --   * a reversal's return: the update clears the re-link and moves the link
 --     back to the root of relinked_from, where the re-link's act was taken
---     in the commit of a disable_admin act that is settled with no confirming
---     person, as a reversed settlement is.
+--     in the commit of a disable_admin act whose settlement recorded
+--     effect.outcome = reversed, written by both settlement paths (data-8).
 -- Every other change it refused, it still refuses.
 --
 -- Three indexes serve the disable's reads: a person's linked keys by
@@ -137,10 +139,10 @@ BEGIN
                         WHERE k.tenant_id = OLD.tenant_id AND k.id <> OLD.id) THEN
         RETURN NEW;
     END IF;
-    -- A re-link: an accepted link moves to the root of the successor of the
-    -- relink_keys act the update records, an act in effect folded at or
-    -- before this seq, which names the key's old person as relinked_from
-    -- (ADR-0097 S6) ...
+    -- A re-link: an accepted link moves from the root of the person of the
+    -- relink_keys act the update records to the root of its successor, for a
+    -- key the act lists as linked, on an act in effect folded at or before
+    -- this seq, whose disable was not settled reversed (ADR-0097 S6) ...
     IF OLD.linked_user_id IS NOT NULL
        AND NEW.relinked_act_id IS NOT NULL
        AND NEW.relinked_seq IS DISTINCT FROM OLD.relinked_seq
@@ -150,15 +152,26 @@ BEGIN
                       AND a.state IN ('effective', 'confirmed')
                       AND a.seq <= NEW.relinked_seq
                       AND a.target ->> 'person' = NEW.relinked_from
+                      AND a.target -> 'linked' ? OLD.id::text
+                      AND OLD.linked_user_id = (
+                          SELECT w.id FROM workspaces w
+                           WHERE w.tenant_id = OLD.tenant_id AND w.user_root
+                             AND w.name::text = a.target ->> 'person')
                       AND NEW.linked_user_id = (
                           SELECT w.id FROM workspaces w
                            WHERE w.tenant_id = OLD.tenant_id AND w.user_root
-                             AND w.name::text = a.target ->> 'successor')) THEN
+                             AND w.name::text = a.target ->> 'successor')
+                      AND NOT EXISTS (
+                          SELECT 1 FROM admin_acts d
+                           WHERE d.tenant_id = a.tenant_id
+                             AND d.id::text = a.target ->> 'disable_act_id'
+                             AND d.state = 'settled'
+                             AND d.effect ->> 'outcome' = 'reversed')) THEN
         RETURN NEW;
     END IF;
     -- ... and its return by a reversed disable, which clears it: back to the
     -- root of relinked_from, the re-link's act taken in the commit of a
-    -- disable_admin act settled with no confirming person (S11).
+    -- disable_admin act whose settlement recorded the outcome reversed (S11).
     IF OLD.linked_user_id IS NOT NULL AND OLD.relinked_act_id IS NOT NULL
        AND NEW.relinked_act_id IS NULL AND NEW.relinked_seq IS NULL
        AND NEW.relinked_from IS NULL
@@ -172,7 +185,7 @@ BEGIN
                     WHERE a.tenant_id = OLD.tenant_id AND a.id = OLD.relinked_act_id
                       AND a.act = 'relink_keys'
                       AND d.act = 'disable_admin' AND d.state = 'settled'
-                      AND d.confirmed_by_person IS NULL) THEN
+                      AND d.effect ->> 'outcome' = 'reversed') THEN
         RETURN NEW;
     END IF;
     RAISE EXCEPTION 'api_keys_link_guard: a key acts for a person only once that person accepts its link'
@@ -182,8 +195,9 @@ END $$;
 COMMENT ON FUNCTION oml_api_keys_link_guard() IS
     'Refuses an insert of api_keys with a link or a pending link; any change of issued_by; and an update that sets '
     'linked_user_id other than to NULL, from the link pending to the same root, on the bootstrap ceremony''s first '
-    'admin key while it holds no link and is its tenant''s only key, to the root of the successor of a relink_keys '
-    'act in effect that the update records with the act''s person as relinked_from, or back to the root of '
+    'admin key while it holds no link and is its tenant''s only key, from the root of the person to the root of '
+    'the successor of a relink_keys act in effect that lists the key as linked, that the update records with the '
+    'act''s person as relinked_from, and whose disable was not settled reversed, or back to the root of '
     'relinked_from in the update that clears a re-link taken with a disable_admin act settled reversed '
     '(0064, 0098; ADR-0085 d16; ADR-0097 S6, S11).';
 

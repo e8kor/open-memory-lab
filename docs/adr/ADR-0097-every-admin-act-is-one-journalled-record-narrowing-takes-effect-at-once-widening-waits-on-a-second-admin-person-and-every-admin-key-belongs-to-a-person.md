@@ -2114,4 +2114,21 @@ confirmation**.
   needs the twin's staging table this build does not have.
 - **Bottleneck register (data-5).** The disable's walk of the user keys each linked key issued
   reads by `(tenant_id, issued_by)`, indexed since migration 0098, as the two reads above it are.
+- **F10 — A settlement records its outcome (data-8, re-review of #614).** An operator's settlement
+  names no confirming person either way, so the act's row cannot tell an upheld disable from a
+  reversed one by `confirmed_by_person`. Both settlement paths record `effect.outcome`, `upheld` or
+  `reversed`, folded onto the row and journalled on the settled `admin.act` as `outcome`; F7's
+  return admits only a disable whose outcome is `reversed`.
+- **F11 — A re-link act moves only the keys it lists, and never after a reversal (data-9).** A
+  `relink_keys` act stays `effective` after a reversal returns its keys. The guard's re-link branch
+  admits a move only from the root of the act's `person`, of a key in the act's `linked` list, and
+  not where the act was taken with a disable whose outcome is `reversed`.
+- **F12 — 0100 records what it filled, and the rebuild restores from that record (data-10; refines
+  F9).** Re-running 0100's backfill at a rebuild would read each key's link as of the cut and fill
+  rows proposed after 0100, so F9's derived class did not keep d14's equality. 0100 writes one
+  `proposer_person_backfill` row per proposal it found, its value NULL included; the table is a twin
+  part, and a rebuild, after its replay, runs `oml_restore_proposer_persons()` under each tenant,
+  which fills exactly those rows from it and no other. *Not built:* the lake writer's staging of the
+  table and the rebuild itself, which ADR-0090 designs and this build does not have; the table is
+  what they read. *Rejected:* re-running the backfill at the rebuild (F9), for the reasons above.
 

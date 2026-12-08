@@ -182,7 +182,7 @@ Decided, not built.
   | `web_session_open`, `web_session_end`, `web_sessions_sweep`, `end_entry_sessions` | `web_sessions`, `web_session_credentials` | excluded | none; everyone signs in again |
   | `telemetry.rs` writers | `recall_events`, `recall_outcomes` | excluded | none; the lake's daily counts stay |
   | `align_pre_0017_statuses` | `workspaces.status`, at startup | derived | the lead runs it on the rebuilt database |
-  | migration 0100's backfill | `proposer_person` of `workspace_transitions`, `claim_edges` and `brief_edges` rows whose proposal event predates 0100 (row added 2026-12-08, ADR-0097 note of that day, F9, for operator confirmation) | derived; rows proposed since are journal | the replay leaves the column NULL, since the event carries none; the rebuild then runs 0100's backfill over the rebuilt rows, as the live upgrade ran it |
+  | migration 0100's backfill | `proposer_person` of `workspace_transitions`, `claim_edges` and `brief_edges` rows whose proposal event predates 0100, and `proposer_person_backfill`, the record of it (row added 2026-12-08, ADR-0097 note of that day, F9 and F12, for operator confirmation) | part `proposer_person_backfill`; rows proposed since are journal | the replay leaves the column NULL, since the event carries none; the rebuild loads `proposer_person_backfill` and runs `oml_restore_proposer_persons()` under each tenant, which fills exactly the rows 0100 filled, with the values it wrote; a link changed after the upgrade or a row proposed after it changes nothing |
   | the lake writer | `artifact_keys`, `lake_dead_letter` | `twin/keys`; dead letters excluded | loaded from `twin/keys` |
 
   The law (d12) is column-level over every table: each column of each table is in exactly one

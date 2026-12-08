@@ -211,7 +211,8 @@ impl World {
             "INSERT INTO admin_acts (tenant_id, id, act, class, target, actor_key_id, state, \
                                      sole_admin, created_at, seq) \
              VALUES ($1, $2, 'relink_keys', 'consent', \
-                     jsonb_build_object('person', $5::text, 'successor', $6::text), $3, \
+                     jsonb_build_object('person', $5::text, 'successor', $6::text, \
+                                        'linked', jsonb_build_array($3::text)), $3, \
                      'effective', false, now(), $4)",
         )
         .bind(self.tenant)
@@ -595,12 +596,13 @@ async fn migration_0100_counts_the_walks_edge_cases_as_counted_person_of_does() 
     drop_db(&db).await;
 }
 
-/// data-4: the column's twin class for rows proposed before 0100 is derived
-/// (ADR-0090 d4): a rebuild replays their events, which carry no proposer
-/// person and leave it NULL, then runs 0100's backfill, which fills exactly
-/// what the live upgrade filled from the same key rows.
+/// data-4 and data-10: a rebuild restores the proposer person 0100 filled
+/// from what 0100 recorded, not from the links as of the cut: a key unlinked
+/// after the upgrade keeps its row's person, and a row proposed after 0100
+/// with no person stays without one though its key is linked later (ADR-0090
+/// d4).
 #[tokio::test]
-async fn a_rebuild_that_runs_0100s_backfill_after_the_replay_fills_what_the_upgrade_filled() {
+async fn a_rebuild_restores_the_backfilled_persons_from_0100s_record_not_from_links_at_the_cut() {
     let db = db_name("twin");
     if !mint_database(&db).await {
         return;
@@ -611,47 +613,49 @@ async fn a_rebuild_that_runs_0100s_backfill_after_the_replay_fills_what_the_upgr
     let session = acme.key(&mut conn, Some("sam"), None, None, 1).await;
     let rheas = acme.key(&mut conn, None, None, None, 2).await;
     acme.link(&mut conn, rheas, "rhea").await;
-    let moved = acme.key(&mut conn, None, None, None, 3).await;
-    acme.link(&mut conn, moved, "rhea").await;
-    let through = acme
-        .key(&mut conn, None, Some(acme.root("sam")), Some(rheas), 5)
-        .await;
-    acme.relink(&mut conn, moved, "rhea", "alice", 50).await;
-    let mut rows = Vec::new();
-    for (key, seq) in [
-        (session, 10),
-        (rheas, 11),
-        (moved, 40),
-        (moved, 60),
-        (through, 12),
-    ] {
-        rows.push(acme.transition(&mut conn, key, seq).await);
+    let agent = acme.key(&mut conn, None, None, None, 3).await;
+    let mut before = Vec::new();
+    for (key, seq) in [(session, 10), (rheas, 11), (agent, 12)] {
+        before.push(acme.transition(&mut conn, key, seq).await);
     }
     apply_0100(&mut conn).await;
     as_tenant(&mut conn, Some(acme.tenant)).await;
     let mut live = Vec::new();
-    for id in &rows {
+    for id in &before {
         live.push(person_of(&mut conn, "workspace_transitions", *id).await);
     }
-    assert!(live.iter().any(Option::is_some), "the upgrade filled rows");
-    // The replay of events that carry no proposer person leaves each NULL.
+    assert_eq!(live[1].as_deref(), Some("rhea"));
+    // After the upgrade: rhea's key is unlinked, the agent key proposes with
+    // no person and is linked to sam afterwards.
+    run(
+        &mut conn,
+        "UPDATE api_keys SET linked_user_id = NULL WHERE id = $1",
+        &[rheas],
+    )
+    .await;
+    let after = acme.transition(&mut conn, agent, 200).await;
+    acme.link(&mut conn, agent, "sam").await;
+    // The rebuild's replay leaves every row as its event carries it: NULL.
     sqlx::query("UPDATE workspace_transitions SET proposer_person = NULL WHERE tenant_id = $1")
         .bind(acme.tenant)
         .execute(&mut conn)
         .await
         .expect("as the replay leaves them");
-    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = $1")
-        .bind(PROPOSER_PERSON)
-        .execute(&mut conn)
+    let restored: i64 = sqlx::query_scalar("SELECT oml_restore_proposer_persons()")
+        .fetch_one(&mut conn)
         .await
-        .expect("forget 0100");
-    apply_0100(&mut conn).await;
-    as_tenant(&mut conn, Some(acme.tenant)).await;
+        .expect("the rebuild's restore");
+    assert_eq!(restored, 2, "the two rows 0100 filled with a person");
     let mut rebuilt = Vec::new();
-    for id in &rows {
+    for id in &before {
         rebuilt.push(person_of(&mut conn, "workspace_transitions", *id).await);
     }
     assert_eq!(rebuilt, live, "the twin's rows equal the live rows");
+    assert_eq!(
+        person_of(&mut conn, "workspace_transitions", after).await,
+        None,
+        "a row proposed after 0100 is not filled"
+    );
     drop(conn);
     drop_db(&db).await;
 }

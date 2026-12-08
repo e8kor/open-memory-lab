@@ -14686,6 +14686,15 @@ async fn a_reversed_disable_returns_the_key_past_the_link_guard_and_keeps_its_wi
     app.operator_settle(tenant, disable.act_id, false)
         .await
         .expect("the operator settles it reversed");
+    let settled = store
+        .admin_act(tenant, disable.act_id)
+        .await
+        .expect("a read")
+        .expect("the disable");
+    assert_eq!(
+        settled.effect["outcome"], "reversed",
+        "the row records the settlement's outcome"
+    );
     let dee_root = store
         .resolve_name(tenant, NamedKind::Workspace, &name("dee"))
         .await

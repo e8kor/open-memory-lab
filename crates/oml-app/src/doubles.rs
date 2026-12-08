@@ -2094,6 +2094,16 @@ fn apply_fold(
                     held.settled_by_key_id = act.settled_by_key_id;
                     held.confirm_reason = act.confirm_reason;
                     held.settled_at = Some(at.clone());
+                    // A settlement's outcome joins the stored effect, as
+                    // the Postgres fold merges it (data-8).
+                    if act.state == St::Settled
+                        && let Some(outcome) = act.effect.get("outcome")
+                    {
+                        if !held.effect.is_object() {
+                            held.effect = serde_json::json!({});
+                        }
+                        held.effect["outcome"] = outcome.clone();
+                    }
                     if act.state == St::Confirmed {
                         let act_id = act.act_id;
                         for key in state
