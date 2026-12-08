@@ -182,6 +182,7 @@ Decided, not built.
   | `web_session_open`, `web_session_end`, `web_sessions_sweep`, `end_entry_sessions` | `web_sessions`, `web_session_credentials` | excluded | none; everyone signs in again |
   | `telemetry.rs` writers | `recall_events`, `recall_outcomes` | excluded | none; the lake's daily counts stay |
   | `align_pre_0017_statuses` | `workspaces.status`, at startup | derived | the lead runs it on the rebuilt database |
+  | migration 0100's backfill | `proposer_person` of `workspace_transitions`, `claim_edges` and `brief_edges` rows whose proposal event predates 0100 (row added 2026-12-08, ADR-0097 note of that day, F9, for operator confirmation) | derived; rows proposed since are journal | the replay leaves the column NULL, since the event carries none; the rebuild then runs 0100's backfill over the rebuilt rows, as the live upgrade ran it |
   | the lake writer | `artifact_keys`, `lake_dead_letter` | `twin/keys`; dead letters excluded | loaded from `twin/keys` |
 
   The law (d12) is column-level over every table: each column of each table is in exactly one

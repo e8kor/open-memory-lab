@@ -1906,7 +1906,8 @@ Each is the conservative one and is **taken by the build lane, for operator conf
   therefore not open in this build, the conservative side. The release and gate-list checks read
   the proposer person recorded at the proposal and admit it.
 - **B11 — S7's `changed_since`** is read as the key's re-link act being newer than the pending act;
-  a re-link a reversal has cleared is not seen there.
+  a re-link a reversal has cleared is not seen there. *Superseded by F1 of the note of 2026-12-08
+  (the fix lane's readings), which builds S7 as written.*
 - **Not built: the enable form's re-link back (item 7).** The product has no route that enables a
   person who is not an admin; only a contest or a reversed settlement enables an admin person. The
   standalone act refuses a person who is not disabled, so a re-link back to an enabled person waits
@@ -2027,3 +2028,79 @@ confirmation**.
   `a_brief_edge_reads_the_proposers_recorded_person`,
   `a_proposals_recorded_person_is_journalled_and_withheld_on_the_tail`,
   and, on PostgreSQL, `migration_0100_fills_the_proposer_person_of_rows_written_before_it`.
+
+## Note of 2026-12-08: the fix lane's readings (review round 1 of #594, #611; taken by the fix lane, for operator confirmation)
+
+The independent review of #594 found that the build of the amendment of 2026-12-05 and of the note
+of 2026-12-08 read S4, S7 and S11 more narrowly than they are written (findings relink-1 to
+relink-7, data-1 to data-6). The fix builds the specification as written. Where it is silent, the
+fix takes the conservative reading below; each is **taken by the fix lane, for operator
+confirmation**.
+
+- **F1 — S7 as written, replacing B11 (relink-1, relink-2).** A widening act naming a key
+  (`target.key_id`: a rotation under answer 32, a raised limit, a connect code, any act) records the
+  key's person when it begins, `target.key_person`: the linked person and its root, the issuer
+  person, the seq of the re-link in force and the end of a reversed re-link's window (F2). Its
+  confirmation reads the key again after the chain head and refuses `request.validation`,
+  `details.reason: changed_since`, `details.detail: key_person` when any of these differs, so a
+  re-link that began before the act and took effect after it, a re-link back and a reversal are
+  each seen. An act begun before this build recorded nothing; it is refused where the key carries a
+  re-link in force or a reversed one at all. In the commit where a re-link takes effect, where a
+  reversal returns keys (S11), and where F6 undoes a re-link back, every pending `rotate_held_key`
+  act naming a key that commit moves is declined, journalled as `admin.act` with state `declined`.
+  *Rejected:* comparing the begin time of the key's re-link act (B11), which misses a re-link begun
+  first and a reversal; refusing only, with no decline, which leaves the rotation pending a week
+  under a person it no longer names.
+- **F2 — A returned key keeps the re-link's window (relink-3).** S11 has the (c) keys "count again
+  through their (a) key", which is silent on the user keys the successor issued through the key
+  while it was theirs. The reversal keeps, on the key's row, the window the re-link held it
+  (`relink_window_from`, the re-link's seq, to `relink_window_until`, the reversal's seq; a second
+  reversal widens it from the earliest re-link). A user key issued through the key inside that
+  window counts as no person, as S1(c)'s keys do: its value is the successor's, and it acted as the
+  successor. Keys issued before the re-link count as the restored person again, as S11 says, and
+  keys issued after the reversal count as the restored person. *Rejected:* counting them as the
+  successor, which the row no longer names after the reversal.
+- **F3 — Where a consent re-link records its evidence (relink-4).** S4's session evidence, or `via:
+  bearer`, is journalled on the act's `target.consent` (`via: session` with the provider subject
+  digests and the session's age, or `{via: bearer}`), since a consent act keeps no `effect` and its
+  `admin.act` payload carries the target.
+- **F4 — The enable skips a holder whose own re-link is pending (relink-5).** E5's re-link back is
+  begun for each holder; a holder with a pending re-link of their own begins none, as a holder with
+  none of those keys does, and the enable is not refused. The enable answers the skipped holders,
+  `relink_back_skipped`, and `oml doctor` warns `keys.relink_back_skipped` with the count of keys an
+  enable in force asked to pass back that a holder still holds with no re-link back begun or in
+  force, and the holders. *Rejected:* refusing the enable by a new E3 reason, which keeps the
+  person disabled for something that concerns only the re-link back.
+- **F5 — The re-check compares only the moved sets (relink-7).** S4's `keys_changed` compares the
+  act's `linked` and `issued` lists with the keys covered now; the `uncounted` list is not compared,
+  since a user key issued or revoked under a covered key changes it while the act waits, and the
+  effect reads it again. *Rejected:* refusing issuance through a key linked to a disabled person,
+  which N14 does not ask.
+- **F6 — A declined `sole_admin` enable undoes an accepted re-link back (relink-6).** E1 disables
+  the person again and E5 declines a pending re-link back; a re-link back the person already
+  accepted is undone in the decline's commit, as S11 undoes a re-link: each linked key returns to
+  the holder, re-linked from the person by the act that first passed it, so S1(c) and S6 read as
+  they did before the re-link back, and each issued key's issuer person returns. A key the re-link
+  back paused and that was never rotated since is unpaused, its value the holder's; one rotated
+  since is paused, its value the person's; one still paused by the first re-link stays paused. Each
+  step is journalled with `cause: enable_declined`, and the holder gets S8's notice for the keys
+  that returned. The re-link in force carries the undo's seq, so a user key the holder issued
+  through a returned key before the undo counts as no person (the conservative side).
+- **F7 — The link guard returns a key only to `relinked_from` (data-1).** Migration 0098's guard
+  admits the update that clears a re-link only where the link moves back to the root of
+  `relinked_from` and the re-link's act was taken in the commit of a `disable_admin` act settled
+  with no confirming person, as a reversed settlement is.
+- **F8 — The link guard moves a key only on an act in effect, to its successor (data-2).** The
+  guard admits a re-link only on a `relink_keys` act that is `effective` or `confirmed`, folded at
+  or before the update's seq, that names the key's old person as `relinked_from`, and only to the
+  root of the act's `successor`.
+- **F9 — The proposer's recorded person on rows before 0100 is derived in the twin (data-4).** An
+  event written before migration 0100 carries no `proposer_person`, so the column on a row it
+  proposed is filled by 0100's backfill alone. Its ADR-0090 d4 class is derived: a rebuild replays
+  the event, which leaves the column NULL, then runs 0100's backfill over the rebuilt rows, as the
+  live upgrade ran it, so d14's equality holds on the same key rows. Rows proposed from v0.9.2 on
+  are journal class: their events carry the value. *Rejected:* staging the value as a part, which
+  needs the twin's staging table this build does not have.
+- **Bottleneck register (data-5).** The disable's walk of the user keys each linked key issued
+  reads by `(tenant_id, issued_by)`, indexed since migration 0098, as the two reads above it are.
+
