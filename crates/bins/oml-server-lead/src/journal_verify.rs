@@ -40,6 +40,10 @@ pub const CHECKPOINT_EVERY: u64 = 100_000;
 /// placeholder (ADR-0002 d7j).
 pub const PROGRESS_EVERY: Duration = Duration::from_secs(10);
 
+/// How many times a check tries to delete the row above a break it found
+/// before it names the failure (ADR-0002 d7j; the note of 2026-12-08, J3).
+const INVALIDATE_TRIES: u32 = 3;
+
 /// The events one read pages.
 const PAGE: usize = 1024;
 
@@ -337,19 +341,8 @@ impl<'a> ChainVerifier<'a> {
         {
             on_break();
         }
-        if let Some(from) = delete_from
-            && let Err(e) = self
-                .store
-                .delete_journal_checkpoint_from(tenant, from)
-                .await
-        {
-            tracing::warn!(
-                event = "journal_checkpoint_write_failed",
-                tenant = %tenant,
-                seq = from,
-                error = %e,
-                "the checkpoint above a failing event could not be deleted; the check's failure stands (ADR-0002 d7j)"
-            );
+        if let Some(from) = delete_from {
+            check.invalidate_failed = !self.invalidate(tenant, from).await;
         }
         check.ms = started.elapsed().as_millis();
         tracing::info!(
@@ -363,6 +356,33 @@ impl<'a> ChainVerifier<'a> {
             "a tenant's chain checked (ADR-0002 d7j)"
         );
         check
+    }
+
+    /// Deletes `tenant`'s row at `from` or above, at the finding of a break
+    /// there, tried [`INVALIDATE_TRIES`] times. A delete that still fails
+    /// logs `journal_checkpoint_invalidate_failed` and answers false: the
+    /// row survives, and the next start would trust it and skip the break,
+    /// so doctor names it critical (ADR-0002 d7j; the note of 2026-12-08,
+    /// J3).
+    async fn invalidate(&self, tenant: Uuid, from: u64) -> bool {
+        let mut last = String::new();
+        for attempt in 0..INVALIDATE_TRIES {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(100 << attempt)).await;
+            }
+            match self.store.delete_journal_checkpoint_from(tenant, from).await {
+                Ok(_) => return true,
+                Err(e) => last = e.to_string(),
+            }
+        }
+        tracing::error!(
+            event = "journal_checkpoint_invalidate_failed",
+            tenant = %tenant,
+            seq = from,
+            error = %last,
+            "the checkpoint at or above a failing event could not be deleted, and the next start would trust it and skip the break: writes stay closed; do not restart; fix the database fault and run oml doctor --journal-key --full again, which deletes it (ADR-0002 d7j)"
+        );
+        false
     }
 
     #[allow(
@@ -585,6 +605,8 @@ pub struct CheckpointStats {
     pub ignored: BTreeMap<&'static str, u64>,
     pub behind: u64,
     pub write_failed: u64,
+    /// Rows above a break the start found that it could not delete (J3).
+    pub invalidate_failed: u64,
 }
 
 impl CheckpointStats {
@@ -596,6 +618,7 @@ impl CheckpointStats {
         }
         self.behind = self.behind.max(check.behind);
         self.write_failed += check.write_failures;
+        self.invalidate_failed += u64::from(check.invalidate_failed);
     }
 
     /// The counts as the status route answers them.
@@ -605,6 +628,7 @@ impl CheckpointStats {
             "ignored": self.ignored,
             "behind": self.behind,
             "write_failed": self.write_failed,
+            "invalidate_failed": self.invalidate_failed,
         })
     }
 }
@@ -789,6 +813,9 @@ impl LeadJournalVerifier {
                 .check_tenant(*tenant, &keys, request.full, Some(&progress))
                 .await;
             events += check.events;
+            if check.invalidate_failed {
+                progress.invalidate_failed.fetch_add(1, Ordering::SeqCst);
+            }
             match &check.result {
                 Ok(_) => {
                     progress.verified.fetch_add(1, Ordering::SeqCst);

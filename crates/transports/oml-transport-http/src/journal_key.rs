@@ -122,12 +122,14 @@ pub struct RunRequest {
 }
 
 /// A run's counts as it goes: the chains it will verify, those verified,
-/// and the events verified.
+/// the events verified, and the rows above a break it could not delete
+/// (the note of 2026-12-08 on ADR-0002, J3).
 #[derive(Debug, Default)]
 pub struct RunProgress {
     pub total: AtomicU64,
     pub verified: AtomicU64,
     pub events: AtomicU64,
+    pub invalidate_failed: AtomicU64,
 }
 
 /// How a run ended.
@@ -191,6 +193,7 @@ impl Run {
                 "verified": self.progress.verified.load(Ordering::SeqCst),
             },
             "events_verified": self.progress.events.load(Ordering::SeqCst),
+            "checkpoint_invalidate_failed": self.progress.invalidate_failed.load(Ordering::SeqCst),
             "detail": detail,
         })
     }

@@ -1243,6 +1243,87 @@ async fn a_run_closes_writes_at_the_break_before_it_checks_the_next_tenant() {
     drop_db(&db).await;
 }
 
+/// d7j (605-4, journal-3): a check that cannot delete the row above a break
+/// it found says so: the run answers `checkpoint_invalidate_failed`, writes
+/// stay closed, and the row it could not delete is the one the doctor's
+/// critical line warns the next start would trust.
+#[tokio::test]
+async fn a_run_whose_delete_above_the_break_fails_keeps_writes_closed_and_names_it() {
+    let signing = key();
+    let Some((db, store, tenant)) = seeded(&signing, 2).await else {
+        return;
+    };
+    let started = start(&store, &signing, None, None).await;
+    started.fork_check.as_ref().expect("the chain verifies");
+    drop(started);
+    let row = store
+        .journal_checkpoint(tenant)
+        .await
+        .expect("a read")
+        .expect("the start writes the row");
+    assert_eq!(tamper(&db, BREAK_SEQ_2, tenant).await, 1);
+    // Every delete of a checkpoint fails, as a lock timeout or a dropped
+    // connection would fail it.
+    let (head, _) = base_url()
+        .rsplit_once('/')
+        .map(|(h, p)| (h.to_owned(), p.to_owned()))
+        .expect("DATABASE_URL names a database path");
+    let mut superuser = PgConnection::connect(&format!("{head}/{db}"))
+        .await
+        .expect("the superuser connects");
+    superuser
+        .execute(
+            "CREATE FUNCTION refuse_checkpoint_delete() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RAISE EXCEPTION 'test: the delete fails'; END $$; \
+             CREATE TRIGGER refuse_checkpoint_delete BEFORE DELETE ON journal_verified \
+             FOR EACH ROW EXECUTE FUNCTION refuse_checkpoint_delete()",
+        )
+        .await
+        .expect("the delete is made to fail");
+    superuser.close().await.expect("close");
+
+    let keys = KeySet::new(vec![signing.verifying_key()]);
+    let check = ChainVerifier::new(&store, &signing, None)
+        .check_tenant(tenant, &keys, true, None)
+        .await;
+    assert!(
+        matches!(check.result, Err(ChainFailure::Break { seq: 2, .. })),
+        "{:?}",
+        check.result
+    );
+    assert!(check.invalidate_failed, "the check names the failed delete");
+
+    let router = routed(&store, &signing, true, "omlop_deployment");
+    let done = run(&router, "omlop_deployment", json!({ "full": true })).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert_eq!(done["detail"], "chain_unverified", "{done}");
+    assert_eq!(done["checkpoint_invalidate_failed"], 1, "{done}");
+    let (_, _, status) = send(
+        &router,
+        "GET",
+        "/v2/operator/journal-key",
+        &[("oml-operator-token", "omlop_deployment")],
+        None,
+    )
+    .await;
+    assert_eq!(status["writes_open"], false, "{status}");
+    assert_eq!(
+        status["last_run"]["checkpoint_invalidate_failed"], 1,
+        "{status}"
+    );
+    assert_eq!(
+        store
+            .journal_checkpoint(tenant)
+            .await
+            .expect("a read")
+            .map(|r| r.seq),
+        Some(row.seq),
+        "the row the delete could not remove"
+    );
+    drop(store);
+    drop_db(&db).await;
+}
+
 /// d7i: `--full` ignores every checkpoint and verifies each chain from seq
 /// 1.
 #[tokio::test]
