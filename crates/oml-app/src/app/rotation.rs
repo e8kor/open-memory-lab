@@ -100,6 +100,21 @@ where
             return Err(AppError::NotFound);
         };
         let itself = target.key_id == caller.key_id;
+        // A key a re-link paused is rotated by its linked person alone, the
+        // successor, as the widening act `rotate_held_key` (ADR-0097,
+        // amendment of 2026-12-05, S5).
+        if let Some(act_id) = relink_pause(&target) {
+            let manager = self.held_key_person(&target).await?;
+            let person = self.counted_person_of(&caller).await?;
+            if manager.is_none() || person != manager {
+                return Err(AppError::Relink(crate::types::RelinkRefusal::NotKeyManager));
+            }
+            self.require_rotatable(&target).await?;
+            let _ = act_id;
+            return self
+                .rotate_held_key(&caller, target, grace_seconds, reason, prev.as_ref())
+                .await;
+        }
         if caller.role != Role::Admin && !itself {
             if !own_session {
                 return Err(AppError::VerbCeiling {
@@ -244,12 +259,20 @@ where
                 oml_domain::admin_act::AdminActKind::RotateHeldKey,
                 target_json,
                 reason,
-                json!({
-                    "key_id": key_id.to_string(),
-                    "key_hash": hash,
-                    "previous_hash": target.key_hash,
-                    "grace_seconds": grace_seconds.filter(|s| *s > 0),
-                }),
+                {
+                    let mut effect = json!({
+                        "key_id": key_id.to_string(),
+                        "key_hash": hash,
+                        "previous_hash": target.key_hash,
+                        "grace_seconds": grace_seconds.filter(|s| *s > 0),
+                    });
+                    // The rotation lifts a re-link's pause, which a decline of
+                    // a `sole_admin` rotation sets again (S5).
+                    if let Some(relink) = relink_pause(&target) {
+                        effect["relink_act_id"] = json!(relink.to_string());
+                    }
+                    effect
+                },
                 prev,
             )
             .await?;
@@ -277,7 +300,11 @@ where
             now,
         )?;
         let rotated_at = event.envelope.at.clone();
-        let receipt = self.commit_with_act(Some(act), vec![(event, fold)]).await?;
+        let mut links = vec![(event, fold)];
+        if let Some(lifted) = self.relink_lift_link(caller, &links, &target)? {
+            links.push(lifted);
+        }
+        let receipt = self.commit_with_act(Some(act), links).await?;
         let mut key = target;
         key.key_hash = Some(hash);
         Ok(RotatedKey {
@@ -335,6 +362,40 @@ where
             },
             until,
         ))
+    }
+
+    /// `key.suspension_lifted {cause: relink}` for `target`, sealed after
+    /// the last of `links`, where a re-link paused it: the pause ends only
+    /// at the rotation's effect commit (ADR-0097, amendment of 2026-12-05,
+    /// S5).
+    pub(crate) fn relink_lift_link(
+        &self,
+        by: &KeyRecord,
+        links: &[(oml_domain::SignedEnvelope, MetadataFold)],
+        target: &KeyRecord,
+    ) -> Result<Option<(oml_domain::SignedEnvelope, MetadataFold)>, AppError> {
+        let Some(act_id) = relink_pause(target) else {
+            return Ok(None);
+        };
+        let prev = links.last().map(|(e, _)| e);
+        let event = self.seal(
+            prev,
+            target.tenant_id,
+            event_types::KEY_SUSPENSION_LIFTED,
+            &by.principal,
+            Some(by.key_id),
+            json!({
+                "key_id": target.key_id.to_string(),
+                "cause": crate::types::SuspensionCause::Relink.as_str(),
+                "act_id": act_id.to_string(),
+            }),
+        )?;
+        Ok(Some((
+            event,
+            MetadataFold::KeySuspensionLifted {
+                key_id: target.key_id,
+            },
+        )))
     }
 
     /// The person a held key belongs to: a user key's root's person, or
@@ -406,6 +467,15 @@ where
         let now = self.clock.now();
         Ok(until.filter(|u| u.unix_micros() > now.unix_micros()))
     }
+}
+
+/// The `relink_keys` act that paused `key`, while it is paused by one
+/// (ADR-0097, amendment of 2026-12-05, S5).
+pub(crate) fn relink_pause(key: &KeyRecord) -> Option<Uuid> {
+    key.suspended
+        .as_ref()
+        .filter(|s| s.cause == crate::types::SuspensionCause::Relink)
+        .and_then(|s| s.act_id)
 }
 
 /// Whether an admin's rotation of `key` would hand it the value of a key

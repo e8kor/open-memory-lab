@@ -48,7 +48,13 @@ pub const PEOPLE_ACTIONS: &[&str] = &[
 ];
 
 /// The users page's acts (ADR-0068 d5, d6, d8).
-pub const USERS_ACTIONS: &[&str] = &["set_quota", "disable_user", "close_deletion"];
+pub const USERS_ACTIONS: &[&str] = &[
+    "set_quota",
+    "disable_user",
+    "close_deletion",
+    "relink_keys",
+    "enable_user",
+];
 
 /// The quotas `POST /v2/web/users/{user}/quota` takes (ADR-0068 d5). The
 /// route takes no `text_bytes` or `writes_per_month`, which the account's
@@ -466,7 +472,30 @@ fn users_notice(fields: &Fields) -> Option<&'static str> {
         "pending" => Some("The raise waits on another admin person."),
         "disabled" => Some("Disabled: their sessions ended and their keys are cut off."),
         "closed" => Some("Closed: the person is disabled and their keys are cut off."),
+        "passed" => Some(
+            "Passed: the linked keys pause until the successor rotates them, and the keys the person issued work on under the successor.",
+        ),
+        "relink_waits" => Some(
+            "The keys pass once the named successor accepts in their To do and a second admin person confirms the act.",
+        ),
+        "enabled" => Some(
+            "Enabled: the person signs in again. Keys a re-link passed stay with their successor.",
+        ),
+        "enabled_back" => Some(
+            "Enabled: the person signs in again. The keys pass back once the person accepts in their To do.",
+        ),
+        "enable_waits" => Some("The enable waits on another admin person."),
         _ => None,
+    }
+}
+
+/// What the answer's `relink` says, as a `done` word: the keys passed at
+/// once, waiting, or none covered (ADR-0097, amendment of 2026-12-05, S9).
+fn relink_done(relink: Option<&oml_sdk::Relink>, plain: &str) -> String {
+    match relink {
+        Some(r) if r.state == "pending_confirmation" => "relink_waits".to_owned(),
+        Some(_) => "passed".to_owned(),
+        None => plain.to_owned(),
     }
 }
 
@@ -524,8 +553,30 @@ pub async fn users_page(
             (true, false) => r#" <span class="tag ok">signed up</span>"#,
             _ => "",
         };
+        // A disabled person's keys pass on their own act (S2): the API
+        // refuses a person with no covered key by name. The person is
+        // enabled by an act of its own, which offers the re-link back
+        // (ADR-0097, note of 2026-12-08, E1, E5).
         let disable = if u.disabled {
-            String::new()
+            format!(
+                "{}{}",
+                form(
+                    USERS_PATH,
+                    "relink_keys",
+                    &csrf,
+                    &hidden("user", &u.user),
+                    "Pass linked keys",
+                    false,
+                ),
+                form(
+                    USERS_PATH,
+                    "enable_user",
+                    &csrf,
+                    &hidden("user", &u.user),
+                    "Enable",
+                    false,
+                )
+            )
         } else {
             form(
                 USERS_PATH,
@@ -593,33 +644,44 @@ pub async fn users_page(
     page(&session, "Quotas", USERS_PATH, users_notice(&fields), &body)
 }
 
-/// The confirmation of disabling a person or closing their request, which
-/// records nothing.
-fn user_confirmation(session: &Session, action: &str, user: &str) -> Response {
-    let (title, consequence, button) = if action == "disable_user" {
-        (
+/// The confirmation of disabling a person, closing their request or
+/// passing their keys, which records nothing. Each names the successor for
+/// the person's linked keys, a select of the live persons whose default is
+/// the acting admin, and asks the reason (ADR-0097, amendment of
+/// 2026-12-05, S3, S9).
+fn user_confirmation(session: &Session, action: &str, user: &str, persons: &[&str]) -> Response {
+    let (title, consequence, button) = match action {
+        "disable_user" => (
             "Disable",
             "Their sessions end and every agent key of theirs is cut off. Their memories stay.",
             "Disable the person",
-        )
-    } else {
-        (
+        ),
+        "relink_keys" => (
+            "Pass the keys of",
+            "The disabled person's keys pass to the successor in one admin act.",
+            "Pass the keys",
+        ),
+        _ => (
             "Close the deletion request of",
             "The person is disabled, their sessions end and every agent key is cut off; their memories stay until the operator erases them.",
             "Disable and close",
-        )
+        ),
     };
     let mut body = format!(
-        r#"<h1>{title} {}?</h1><p class="oml-consequence">{consequence}</p>"#,
+        r#"<h1>{title} {}?</h1><p class="oml-consequence">{consequence}</p><p class="desc">Linked keys pass to the successor and pause until rotated; keys issued by this person pass to the successor and keep working. A successor other than the acting admin accepts in their own To do, and a second admin person confirms.</p>"#,
         short(user)
     );
+    let mut options: Vec<(&str, &str)> = vec![("", "The acting admin")];
+    options.extend(persons.iter().filter(|p| **p != user).map(|p| (*p, *p)));
     body.push_str(&form(
         USERS_PATH,
         action,
         &session.csrf(),
         &format!(
-            "{}{}{}",
+            "{}{}{}{}{}",
             hidden("user", user),
+            select("successor", "Successor for linked keys", &options),
+            input("reason", "Reason", "", action == "relink_keys"),
             hidden("confirm", "yes"),
             acts::nonce_field()
         ),
@@ -627,6 +689,36 @@ fn user_confirmation(session: &Session, action: &str, user: &str) -> Response {
         true,
     ));
     let _ = write!(body, r#"<p><a href="{USERS_PATH}">Keep them</a></p>"#);
+    page(session, "Confirm", USERS_PATH, None, &body)
+}
+
+/// The confirmation of enabling a disabled person, which records nothing:
+/// the consequence in words, the reason, and the offer to pass back the
+/// keys a re-link passed from the person (ADR-0097, note of 2026-12-08, E1,
+/// E5).
+fn enable_confirmation(session: &Session, user: &str) -> Response {
+    let mut body = format!(
+        r#"<h1>Enable {}?</h1><p class="oml-consequence">The person signs in again. Enabling waits on another admin person, except in a tenant that has only had one admin person.</p><p class="desc">Keys a re-link passed to a successor stay with that successor. Passing them back asks the person to accept them in their own To do, and each linked key pauses until the person rotates it. Keys the disable cut off stay cut off.</p>"#,
+        short(user)
+    );
+    body.push_str(&form(
+        USERS_PATH,
+        "enable_user",
+        &session.csrf(),
+        &format!(
+            r#"{}{}<label class="oml-check"><input type="checkbox" name="relink_back" value="yes"> Pass back the keys a re-link passed from this person</label>{}{}"#,
+            hidden("user", user),
+            input("reason", "Reason", "", true),
+            hidden("confirm", "yes"),
+            acts::nonce_field()
+        ),
+        "Enable the person",
+        true,
+    ));
+    let _ = write!(
+        body,
+        r#"<p><a href="{USERS_PATH}">Keep them disabled</a></p>"#
+    );
     page(session, "Confirm", USERS_PATH, None, &body)
 }
 
@@ -657,7 +749,8 @@ pub async fn users_act(
         USERS_ACTIONS,
         |a, n| match a {
             "set_quota" => matches!(n, "user" | "quota" | "limit" | "reason"),
-            _ => matches!(n, "user" | "confirm"),
+            "enable_user" => matches!(n, "user" | "confirm" | "reason" | "relink_back"),
+            _ => matches!(n, "user" | "confirm" | "successor" | "reason"),
         },
         &calls,
     ) {
@@ -668,9 +761,33 @@ pub async fn users_act(
         return acts::invalid("user names a person", &calls);
     };
     // Disabling and closing are confirmed first, and fail closed: nothing
-    // acts without the confirmation's own field.
+    // acts without the confirmation's own field. An enable names no
+    // successor, so its confirmation lists no person.
+    if action == "enable_user" && !yes(&fields, "confirm") {
+        return enable_confirmation(&session, user);
+    }
     if action != "set_quota" && !yes(&fields, "confirm") {
-        return user_confirmation(&session, action, user);
+        // The live persons a successor is chosen from (S9).
+        let credential = session.credential(Capacity::Admin);
+        let ids = calls.next_ids();
+        let listed = match web.api.list_web_users(&call(&credential, &ids)).await {
+            Ok(listed) => listed,
+            Err(e) => return outcome::page(&e, &calls, USERS_PATH),
+        };
+        let persons: Vec<&str> = listed
+            .users
+            .iter()
+            .filter(|u| !u.disabled)
+            .map(|u| u.user.as_str())
+            .collect();
+        return user_confirmation(&session, action, user, &persons);
+    }
+    let successor = fields
+        .given("successor")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if successor.is_some_and(|s| !is_user(s)) {
+        return acts::invalid("successor names a person", &calls);
     }
     let quota = if action == "set_quota" {
         let Some(quota) = fields.given("quota").filter(|q| QUOTAS.contains(q)) else {
@@ -728,14 +845,38 @@ pub async fn users_act(
             }),
         ("disable_user", _) => web
             .api
-            .disable_web_user(&call, &key, user)
+            .disable_web_user_relinking(&call, &key, user, successor, reason.unwrap_or_default())
             .await
-            .map(|_| "disabled".to_owned()),
+            .map(|d| relink_done(d.relink.as_ref(), "disabled")),
+        ("relink_keys", _) => web
+            .api
+            .relink_web_user_keys(&call, &key, user, successor, reason.unwrap_or_default())
+            .await
+            .map(|r| relink_done(Some(&r.relink), "passed")),
+        ("enable_user", _) => web
+            .api
+            .enable_web_user(
+                &call,
+                &key,
+                user,
+                reason.unwrap_or_default(),
+                yes(&fields, "relink_back"),
+            )
+            .await
+            .map(|e| {
+                if e.state == "pending_confirmation" {
+                    "enable_waits".to_owned()
+                } else if e.relink_back.is_empty() {
+                    "enabled".to_owned()
+                } else {
+                    "enabled_back".to_owned()
+                }
+            }),
         _ => web
             .api
-            .close_web_deletion(&call, &key, user)
+            .close_web_deletion_relinking(&call, &key, user, successor, reason.unwrap_or_default())
             .await
-            .map(|_| "closed".to_owned()),
+            .map(|c| relink_done(c.relink.as_ref(), "closed")),
     };
     match done {
         Ok(done) => acts::see_other(&format!("{USERS_PATH}?done={done}"), &[]),

@@ -1896,6 +1896,9 @@ where
             issuer_person: None,
             binding: oml_domain::binding::KeyBinding::default(),
             linked_person_disabled: false,
+            issued_seq: 0,
+            relinked: None,
+            relink_window: None,
         }
     }
 
@@ -2271,7 +2274,7 @@ where
 
 /// The tenant's admin fixes as `oml doctor` and the fix gauges read them
 /// (ADR-0089 d15). Every count but `reverted` is of unconfirmed fixes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FixStats {
     pub unconfirmed: u64,
     /// The oldest unconfirmed fix's age in seconds, 0 with none.
@@ -2346,6 +2349,27 @@ pub struct FixStats {
     pub shred_oldest_pending_seconds: u64,
     /// Acts taken at once under `sole_admin` (`admin.act_sole_admin`).
     pub acts_sole_admin: u64,
+    /// Re-links of a disabled person's keys waiting on a second admin
+    /// person or on the successor's acceptance, and the oldest's age in
+    /// seconds (`admin.relink_pending`; ADR-0097, amendment of 2026-12-05).
+    pub relinks_pending: u64,
+    pub relink_oldest_pending_seconds: u64,
+    /// Keys linked to or issued by a disabled person with no re-link in
+    /// force, which read and review as N14 and N19 say, and those persons
+    /// (`keys.disabled_person_unmanaged`, a warning).
+    pub keys_disabled_person_unmanaged: u64,
+    pub disabled_persons_unmanaged: Vec<String>,
+    /// Re-linked keys paused until their successor rotates them, and the
+    /// oldest pause's age in seconds (`keys.relink_paused`, S5).
+    pub keys_relink_paused: u64,
+    pub relink_paused_oldest_seconds: u64,
+    /// Keys an enable asked to pass back that a holder still holds with no
+    /// re-link back begun, because a re-link of the holder's own was
+    /// pending at the enable or the re-link back was declined, and those
+    /// holders (`keys.relink_back_skipped`, a warning; the fix lane's
+    /// reading F4, relink-5).
+    pub keys_relink_back_skipped: u64,
+    pub relink_back_skipped_holders: Vec<String>,
     /// Whether the tenant has never had two live admin persons.
     pub sole_admin: bool,
     /// Acts journalled with no reason (`admin.act_without_reason`).
@@ -2654,6 +2678,12 @@ where
             if act.sole_admin {
                 stats.acts_sole_admin += 1;
             }
+            if act.act == oml_domain::admin_act::AdminActKind::RelinkKeys
+                && act.state_at(&now) == oml_domain::admin_act::AdminActState::PendingConfirmation
+            {
+                stats.relinks_pending += 1;
+                stats.relink_oldest_pending_seconds = stats.relink_oldest_pending_seconds.max(age);
+            }
             if act.timebox() && act.state == oml_domain::admin_act::AdminActState::Effective {
                 stats.timeboxes_unsettled += 1;
             }
@@ -2662,6 +2692,107 @@ where
             }
         }
         stats.narrowing_burst = burst.into_values().max().unwrap_or(0);
+        // A disabled person's keys with no re-link in force, and re-linked
+        // keys paused until rotated (ADR-0097, amendment of 2026-12-05).
+        let mut disabled: std::collections::BTreeSet<oml_domain::name::Name> =
+            std::collections::BTreeSet::new();
+        let mut after = None;
+        loop {
+            let page = self
+                .journal
+                .web_entries(tenant_id, after.as_ref(), 500)
+                .await?;
+            disabled.extend(
+                page.iter()
+                    .filter(|e| e.disabled_at.is_some() && !e.pending)
+                    .map(|e| e.user.clone()),
+            );
+            match page.last() {
+                Some(last) if page.len() == 500 => after = Some(last.email.digest()),
+                _ => break,
+            }
+        }
+        for person in disabled {
+            let covered = self.relink_covered(tenant_id, &person).await?;
+            let n = (covered.linked.len() + covered.issued.len()) as u64;
+            if n > 0 {
+                stats.keys_disabled_person_unmanaged += n;
+                stats
+                    .disabled_persons_unmanaged
+                    .push(person.as_str().to_owned());
+            }
+        }
+        // An enable's re-link back a holder still owes (relink-5).
+        let acts = self.journal.admin_acts(tenant_id, None).await?;
+        for enable in acts.iter().filter(|a| {
+            a.act == oml_domain::admin_act::AdminActKind::EnableUser
+                && matches!(
+                    a.state,
+                    oml_domain::admin_act::AdminActState::Effective
+                        | oml_domain::admin_act::AdminActState::Confirmed
+                )
+                && a.target.get("relink_back") == Some(&serde_json::Value::Bool(true))
+        }) {
+            let Some(user) = enable
+                .target
+                .get("user")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|u| oml_domain::name::Name::parse(u).ok())
+            else {
+                continue;
+            };
+            if !self.person_signs_in(tenant_id, &user).await? {
+                continue;
+            }
+            let enable_id = enable.act_id.to_string();
+            for holder in self.relink_holders_of(tenant_id, &user).await? {
+                let begun = acts.iter().any(|a| {
+                    a.act == oml_domain::admin_act::AdminActKind::RelinkKeys
+                        && matches!(
+                            a.state_at(&now),
+                            oml_domain::admin_act::AdminActState::PendingConfirmation
+                                | oml_domain::admin_act::AdminActState::Effective
+                                | oml_domain::admin_act::AdminActState::Confirmed
+                        )
+                        && a.target
+                            .get("enable_act_id")
+                            .and_then(serde_json::Value::as_str)
+                            == Some(enable_id.as_str())
+                        && a.target.get("person").and_then(serde_json::Value::as_str)
+                            == Some(holder.as_str())
+                });
+                if begun {
+                    continue;
+                }
+                let covered = self.relink_back_covered(tenant_id, &holder, &user).await?;
+                let n = (covered.linked.len() + covered.issued.len()) as u64;
+                if n > 0 {
+                    stats.keys_relink_back_skipped += n;
+                    if !stats
+                        .relink_back_skipped_holders
+                        .iter()
+                        .any(|h| h == holder.as_str())
+                    {
+                        stats
+                            .relink_back_skipped_holders
+                            .push(holder.as_str().to_owned());
+                    }
+                }
+            }
+        }
+        for key in self.journal.live_keys(tenant_id).await? {
+            if let Some(s) = key
+                .suspended
+                .as_ref()
+                .filter(|s| s.cause == crate::types::SuspensionCause::Relink)
+            {
+                stats.keys_relink_paused += 1;
+                let age =
+                    u64::try_from((now.unix_micros() - s.at.unix_micros()).max(0) / 1_000_000)
+                        .unwrap_or(0);
+                stats.relink_paused_oldest_seconds = stats.relink_paused_oldest_seconds.max(age);
+            }
+        }
         // The suspensions (ADR-0097 d8, d21) and the freeze (d8).
         let window = crate::types::UNLINKED_ADMIN_KEY_WINDOW_SECS * 1_000_000;
         let mut days_left: Option<u64> = None;

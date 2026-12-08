@@ -97,15 +97,16 @@ def sync_detailed(
     """Decline a pending admin act, which then never takes effect, or undo a widening act a sole_admin
     tenant took at once.
 
-     Requires: admin key role, the act's own actor included. Declining is narrowing (ADR-0097 d3),
-    journalled as an admin.act decline_act of its own before the declined act's admin.act with state
-    declined. In the same commit the decline undoes what the act applied, each event naming the
-    decline's act_id: a key the act issued is revoked (key.revoked, a pending issuance's key included),
-    grants it added are revoked (grant.revoked), a connect code it minted is voided
-    (connection.code_voided) or the connection opened from it revoked (connection.revoked), a raised
-    limit is set back to the limits the act found (key.limits_set), and an admin flag is taken off its
-    entry (web.email_changed) under the last-admin guard (ADR-0097 d10, the operator's decision of
-    2026-11-27). Declined is final (ADR-0097 d23). Refused with request.validation, details.field act
+     Requires: admin key role, the act's own actor included; for a pending relink_keys act, also the
+    named successor's own console session (ADR-0097, amendment of 2026-12-05, S9). Declining is
+    narrowing (ADR-0097 d3), journalled as an admin.act decline_act of its own before the declined act's
+    admin.act with state declined. In the same commit the decline undoes what the act applied, each
+    event naming the decline's act_id: a key the act issued is revoked (key.revoked, a pending
+    issuance's key included), grants it added are revoked (grant.revoked), a connect code it minted is
+    voided (connection.code_voided) or the connection opened from it revoked (connection.revoked), a
+    raised limit is set back to the limits the act found (key.limits_set), and an admin flag is taken
+    off its entry (web.email_changed) under the last-admin guard (ADR-0097 d10, the operator's decision
+    of 2026-11-27). Declined is final (ADR-0097 d23). Refused with request.validation, details.field act
     and details.reason: not_pending (already settled, or took effect and is not widening under
     sole_admin) or expired. reason is optional and scanned. Since v0.8.6.
 
@@ -151,15 +152,16 @@ def sync(
     """Decline a pending admin act, which then never takes effect, or undo a widening act a sole_admin
     tenant took at once.
 
-     Requires: admin key role, the act's own actor included. Declining is narrowing (ADR-0097 d3),
-    journalled as an admin.act decline_act of its own before the declined act's admin.act with state
-    declined. In the same commit the decline undoes what the act applied, each event naming the
-    decline's act_id: a key the act issued is revoked (key.revoked, a pending issuance's key included),
-    grants it added are revoked (grant.revoked), a connect code it minted is voided
-    (connection.code_voided) or the connection opened from it revoked (connection.revoked), a raised
-    limit is set back to the limits the act found (key.limits_set), and an admin flag is taken off its
-    entry (web.email_changed) under the last-admin guard (ADR-0097 d10, the operator's decision of
-    2026-11-27). Declined is final (ADR-0097 d23). Refused with request.validation, details.field act
+     Requires: admin key role, the act's own actor included; for a pending relink_keys act, also the
+    named successor's own console session (ADR-0097, amendment of 2026-12-05, S9). Declining is
+    narrowing (ADR-0097 d3), journalled as an admin.act decline_act of its own before the declined act's
+    admin.act with state declined. In the same commit the decline undoes what the act applied, each
+    event naming the decline's act_id: a key the act issued is revoked (key.revoked, a pending
+    issuance's key included), grants it added are revoked (grant.revoked), a connect code it minted is
+    voided (connection.code_voided) or the connection opened from it revoked (connection.revoked), a
+    raised limit is set back to the limits the act found (key.limits_set), and an admin flag is taken
+    off its entry (web.email_changed) under the last-admin guard (ADR-0097 d10, the operator's decision
+    of 2026-11-27). Declined is final (ADR-0097 d23). Refused with request.validation, details.field act
     and details.reason: not_pending (already settled, or took effect and is not widening under
     sole_admin) or expired. reason is optional and scanned. Since v0.8.6.
 
@@ -200,15 +202,16 @@ async def asyncio_detailed(
     """Decline a pending admin act, which then never takes effect, or undo a widening act a sole_admin
     tenant took at once.
 
-     Requires: admin key role, the act's own actor included. Declining is narrowing (ADR-0097 d3),
-    journalled as an admin.act decline_act of its own before the declined act's admin.act with state
-    declined. In the same commit the decline undoes what the act applied, each event naming the
-    decline's act_id: a key the act issued is revoked (key.revoked, a pending issuance's key included),
-    grants it added are revoked (grant.revoked), a connect code it minted is voided
-    (connection.code_voided) or the connection opened from it revoked (connection.revoked), a raised
-    limit is set back to the limits the act found (key.limits_set), and an admin flag is taken off its
-    entry (web.email_changed) under the last-admin guard (ADR-0097 d10, the operator's decision of
-    2026-11-27). Declined is final (ADR-0097 d23). Refused with request.validation, details.field act
+     Requires: admin key role, the act's own actor included; for a pending relink_keys act, also the
+    named successor's own console session (ADR-0097, amendment of 2026-12-05, S9). Declining is
+    narrowing (ADR-0097 d3), journalled as an admin.act decline_act of its own before the declined act's
+    admin.act with state declined. In the same commit the decline undoes what the act applied, each
+    event naming the decline's act_id: a key the act issued is revoked (key.revoked, a pending
+    issuance's key included), grants it added are revoked (grant.revoked), a connect code it minted is
+    voided (connection.code_voided) or the connection opened from it revoked (connection.revoked), a
+    raised limit is set back to the limits the act found (key.limits_set), and an admin flag is taken
+    off its entry (web.email_changed) under the last-admin guard (ADR-0097 d10, the operator's decision
+    of 2026-11-27). Declined is final (ADR-0097 d23). Refused with request.validation, details.field act
     and details.reason: not_pending (already settled, or took effect and is not widening under
     sole_admin) or expired. reason is optional and scanned. Since v0.8.6.
 
@@ -252,15 +255,16 @@ async def asyncio(
     """Decline a pending admin act, which then never takes effect, or undo a widening act a sole_admin
     tenant took at once.
 
-     Requires: admin key role, the act's own actor included. Declining is narrowing (ADR-0097 d3),
-    journalled as an admin.act decline_act of its own before the declined act's admin.act with state
-    declined. In the same commit the decline undoes what the act applied, each event naming the
-    decline's act_id: a key the act issued is revoked (key.revoked, a pending issuance's key included),
-    grants it added are revoked (grant.revoked), a connect code it minted is voided
-    (connection.code_voided) or the connection opened from it revoked (connection.revoked), a raised
-    limit is set back to the limits the act found (key.limits_set), and an admin flag is taken off its
-    entry (web.email_changed) under the last-admin guard (ADR-0097 d10, the operator's decision of
-    2026-11-27). Declined is final (ADR-0097 d23). Refused with request.validation, details.field act
+     Requires: admin key role, the act's own actor included; for a pending relink_keys act, also the
+    named successor's own console session (ADR-0097, amendment of 2026-12-05, S9). Declining is
+    narrowing (ADR-0097 d3), journalled as an admin.act decline_act of its own before the declined act's
+    admin.act with state declined. In the same commit the decline undoes what the act applied, each
+    event naming the decline's act_id: a key the act issued is revoked (key.revoked, a pending
+    issuance's key included), grants it added are revoked (grant.revoked), a connect code it minted is
+    voided (connection.code_voided) or the connection opened from it revoked (connection.revoked), a
+    raised limit is set back to the limits the act found (key.limits_set), and an admin flag is taken
+    off its entry (web.email_changed) under the last-admin guard (ADR-0097 d10, the operator's decision
+    of 2026-11-27). Declined is final (ADR-0097 d23). Refused with request.validation, details.field act
     and details.reason: not_pending (already settled, or took effect and is not widening under
     sole_admin) or expired. reason is optional and scanned. Since v0.8.6.
 

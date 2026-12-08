@@ -93,6 +93,15 @@ impl OperatorTokens {
         self.digests.is_empty()
     }
 
+    /// Whether `token` is any tenant's token of this start: the
+    /// journal-key routes refuse it `access.verb_ceiling` (the note of
+    /// 2026-12-06 on ADR-0097 answer 13).
+    #[must_use]
+    pub fn admits_any(&self, token: &str) -> bool {
+        let sent = digest(token);
+        self.digests.values().any(|d| *d == sent)
+    }
+
     /// Whether `token` is `tenant`'s token of this start.
     #[must_use]
     pub fn admits(&self, tenant: Uuid, token: &str) -> bool {
@@ -333,7 +342,7 @@ where
             }
             // The acts below sign; with writes closed the pass seals nothing
             // on a chain the start refused (ADR-0002 d7f).
-            if !self.fork_check_ok.load(Ordering::SeqCst) {
+            if !self.fork_check_ok.is_open() {
                 report.writes_closed = true;
                 continue;
             }

@@ -261,7 +261,7 @@ Decided by the operator on 2026-11-25 (the break-glass and key-access questions)
 ## Note of 2026-12-03: a duplicate JSON member is refused (#354; taken autonomously overnight, for operator confirmation)
 
 Taken autonomously overnight on 2026-12-03, for operator confirmation (the operator's "Do things
-as autonomously as possible over this night", reading N1). #354 found that a body repeating a
+as autonomously as possible over this night", reading N1). Confirmed by the operator on 2026-12-05. #354 found that a body repeating a
 member was read last-wins, so `{"expiry": <past>, "expiry": <future>}` issued a key with the later
 date while a reader of the body could see the earlier one.
 

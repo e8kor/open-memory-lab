@@ -162,6 +162,10 @@ button.linkish{border:0;min-height:0;padding:var(--space-0\.5) 0;color:var(--ice
 .refusal .error code{font:var(--t-state-weight) var(--t-body-dense-size)/var(--t-body-dense-line) var(--font-mono);color:var(--error);background:none;padding:0}
 .error{color:var(--error);font-weight:var(--t-button-weight);border-left:var(--space-1) solid var(--error);padding-left:var(--space-3);max-width:var(--card-max)}
 .notice{color:var(--ink);background:var(--ground-alt);border:1px solid var(--rule);border-left:var(--space-1) solid var(--promoted);border-radius:var(--radius-md);padding:var(--space-2) var(--space-3);max-width:var(--card-max);font:var(--t-body-dense-weight) var(--t-body-dense-size)/var(--t-body-dense-line) var(--font-body)}
+/* writes paused on this server (ADR-0002 d7k): above the header bars, the held colour */
+.notice.paused{border-left-color:var(--held);margin:var(--space-2) auto;max-width:none}
+.notice.paused h2{margin:0 0 var(--space-1);font-size:var(--t-body-size)}
+.notice.paused p{margin:0 0 var(--space-1)}
 
 /* sign-in */
 .signin{max-width:26rem;margin:var(--space-12) auto}

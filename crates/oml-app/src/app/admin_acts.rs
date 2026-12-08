@@ -190,7 +190,7 @@ pub(crate) struct ConfirmerView {
 /// finding surface-2). The one predicate the To do count and the acts
 /// list read, so the two agree.
 pub(crate) fn to_confirm(view: &ConfirmerView, act: &AdminActRecord, now: &EventTime) -> bool {
-    use oml_domain::admin_act::{AdminActState, counts_for_act};
+    use oml_domain::admin_act::{AdminActKind, AdminActState, counts_for_act};
     if act.actor_person.as_ref() == Some(&view.person) {
         return false;
     }
@@ -207,6 +207,14 @@ pub(crate) fn to_confirm(view: &ConfirmerView, act: &AdminActRecord, now: &Event
     };
     if confirmed_as("admin").is_some()
         || confirmed_as("reviewer").and_then(Value::as_str) == Some(view.person.as_str())
+    {
+        return false;
+    }
+    // A re-link waits on a second admin person other than its successor,
+    // and under `sole_admin` on its successor alone (S4).
+    if act.act == AdminActKind::RelinkKeys
+        && (super::relink::relink_admin_step_taken(act)
+            || act.target.get("successor").and_then(Value::as_str) == Some(view.person.as_str()))
     {
         return false;
     }
@@ -245,7 +253,7 @@ pub(crate) fn in_progress_of(act: &AdminActRecord) -> Vec<Uuid> {
 
 /// The `admin.act` payload of `record` (ADR-0097 d2).
 pub(crate) fn act_payload(record: &AdminActRecord) -> Value {
-    json!({
+    let mut payload = json!({
         "act_id": record.act_id.to_string(),
         "act": record.act.as_str(),
         "class": record.class().as_str(),
@@ -257,7 +265,16 @@ pub(crate) fn act_payload(record: &AdminActRecord) -> Value {
         "confirm_reason": record.confirm_reason,
         "sole_admin": record.sole_admin,
         "cause": record.cause.map(oml_domain::admin_act::AdminActCause::as_str),
-    })
+    });
+    // A settlement journals its outcome (the fix lane's reading F10).
+    if let Some(outcome) = record
+        .effect
+        .get("outcome")
+        .filter(|_| record.state == oml_domain::admin_act::AdminActState::Settled)
+    {
+        payload["outcome"] = outcome.clone();
+    }
+    payload
 }
 
 impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
@@ -308,24 +325,52 @@ where
         // confirmation reads one (ADR-0097 d26; review finding surface-3).
         let reason = reason.map(str::trim).filter(|r| !r.is_empty());
         let tenant_id = admin.tenant_id;
+        let actor_person = self.counted_person_of(admin).await?;
+        // The class the act holds: a re-link's reads its successor against
+        // its actor (amendment of 2026-12-05, S4).
+        let class = act.class_for(
+            target.get("successor").and_then(Value::as_str),
+            actor_person.as_ref().map(oml_domain::name::Name::as_str),
+        );
         // Widening, and an erase's shred, wait on a second admin person
         // outside `sole_admin` (d4, d5, d10); a time box takes effect at
         // once and is settled afterwards (d13).
-        let (state, sole_admin) =
-            if matches!(act.class(), AdminActClass::Widening | AdminActClass::Erase) {
-                let standing = self.journal.admin_standing(tenant_id).await?;
-                if standing.sole_admin && !self.act_against_admin_open(tenant_id).await? {
-                    (AdminActState::Effective, true)
-                } else if timebox {
-                    (AdminActState::Effective, false)
-                } else {
-                    (AdminActState::PendingConfirmation, false)
-                }
-            } else {
+        let (state, sole_admin) = if matches!(class, AdminActClass::Widening | AdminActClass::Erase)
+        {
+            let standing = self.journal.admin_standing(tenant_id).await?;
+            if standing.sole_admin && !self.act_against_admin_open(tenant_id).await? {
+                (AdminActState::Effective, true)
+            } else if timebox {
                 (AdminActState::Effective, false)
-            };
+            } else {
+                (AdminActState::PendingConfirmation, false)
+            }
+        } else {
+            (AdminActState::Effective, false)
+        };
+        // A re-link to another person still waits on that person's
+        // acceptance under `sole_admin`, its admin step marked as taken
+        // (S4: d7 holds under `sole_admin`).
+        let state = if act == AdminActKind::RelinkKeys && class == AdminActClass::Widening {
+            AdminActState::PendingConfirmation
+        } else {
+            state
+        };
         if reason.is_none() && act.requires_reason() && !sole_admin {
             return Err(AppError::AdminActReasonRequired);
+        }
+        // A widening act naming a key records the key's person, which its
+        // confirmation reads again (S7; the fix lane's reading F1).
+        let mut target = target;
+        if class == AdminActClass::Widening
+            && act != AdminActKind::RelinkKeys
+            && let Some(key_id) = target
+                .get("key_id")
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+            && let Some(key) = self.journal.key(tenant_id, key_id).await?
+        {
+            target["key_person"] = self.key_person_snapshot(&key).await?;
         }
         // During a freeze both parties lose widening and the initiator acts
         // against an admin (ADR-0097 d8).
@@ -338,7 +383,6 @@ where
         if let Some(reason) = reason {
             self.scan_veto_only(tenant_id, "reason", reason)?;
         }
-        let actor_person = self.counted_person_of(admin).await?;
         let mut record = AdminActRecord {
             act_id: self.ids.new_id(),
             act,
@@ -360,7 +404,7 @@ where
             // An act against an admin keeps the entry it found, which a
             // contest or a reversal restores (d8).
             effect: if matches!(
-                act.class(),
+                class,
                 AdminActClass::Widening | AdminActClass::AgainstAdmin | AdminActClass::Erase
             ) {
                 effect
@@ -862,9 +906,7 @@ where
         let admin = self
             .key_act_caller(bearer.into(), "decline_admin_act")
             .await?;
-        require_role(&admin, Role::Admin, "decline_admin_act")?;
-        let admin = admin.key;
-        let tenant_id = admin.tenant_id;
+        let tenant_id = admin.key.tenant_id;
         // The chain head before the state the act decides from, so a commit
         // landing between the two fails the chain check (ADR-0097 d2; #539).
         let prev = self.head_event(tenant_id).await?;
@@ -873,6 +915,20 @@ where
             .admin_act(tenant_id, act_id)
             .await?
             .ok_or(AppError::NotFound)?;
+        // The named successor declines a pending re-link from their own
+        // session, as they accept it (S9); any other act an admin key.
+        let successor_declines = act.act == AdminActKind::RelinkKeys
+            && admin.key.credential == crate::types::Credential::Session
+            && admin
+                .key
+                .session_user
+                .as_ref()
+                .map(oml_domain::name::Name::as_str)
+                == act.target.get("successor").and_then(Value::as_str);
+        if !successor_declines {
+            require_role(&admin, Role::Admin, "decline_admin_act")?;
+        }
+        let admin = admin.key;
         let undo = match act.state_at(&self.clock.now()) {
             AdminActState::PendingConfirmation => false,
             AdminActState::Expired => return Err(AppError::AdminAct(AdminActRefusal::Expired)),
@@ -1014,6 +1070,11 @@ where
                 }
             }
             _ if !took_effect => {}
+            // A declined `sole_admin` enable disables the person again
+            // (d10; the note of 2026-12-08, E1).
+            AdminActKind::EnableUser => {
+                self.enable_undo(admin, act, undo.decline_id, links).await?;
+            }
             AdminActKind::AddGrant => {
                 let Some(key) = live else { return Ok(()) };
                 let held = self
@@ -1074,6 +1135,29 @@ where
                         previous: None,
                     }
                 })?;
+                // The departed person's value never works again unpaused: a
+                // rotation that lifted a re-link's pause is paused again in
+                // the decline's commit (ADR-0097, amendment of 2026-12-05,
+                // S5).
+                if let Some(relink) = uuid_at(effect, "relink_act_id")
+                    && key.suspended.is_none()
+                {
+                    let at = self.clock.now();
+                    let payload = json!({
+                        "key_id": key_id.to_string(),
+                        "cause": crate::types::SuspensionCause::Relink.as_str(),
+                    });
+                    self.push_undo(undo, links, event_types::KEY_SUSPENDED, payload, |_| {
+                        MetadataFold::KeySuspended {
+                            key_id,
+                            suspension: crate::types::KeySuspension {
+                                cause: crate::types::SuspensionCause::Relink,
+                                act_id: Some(relink),
+                                at,
+                            },
+                        }
+                    })?;
+                }
             }
             AdminActKind::MintConnectCode => {
                 let Some(key) = live else { return Ok(()) };
@@ -1436,6 +1520,19 @@ where
         if act.actor_person.as_ref() == Some(&person) {
             return Err(AppError::AdminAct(AdminActRefusal::OwnAct));
         }
+        // A re-link's admin step, kept until its successor accepts (S4).
+        if act.act == AdminActKind::RelinkKeys {
+            return self
+                .confirm_relink(&admin, act, &person, reason, prev.as_ref())
+                .await;
+        }
+        // A pending act naming a key whose person moved since is refused, as
+        // a rotation's is (S7).
+        if !settles_box && self.key_person_moved_since(tenant_id, &act).await? {
+            return Err(AppError::Relink(crate::types::RelinkRefusal::ChangedSince(
+                crate::types::RelinkChange::KeyPerson,
+            )));
+        }
         // The confirmation applies the reach the act showed: the in-progress
         // subtrees its grants reach are read again after the chain head, and
         // a set that moved since is refused (the note of 2026-12-04, N17).
@@ -1605,6 +1702,18 @@ where
                 .expect("the act's own link")
         };
         match act.act {
+            // The person read again after the chain head: one enabled, or
+            // made an admin person, since the act is not enabled by it
+            // (ADR-0097, note of 2026-12-08, E4).
+            AdminActKind::EnableUser => {
+                if let Some(change) = self.enable_changed(tenant_id, act).await? {
+                    return Err(AppError::Relink(crate::types::RelinkRefusal::ChangedSince(
+                        change,
+                    )));
+                }
+                let prev = last(links);
+                self.enable_effect(admin, act, &prev, links).await?;
+            }
             AdminActKind::IssueKey | AdminActKind::AddGrant => {
                 let key_id = key_id.ok_or_else(|| {
                     AppError::StoredResponse(format!("admin act {} names no key", act.act_id))
@@ -1925,6 +2034,15 @@ where
         let (event, fold, _) =
             self.held_rotation_link(admin, &prev, act.act_id, &key, hash, grace, now)?;
         links.push((event.clone(), fold));
+        // A re-link's pause ends at the rotation's effect commit (S5).
+        let event = match self.relink_lift_link(admin, links, &key)? {
+            Some(lifted) => {
+                let event = lifted.0.clone();
+                links.push(lifted);
+                event
+            }
+            None => event,
+        };
         let recipients: std::collections::BTreeSet<oml_domain::name::Name> = act
             .target
             .get("root_person")

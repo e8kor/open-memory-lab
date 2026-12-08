@@ -59,7 +59,16 @@ pub const TODO_PAGE: u32 = 200;
 const OWN_KEYS_PAGE: u32 = 200;
 
 /// To do's one act, Next (ADR-0083 d11, d14).
-pub const TODO_ACTIONS: &[&str] = &["next", "ratify", "dismiss", "keep", "confirm_act"];
+pub const TODO_ACTIONS: &[&str] = &[
+    "next",
+    "ratify",
+    "dismiss",
+    "keep",
+    "confirm_act",
+    "accept_relink",
+    "decline_relink",
+    "keep_key",
+];
 
 /// One admin fix's page below To do, where a person confirms or reverts
 /// it (ADR-0089 d8, d15; ADR-0096 P14).
@@ -118,6 +127,15 @@ fn notice(fields: &Fields) -> Option<String> {
             "Kept: the imported version stays, and the notice leaves To do for every reviewer."
                 .to_owned(),
         ),
+        "relink_accepted" => Some(
+            "Accepted: the keys pass once a second admin person has confirmed the act too."
+                .to_owned(),
+        ),
+        "relink_declined" => Some(
+            "Declined: the keys stay with the disabled person, who reads as latest and reviews nothing."
+                .to_owned(),
+        ),
+        "key_kept" => Some("Kept: the key keeps working under this account.".to_owned()),
         "fix_confirmed" => Some(
             "Confirmed: the version the fix serves reads confirmed from now on.".to_owned(),
         ),
@@ -822,6 +840,7 @@ fn notice_words(kind: &str) -> &'static str {
         "recovery" => "The operator recovers the tenant",
         "settlement" => "The operator settles a dispute",
         "import_erasure" => "An imported version's source was erased",
+        "relinked_keys" => "Keys passed to this account from a disabled person",
         _ => "An admin act",
     }
 }
@@ -841,6 +860,10 @@ fn notice_group(ctx: &Ctx<'_>, notices: &[oml_sdk::Notice]) -> Option<String> {
         let field = |name: &str| n.detail.get(name).and_then(serde_json::Value::as_str);
         if n.kind == "import_erasure" {
             out.push_str(&erasure_notice_row(ctx, n));
+            continue;
+        }
+        if n.kind == "relinked_keys" {
+            out.push_str(&relinked_notice_row(ctx, n));
             continue;
         }
         let _ = write!(
@@ -1010,6 +1033,176 @@ fn erasure_notice_row(ctx: &Ctx<'_>, n: &oml_sdk::Notice) -> String {
             false
         ),
     )
+}
+
+/// A `relinked_keys` notice (ADR-0097, amendment of 2026-12-05, S8): while
+/// its act waits, "Accept management of <n> keys from <person>" with Accept
+/// and Decline; once the keys passed, each key with what it asks: a paused
+/// key is rotated or revoked on the Keys page, any other key read, revoked
+/// or kept. No Dismiss is offered.
+fn relinked_notice_row(ctx: &Ctx<'_>, n: &oml_sdk::Notice) -> String {
+    let field = |name: &str| n.detail.get(name).and_then(serde_json::Value::as_str);
+    let person = field("person").unwrap_or("a disabled person");
+    let keys: Vec<&serde_json::Value> = n
+        .detail
+        .get("keys")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
+    let csrf = ctx.session.csrf();
+    if n.detail.get("pending") == Some(&serde_json::Value::Bool(true)) {
+        let act = n.act_id.as_deref().unwrap_or_default();
+        return format!(
+            r#"<li><span class="oml-decision">Accept management of {} keys from <span class="mono">{}</span></span> · {} · the keys pass once this account accepts and a second admin person confirms{}{}</li>"#,
+            keys.len(),
+            text(person),
+            instant(&n.at),
+            form(
+                TODO_PATH,
+                "accept_relink",
+                &csrf,
+                &format!("{}{}", hidden("act", act), acts::nonce_field()),
+                "Accept",
+                false
+            ),
+            form(
+                TODO_PATH,
+                "decline_relink",
+                &csrf,
+                &format!(
+                    "{}{}{}",
+                    hidden("act", act),
+                    input("reason", "Why not (optional)", "", false),
+                    acts::nonce_field()
+                ),
+                "Decline",
+                false
+            ),
+        );
+    }
+    let kept: Vec<&str> = n
+        .detail
+        .get("kept")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default();
+    let mut rows = String::new();
+    for k in keys {
+        let id = k
+            .get("key_id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let name = k
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(id);
+        let role = k
+            .get("role")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let used_by = k
+            .get("used_by")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let issued = k.get("kind").and_then(serde_json::Value::as_str) == Some("issued");
+        let paused = k.get("paused") == Some(&serde_json::Value::Bool(true));
+        let what = if paused {
+            "Paused until rotated: rotate or revoke it on the Keys page".to_owned()
+        } else if kept.contains(&id) {
+            "Kept".to_owned()
+        } else {
+            let mut what = "Working: read it, revoke it or keep it".to_owned();
+            if issued {
+                what.push_str(". The previous person may still hold this key's value.");
+            }
+            what
+        };
+        let keep = if paused || kept.contains(&id) {
+            String::new()
+        } else {
+            form(
+                TODO_PATH,
+                "keep_key",
+                &csrf,
+                &format!(
+                    "{}{}{}",
+                    hidden("notice", &n.notice_id),
+                    hidden("key", id),
+                    acts::nonce_field()
+                ),
+                "Keep",
+                false,
+            )
+        };
+        let _ = write!(
+            rows,
+            r#"<li><a class="mono" href="{}">{}</a> · {} · used by {} · {}{keep}</li>"#,
+            oml_page::web::USER_KEYS_PATH,
+            text(name),
+            text(role),
+            text(used_by),
+            text(&what),
+        );
+    }
+    format!(
+        r#"<li><span class="oml-decision">{}</span> · from <span class="mono">{}</span> · {}<ul>{rows}</ul></li>"#,
+        text(notice_words(&n.kind)),
+        text(person),
+        instant(&n.at),
+    )
+}
+
+/// **Accept**, **Decline** and **Keep** of a re-link (ADR-0097, amendment
+/// of 2026-12-05, S4, S8): `POST /v2/admin/acts/{act}/accept` or
+/// `.../decline`, or `POST /v2/web/notices/{notice}/keys/{key}/keep`, as the
+/// web session key, the person's own console session, and back to To do.
+async fn relink_act(
+    web: &Web,
+    session: &Session,
+    calls: &PageCalls,
+    fields: &Fields,
+    action: &str,
+) -> Response {
+    let key = match acts::key(session, fields, calls) {
+        Ok(key) => key,
+        Err(refusal) => return *refusal,
+    };
+    let _in_flight = acts::hold(&key).await;
+    let credential = session.credential(Capacity::Web);
+    let ids = calls.next_ids();
+    let call = call(&credential, &ids);
+    let done = if action == "keep_key" {
+        let (Some(notice), Some(key_id)) = (
+            fields.given("notice").filter(|id| is_id(id)),
+            fields.given("key").filter(|id| is_id(id)),
+        ) else {
+            return acts::invalid("notice and key are ids", calls);
+        };
+        web.api
+            .keep_relinked_key(&call, &key, notice, key_id)
+            .await
+            .map(|_| "key_kept")
+    } else {
+        let Some(act) = fields.given("act").filter(|id| is_id(id)) else {
+            return acts::invalid("act is an admin act's id", calls);
+        };
+        if action == "accept_relink" {
+            web.api
+                .accept_admin_act(&call, &key, act)
+                .await
+                .map(|_| "relink_accepted")
+        } else {
+            let reason = fields.given("reason").map(str::trim).unwrap_or_default();
+            web.api
+                .decline_admin_act(&call, &key, act, reason)
+                .await
+                .map(|_| "relink_declined")
+        }
+    };
+    match done {
+        Ok(done) => acts::see_other(&format!("{TODO_PATH}?done={done}"), &[]),
+        Err(e) => outcome::page(&e, calls, TODO_PATH),
+    }
 }
 
 /// **Keep** (ADR-0084 d13): `POST /v2/web/notices/{notice}/keep` as the
@@ -1435,6 +1628,9 @@ fn defined(action: &str, name: &str) -> bool {
         "dismiss" => name == "notice",
         "keep" => matches!(name, "notice" | "reason"),
         "confirm_act" => matches!(name, "act" | "reason"),
+        "accept_relink" => name == "act",
+        "decline_relink" => matches!(name, "act" | "reason"),
+        "keep_key" => matches!(name, "notice" | "key"),
         "judge" => matches!(
             name,
             "artifact_id" | "verdict" | "reason" | "as" | "attests_not_source_author"
@@ -1478,6 +1674,9 @@ pub async fn user_act(
     }
     if action == "confirm_act" {
         return confirm_act(&web, &session, &calls, &fields).await;
+    }
+    if matches!(action, "accept_relink" | "decline_relink" | "keep_key") {
+        return relink_act(&web, &session, &calls, &fields, action).await;
     }
     let acting = match fields.given("as") {
         None => None,

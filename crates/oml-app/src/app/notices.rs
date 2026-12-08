@@ -258,10 +258,26 @@ where
             .counted_person_of(&caller)
             .await?
             .ok_or(AppError::NotFound)?;
-        Ok(self
+        let mut notices = Vec::new();
+        for notice in self
             .journal
             .notices(caller.tenant_id, &person, dismissed)
-            .await?)
+            .await?
+        {
+            // A `relinked_keys` notice leaves To do once each key it names
+            // is settled: rotated or revoked when paused, revoked or kept
+            // otherwise (ADR-0097, amendment of 2026-12-05, S8).
+            if notice.kind == NoticeKind::RelinkedKeys
+                && notice.dismissed_at.is_none()
+                && !self
+                    .relinked_notice_open(caller.tenant_id, &notice.detail)
+                    .await?
+            {
+                continue;
+            }
+            notices.push(notice);
+        }
+        Ok(notices)
     }
 
     /// `POST /v2/web/notices/{notice}/dismiss` (ADR-0097 d20): the person
@@ -295,7 +311,11 @@ where
         if notice.kind.cleared_by_act() {
             return Err(AppError::BulkShape {
                 field: "notice",
-                reason: "an import erasure notice is cleared by erasing the version it names, or by Keep with a reason".to_owned(),
+                reason: if notice.kind == NoticeKind::RelinkedKeys {
+                    "a relinked keys notice is cleared by rotating or revoking each paused key and revoking or keeping each other key".to_owned()
+                } else {
+                    "an import erasure notice is cleared by erasing the version it names, or by Keep with a reason".to_owned()
+                },
             });
         }
         let prev = self.head_event(tenant_id).await?;

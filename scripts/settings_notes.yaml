@@ -155,7 +155,7 @@ server:
     note: The threads of the sparse encoder's own pool. It writes each version's postings after the write commits, off the commit path.
   operator.token_dir:
     default: "`oml-operator`"
-    note: Where each start writes one operator token per tenant, `<tenant id>.token`, mode 0600 in a 0700 directory, for `oml operator settle` and `oml operator recover` run as root on the host. A restart replaces every token. Point their `--token-dir`, or `OML_OPERATOR__TOKEN_DIR`, at the same directory.
+    note: Where each start writes one operator token per tenant, `<tenant id>.token`, mode 0600 in a 0700 directory, for `oml operator settle` and `oml operator recover` run as root on the host, and one deployment token, `deployment.token`, for `oml doctor --journal-key` run as root on the host. A restart replaces every token. Point their `--token-dir`, or `OML_OPERATOR__TOKEN_DIR`, at the same directory.
   journal.previous_public_key:
     default: unset (no rotation)
     note: The journal public key, 64 hex characters, that signed the chains before the keyring's key. At start, each chain whose last event that key signed gets `system.signing_key_rotated`, signed by the new key, before anything else is written on it. Set it together with `journal.previous_key_cross_sig`. A changed keyring key with neither set, or with a cross-signature that does not verify, refuses every write and `/readyz` reports `journal_key`, which `oml doctor` names `journal.key_changed`.

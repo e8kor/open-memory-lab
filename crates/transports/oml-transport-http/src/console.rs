@@ -204,15 +204,74 @@ where
 #[serde(deny_unknown_fields)]
 struct DisableBody {
     /// The admin's reason, which disabling another admin person requires
-    /// (ADR-0097 d8, d26).
+    /// (ADR-0097 d8, d26), and passing keys to a successor too.
     #[serde(default)]
     reason: Option<String>,
+    /// The person the disabled person's linked and issued keys pass to,
+    /// the acting admin person when absent (ADR-0097, amendment of
+    /// 2026-12-05, S3, S9).
+    #[serde(default)]
+    successor: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CloseBody {
     outcome: String,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    successor: Option<String>,
+}
+
+/// `POST /v2/web/users/{user}/relink-keys`'s body (S2, S9).
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RelinkBody {
+    #[serde(default)]
+    successor: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// `POST /v2/web/users/{user}/enable`'s body (ADR-0097, note of
+/// 2026-12-08, E1, E5).
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct EnableBody {
+    #[serde(default)]
+    reason: Option<String>,
+    /// Whether the keys an earlier re-link passed from the person go back
+    /// to them, each holder's by a re-link the person accepts (E5).
+    #[serde(default)]
+    relink_back: bool,
+}
+
+/// A successor's user name off a body, refused naming `successor`.
+fn successor_param(successor: Option<&str>) -> Result<Option<Name>, ApiError> {
+    successor
+        .map(|s| {
+            Name::parse(s).map_err(|_| {
+                ApiError::validation("successor is a person's user name")
+                    .with_details(json!({ "field": "successor", "reason": "successor_unknown" }))
+            })
+        })
+        .transpose()
+}
+
+/// `relink`, the act a disable or a standalone re-link took, `null` where
+/// no key was covered (S9).
+pub(crate) fn relink_json(relink: Option<&oml_app::app::RelinkSummary>) -> Value {
+    relink.map_or(Value::Null, |r| {
+        json!({
+            "act_id": r.act_id,
+            "state": r.state.as_str(),
+            "successor": r.successor.as_str(),
+            "linked": r.linked,
+            "issued": r.issued,
+            "uncounted": r.uncounted,
+        })
+    })
 }
 
 impl<J, S, C, I, Sc> ApiState<J, S, C, I, Sc>
@@ -752,6 +811,11 @@ where
                 // page's binding form (ADR-0085 d7, note of 2026-12-03).
                 "binding": k.key.binding.to_json(),
                 "issued_by": k.key.issued_by,
+                // A key passed to this person from a disabled one, and
+                // whether it is paused until rotated (ADR-0097, amendment
+                // of 2026-12-05, S8, S9).
+                "relinked_from": k.key.relinked.as_ref().map(|r| r.from.as_str()),
+                "paused": crate::paused_json(&k.key),
                 "grants": grants,
             }));
         }
@@ -1507,24 +1571,182 @@ where
             Claimed::Act(claim) => claim,
         };
         let user = user_param(user)?;
-        let reason = if body.is_empty() {
-            None
+        let (reason, successor) = if body.is_empty() {
+            (None, None)
         } else {
             let req: DisableBody = parse_json(headers, body)?;
-            req.reason
+            (req.reason, successor_param(req.successor.as_deref())?)
+        };
+        let st = st.clone();
+        claim
+            .run(async move {
+                let done = retry_chain(|| {
+                    st.app.disable_web_user_relinking(
+                        &caller,
+                        &user,
+                        successor.as_ref(),
+                        reason.as_deref(),
+                    )
+                })
+                .await
+                .map_err(|e| ActFailure::first(map_app_error(e, ErrorContext::Write)))?;
+                Ok(Acted::new(
+                    StatusCode::OK,
+                    json!({
+                        "keys_cut_off": done.keys_cut_off,
+                        "journal_seq": done.journal_seq,
+                        "relink": relink_json(done.relink.as_ref()),
+                    }),
+                ))
+            })
+            .await
+    }
+
+    // -- POST /v2/web/users/{user}/enable -----------------------------------------
+
+    pub(crate) async fn enable_user(
+        State(st): State<Self>,
+        rid: Rid,
+        Path(user): Path<String>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        finish(
+            &rid,
+            Self::enable_user_inner(&st, &user, &headers, &body).await,
+        )
+    }
+
+    /// `POST /v2/web/users/{user}/enable {reason, relink_back?}`, admin by
+    /// key role: a disabled person who is not an admin signs in again, in
+    /// one widening admin act (ADR-0097, note of 2026-12-08, E1 to E5).
+    /// Answers the act, 202 while it waits on a second admin person, with
+    /// `relink_back`, the re-links back it began.
+    async fn enable_user_inner(
+        st: &Self,
+        user: &str,
+        headers: &HeaderMap,
+        body: &Bytes,
+    ) -> Result<Response, ApiError> {
+        st.require_writes_open()?;
+        let caller = Arc::new(st.console_caller(headers).await?);
+        let idem = idempotency_key(headers)?;
+        let digest = act_digest(user, body);
+        let claim = match st
+            .claim(&caller, "admin.enable_user", &idem, &digest)
+            .await?
+        {
+            Claimed::Replayed(replayed) => return Ok(replayed),
+            Claimed::Act(claim) => claim,
+        };
+        let user = user_param(user)?;
+        let req: EnableBody = if body.is_empty() {
+            EnableBody::default()
+        } else {
+            parse_json(headers, body)?
         };
         let st = st.clone();
         claim
             .run(async move {
                 let done = retry_chain(|| {
                     st.app
-                        .disable_web_user_with_reason(&caller, &user, reason.as_deref())
+                        .enable_web_user(&caller, &user, req.reason.as_deref(), req.relink_back)
                 })
                 .await
                 .map_err(|e| ActFailure::first(map_app_error(e, ErrorContext::Write)))?;
+                let status = if done.state
+                    == oml_app::domain::admin_act::AdminActState::PendingConfirmation
+                {
+                    StatusCode::ACCEPTED
+                } else {
+                    StatusCode::OK
+                };
                 Ok(Acted::new(
-                    StatusCode::OK,
-                    json!({ "keys_cut_off": done.keys_cut_off, "journal_seq": done.journal_seq }),
+                    status,
+                    json!({
+                        "act_id": done.act_id,
+                        "state": done.state.as_str(),
+                        "journal_seq": done.journal_seq,
+                        "relink_back": done
+                            .relink_back
+                            .iter()
+                            .map(|r| relink_json(Some(r)))
+                            .collect::<Vec<_>>(),
+                        "relink_back_skipped": done
+                            .relink_back_skipped
+                            .iter()
+                            .map(|h| h.as_str())
+                            .collect::<Vec<_>>(),
+                    }),
+                ))
+            })
+            .await
+    }
+
+    // -- POST /v2/web/users/{user}/relink-keys -----------------------------------
+
+    pub(crate) async fn relink_keys(
+        State(st): State<Self>,
+        rid: Rid,
+        Path(user): Path<String>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        finish(
+            &rid,
+            Self::relink_keys_inner(&st, &user, &headers, &body).await,
+        )
+    }
+
+    /// `POST /v2/web/users/{user}/relink-keys {successor?, reason}`, admin
+    /// by key role: a disabled person's linked keys, and the agent and
+    /// service keys they issued, pass to a successor in one admin act
+    /// (ADR-0097, amendment of 2026-12-05, S2, S9). Answers the act as
+    /// `relink`, 202 while it waits on a second admin person or the
+    /// successor's acceptance.
+    async fn relink_keys_inner(
+        st: &Self,
+        user: &str,
+        headers: &HeaderMap,
+        body: &Bytes,
+    ) -> Result<Response, ApiError> {
+        st.require_writes_open()?;
+        let caller = Arc::new(st.console_caller(headers).await?);
+        let idem = idempotency_key(headers)?;
+        let digest = act_digest(user, body);
+        let claim = match st
+            .claim(&caller, "admin.relink_keys", &idem, &digest)
+            .await?
+        {
+            Claimed::Replayed(replayed) => return Ok(replayed),
+            Claimed::Act(claim) => claim,
+        };
+        let user = user_param(user)?;
+        let req: RelinkBody = if body.is_empty() {
+            RelinkBody::default()
+        } else {
+            parse_json(headers, body)?
+        };
+        let successor = successor_param(req.successor.as_deref())?;
+        let st = st.clone();
+        claim
+            .run(async move {
+                let done = retry_chain(|| {
+                    st.app
+                        .relink_keys(&caller, &user, successor.as_ref(), req.reason.as_deref())
+                })
+                .await
+                .map_err(|e| ActFailure::first(map_app_error(e, ErrorContext::Write)))?;
+                let status = if done.state
+                    == oml_app::domain::admin_act::AdminActState::PendingConfirmation
+                {
+                    StatusCode::ACCEPTED
+                } else {
+                    StatusCode::OK
+                };
+                Ok(Acted::new(
+                    status,
+                    json!({ "relink": relink_json(Some(&done)) }),
                 ))
             })
             .await
@@ -1573,13 +1795,25 @@ where
             return Err(ApiError::validation("outcome is deleted")
                 .with_details(json!({ "field": "/outcome" })));
         }
+        let successor = successor_param(req.successor.as_deref())?;
+        let reason = req.reason;
         let st = st.clone();
         claim
             .run(async move {
-                let seq = retry_chain(|| st.app.close_web_deletion(&caller, &user))
-                    .await
-                    .map_err(|e| ActFailure::first(map_app_error(e, ErrorContext::Write)))?;
-                Ok(Acted::new(StatusCode::OK, json!({ "journal_seq": seq })))
+                let (seq, relink) = retry_chain(|| {
+                    st.app.close_web_deletion_relinking(
+                        &caller,
+                        &user,
+                        successor.as_ref(),
+                        reason.as_deref(),
+                    )
+                })
+                .await
+                .map_err(|e| ActFailure::first(map_app_error(e, ErrorContext::Write)))?;
+                Ok(Acted::new(
+                    StatusCode::OK,
+                    json!({ "journal_seq": seq, "relink": relink_json(relink.as_ref()) }),
+                ))
             })
             .await
     }

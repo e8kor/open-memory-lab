@@ -52,6 +52,8 @@ struct Rig {
     lead_clock: FixedClock,
     store: MemStore,
     app: Arc<TestApp>,
+    /// The lead's own app, whose one writes-open state a test closes.
+    lead_app: Arc<TestApp>,
     /// The path router in front of the lead and `oml-web`.
     router: Router,
     /// Every request to `oml-web`, whatever its method, as the Caddyfile's
@@ -151,22 +153,17 @@ async fn rig_on(store: MemStore, one_clock: bool) -> Rig {
         .expect("bootstrap");
     let ping: DbPing = Arc::new(|| Box::pin(async { true }));
     let lead_clock = FixedClock::new();
-    let lead = ApiState::new(
-        Arc::new(test_app_on(&store, lead_clock.clone())),
-        store.clone(),
-        ping,
-        true,
-        None,
-    )
-    .with_web(WebPages::new(
-        vec![
-            (Provider::Google, CLIENT_GOOGLE.to_owned()),
-            (Provider::GitHub, CLIENT_GITHUB.to_owned()),
-        ],
-        providers.clone(),
-    ))
-    .with_web_client(WebClient::new(Some(WEB_CLIENT_SECRET.to_owned()), None))
-    .into_router();
+    let lead_app = Arc::new(test_app_on(&store, lead_clock.clone()));
+    let lead = ApiState::new(Arc::clone(&lead_app), store.clone(), ping, true, None)
+        .with_web(WebPages::new(
+            vec![
+                (Provider::Google, CLIENT_GOOGLE.to_owned()),
+                (Provider::GitHub, CLIENT_GITHUB.to_owned()),
+            ],
+            providers.clone(),
+        ))
+        .with_web_client(WebClient::new(Some(WEB_CLIENT_SECRET.to_owned()), None))
+        .into_router();
     let lead = serve(lead).await;
     let transport = oml_sdk::HttpTransport::new(&format!("http://{lead}"), Duration::from_secs(10))
         .expect("a transport");
@@ -187,6 +184,7 @@ async fn rig_on(store: MemStore, one_clock: bool) -> Rig {
     };
     let rig = Rig {
         lead_clock,
+        lead_app,
         app: Arc::new(app),
         store,
         router: front(lead, web),
@@ -2029,6 +2027,148 @@ async fn the_workspaces_pages_draw_the_header_and_tabs_the_leads_pages_draw() {
     );
 }
 
+// -- writes paused (ADR-0002 d7k) ----------------------------------------------
+
+/// The banner a console page draws while the lead's writes are closed:
+/// the heading, the sentence and the detail code, read off the header the
+/// lead puts on every answer.
+fn banner_of(page: &str) -> Option<String> {
+    let start = page.find(r#"<div class="notice paused" role="status""#)?;
+    let end = page[start..].find("</div>").expect("its end") + start;
+    Some(page[start..end].to_owned())
+}
+
+#[tokio::test]
+async fn every_console_page_that_reads_the_api_shows_the_writes_paused_banner_with_the_remedy() {
+    use oml_app::app::{WritesClosed, WritesClosedCause};
+    let rig = rig().await;
+    rig.allow("bob@example.com", "bob", true).await;
+    let alice = signed_in(&rig, "sub-1", EMAIL).await;
+    let bob = signed_in(&rig, "sub-2", "bob@example.com").await;
+    // A sign-in started while writes are open, finished once they close.
+    rig.allow("carol@example.com", "carol", false).await;
+    let (location, sealed) = start(&rig, Provider::Google).await;
+    // Open, no page draws it.
+    let (_, _, page) = send(&rig.router, get("/web/workspaces", Some(&alice))).await;
+    assert_eq!(banner_of(&page), None, "{page}");
+
+    for (closed, code, sentence) in [
+        (
+            WritesClosed {
+                cause: WritesClosedCause::JournalKeyChanged,
+                detail: Some("no_previous_key"),
+            },
+            "no_previous_key",
+            "Writes are paused: the journal signing key changed and the previous key is not set. Reading continues. The operator runs <code>oml admin journal-key rotate</code> with the old keyring, sets the two settings it prints, and restarts the server.",
+        ),
+        (
+            WritesClosed {
+                cause: WritesClosedCause::ForkCheckFailed,
+                detail: None,
+            },
+            "fork_check_failed",
+            "Writes are paused: the stored journal does not match its last signed head. Reading continues. The operator follows the runbook &quot;Fork check failing&quot; before any restart.",
+        ),
+    ] {
+        rig.lead_app.close_writes(closed);
+        let mut drawn = 0;
+        for (method, path) in oml_web::PAGES {
+            if *method != "GET" {
+                continue;
+            }
+            let cookie = if path.starts_with("/web/admin") {
+                &bob
+            } else {
+                &alice
+            };
+            let (status, headers, page) = send(&rig.router, get(path, Some(cookie))).await;
+            let media = headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default();
+            if !media.starts_with("text/html") {
+                // A 308 from an old path and a JSON data route draw no page.
+                assert!(
+                    status.is_redirection() || media.starts_with("application/json"),
+                    "{path}: {status} {media}"
+                );
+                continue;
+            }
+            let banner = banner_of(&page).unwrap_or_else(|| panic!("{path}: no banner: {page}"));
+            assert!(
+                banner.contains("<h2>Writes are paused on this server</h2>"),
+                "{path}: {banner}"
+            );
+            assert!(banner.contains(sentence), "{path}: {banner}");
+            assert!(
+                banner.contains(&format!("<code>{code}</code>")),
+                "{path}: {banner}"
+            );
+            // Above the header bars.
+            let at = page.find(&banner).expect("the banner");
+            assert!(
+                page.find(r#"<header class="top"#)
+                    .is_none_or(|bar| at < bar),
+                "{path}: the banner is above the header bars"
+            );
+            assert!(
+                !banner.contains("<script"),
+                "{path}: the banner runs no script"
+            );
+            drawn += 1;
+        }
+        assert!(drawn > 20, "{drawn} pages drawn");
+    }
+
+    // The sign-in page reads nothing from the API and draws no banner.
+    let (status, _, page) = send(&rig.router, get("/web/sign-in", None)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(banner_of(&page), None, "{page}");
+    // A refused sign-in shows the sentence from the error.
+    let state = query_param(&location, "state").expect("a state");
+    let nonce = query_param(&location, "nonce").expect("a nonce");
+    rig.providers.answer(
+        Provider::Google,
+        Ok(ProviderAnswer::GoogleIdToken(google_token(
+            &nonce,
+            "sub-3",
+            "carol@example.com",
+            true,
+        ))),
+    );
+    let (_, _, page) = callback(
+        &rig,
+        Provider::Google,
+        "the-code-4712",
+        &state,
+        &format!("{SIGN_IN_COOKIE}={sealed}"),
+    )
+    .await;
+    assert!(
+        page.contains("Writes are paused: the stored journal does not match its last signed head."),
+        "{page}"
+    );
+    // A refused form post shows it too.
+    let (_, _, keys) = send(&rig.router, get("/web/keys", Some(&alice))).await;
+    let (_, _, page) = send(
+        &rig.router,
+        post(
+            "/web/keys",
+            &[
+                ("action", "revoke"),
+                ("csrf_token", &csrf_of(&keys)),
+                ("key", "laptop"),
+            ],
+            Some(&alice),
+        ),
+    )
+    .await;
+    assert!(
+        page.contains("Writes are paused: the stored journal does not match its last signed head."),
+        "{page}"
+    );
+}
+
 // -- the hop itself ------------------------------------------------------------
 
 /// The page header with the active tab's marker removed.
@@ -3800,6 +3940,71 @@ async fn disabling_a_person_is_confirmed_first_and_nothing_acts_until_it_is() {
     assert_eq!(headers[header::LOCATION], "/web/admin/users?done=disabled");
     let (_, _, page) = send(&rig.router, get("/web/keys", Some(&cookie))).await;
     assert!(!page.contains("<h1>Keys</h1>"), "her session ended: {page}");
+}
+
+/// A disabled person's row offers Enable; its confirmation records
+/// nothing, asks the reason and offers the re-link back, and the confirmed
+/// enable lets the person sign in again (ADR-0097, note of 2026-12-08, E1,
+/// E5).
+#[tokio::test]
+async fn enabling_a_person_is_confirmed_first_and_offers_the_relink_back() {
+    let rig = rig().await;
+    let _alice = signed_in(&rig, "sub-1", EMAIL).await;
+    rig.allow("boss@example.com", "boss", true).await;
+    let admin = signed_in(&rig, "sub-boss", "boss@example.com").await;
+    let (status, _, body) = act(
+        &rig,
+        &admin,
+        "/web/admin/users",
+        &[
+            ("action", "disable_user"),
+            ("user", "alice"),
+            ("confirm", "yes"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let (_, _, page) = send(&rig.router, get("/web/admin/users", Some(&admin))).await;
+    assert!(
+        page.contains(r#"name="action" value="enable_user""#),
+        "{page}"
+    );
+    let head = rig.head().await;
+    let (status, _, page) = act(
+        &rig,
+        &admin,
+        "/web/admin/users",
+        &[("action", "enable_user"), ("user", "alice")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("<h1>Enable alice?</h1>"), "{page}");
+    assert!(page.contains(r#"name="relink_back" value="yes""#), "{page}");
+    assert!(
+        page.contains("Pass back the keys a re-link passed from this person"),
+        "{page}"
+    );
+    assert_eq!(rig.head().await, head, "the confirmation records nothing");
+    let (status, headers, body) = act(
+        &rig,
+        &admin,
+        "/web/admin/users",
+        &[
+            ("action", "enable_user"),
+            ("user", "alice"),
+            ("reason", "back from leave"),
+            ("relink_back", "yes"),
+            ("confirm", "yes"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    // The test tenant has had one admin person, so the enable takes effect
+    // at once, marked (d10); alice holds no key a re-link passed.
+    assert_eq!(headers[header::LOCATION], "/web/admin/users?done=enabled");
+    let cookie = signed_in(&rig, "sub-1", EMAIL).await;
+    let (_, _, page) = send(&rig.router, get("/web/keys", Some(&cookie))).await;
+    assert!(page.contains("<h1>Keys</h1>"), "she signs in again: {page}");
 }
 
 #[tokio::test]

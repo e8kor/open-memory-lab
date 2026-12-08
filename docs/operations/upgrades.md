@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-12-04
-answers: "how to upgrade an OML server: how migrations run, the upgrade from v0.8.7 to v0.9.0 in order, v0.9.0's export default, federation read at each source's latest release, key bindings and the doctor's tip agent key line, what a tenant with one person must do, the attestation an imported version's approval needs, the import targets and the gates a publish passes, and what migrations 0080 to 0089 cost, the v0.8.7 hotfix that a v0.8.5 server upgrades to with v0.8.6's steps, v0.8.6's migrations 0070 to 0079, the unlinked admin key suspended at the first start, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
+verified: 2026-12-08
+answers: "how to upgrade an OML server: how migrations run, v0.9.2's migrations 0098, 0099 and 0100 with their locks and what a failed one needs, the deployment token file, what a disable now does with a person's keys, the new routes and doctor lines, the journal key's pre-flight and the deployer's rehearsal contract, the upgrade from v0.8.7 to v0.9.0 in order, v0.9.0's export default, federation read at each source's latest release, key bindings and the doctor's tip agent key line, what a tenant with one person must do, the attestation an imported version's approval needs, the import targets and the gates a publish passes, and what migrations 0080 to 0089 cost, the v0.8.7 hotfix that a v0.8.5 server upgrades to with v0.8.6's steps, v0.8.6's migrations 0070 to 0079, the unlinked admin key suspended at the first start, the person a reviewer, ratifier or admin-read key needs, the deployer's admin keys converted to maintenance keys, the confirm and link reasons, the operator token directory and the mail relay, the authentication table recovery reads and its 30 days, the upgrade steps in order, what rollback does and does not mean, the upgrade from a pre-0.3.1 install, the v0.5.4 fix, how to move from v0.3, v0.8.5's migrations 0067, 0068 and 0069, the workspaces quota, the oml_write modes and the Python SDK that upgrades with the server, key rotation and what a previous value runs in its grace, the last admin entry kept on every surface and the read-only counts before v0.8.6, the v0.8.4 role rename that clients take in the server's window, with no key issued or listed until both run v0.8.4, what v0.8.4's migrations 0063, 0064 and 0066 cost, the admin key links, links and sign-in emails that wait on their person, and the reset of a database that ran a draft of 0063 or 0064, the v0.8.3 rename that clients take before the server, what the v0.8.3 migrations cost and what waits during them, and the storage.url to set before v0.8.3's uploads"
 ---
 
 # Upgrade OML
@@ -83,6 +83,104 @@ spellings that a new server refuses, and each refusal names the new spelling.
 Update the plugin with `claude plugin update oml@open-memory-lab`. Then set its `url` and `api_key` with
 `/plugin configure oml@open-memory-lab`. The plugin serves no tools until both are set.
 
+## Upgrading to v0.9.2
+
+Three migrations run at the first start, 0098, 0099 and 0100. Each waits at most 5 s for a lock and
+fails the start when a wait runs longer; the next start runs it again. These costs are read from the
+migration files as they stand when this page was written; check the table against the files at
+the installed tag.
+
+| Migration | What it costs a live database |
+|---|---|
+| 0098 relinked keys | Five nullable columns on `api_keys` (the re-link in force and the window a reversed re-link held a key) and one new notice kind, catalog changes with no row rewritten. Five CHECKs on `api_keys` and `notices` are added or replaced, each `NOT VALID` and then validated by one scan of its table, and three indexes on `api_keys` are built by one scan each, all inside the migration's transaction: the `ACCESS EXCLUSIVE` lock the first `ALTER TABLE` takes on each table is held until the migration commits, so every key lookup and authentication, reads included, waits for the whole migration. Both tables hold a few rows per person and per admin act, so the scans are short. The guard function `api_keys_link_guard` is replaced. No row is filled: no key was re-linked before it. |
+| 0099 journal verification checkpoint | Described [below](#migration-0099-the-journal-verification-checkpoint). |
+| 0100 proposer person | Runs outside a migration transaction (`-- no-transaction`). Three nullable columns on `workspace_transitions`, `claim_edges` and `brief_edges` are added first, each a catalog change under a short `ACCESS EXCLUSIVE` lock committed before any row is read. Then, per tenant, with that tenant's row security set and one commit per tenant, three UPDATEs fill each proposal row once from the person its proposing key counts as. Each tenant's rows are rewritten under `ROW EXCLUSIVE`, so reads never wait, and the walk reads each tenant's `api_keys` once. A re-run resumes: each column is added only when missing and only rows still `NULL` are filled, so a start that failed on a lock wait is retried by starting again. A row whose key counts as no person stays `NULL`. Each filled value, `NULL` included, is also recorded in a new table, `proposer_person_backfill` (forced row security, owner role only), and the function `oml_restore_proposer_persons()` is added for a rebuild from the lake to restore exactly those values after its replay ([ADR-0090](../adr/ADR-0090-the-lake-is-a-replayable-twin-of-postgresql-that-holds-every-signed-event-with-its-sealed-fold-inputs-and-rebuilds-it-into-an-empty-database.md) d4; the rebuild side is [#618](https://github.com/e8kor/open-memory-lab/issues/618)). |
+
+Rehearse them on the copy of step 3 and time 0100 on the data: it is the one that scales with the rows
+of the three proposal tables.
+
+### Migration 0099: the journal verification checkpoint
+
+0099 adds `journal_verified`, one row per tenant naming the prefix of its chain a check last
+verified, signed by the lead, and a partial index, `journal_rotations`, on each chain's
+`system.signing_key_rotated` events ([ADR-0002](../adr/ADR-0002-postgresql-system-of-record.md)
+d7j). Building the index reads `journal` once under a SHARE lock, which holds writes while it
+builds; the lead migrates before it serves. No row is rewritten.
+
+The first start on v0.9.2 finds no checkpoint and verifies every chain in full, as every start did
+before; it writes each tenant's row, and each later start verifies only the events written since.
+The start log has `journal_verify_tenant` per tenant and `journal_verify_done`. A database rebuilt
+from the lake has no checkpoint; a dump carries its rows.
+
+### The deployment token
+
+Each start writes a deployment token, `deployment.token`, mode 0600, in `operator.token_dir` beside the
+tenants' operator tokens, and replaces it at every start. It authenticates `oml doctor --journal-key`,
+run as root on the host, and nothing else: the three routes under `/v2/operator/journal-key` refuse every key and every
+tenant's operator token (`access.verb_ceiling`, `deployment_token_only`). A start that could not write
+the file admits no caller there, and `oml doctor` warns `operator.deployment_token_unwritten`. Point the
+deployer's `--token-dir` at the same directory ([configuration](configuration.md)).
+
+### What a disable now does
+
+Disabling a person, closing their deletion request, or `oml keys relink --from <user>` for a person
+already disabled takes one `relink_keys` admin act. The person's linked keys pass to a successor, the
+acting admin person unless the disable names another, and pause until the successor rotates them. The
+agent and service keys the person issued keep working, with the successor as their issuer person.
+A successor that is the acting admin person takes effect at once; any other successor waits on a second
+admin person and on the successor's own acceptance in the console. A person disabled before the upgrade
+has no re-link: `oml doctor` warns `keys.disabled_person_unmanaged` and names them, and an admin runs
+`oml keys relink --from <user> --reason <why>`. The flows are in
+[Disable a person and pass their keys](../guides/administering.md#disable-a-person-and-pass-their-keys).
+
+### New routes and doctor lines
+
+Routes: `POST /v2/web/users/{user}/relink-keys` and `/enable`; `POST /v2/admin/acts/{act}/accept`;
+`POST /v2/web/notices/{notice}/keys/{key}/keep`; and, authenticated by the deployment token alone,
+`POST /v2/operator/journal-key/verify`, `GET /v2/operator/journal-key/verify/{run_id}` and
+`GET /v2/operator/journal-key`. The disable and the deletion close take an optional `successor`.
+`oml web enable`, `oml web disable --successor`, `oml keys relink`, `oml admin journal-key rotate` and
+`oml doctor --journal-key` are the command-line surfaces.
+
+Doctor lines: `admin.relink_pending`, `keys.disabled_person_unmanaged`, `keys.relink_paused`,
+`operator.deployment_token_unwritten`, `fork_check`, `journal.chain_unverified`,
+`journal.checkpoint_ignored`, `journal.checkpoint_write_failed`, `journal.checkpoint_invalidate_failed`,
+`journal.unverified_marker`, `journal.unverified_marker_unknown`, `journal.unverified_marker_unread` and
+`journal.unverified_marker_unwritten`.
+
+`oml operator settle` and `oml operator recover` now refuse a server that is neither `https` nor a loopback address
+(`insecure_server`) and follow no redirect, as `oml doctor --journal-key` does: name the server by its `https` URL, or
+run them on the host against `http://127.0.0.1:<port>` (ADR-0002, the note of 2026-12-08, J7).
+
+### Chain-unverified markers in `operator.token_dir`
+
+A check that finds a break now writes
+`<operator.token_dir>/<tenant id>.chain_unverified`, mode 0600, beside `deployment.token`. Every start reads these
+markers before it opens writes and keeps writes closed (`chain_unverified`) while any is present; a passing
+`oml doctor --journal-key --full` removes those of the tenants it verified, and the start after it opens writes. A
+backup or migration of the token directory keeps the markers with it (ADR-0002, the note of 2026-12-08, J6).
+
+### Check a journal key rotation before the restart
+
+`oml doctor --journal-key --rotation <file>`, run as root on the host, reads the deployment token, checks
+against the running server what the restart will (the previous key is the running key, the
+cross-signature names the new key, and every chain verifies), so a break is found before the restart.
+The restart under the new key still verifies each chain whole before its rotation: a checkpoint the old
+key signed is trusted only below a rotation that retired it, and the chain holds none yet (ADR-0002, the
+note of 2026-12-08, J1). `oml doctor --journal-key --full`
+ignores every checkpoint and verifies each chain from its first event, at most once an hour
+(`journal.verify_rate_limited` otherwise). The full guide is
+[Rotate the journal key](runbooks.md#rotate-the-journal-key).
+
+### The deployer's rehearsal
+
+The deployer's contract (oml-devops #14) is this: every rehearsal restores the dump into its throwaway
+cluster, boots the new server on it and runs `oml doctor --journal-key --full` against that copy, and the
+live restart waits on its pass. When that run finds a break, the deployer also runs `--full` against the
+live server before any restart, so the live server deletes the checkpoints above the break and closes
+writes (`chain_unverified`), and alerts. No restart of the live server follows until the break is read
+with [Failure modes](failure-modes.md).
+
 ## Upgrading to v0.9.1
 
 ### Migration 0090: the days the server ran
@@ -136,7 +234,9 @@ keep flowing.
 An operator who rotated the journal key on v0.9.0 or earlier does this before the restart onto v0.9.1:
 
 1. Make the cross-signature with the old key, before it is retired: an Ed25519 signature over
-   `oml-signing-key-rotation:<new key fingerprint>:<new public key hex>`.
+   `oml-signing-key-rotation:<new key fingerprint>:<new public key hex>`. From v0.9.2,
+   `oml admin journal-key rotate --old-keyring <file> --new-keyring <file>` makes it on the host
+   that holds the old keyring, with no server, and prints both settings of step 2.
 2. Set `journal.previous_public_key` to the old public key (64 hex characters) and
    `journal.previous_key_cross_sig` to that signature (128 hex characters)
    ([configuration](configuration.md)). Set both: the signature alone stops the server at start.

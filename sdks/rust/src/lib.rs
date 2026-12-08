@@ -1480,12 +1480,60 @@ pub struct WebUsers {
 pub struct Disabled {
     pub keys_cut_off: u64,
     pub journal_seq: i64,
+    /// The `relink_keys` act taken in the disable's commit; `None` where no
+    /// key was covered, and from a server before v0.9.2 (ADR-0097,
+    /// amendment of 2026-12-05, S9).
+    #[serde(default)]
+    pub relink: Option<Relink>,
 }
 
 /// `POST /v2/web/users/{user}/deletion/close`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Closed {
     pub journal_seq: i64,
+    #[serde(default)]
+    pub relink: Option<Relink>,
+}
+
+/// A `relink_keys` act as a disable or a standalone re-link answers it
+/// (openapi.yaml `Relink`; ADR-0097, amendment of 2026-12-05, S9).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Relink {
+    pub act_id: String,
+    pub state: String,
+    pub successor: String,
+    pub linked: u64,
+    pub issued: u64,
+    pub uncounted: u64,
+}
+
+/// `POST /v2/web/users/{user}/relink-keys`'s answer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Relinked {
+    pub relink: Relink,
+}
+
+/// `POST /v2/web/users/{user}/enable`'s answer (openapi.yaml
+/// `UserEnabled`; ADR-0097, note of 2026-12-08, E1, E5).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct UserEnabled {
+    pub act_id: String,
+    pub state: String,
+    pub journal_seq: i64,
+    #[serde(default)]
+    pub relink_back: Vec<Relink>,
+    /// The holders the enable skipped because a re-link of their own was
+    /// pending; `keys.relink_back_skipped` names them too.
+    #[serde(default)]
+    pub relink_back_skipped: Vec<String>,
+}
+
+/// `POST /v2/web/notices/{notice}/keys/{key}/keep`'s answer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct KeyKept {
+    pub notice_id: String,
+    pub key_id: String,
+    pub kept: bool,
 }
 
 /// `GET /v2/web/export`: everything the person holds; the memories and
@@ -2072,6 +2120,14 @@ pub struct ListedKey {
     /// issued itself, and from a server before v0.9.1.
     #[serde(default)]
     pub issued_by: Option<String>,
+    /// For a key passed to this person from a disabled one, that person;
+    /// `None` otherwise, and from a server before v0.9.2 (ADR-0097,
+    /// amendment of 2026-12-05, S8, S9).
+    #[serde(default)]
+    pub relinked_from: Option<String>,
+    /// `relink` while the key is paused until its successor rotates it.
+    #[serde(default)]
+    pub paused: Option<String>,
     pub grants: Vec<ListedGrant>,
 }
 
@@ -3647,6 +3703,52 @@ impl<T: Transport> Client<T> {
         .await
     }
 
+    /// `POST /v2/admin/acts/{act}/accept`: the named successor accepts a
+    /// pending re-link from their own console session (ADR-0097, amendment
+    /// of 2026-12-05, S4).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn accept_admin_act(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        act: &str,
+    ) -> Result<AdminAct, Error> {
+        self.post(
+            call,
+            format!("/v2/admin/acts/{}/accept", encode(act)),
+            idempotency_key,
+            &serde_json::json!({}),
+        )
+        .await
+    }
+
+    /// `POST /v2/web/notices/{notice}/keys/{key}/keep`: the successor keeps
+    /// a key a `relinked_keys` notice names that is not paused (S8).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn keep_relinked_key(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        notice: &str,
+        key: &str,
+    ) -> Result<KeyKept, Error> {
+        self.post(
+            call,
+            format!(
+                "/v2/web/notices/{}/keys/{}/keep",
+                encode(notice),
+                encode(key)
+            ),
+            idempotency_key,
+            &serde_json::json!({}),
+        )
+        .await
+    }
+
     /// `POST /v2/admin/acts/{act}/decline {reason}`: a decline, final, which
     /// undoes a `sole_admin` act it declines (ADR-0097 d3, d10, d23).
     ///
@@ -4405,6 +4507,89 @@ impl<T: Transport> Client<T> {
         .await
     }
 
+    /// `POST /v2/web/users/{user}/disable {successor?, reason}`: the
+    /// person disabled, and their linked and issued keys passed to
+    /// `successor`, the acting admin person when `None` (ADR-0097,
+    /// amendment of 2026-12-05, S2, S9).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn disable_web_user_relinking(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        user: &str,
+        successor: Option<&str>,
+        reason: &str,
+    ) -> Result<Disabled, Error> {
+        let mut body = serde_json::json!({ "reason": reason });
+        if let Some(successor) = successor {
+            body["successor"] = serde_json::json!(successor);
+        }
+        self.post(
+            call,
+            format!("/v2/web/users/{}/disable", encode(user)),
+            idempotency_key,
+            &body,
+        )
+        .await
+    }
+
+    /// `POST /v2/web/users/{user}/relink-keys {successor?, reason}`: a
+    /// disabled person's keys pass to `successor` (S2, S9).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn relink_web_user_keys(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        user: &str,
+        successor: Option<&str>,
+        reason: &str,
+    ) -> Result<Relinked, Error> {
+        let mut body = serde_json::json!({ "reason": reason });
+        if let Some(successor) = successor {
+            body["successor"] = serde_json::json!(successor);
+        }
+        self.post(
+            call,
+            format!("/v2/web/users/{}/relink-keys", encode(user)),
+            idempotency_key,
+            &body,
+        )
+        .await
+    }
+
+    /// `POST /v2/web/users/{user}/enable {reason, relink_back}`: a disabled
+    /// person who is not an admin signs in again, by a widening act; with
+    /// `relink_back` the keys an earlier re-link passed from them go back,
+    /// each holder's by a re-link they accept (ADR-0097, note of
+    /// 2026-12-08, E1, E5).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn enable_web_user(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        user: &str,
+        reason: &str,
+        relink_back: bool,
+    ) -> Result<UserEnabled, Error> {
+        let mut body = serde_json::json!({ "relink_back": relink_back });
+        if !reason.is_empty() {
+            body["reason"] = serde_json::json!(reason);
+        }
+        self.post(
+            call,
+            format!("/v2/web/users/{}/enable", encode(user)),
+            idempotency_key,
+            &body,
+        )
+        .await
+    }
+
     /// `POST /v2/web/users/{user}/deletion/close` with outcome `deleted`.
     ///
     /// # Errors
@@ -4420,6 +4605,33 @@ impl<T: Transport> Client<T> {
             format!("/v2/web/users/{}/deletion/close", encode(user)),
             idempotency_key,
             &serde_json::json!({ "outcome": "deleted" }),
+        )
+        .await
+    }
+
+    /// `POST /v2/web/users/{user}/deletion/close` with outcome `deleted`,
+    /// the person's keys passing to `successor` with `reason` (ADR-0097,
+    /// amendment of 2026-12-05, S9).
+    ///
+    /// # Errors
+    /// The API's refusal, or no usable answer.
+    pub async fn close_web_deletion_relinking(
+        &self,
+        call: &Call<'_>,
+        idempotency_key: &str,
+        user: &str,
+        successor: Option<&str>,
+        reason: &str,
+    ) -> Result<Closed, Error> {
+        let mut body = serde_json::json!({ "outcome": "deleted", "reason": reason });
+        if let Some(successor) = successor {
+            body["successor"] = serde_json::json!(successor);
+        }
+        self.post(
+            call,
+            format!("/v2/web/users/{}/deletion/close", encode(user)),
+            idempotency_key,
+            &body,
         )
         .await
     }

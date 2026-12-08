@@ -2500,10 +2500,7 @@ async fn a_latest_or_lapsed_key_at_an_in_progress_ancestor_is_served_nothing_hel
     }
     let ops = counted::linker(&w.app, &admin).await;
     let by = counted::session_of(&w.app, &ops, oml_app::app::Capacity::Admin).await;
-    w.app
-        .disable_web_user_with_reason(&by, &Name::parse("lee").expect("a name"), Some("lee left"))
-        .await
-        .expect("lee is disabled");
+    counted::disable_keys_unpassed(&w.app, &admin, &by, "lee", "lee left").await;
     for (key, what) in [
         (&latest, "a latest key"),
         (&lapsed, "a disabled person's tip key"),

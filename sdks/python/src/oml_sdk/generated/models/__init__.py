@@ -145,6 +145,7 @@ from .disable_web_user_body import DisableWebUserBody
 from .disable_web_user_response_200 import DisableWebUserResponse200
 from .document_fields import DocumentFields
 from .edge_page import EdgePage
+from .enable_web_user_body import EnableWebUserBody
 from .error_code import ErrorCode
 from .error_envelope import ErrorEnvelope
 from .error_envelope_error import ErrorEnvelopeError
@@ -242,7 +243,11 @@ from .investigation import Investigation
 from .investigation_state import InvestigationState
 from .journal_event import JournalEvent
 from .journal_event_payload import JournalEventPayload
+from .journal_key_run import JournalKeyRun
+from .journal_key_run_chains import JournalKeyRunChains
+from .journal_key_run_state import JournalKeyRunState
 from .keep_erasure_notice_body import KeepErasureNoticeBody
+from .keep_relinked_key_response_200 import KeepRelinkedKeyResponse200
 from .key import Key
 from .key_binding import KeyBinding
 from .key_binding_answer import KeyBindingAnswer
@@ -320,6 +325,23 @@ from .notice_detail import NoticeDetail
 from .notice_kind import NoticeKind
 from .o_auth_error import OAuthError
 from .o_auth_error_error import OAuthErrorError
+from .operator_journal_key_response_200 import OperatorJournalKeyResponse200
+from .operator_journal_key_response_200_chains import (
+    OperatorJournalKeyResponse200Chains,
+)
+from .operator_journal_key_response_200_checkpoints import (
+    OperatorJournalKeyResponse200Checkpoints,
+)
+from .operator_journal_key_response_200_checkpoints_ignored import (
+    OperatorJournalKeyResponse200CheckpointsIgnored,
+)
+from .operator_journal_key_verify_body import OperatorJournalKeyVerifyBody
+from .operator_journal_key_verify_body_rotation import (
+    OperatorJournalKeyVerifyBodyRotation,
+)
+from .operator_journal_key_verify_response_202 import (
+    OperatorJournalKeyVerifyResponse202,
+)
 from .operator_recover_body import OperatorRecoverBody
 from .operator_recover_response_202 import OperatorRecoverResponse202
 from .operator_recover_response_202_mail import OperatorRecoverResponse202Mail
@@ -353,6 +375,7 @@ from .public_flag import PublicFlag
 from .ratify_release_body import RatifyReleaseBody
 from .ready import Ready
 from .ready_checks import ReadyChecks
+from .ready_deployment_token import ReadyDeploymentToken
 from .ready_operator_tokens import ReadyOperatorTokens
 from .ready_scan_type_0 import ReadyScanType0
 from .ready_status import ReadyStatus
@@ -411,6 +434,11 @@ from .release_view_latest_by_type_1 import ReleaseViewLatestByType1
 from .release_view_latest_by_type_2_type_1 import ReleaseViewLatestByType2Type1
 from .release_view_latest_by_type_3_type_1 import ReleaseViewLatestByType3Type1
 from .release_view_members_item import ReleaseViewMembersItem
+from .relink_type_0 import RelinkType0
+from .relink_type_0_state import RelinkType0State
+from .relink_web_user_keys_body import RelinkWebUserKeysBody
+from .relink_web_user_keys_response_200 import RelinkWebUserKeysResponse200
+from .relink_web_user_keys_response_202 import RelinkWebUserKeysResponse202
 from .remove_web_email_body import RemoveWebEmailBody
 from .remove_web_email_response_200 import RemoveWebEmailResponse200
 from .replay_report import ReplayReport
@@ -560,6 +588,8 @@ from .usage_events_response_200 import UsageEventsResponse200
 from .usage_ledger import UsageLedger
 from .usage_ledger_rows_item import UsageLedgerRowsItem
 from .usage_settings import UsageSettings
+from .user_enabled import UserEnabled
+from .user_enabled_state import UserEnabledState
 from .user_page_act_body import UserPageActBody
 from .user_page_act_body_action import UserPageActBodyAction
 from .verdict_request import VerdictRequest
@@ -765,6 +795,7 @@ __all__ = (
     "DisableWebUserResponse200",
     "DocumentFields",
     "EdgePage",
+    "EnableWebUserBody",
     "ErrorCode",
     "ErrorEnvelope",
     "ErrorEnvelopeError",
@@ -860,7 +891,11 @@ __all__ = (
     "InvestigationState",
     "JournalEvent",
     "JournalEventPayload",
+    "JournalKeyRun",
+    "JournalKeyRunChains",
+    "JournalKeyRunState",
     "KeepErasureNoticeBody",
+    "KeepRelinkedKeyResponse200",
     "Key",
     "KeyBinding",
     "KeyBindingAnswer",
@@ -936,6 +971,13 @@ __all__ = (
     "NoticeKind",
     "OAuthError",
     "OAuthErrorError",
+    "OperatorJournalKeyResponse200",
+    "OperatorJournalKeyResponse200Chains",
+    "OperatorJournalKeyResponse200Checkpoints",
+    "OperatorJournalKeyResponse200CheckpointsIgnored",
+    "OperatorJournalKeyVerifyBody",
+    "OperatorJournalKeyVerifyBodyRotation",
+    "OperatorJournalKeyVerifyResponse202",
     "OperatorRecoverBody",
     "OperatorRecoverResponse202",
     "OperatorRecoverResponse202Mail",
@@ -963,6 +1005,7 @@ __all__ = (
     "RatifyReleaseBody",
     "Ready",
     "ReadyChecks",
+    "ReadyDeploymentToken",
     "ReadyOperatorTokens",
     "ReadyScanType0",
     "ReadyStatus",
@@ -1021,6 +1064,11 @@ __all__ = (
     "ReleaseViewLatestByType2Type1",
     "ReleaseViewLatestByType3Type1",
     "ReleaseViewMembersItem",
+    "RelinkType0",
+    "RelinkType0State",
+    "RelinkWebUserKeysBody",
+    "RelinkWebUserKeysResponse200",
+    "RelinkWebUserKeysResponse202",
     "RemoveWebEmailBody",
     "RemoveWebEmailResponse200",
     "ReplayReport",
@@ -1156,6 +1204,8 @@ __all__ = (
     "UsageLedger",
     "UsageLedgerRowsItem",
     "UsageSettings",
+    "UserEnabled",
+    "UserEnabledState",
     "UserPageActBody",
     "UserPageActBodyAction",
     "VerdictRequest",

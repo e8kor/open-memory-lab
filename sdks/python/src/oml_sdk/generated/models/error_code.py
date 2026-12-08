@@ -50,6 +50,8 @@ class ErrorCode(StrEnum):
     IMPORT_SINCE_MISMATCH = "import.since_mismatch"
     IMPORT_SOURCE_KEY_CHANGED = "import.source_key_changed"
     IMPORT_TARGET_FROZEN = "import.target_frozen"
+    JOURNAL_VERIFY_RATE_LIMITED = "journal.verify_rate_limited"
+    JOURNAL_VERIFY_RUNNING = "journal.verify_running"
     LIFECYCLE_ERASED = "lifecycle.erased"
     LIMIT_QUOTA = "limit.quota"
     LIMIT_RATE = "limit.rate"

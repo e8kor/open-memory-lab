@@ -197,7 +197,7 @@ enum Command {
         target: String,
     },
     /// Check health signals; exit 1 if any fail.
-    Doctor,
+    Doctor(DoctorArgs),
     /// Start OML locally with Docker, issue agent and reviewer keys, and verify a write.
     Quickstart(QuickstartArgs),
     /// Install and configure an agent tool's OML plugin.
@@ -264,6 +264,22 @@ enum DemoCommand {
         #[arg(long, default_value = "universe")]
         parent: String,
     },
+}
+
+#[derive(Args)]
+struct DoctorArgs {
+    /// Verify every chain under the journal key in force, as root on the server's host with its deployment token.
+    #[arg(long)]
+    journal_key: bool,
+    /// The output of oml admin journal-key rotate: check the rotation it names before the restart.
+    #[arg(long, requires = "journal_key", value_name = "FILE")]
+    rotation: Option<PathBuf>,
+    /// Ignore every checkpoint and verify each chain from its first event; at most once an hour.
+    #[arg(long, requires = "journal_key")]
+    full: bool,
+    /// The server's operator.token_dir, which holds deployment.token.
+    #[arg(long, env = "OML_OPERATOR__TOKEN_DIR")]
+    token_dir: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -542,6 +558,19 @@ enum KeysCommand {
         person: String,
         /// Why; required, scanned and journalled with the link's consent
         /// act.
+        #[arg(long)]
+        reason: String,
+    },
+    /// Pass a disabled person's linked keys, and the agent and service keys
+    /// they issued, to a successor in one admin act; journals relink_keys.
+    Relink {
+        /// The disabled person's user name.
+        #[arg(long = "from")]
+        from: String,
+        /// The person the keys pass to; the acting admin person when absent.
+        #[arg(long = "to")]
+        to: Option<String>,
+        /// Why; required, scanned and journalled with the act.
         #[arg(long)]
         reason: String,
     },
@@ -1231,6 +1260,44 @@ enum AdminCommand {
         #[arg(long, conflicts_with = "record_held")]
         rates: bool,
     },
+    /// The journal signing key's rotation, on the host that holds the keys;
+    /// needs no admin key and contacts no server.
+    JournalKey {
+        #[command(subcommand)]
+        command: JournalKeyCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum JournalKeyCommand {
+    /// Cross-sign a new journal key with the old keyring and print the two
+    /// settings the server reads, journal.previous_public_key and
+    /// journal.previous_key_cross_sig; reads no setting, no URL and no API
+    /// key, and never prints a private key. A --new-keyring that does not
+    /// exist is created 0600; an existing one is read, never overwritten.
+    Rotate {
+        /// The keyring file whose key signed the journal.
+        #[arg(long)]
+        old_keyring: PathBuf,
+        /// The new keyring file: read when it exists, created when not.
+        #[arg(long)]
+        new_keyring: Option<PathBuf>,
+        /// The new key's public key, 64 hex characters, when its keyring is
+        /// on another host.
+        #[arg(long)]
+        new_public_key: Option<String>,
+        /// env (the default), toml or json.
+        #[arg(long, value_enum, default_value_t = RotateFormat::Env)]
+        format: RotateFormat,
+    },
+}
+
+/// `oml admin journal-key rotate --format`.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum RotateFormat {
+    Env,
+    Toml,
+    Json,
 }
 
 #[derive(Subcommand)]
@@ -1465,6 +1532,39 @@ enum WebCommand {
         /// Why: required to remove another admin person's entry.
         #[arg(long)]
         reason: Option<String>,
+    },
+    /// Disable a person: every entry of theirs signs in to nothing and their
+    /// sessions end; journals web.user_disabled. Their linked keys, and the
+    /// agent and service keys they issued, pass to a successor in the same
+    /// commit, paused until rotated where linked.
+    Disable {
+        /// The person's user name.
+        user: String,
+        /// The person the keys pass to; the acting admin person when
+        /// absent. Another person accepts on the console's To do page, and a
+        /// second admin person confirms with oml admin confirm <act>.
+        #[arg(long)]
+        successor: Option<String>,
+        /// Why; scanned and journalled with the act.
+        #[arg(long)]
+        reason: String,
+    },
+    /// Enable a disabled person who is not an admin: their entries sign in
+    /// again; journals web.user_enabled. Widening: it waits on a second
+    /// admin person, who confirms with oml admin confirm <act>, except in a
+    /// tenant that has only had one admin person. The keys a re-link passed
+    /// from the person stay with their successor unless --relink-back.
+    Enable {
+        /// The person's user name.
+        user: String,
+        /// Why; scanned and journalled with the act.
+        #[arg(long)]
+        reason: String,
+        /// Pass back the keys an earlier re-link passed from the person;
+        /// the person accepts on the console's To do page, and a second
+        /// admin person confirms with oml admin confirm <act>.
+        #[arg(long)]
+        relink_back: bool,
     },
     /// List the tenant's allowed emails.
     List,
@@ -2234,6 +2334,29 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
             ),
         });
     }
+    // The rotation helper runs on the keyring's host with no server: it
+    // reads no setting, no URL and no API key, so it runs before the stored
+    // credentials are loaded (ADR-0002 d7h).
+    if let Command::Admin {
+        command:
+            AdminCommand::JournalKey {
+                command:
+                    JournalKeyCommand::Rotate {
+                        old_keyring,
+                        new_keyring,
+                        new_public_key,
+                        format,
+                    },
+            },
+    } = &cli.command
+    {
+        return Ok(run_journal_key_rotate(
+            old_keyring,
+            new_keyring.as_deref(),
+            new_public_key.as_deref(),
+            *format,
+        ));
+    }
     let stored = creds::load();
     match &cli.command {
         Command::Bootstrap {
@@ -2456,7 +2579,10 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     token_dir,
                 },
         } => {
-            let client = resolve_url(cli, &stored)?;
+            // The operator token goes only to the server named, over https
+            // or on loopback, and follows no redirect (ADR-0002, the note of
+            // 2026-12-08, J7).
+            let client = Client::operator(resolve_url(cli, &stored)?.server().to_owned())?;
             let tenant = uuid::Uuid::parse_str(tenant)
                 .map_err(|_| CliError::local(format!("{tenant:?} is not a tenant id")))?;
             let token = operator_token(token_dir, tenant)?;
@@ -2505,7 +2631,10 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     token_dir,
                 },
         } => {
-            let client = resolve_url(cli, &stored)?;
+            // The operator token goes only to the server named, over https
+            // or on loopback, and follows no redirect (ADR-0002, the note of
+            // 2026-12-08, J7).
+            let client = Client::operator(resolve_url(cli, &stored)?.server().to_owned())?;
             let tenant = uuid::Uuid::parse_str(tenant)
                 .map_err(|_| CliError::local(format!("{tenant:?} is not a tenant id")))?;
             let token = operator_token(token_dir, tenant)?;
@@ -2593,6 +2722,27 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                     "key {} linked to {person}, pending: {person} accepts it on the console's Keys page",
                     field(&response, "name")
                 );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Keys {
+            command: KeysCommand::Relink { from, to, reason },
+        } => {
+            let client = resolve(cli, &stored)?;
+            let mut body = json!({ "reason": reason });
+            if let Some(to) = to {
+                body["successor"] = json!(to);
+            }
+            let (_, response) = client.post(
+                &format!("/v2/web/users/{}/relink-keys", segment(from)?),
+                &body,
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&response);
+            } else {
+                println!("{}", relink_line(&response["relink"]));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -3630,7 +3780,8 @@ fn run(cli: &Cli) -> Result<ExitCode, CliError> {
                 },
         } => run_skills_list(cli, &stored, workspace.as_deref(), *include_own_held),
         Command::Login { target } => run_login(cli, target),
-        Command::Doctor => run_doctor(cli, &stored),
+        Command::Doctor(args) if args.journal_key => run_journal_key_doctor(cli, &stored, args),
+        Command::Doctor(_) => run_doctor(cli, &stored),
         Command::Sync(args) => run_sync(cli, &stored, args),
         Command::Anchor(args) => {
             let cwd = std::env::current_dir()
@@ -4061,6 +4212,52 @@ fn operator_token_doctor(ready: Option<&(u16, Value)>) -> Vec<String> {
         ],
         _ => Vec::new(),
     }
+}
+
+/// Doctor's `operator.deployment_token_unwritten` (the note of 2026-12-06
+/// on ADR-0097 answer 13): a start that could not write its deployment
+/// token refuses every journal-key route until a start writes it.
+fn deployment_token_doctor(ready: Option<&(u16, Value)>) -> Vec<String> {
+    match ready {
+        Some((_, body)) if body["deployment_token"] == "failed" => vec![
+            "warn operator.deployment_token_unwritten: the server could not write its deployment token, so oml doctor --journal-key is refused; read the start log's deployment_token_write_failed line and fix operator.token_dir"
+                .to_owned(),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// `oml doctor --journal-key [--rotation <file>] [--full]` (ADR-0002 d7i):
+/// the rotation file is read before any call, then one run against the
+/// running server with the deployment token; exit 1 unless it passes.
+fn run_journal_key_doctor(
+    cli: &Cli,
+    stored: &Credentials,
+    args: &DoctorArgs,
+) -> Result<ExitCode, CliError> {
+    let rotation = args
+        .rotation
+        .as_deref()
+        .map(oml_cli::journal_preflight::read_rotation)
+        .transpose()?;
+    let dir = args.token_dir.as_deref().ok_or_else(|| {
+        CliError::local(
+            "oml doctor --journal-key runs as root on the server's host: name the server's operator.token_dir with --token-dir or OML_OPERATOR__TOKEN_DIR"
+                .to_owned(),
+        )
+    })?;
+    let token = oml_cli::journal_preflight::deployment_token(dir)?;
+    // The deployment token goes only to the server named, over https or on
+    // loopback, and follows no redirect (ADR-0002, the note of 2026-12-08,
+    // J5).
+    let client = Client::operator(resolve_url(cli, stored)?.server().to_owned())?;
+    let ok =
+        oml_cli::journal_preflight::run(&client, &token, rotation.as_ref(), args.full, cli.json)?;
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
 }
 
 /// The tenant's operator token of the server's current start, from
@@ -6368,6 +6565,36 @@ fn run_investigate(
     Ok(ExitCode::SUCCESS)
 }
 
+/// `oml admin journal-key rotate` (ADR-0002 d7h): the settings on stdout
+/// and the next step on stderr, or the refusal's name on stderr, nothing on
+/// stdout and exit 1.
+fn run_journal_key_rotate(
+    old_keyring: &std::path::Path,
+    new_keyring: Option<&std::path::Path>,
+    new_public_key: Option<&str>,
+    format: RotateFormat,
+) -> ExitCode {
+    use oml_cli::journal_key::{Format, NEXT_STEP, rotate};
+    match rotate(old_keyring, new_keyring, new_public_key) {
+        Ok(rotation) => {
+            print!(
+                "{}",
+                rotation.render(match format {
+                    RotateFormat::Env => Format::Env,
+                    RotateFormat::Toml => Format::Toml,
+                    RotateFormat::Json => Format::Json,
+                })
+            );
+            eprintln!("{NEXT_STEP}");
+            ExitCode::SUCCESS
+        }
+        Err(refusal) => {
+            eprintln!("refused: {refusal}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn run_admin(
     cli: &Cli,
     stored: &Credentials,
@@ -6506,6 +6733,23 @@ fn run_admin(
                 println!("{}", release_printed(&response));
             }
             return Ok(ExitCode::SUCCESS);
+        }
+        // `run` answers the helper before any credential is read.
+        AdminCommand::JournalKey {
+            command:
+                JournalKeyCommand::Rotate {
+                    old_keyring,
+                    new_keyring,
+                    new_public_key,
+                    format,
+                },
+        } => {
+            return Ok(run_journal_key_rotate(
+                old_keyring,
+                new_keyring.as_deref(),
+                new_public_key.as_deref(),
+                *format,
+            ));
         }
         AdminCommand::Fixes { all } => {
             let state = if *all { "all" } else { "unconfirmed" };
@@ -6841,6 +7085,47 @@ fn run_web(cli: &Cli, stored: &Credentials, command: &WebCommand) -> Result<Exit
                 println!("removed {email}; the user's agent keys keep working");
             }
         }
+        WebCommand::Disable {
+            user,
+            successor,
+            reason,
+        } => {
+            let mut body = json!({ "reason": reason });
+            if let Some(successor) = successor {
+                body["successor"] = json!(successor);
+            }
+            let (_, result) = client.post(
+                &format!("/v2/web/users/{}/disable", segment(user)?),
+                &body,
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&result);
+            } else {
+                println!("disabled {user}; its sessions ended");
+                println!("{}", relink_line(&result["relink"]));
+            }
+        }
+        WebCommand::Enable {
+            user,
+            reason,
+            relink_back,
+        } => {
+            let body = json!({ "reason": reason, "relink_back": relink_back });
+            let (_, result) = client.post(
+                &format!("/v2/web/users/{}/enable", segment(user)?),
+                &body,
+                &write_opts(),
+            )?;
+            if cli.json {
+                print_json(&result);
+            } else {
+                println!("{}", enable_line(user, &result));
+                for relink in result["relink_back"].as_array().into_iter().flatten() {
+                    println!("{}", relink_line(relink));
+                }
+            }
+        }
         WebCommand::List => {
             let mut items: Vec<Value> = Vec::new();
             let mut path = "/v2/web/emails".to_owned();
@@ -6862,6 +7147,44 @@ fn run_web(cli: &Cli, stored: &Credentials, command: &WebCommand) -> Result<Exit
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// One line for an `enable_user` act's answer (ADR-0097, note of
+/// 2026-12-08, E1): enabled, or waiting on a second admin person.
+fn enable_line(user: &str, result: &Value) -> String {
+    let act = result["act_id"].as_str().unwrap_or("?");
+    if result["state"] == "pending_confirmation" {
+        format!(
+            "enabling {user} waits on a second admin person: oml admin confirm {act} --reason <why>"
+        )
+    } else {
+        format!(
+            "enabled {user}; they sign in again, and keys a re-link passed stay with their successor"
+        )
+    }
+}
+
+/// One line for a `relink_keys` act's answer (ADR-0097, amendment of
+/// 2026-12-05, S9): what passed, to whom, and what it waits on.
+fn relink_line(relink: &Value) -> String {
+    if relink.is_null() {
+        return "no key passed: the person has no linked key and issued none".to_owned();
+    }
+    let count = |field: &str| relink[field].as_u64().unwrap_or(0);
+    let successor = relink["successor"].as_str().unwrap_or("?");
+    let act = relink["act_id"].as_str().unwrap_or("?");
+    let what = format!(
+        "{} linked key(s), paused until rotated, and {} issued key(s) pass to {successor}; {} user key(s) issued through them count as no person",
+        count("linked"),
+        count("issued"),
+        count("uncounted")
+    );
+    match relink["state"].as_str() {
+        Some("pending_confirmation") => format!(
+            "{what} once a second admin person confirms (oml admin confirm {act}) and {successor} accepts on the console's To do page"
+        ),
+        _ => format!("{what} (act {act})"),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -8167,6 +8490,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     let telemetry = telemetry_doctor(scrape.as_ref());
     let journal = former_names_doctor(ready.as_ref());
     let journal_key = journal_key_doctor(ready.as_ref());
+    let fork_check = fork_check_doctor(ready.as_ref());
     let mut scan = scan_doctor(ready.as_ref(), scrape.as_ref());
     scan.extend(scan_backlog_doctor(rescan_read.as_ref()));
     let scan_warn = scan.iter().any(|line| line.starts_with("warn"));
@@ -8183,6 +8507,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     lifecycle.extend(binding_doctor(rescan_read.as_ref()));
     lifecycle.extend(user_root_writers_doctor(rescan_read.as_ref()));
     lifecycle.extend(operator_token_doctor(ready.as_ref()));
+    lifecycle.extend(deployment_token_doctor(ready.as_ref()));
     let lifecycle_warn = lifecycle.iter().any(|line| line.starts_with("warn"));
     let lifecycle_fail = lifecycle.iter().any(|line| line.starts_with("fail"));
     let telemetry_warn = telemetry.iter().any(|line| line.starts_with("warn"));
@@ -8296,7 +8621,7 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
     };
 
     if cli.json {
-        print_json(&json!({
+        let mut doc = json!({
             "url_source": url_source,
             "key_source": key_source,
             "healthz": probe_json(&health),
@@ -8343,7 +8668,10 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
             "server_version": server_version(ready.as_ref()),
             "verdict": outcome,
             "next": next,
-        }));
+        });
+        // Beside the macro, whose recursion limit the document reached.
+        doc["fork_check"] = json!(fork_check);
+        print_json(&doc);
     } else {
         match &url_source {
             Some(source) => println!("url         : {source}"),
@@ -8373,6 +8701,9 @@ fn run_doctor(cli: &Cli, stored: &Credentials) -> Result<ExitCode, CliError> {
         }
         if let Some(line) = &journal_key {
             println!("journal key : {line}");
+        }
+        if let Some(line) = &fork_check {
+            println!("fork check  : {line}");
         }
         match &me {
             Some(Ok(_)) => println!(
@@ -9554,7 +9885,7 @@ fn stranded_skills_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 43] = [
+    const LINES: [(&str, &str, &str); 47] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -9644,6 +9975,26 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "admin_acts_sole_admin",
             "admin.act_sole_admin",
             "admin act(s) took effect at once because the tenant has only ever had one admin person; a second admin person reviews them with oml admin acts --state effective",
+        ),
+        (
+            "admin_relinks_pending",
+            "admin.relink_pending",
+            "re-link(s) of a disabled person's keys wait on a second admin person or on the successor's acceptance; a second admin person confirms with oml admin confirm <act>, and the successor accepts on the console's To do page",
+        ),
+        (
+            "keys_disabled_person_unmanaged",
+            "keys.disabled_person_unmanaged",
+            "key(s) linked to or issued by a disabled person have no re-link in force, so they read as latest and review nothing; an admin passes them with oml keys relink --from <user> --reason <why>",
+        ),
+        (
+            "keys_relink_paused",
+            "keys.relink_paused",
+            "re-linked key(s) authenticate nothing until their successor rotates them on the console's Keys page or with oml keys rotate <key>",
+        ),
+        (
+            "keys_relink_back_skipped",
+            "keys.relink_back_skipped",
+            "key(s) an enable asked to pass back stay with a holder whose own re-link was pending at the enable, or whose re-link back was declined; the re-link in force stays, and the enabled person acts through none of them",
         ),
         (
             "admin_acts_without_reason",
@@ -9850,6 +10201,36 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
                     format!("warn {line}: {n} {what}; the oldest is {oldest} s old")
+                }
+                Some(n) if *field == "admin_relinks_pending" => {
+                    let oldest = report
+                        .get("admin_relink_oldest_pending_seconds")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    format!("warn {line}: {n} {what}; the oldest is {oldest} s old")
+                }
+                Some(n) if *field == "keys_relink_paused" => {
+                    let oldest = report
+                        .get("keys_relink_paused_oldest_seconds")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    format!("warn {line}: {n} {what}; the oldest is {oldest} s old")
+                }
+                Some(n) if *field == "keys_relink_back_skipped" => {
+                    let holders: Vec<&str> = report
+                        .get("keys_relink_back_skipped_holders")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    format!("warn {line}: {n} {what}; holders: {}", holders.join(", "))
+                }
+                Some(n) if *field == "keys_disabled_person_unmanaged" => {
+                    let persons: Vec<&str> = report
+                        .get("keys_disabled_persons_unmanaged")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    format!("warn {line}: {n} {what}; persons: {}", persons.join(", "))
                 }
                 Some(n) if *field == "fixes_unconfirmed" => {
                     let oldest = report
@@ -10313,14 +10694,73 @@ fn journal_key_doctor(ready: Option<&(u16, Value)>) -> Option<String> {
             "ok journal.key_changed: every chain's head is the lead's key's, or its rotation is journalled"
                 .to_owned(),
         ),
-        "previous_chain_unverified" => Some(
-            "fail journal.key_changed: previous_chain_unverified: a chain's head is the previous key's but the chain does not verify under it, so no rotation was journalled and every write is refused; run oml audit verify-chain to find the break and restore the store from a backup taken before it (ADR-0002 d7g)"
-                .to_owned(),
+        // The sentence the server's errors and the console's banner give
+        // (ADR-0002 d7k).
+        reason => Some(
+            match writes_closed_remedy("journal_key_changed", Some(reason)) {
+                Some(sentence) => format!("fail journal.key_changed: {reason}: {sentence}"),
+                None => format!(
+                    "fail journal.key_changed: {reason}: the keyring's journal key did not sign a chain's head and no rotation was journalled, so every write is refused"
+                ),
+            },
         ),
-        reason => Some(format!(
-            "fail journal.key_changed: {reason}: the keyring's journal key did not sign a chain's head and no rotation was journalled, so every write is refused; set journal.previous_public_key and journal.previous_key_cross_sig (the old key's signature over the rotation message) and restart, or restore the previous key"
-        )),
     }
+}
+
+/// The sentence a server whose writes are closed gives for `cause` and
+/// `detail` (ADR-0002 d7k): the server's own table, `oml-page`'s, which the
+/// CLI does not link; a test holds the two equal.
+fn writes_closed_remedy(cause: &str, detail: Option<&str>) -> Option<&'static str> {
+    Some(match (cause, detail) {
+        ("fork_check_failed", None) => {
+            "Writes are paused: the stored journal does not match its last signed head. Reading continues. The operator follows the runbook \"Fork check failing\" before any restart."
+        }
+        ("fork_check_failed", Some("chain_unverified")) => {
+            "Writes are paused: a check of the journal found an event that does not verify. Reading continues. The operator runs `oml audit verify-chain` to find the first event that fails, and restores from a backup taken before it."
+        }
+        ("journal_key_changed", Some("no_previous_key")) => {
+            "Writes are paused: the journal signing key changed and the previous key is not set. Reading continues. The operator runs `oml admin journal-key rotate` with the old keyring, sets the two settings it prints, and restarts the server."
+        }
+        ("journal_key_changed", Some("previous_key_mismatch")) => {
+            "Writes are paused: the previous journal key that is set did not sign this journal. Reading continues. The operator sets `journal.previous_public_key` to the key that signed it, or restores that keyring, and restarts the server."
+        }
+        ("journal_key_changed", Some("cross_sig_invalid")) => {
+            "Writes are paused: the previous journal key's cross-signature is missing or does not name the current key. Reading continues. The operator runs `oml admin journal-key rotate` again for the current keyring, sets both settings it prints, and restarts the server."
+        }
+        ("journal_key_changed", Some("previous_chain_unverified")) => {
+            "Writes are paused: the journal does not verify under the previous key, so the new key does not sign on it. Reading continues. The operator runs `oml audit verify-chain` to find the first event that fails, and restores from a backup taken before it."
+        }
+        _ => return None,
+    })
+}
+
+/// The start's fork check, as `/readyz`'s `fork_check` reports it, with the
+/// sentence of the cause that closed writes (ADR-0002 d7, d7k): a changed
+/// journal key where `journal_key` names one, else a failed fork check;
+/// nothing from a lead that does not report the check.
+fn fork_check_doctor(ready: Option<&(u16, Value)>) -> Option<String> {
+    let (_, body) = ready?;
+    if body["checks"]["fork_check"].as_str()? == "ok" {
+        return Some(
+            "ok fork_check: the stored journal verifies against its last signed head".to_owned(),
+        );
+    }
+    let (cause, detail) = match (
+        body["checks"]["journal_key"].as_str(),
+        body["checks"]["journal_chain"].as_str(),
+    ) {
+        (Some(detail), _) if detail != "ok" => ("journal_key_changed", Some(detail)),
+        // A journal check on the running server found an event that does
+        // not verify (ADR-0002 d7j).
+        (_, Some("chain_unverified")) => ("fork_check_failed", Some("chain_unverified")),
+        _ => ("fork_check_failed", None),
+    };
+    let sentence = writes_closed_remedy(cause, detail)
+        .unwrap_or("Writes are paused: every write is refused. Reading continues.");
+    Some(format!(
+        "fail fork_check: {}: {sentence}",
+        detail.unwrap_or(cause)
+    ))
 }
 
 fn usage_doctor(report: Option<&Result<Value, String>>) -> Vec<String> {
@@ -11383,6 +11823,10 @@ mod tests {
                 "admin.act_pending_confirmation: not read; an admin key reads it".to_owned(),
                 "admin.erase_shred_pending: not read; an admin key reads it".to_owned(),
                 "admin.act_sole_admin: not read; an admin key reads it".to_owned(),
+                "admin.relink_pending: not read; an admin key reads it".to_owned(),
+                "keys.disabled_person_unmanaged: not read; an admin key reads it".to_owned(),
+                "keys.relink_paused: not read; an admin key reads it".to_owned(),
+                "keys.relink_back_skipped: not read; an admin key reads it".to_owned(),
                 "admin.act_without_reason: not read; an admin key reads it".to_owned(),
                 "admin.act_expired: not read; an admin key reads it".to_owned(),
                 "admin.narrowing_burst: not read; an admin key reads it".to_owned(),
@@ -11449,6 +11893,21 @@ mod tests {
         assert_eq!(operator_token_doctor(Some(&ready)).len(), 1);
         let ready = (200, json!({ "operator_tokens": "written" }));
         assert!(operator_token_doctor(Some(&ready)).is_empty());
+    }
+
+    /// The note of 2026-12-06 on ADR-0097 answer 13: a start that could not
+    /// write its deployment token is warned about, by name.
+    #[test]
+    fn the_doctor_warns_a_deployment_token_the_start_could_not_write() {
+        let ready = (200, json!({ "deployment_token": "failed" }));
+        let lines = deployment_token_doctor(Some(&ready));
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].starts_with("warn operator.deployment_token_unwritten:"),
+            "{lines:?}"
+        );
+        let ready = (200, json!({ "deployment_token": "written" }));
+        assert!(deployment_token_doctor(Some(&ready)).is_empty());
     }
 
     #[test]
@@ -11927,6 +12386,76 @@ mod tests {
         );
         let older = (200, json!({"checks": {"postgres": "ok"}}));
         assert_eq!(journal_key_doctor(Some(&older)), None);
+        // The sentence the server's errors give (ADR-0002 d7k).
+        assert!(
+            journal_key_doctor(Some(&refused))
+                .expect("a line")
+                .ends_with(
+                    "The operator runs `oml admin journal-key rotate` with the old keyring, sets the two settings it prints, and restarts the server."
+                )
+        );
+    }
+
+    #[test]
+    fn the_doctors_remedy_sentences_are_the_servers() {
+        for (cause, detail) in [
+            ("fork_check_failed", None),
+            ("fork_check_failed", Some("chain_unverified")),
+            ("journal_key_changed", Some("no_previous_key")),
+            ("journal_key_changed", Some("previous_key_mismatch")),
+            ("journal_key_changed", Some("cross_sig_invalid")),
+            ("journal_key_changed", Some("previous_chain_unverified")),
+            ("journal_key_changed", Some("unknown")),
+        ] {
+            assert_eq!(
+                writes_closed_remedy(cause, detail),
+                oml_page::writes_closed::remedy(cause, detail),
+                "{cause} {detail:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn doctor_prints_the_fork_checks_remedy_for_the_cause_that_closed_writes() {
+        let ok = (
+            200,
+            json!({"checks": {"fork_check": "ok", "journal_key": "ok"}}),
+        );
+        assert!(
+            fork_check_doctor(Some(&ok))
+                .expect("a line")
+                .starts_with("ok fork_check:")
+        );
+        let forked = (
+            503,
+            json!({"checks": {"fork_check": "failed", "journal_key": "ok"}}),
+        );
+        assert_eq!(
+            fork_check_doctor(Some(&forked)).expect("a line"),
+            "fail fork_check: fork_check_failed: Writes are paused: the stored journal does not match its last signed head. Reading continues. The operator follows the runbook \"Fork check failing\" before any restart."
+        );
+        let unverified = (
+            503,
+            json!({"checks": {"fork_check": "failed", "journal_key": "ok", "journal_chain": "chain_unverified"}}),
+        );
+        let line = fork_check_doctor(Some(&unverified)).expect("a line");
+        assert!(
+            line.starts_with("fail fork_check: chain_unverified: Writes are paused: a check of the journal found an event that does not verify."),
+            "{line}"
+        );
+        let rotated = (
+            503,
+            json!({"checks": {"fork_check": "failed", "journal_key": "cross_sig_invalid"}}),
+        );
+        let line = fork_check_doctor(Some(&rotated)).expect("a line");
+        assert!(line.starts_with("fail fork_check: cross_sig_invalid: Writes are paused: the previous journal key's cross-signature"), "{line}");
+        assert_eq!(
+            journal_key_doctor(Some(&rotated)).map(|l| l.rsplit(": ").next().map(str::to_owned)),
+            Some(line.rsplit(": ").next().map(str::to_owned)),
+            "the same sentence under both lines"
+        );
+        let older = (200, json!({"checks": {"postgres": "ok"}}));
+        assert_eq!(fork_check_doctor(Some(&older)), None);
     }
 
     #[test]

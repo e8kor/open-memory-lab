@@ -58,6 +58,15 @@ struct Sealer {
 }
 
 impl Sealer {
+    /// The same identity, as the re-link's effect seals with it.
+    fn relink(&self) -> super::relink::RelinkSealer {
+        super::relink::RelinkSealer {
+            tenant_id: self.tenant_id,
+            principal: self.principal.clone(),
+            key_id: self.key_id,
+        }
+    }
+
     fn of(key: &KeyRecord) -> Self {
         Self {
             tenant_id: key.tenant_id,
@@ -762,6 +771,10 @@ where
         let contested = act.state == AdminActState::Contested;
         act.state = AdminActState::Settled;
         act.confirmed_by_person = if confirm { settler } else { None };
+        // The outcome on the act's row, which migration 0098's link guard
+        // reads before a reversal returns keys (S11; the fix lane's reading
+        // F10, data-8).
+        record_outcome(&mut act, confirm);
         act.settled_by_key_id = Some(admin.key_id);
         let by = Sealer::of(&admin);
         let event = self.seal(
@@ -843,6 +856,7 @@ where
         act.state = AdminActState::Settled;
         act.confirmed_by_person = None;
         act.settled_by_key_id = None;
+        record_outcome(&mut act, confirm);
         let target = target_user(&act);
         let event = self.seal(
             prev.as_ref(),
@@ -1005,6 +1019,11 @@ where
             };
             self.push_link(by, act.act_id, links, event_type, payload, fold)?;
         }
+        // A reversed disable of an admin person undoes the re-link taken in
+        // its commit (ADR-0097, amendment of 2026-12-05, S11).
+        if !confirm && act.act == AdminActKind::DisableAdmin {
+            self.relink_reversal(&by.relink(), act, links).await?;
+        }
         match (confirm, contested) {
             // A contest restored the entry; the confirmed act applies again.
             (true, true) => self.reapply_standing(entry_key, by, act, links).await?,
@@ -1071,8 +1090,12 @@ where
                     links,
                     event_types::WEB_USER_ENABLED,
                     json!({ "user": user.as_str() }),
-                    MetadataFold::UserEnabled { user },
+                    MetadataFold::UserEnabled { user: user.clone() },
                 )?;
+                // Enabling the person declines a pending re-link of them, in
+                // the enable's commit (ADR-0097, amendment of 2026-12-05, S4).
+                self.relink_declines_on_enable(&by.relink(), &user, links)
+                    .await?;
             }
             return Ok(());
         }
@@ -1355,4 +1378,15 @@ where
         }
         Ok(())
     }
+}
+
+/// Records a settlement's outcome on the act, `effect.outcome`: `upheld` or
+/// `reversed`, whoever settles (ADR-0097 d8, d19; the fix lane's reading
+/// F10, data-8). The row's `confirmed_by_person` cannot tell them apart: an
+/// operator's settlement names no person either way.
+fn record_outcome(act: &mut AdminActRecord, confirm: bool) {
+    if !act.effect.is_object() {
+        act.effect = json!({});
+    }
+    act.effect["outcome"] = json!(if confirm { "upheld" } else { "reversed" });
 }

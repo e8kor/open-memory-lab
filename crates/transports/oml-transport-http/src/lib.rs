@@ -27,6 +27,7 @@ mod federation;
 mod fixes;
 mod gates;
 mod imports;
+pub mod journal_key;
 mod json_members;
 pub mod mcp;
 mod metering;
@@ -46,14 +47,13 @@ pub mod web;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{MethodRouter, delete, get, post, put};
 use serde::Deserialize;
@@ -221,11 +221,14 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v2/web/users/{user}/quota"),
     ("POST", "/v2/web/users/{user}/disable"),
     ("POST", "/v2/web/users/{user}/deletion/close"),
+    ("POST", "/v2/web/users/{user}/relink-keys"),
+    ("POST", "/v2/web/users/{user}/enable"),
     ("POST", "/v2/web/session/end"),
     ("GET", "/v2/web/export"),
     ("GET", "/v2/web/admin-reads"),
     ("GET", "/v2/web/notices"),
     ("POST", "/v2/web/notices/{notice}/dismiss"),
+    ("POST", "/v2/web/notices/{notice}/keys/{key}/keep"),
     ("POST", "/v2/web/notices/{notice}/keep"),
     ("POST", "/v2/web/deletion-requests"),
     ("POST", "/v2/admin/memories/search"),
@@ -241,10 +244,14 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/v2/admin/acts"),
     ("POST", "/v2/admin/acts/{act}/confirm"),
     ("POST", "/v2/admin/acts/{act}/decline"),
+    ("POST", "/v2/admin/acts/{act}/accept"),
     ("POST", "/v2/admin/acts/{act}/contest"),
     ("POST", "/v2/admin/acts/{act}/settle"),
     ("POST", "/v2/operator/tenants/{tenant}/acts/{act}/settle"),
     ("POST", "/v2/operator/tenants/{tenant}/recover"),
+    ("POST", "/v2/operator/journal-key/verify"),
+    ("GET", "/v2/operator/journal-key/verify/{run_id}"),
+    ("GET", "/v2/operator/journal-key"),
     ("GET", "/v2/review/fixes"),
     ("GET", "/v2/review/releases"),
     ("GET", "/v2/review/withdrawals"),
@@ -355,7 +362,7 @@ pub struct ApiState<J, S, C, I, Sc> {
     app: Arc<App<J, S, C, I, Sc>>,
     store: J,
     db_ping: DbPing,
-    fork_check_ok: Arc<AtomicBool>,
+    fork_check_ok: Arc<oml_app::app::WritesGate>,
     names_assigned: bool,
     /// Why the startup former-names check failed, or `None` (ADR-0091 d4).
     former_names: Option<Arc<String>>,
@@ -384,6 +391,12 @@ pub struct ApiState<J, S, C, I, Sc> {
     /// 14), and what it did since the start.
     mailer: Option<Arc<dyn oml_app::ports::Mailer>>,
     mail_health: Arc<operator::MailHealth>,
+    /// The deployment token this start wrote (the note of 2026-12-06 on
+    /// ADR-0097 answer 13); none, and the journal-key routes refuse every
+    /// call.
+    deployment: Arc<journal_key::DeploymentToken>,
+    /// The journal-key pre-flight's runs and its verifier (ADR-0002 d7i).
+    journal_runs: Arc<journal_key::JournalKeyRuns>,
 }
 
 impl<J: Clone, S, C, I, Sc> Clone for ApiState<J, S, C, I, Sc> {
@@ -406,9 +419,35 @@ impl<J: Clone, S, C, I, Sc> Clone for ApiState<J, S, C, I, Sc> {
             operator: Arc::clone(&self.operator),
             mailer: self.mailer.clone(),
             mail_health: Arc::clone(&self.mail_health),
+            deployment: Arc::clone(&self.deployment),
+            journal_runs: Arc::clone(&self.journal_runs),
         }
     }
 }
+
+/// `OML-Writes-Closed: <cause>[; detail=<detail>]` on every answer while the
+/// lead's writes are closed, authenticated or not; the state is public on
+/// `/readyz` already, and the console reads it off the reads it makes
+/// (ADR-0002 d7k).
+async fn writes_closed_header(
+    State(gate): State<Arc<oml_app::app::WritesGate>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let mut response = next.run(request).await;
+    if let Some(closed) = gate.closed() {
+        let value = oml_page::writes_closed::header_value(closed.cause.as_str(), closed.detail);
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            response
+                .headers_mut()
+                .insert(HeaderName::from_static(WRITES_CLOSED_HEADER), value);
+        }
+    }
+    response
+}
+
+/// [`oml_page::writes_closed::HEADER`] as the `http` crate spells a name.
+const WRITES_CLOSED_HEADER: &str = "oml-writes-closed";
 
 /// The router needs the connection store as well, for the OAuth routes; a
 /// composition's store is both ports.
@@ -427,6 +466,7 @@ where
     /// assigned.
     pub fn into_router(self) -> Router {
         let traffic = self.traffic.clone();
+        let gate = Arc::clone(&self.fork_check_ok);
         let mut probes = Router::new();
         let mut rings = Router::new();
         for &(method, path) in ROUTES {
@@ -456,7 +496,11 @@ where
         // Outside every route, the fallback and axum's own 404 and 405
         // included (ADR-0042 d1, d4); the panic guard just inside it, so a
         // handler's panic is a named 500, never a dropped connection.
-        traffic::guard(router, traffic)
+        // Outermost, every answer names closed writes (ADR-0002 d7k).
+        traffic::guard(router, traffic).layer(axum::middleware::from_fn_with_state(
+            gate,
+            writes_closed_header,
+        ))
     }
 
     /// The handler of one [`ROUTES`] entry. A table entry with no handler
@@ -578,11 +622,16 @@ where
             ("POST", "/v2/web/users/{user}/quota") => post(Self::set_quota),
             ("POST", "/v2/web/users/{user}/disable") => post(Self::disable_user),
             ("POST", "/v2/web/users/{user}/deletion/close") => post(Self::close_deletion),
+            ("POST", "/v2/web/users/{user}/relink-keys") => post(Self::relink_keys),
+            ("POST", "/v2/web/users/{user}/enable") => post(Self::enable_user),
             ("POST", "/v2/web/session/end") => post(Self::end_session),
             ("GET", "/v2/web/export") => get(Self::export_web_person),
             ("GET", "/v2/web/admin-reads") => get(Self::own_admin_reads_route),
             ("GET", "/v2/web/notices") => get(Self::notices_route),
             ("POST", "/v2/web/notices/{notice}/dismiss") => post(Self::notice_dismiss_route),
+            ("POST", "/v2/web/notices/{notice}/keys/{key}/keep") => {
+                post(Self::notice_keep_key_route)
+            }
             ("POST", "/v2/web/notices/{notice}/keep") => post(Self::notice_keep_route),
             ("POST", "/v2/web/deletion-requests") => post(Self::request_deletion),
             ("POST", "/v2/admin/memories/search") => post(Self::admin_search_route),
@@ -600,12 +649,16 @@ where
             ("GET", "/v2/admin/acts") => get(Self::admin_acts_route),
             ("POST", "/v2/admin/acts/{act}/confirm") => post(Self::admin_act_confirm_route),
             ("POST", "/v2/admin/acts/{act}/decline") => post(Self::admin_act_decline_route),
+            ("POST", "/v2/admin/acts/{act}/accept") => post(Self::admin_act_accept_route),
             ("POST", "/v2/admin/acts/{act}/contest") => post(Self::admin_act_contest_route),
             ("POST", "/v2/admin/acts/{act}/settle") => post(Self::admin_act_settle_route),
             ("POST", "/v2/operator/tenants/{tenant}/acts/{act}/settle") => {
                 post(Self::operator_settle_route)
             }
             ("POST", "/v2/operator/tenants/{tenant}/recover") => post(Self::operator_recover_route),
+            ("POST", "/v2/operator/journal-key/verify") => post(Self::journal_key_verify_route),
+            ("GET", "/v2/operator/journal-key/verify/{run_id}") => get(Self::journal_key_run_route),
+            ("GET", "/v2/operator/journal-key") => get(Self::journal_key_status_route),
             ("GET", "/v2/review/fixes") => get(Self::review_fixes_route),
             ("GET", "/v2/review/releases") => get(Self::review_releases_route),
             ("GET", "/v2/review/withdrawals") => get(Self::review_withdrawals_route),
@@ -690,6 +743,8 @@ where
             operator: Arc::default(),
             mailer: None,
             mail_health: Arc::default(),
+            deployment: Arc::default(),
+            journal_runs: Arc::default(),
         }
     }
 
@@ -733,6 +788,25 @@ where
     #[must_use]
     pub fn with_operator_tokens(mut self, tokens: operator::OperatorTokens) -> Self {
         self.operator = Arc::new(tokens);
+        self
+    }
+
+    /// The deployment token the start wrote (the note of 2026-12-06 on
+    /// ADR-0097 answer 13): the journal-key routes admit it alone.
+    #[must_use]
+    pub fn with_deployment_token(mut self, token: journal_key::DeploymentToken) -> Self {
+        self.deployment = Arc::new(token);
+        self
+    }
+
+    /// The journal verifier the pre-flight and status routes run (ADR-0002
+    /// d7i); without it they answer `system.unavailable`.
+    #[must_use]
+    pub fn with_journal_verifier(
+        mut self,
+        verifier: Arc<dyn journal_key::JournalVerifier>,
+    ) -> Self {
+        self.journal_runs = Arc::new(journal_key::JournalKeyRuns::new(verifier));
         self
     }
 
@@ -786,13 +860,13 @@ where
         self
     }
 
-    /// Writes are refused while the fork check has not verified the stored
-    /// head (errors.md `system.unavailable`).
+    /// Writes are refused while the one writes-open state is closed, naming
+    /// its cause, detail and remedy (errors.md `system.unavailable`;
+    /// ADR-0002 d7f, d7k).
     fn require_writes_open(&self) -> Result<(), ApiError> {
-        if self.fork_check_ok.load(Ordering::SeqCst) {
-            Ok(())
-        } else {
-            Err(ApiError::unavailable("fork_check_failed"))
+        match self.fork_check_ok.closed() {
+            None => Ok(()),
+            Some(closed) => Err(ApiError::writes_closed(closed)),
         }
     }
 
@@ -800,7 +874,7 @@ where
 
     async fn readyz(State(st): State<Self>, rid: Rid) -> Response {
         let postgres_ok = (st.db_ping)().await;
-        let fork_ok = st.fork_check_ok.load(Ordering::SeqCst);
+        let fork_ok = st.fork_check_ok.is_open();
         let ready = postgres_ok
             && fork_ok
             && st.names_assigned
@@ -820,6 +894,15 @@ where
                 // journal key the start journalled no rotation for
                 // (ADR-0002, the amendment of 2026-12-03, d7d).
                 "journal_key": st.journal_key.unwrap_or("ok"),
+                // Doctor's fork_check line reads it: a journal check on the
+                // running server found an event that does not verify and
+                // closed writes (ADR-0002 d7j).
+                "journal_chain": match st.fork_check_ok.closed() {
+                    Some(closed) if closed.detail == Some(journal_key::CHAIN_UNVERIFIED) => {
+                        journal_key::CHAIN_UNVERIFIED
+                    }
+                    _ => "ok",
+                },
             },
             // Ready or not, the probe names the build it belongs to.
             "build": st.build.to_json(),
@@ -838,6 +921,10 @@ where
             // operator.token_unwritten reads it (ADR-0097 d19; answer 13).
             // No count: the probe answers anyone.
             "operator_tokens": st.operator.state(),
+            // Whether this start wrote its deployment token: doctor's
+            // operator.deployment_token_unwritten reads it (the note of
+            // 2026-12-06 on ADR-0097 answer 13).
+            "deployment_token": st.deployment.state(),
             // The claim formats this build serves and the adapters that
             // derive their search text: doctor's formats line reads them
             // (ADR-0056 d14).
@@ -5580,6 +5667,15 @@ fn grant_json(g: &GrantRecord) -> Value {
 /// never as live (ADR-0079 d3). Rotation is unbuilt, so `rotated_from` is
 /// null. Nothing stores the label, so the read omits `label` rather than
 /// serve a value it has not read.
+/// `paused`: `relink` while a re-link pauses the key until its successor
+/// rotates it, else `null` (ADR-0097, amendment of 2026-12-05, S9).
+pub(crate) fn paused_json(key: &KeyRecord) -> Value {
+    match &key.suspended {
+        Some(s) if s.cause == oml_app::types::SuspensionCause::Relink => json!("relink"),
+        _ => Value::Null,
+    }
+}
+
 fn key_json(detail: &KeyDetail, connections: &[ConnectionRecord], expired: bool) -> Value {
     let key = &detail.key;
     json!({
@@ -5599,6 +5695,13 @@ fn key_json(detail: &KeyDetail, connections: &[ConnectionRecord], expired: bool)
         "expired": expired,
         "requests_per_minute": key.requests_per_minute,
         "binding": key.binding.to_json(),
+        // Who manages the key and, for a key passed to a successor, the
+        // disabled person it came from, and whether it is paused until
+        // rotated (ADR-0097, amendment of 2026-12-05, S9).
+        "linked_person": detail.linked_person.as_ref().map(Name::as_str),
+        "issuer_person": key.issuer_person.as_ref().map(Name::as_str),
+        "relinked_from": key.relinked.as_ref().map(|r| r.from.as_str()),
+        "paused": paused_json(key),
         "revoked_at": key.revoked_at.as_ref().map(|at| at.as_str()),
         "rotated_from": Value::Null,
         "grants": detail.access.grants.iter().map(grant_json).collect::<Vec<_>>(),

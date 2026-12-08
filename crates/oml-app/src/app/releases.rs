@@ -445,6 +445,7 @@ where
         if record.state != ReleaseState::Proposed {
             return Err(refused(workspace_id, ReleaseRefusal::State, Vec::new()));
         }
+        super::relink::refuse_own_proposal(&caller.key, record.proposer_key_id)?;
         if record.proposer_person.as_ref() == Some(&person)
             || record.proposer_key_id == caller.key.key_id
         {

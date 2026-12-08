@@ -527,7 +527,7 @@ export interface paths {
         put?: never;
         /**
          * A person other than the proposer's publishes the candidate and binds its semantic-version label (ADR-0085 d4, D3).
-         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person; an admin, agent or service key is refused access.verb_ceiling before any lookup (ADR-0085 d4, d13). The proposer's own person is review.ratifier_is_proposer. Refused workspace.release_refused with details.reason state (no longer proposed), label_invalid (not MAJOR.MINOR.PATCH), label_taken (not above the workspace's latest published label) or label_not_major (a candidate with a breaking item whose label keeps the major number); the candidate stays proposed and the label stays unused. Journals workspace.release_ratified with the gate records. Since v0.9.1 the same commit writes the release's notes as the markdown document doc/releases/<label> in the workspace, authored by the server's reserved key and promoted by this verdict, a Release <label> heading and one line per added, changed or removed claim key with its version (ADR-0085 O6; N4 to N7 of 2026-12-03); a frozen workspace gets no document, and its notes stay generated on read. A held or approved claim already at doc/releases/<label> refuses the publish 409 release.notes_key_taken with details.workspace and details.claim_key, and nothing is written. Since v0.9.0.
+         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person; an admin, agent or service key is refused access.verb_ceiling before any lookup (ADR-0085 d4, d13). The proposer's own person is review.ratifier_is_proposer. Refused workspace.release_refused with details.reason state (no longer proposed), label_invalid (not MAJOR.MINOR.PATCH), label_taken (not above the workspace's latest published label) or label_not_major (a candidate with a breaking item whose label keeps the major number); the candidate stays proposed and the label stays unused. Journals workspace.release_ratified with the gate records. Since v0.9.1 the same commit writes the release's notes as the markdown document doc/releases/<label> in the workspace, authored by the server's reserved key and promoted by this verdict, a Release <label> heading and one line per added, changed or removed claim key with its version (ADR-0085 O6; N4 to N7 of 2026-12-03); a frozen workspace gets no document, and its notes stay generated on read. A held or approved claim already at doc/releases/<label> refuses the publish 409 release.notes_key_taken with details.workspace and details.claim_key, and nothing is written. Since v0.9.0. A key that made the proposal never settles it, whatever person it counts as now: access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
          */
         post: operations["ratifyRelease"];
         delete?: never;
@@ -731,7 +731,7 @@ export interface paths {
         put?: never;
         /**
          * Ratify another person's pending gate list; it takes effect (ADR-0086 d6).
-         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person and is not the proposer's (review.ratifier_is_proposer). A proposal already ratified, or one the workspace does not hold, is access.not_found. Journals workspace.gates_set. Since v0.9.0.
+         * @description Requires: a person's key (used_by person) with reviewer effective access on the workspace that counts as a person and is not the proposer's (review.ratifier_is_proposer). A proposal already ratified, or one the workspace does not hold, is access.not_found. Journals workspace.gates_set. Since v0.9.0. A key that made the proposal never settles it, whatever person it counts as now: access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
          */
         post: operations["ratifyGates"];
         delete?: never;
@@ -811,7 +811,7 @@ export interface paths {
         put?: never;
         /**
          * Ratify a pending transition; journalled with the policy snapshot.
-         * @description Requires: a second, non-proposing reviewer or admin (review.ratifier_is_proposer otherwise — R2 extends to transitions). A used_by: service key is refused with access.verb_ceiling before any lookup (ADR-0025 d1). A resubmission under the same Idempotency-Key answers the recorded ratification with Idempotency-Replay: true and ratifies nothing again; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4; since v0.6.4).
+         * @description Requires: a second, non-proposing reviewer or admin (review.ratifier_is_proposer otherwise — R2 extends to transitions). A used_by: service key is refused with access.verb_ceiling before any lookup (ADR-0025 d1). A resubmission under the same Idempotency-Key answers the recorded ratification with Idempotency-Replay: true and ratifies nothing again; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4; since v0.6.4). A key that made the proposal never settles it, whatever person it counts as now: access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
          */
         post: operations["ratifyTransition"];
         delete?: never;
@@ -895,7 +895,7 @@ export interface paths {
         put?: never;
         /**
          * Ratify a proposed edge of either kind.
-         * @description The edge's kind follows from edge_id. kind brief requires reviewer effective access on the workspace and refuses the proposer (review.ratifier_is_proposer); a decided edge is review.serve_invalid consumed (ADR-0046 d8). kind claim requires reviewer(review), and refuses the proposer (review.ratifier_is_proposer) and a lineage collision (review.author_in_lineage) — R2. kind workspace requires reviewer(review) effective access on BOTH endpoints and refuses the proposer (review.ratifier_is_proposer — R2 extends to edges). A used_by: service key is refused with access.verb_ceiling before any lookup (ADR-0025 d1). Each kind journals its own ratification event (ADR-0039 d9).
+         * @description The edge's kind follows from edge_id. kind brief requires reviewer effective access on the workspace and refuses the proposer (review.ratifier_is_proposer); a decided edge is review.serve_invalid consumed (ADR-0046 d8). kind claim requires reviewer(review), and refuses the proposer (review.ratifier_is_proposer) and a lineage collision (review.author_in_lineage) — R2. kind workspace requires reviewer(review) effective access on BOTH endpoints and refuses the proposer (review.ratifier_is_proposer — R2 extends to edges). A used_by: service key is refused with access.verb_ceiling before any lookup (ADR-0025 d1). Each kind journals its own ratification event (ADR-0039 d9). A key that made the proposal never settles it, whatever person it counts as now: access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
          */
         post: operations["ratifyEdge"];
         delete?: never;
@@ -1219,7 +1219,7 @@ export interface paths {
         put?: never;
         /**
          * Give a bearer key a new value; the previous one stops at once or after a grace of at most 24 hours.
-         * @description Requires: the key itself, so an agent rolls its own secret; an admin key role in the key's tenant, a person's <user>-admin session key included, for its own admin key and for a tenant key that is not an admin key and names no person, neither as a user key nor by a link; or a person's <user>-web session key for that person's own contributor, reader and submitter keys. An admin naming another admin person's key, or a key of a person (a user key, or one linked or with a link pending), takes the widening admin act rotate_held_key (ADR-0097 d14; amendment of 2026-12-03, answer 32; since v0.9.1): outside sole_admin it requires reason and waits on a second admin person who counts, the key's own person among them; the answer then carries admin_act {act_id, state: pending_confirmation}, and its value, shown once here, authenticates nothing until confirmed, while the key's own value keeps working. The confirmation applies the rotation, its grace running from the confirmation, and is refused request.validation with details.reason changed_since once the key has a new value since or no longer takes one; the key's person gets a root_reach notice when the rotation takes effect. Under sole_admin it takes effect at once, marked, and a decline restores the previous value while the key still holds the new one. A person's session naming a reviewer or curator key of theirs is not_persons_role (the operator's decision of 2026-11-25). A <user>-web session key that carries a denial rotates nothing: access.verb_ceiling with details.reason session_key_denied (ADR-0070 d2). A caller that authenticated with a key's previous value, inside its grace, rotates nothing: access.verb_ceiling with details.reason previous_value, so whoever holds an old value cannot outlive its grace. Any other caller is access.verb_ceiling, and a person's session naming another person's key is access.not_found. The key keeps its id, name, grants, denials, limits, links, crew and history; only its value changes. grace_seconds, 0 to 86400, keeps the previous value authenticating until previous_valid_until; omitted or 0, it stops at once, and a later rotation ends any earlier grace. A session key, a connector key (mint a new connect code instead), a revoked key, a cut-off key and an expired key are request.validation with details.field key and details.reason session_key, connector_key, revoked, cut_off or expired; rotated_at is the key.rotated event's instant and previous_valid_until that instant plus the grace; a longer grace is details.field /grace_seconds, details.reason grace_too_long. The value is answered once: the Idempotency-Key is claimed for the caller before the rotation, so a resubmission under it answers the recorded response without value, with Idempotency-Replay: true, and rotates nothing again. Journalled as key.rotated with the key, the rotating key and previous_valid_until, never a value or a hash. While a grace is open, the key's whoami serves rotation_grace_until and oml doctor prints key.rotation_grace_open (ADR-0096 d13, the operator's decision of 2026-11-25). Since v0.8.5.
+         * @description Requires: the key itself, so an agent rolls its own secret; an admin key role in the key's tenant, a person's <user>-admin session key included, for its own admin key and for a tenant key that is not an admin key and names no person, neither as a user key nor by a link; or a person's <user>-web session key for that person's own contributor, reader and submitter keys. An admin naming another admin person's key, or a key of a person (a user key, or one linked or with a link pending), takes the widening admin act rotate_held_key (ADR-0097 d14; amendment of 2026-12-03, answer 32; since v0.9.1): outside sole_admin it requires reason and waits on a second admin person who counts, the key's own person among them; the answer then carries admin_act {act_id, state: pending_confirmation}, and its value, shown once here, authenticates nothing until confirmed, while the key's own value keeps working. The confirmation applies the rotation, its grace running from the confirmation, and is refused request.validation with details.reason changed_since once the key has a new value since or no longer takes one; the key's person gets a root_reach notice when the rotation takes effect. Under sole_admin it takes effect at once, marked, and a decline restores the previous value while the key still holds the new one. A person's session naming a reviewer or curator key of theirs is not_persons_role (the operator's decision of 2026-11-25). A <user>-web session key that carries a denial rotates nothing: access.verb_ceiling with details.reason session_key_denied (ADR-0070 d2). A caller that authenticated with a key's previous value, inside its grace, rotates nothing: access.verb_ceiling with details.reason previous_value, so whoever holds an old value cannot outlive its grace. Any other caller is access.verb_ceiling, and a person's session naming another person's key is access.not_found. A key a re-link paused (ADR-0097 S5) is rotated by its linked person alone: any other caller, another admin person included, is access.verb_ceiling with details.reason not_key_manager, and the rotation lifts the pause. The key keeps its id, name, grants, denials, limits, links, crew and history; only its value changes. grace_seconds, 0 to 86400, keeps the previous value authenticating until previous_valid_until; omitted or 0, it stops at once, and a later rotation ends any earlier grace. A session key, a connector key (mint a new connect code instead), a revoked key, a cut-off key and an expired key are request.validation with details.field key and details.reason session_key, connector_key, revoked, cut_off or expired; rotated_at is the key.rotated event's instant and previous_valid_until that instant plus the grace; a longer grace is details.field /grace_seconds, details.reason grace_too_long. The value is answered once: the Idempotency-Key is claimed for the caller before the rotation, so a resubmission under it answers the recorded response without value, with Idempotency-Replay: true, and rotates nothing again. Journalled as key.rotated with the key, the rotating key and previous_valid_until, never a value or a hash. While a grace is open, the key's whoami serves rotation_grace_until and oml doctor prints key.rotation_grace_open (ADR-0096 d13, the operator's decision of 2026-11-25). Since v0.8.5.
          */
         post: operations["rotateKey"];
         delete?: never;
@@ -1701,7 +1701,7 @@ export interface paths {
         put?: never;
         /**
          * Disable a person, ending their sessions and cutting off their agent keys.
-         * @description Requires: admin key role (ADR-0068 d8; ADR-0070 d5). For a person the tenant holds who is not an admin: web.user_disabled, which disables every entry of the user and ends their sessions, then one key.denied on universe for each live bearer and connector key of their root. A user no entry holds, or an admin's, answers access.not_found and journals nothing. A live admin key whose row names the person's root, which no verb makes and no denial cuts off, answers 409 workspace.admin_key_under_root naming it and journals nothing (since v0.7.1). A key gone between the listing and its denial is skipped and left out of keys_cut_off. The body is empty: no reason is journalled in this build, so a reason is refused rather than dropped. A resubmission under the same Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again, the key claimed before the act and its outcome recorded after the act's last commit, so a resubmission while the first attempt holds the key waits up to 5 s for its answer, then is idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4). Since v0.6.4.
+         * @description Requires: admin key role (ADR-0068 d8; ADR-0070 d5). For a person the tenant holds who is not an admin: web.user_disabled, which disables every entry of the user and ends their sessions, then one key.denied on universe for each live bearer and connector key of their root. A user no entry holds, or an admin's, answers access.not_found and journals nothing. A live admin key whose row names the person's root, which no verb makes and no denial cuts off, answers 409 workspace.admin_key_under_root naming it and journals nothing (since v0.7.1). A key gone between the listing and its denial is skipped and left out of keys_cut_off. In the same commit, after web.user_disabled, the person's linked keys and the agent and service keys they issued pass to successor, the acting admin person when absent, in one admin.act relink_keys: to the acting admin person it is consent and takes effect at once, each linked key key.relinked and key.suspended cause relink (paused until rotated) and each issued key key.issuer_relinked, with a relinked_keys notice to the successor; to another person it is widening and waits, pending_confirmation, on a second admin person (POST /v2/admin/acts/{act}/confirm) and the successor's acceptance (POST /v2/admin/acts/{act}/accept). relink is null when no key is covered (ADR-0097, amendment of 2026-12-05, S2 to S9; since v0.9.2). A resubmission under the same Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again, the key claimed before the act and its outcome recorded after the act's last commit, so a resubmission while the first attempt holds the key waits up to 5 s for its answer, then is idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4). Since v0.6.4.
          */
         post: operations["disableWebUser"];
         delete?: never;
@@ -1724,6 +1724,46 @@ export interface paths {
          * @description Requires: admin key role (ADR-0068 d6; ADR-0070 d5). The person is disabled as POST /v2/web/users/{user}/disable does, then web.deletion_closed is journalled. A user with no pending request answers access.not_found. outcome is deleted, the one close this build makes. A resubmission under the same Idempotency-Key answers the recorded response with Idempotency-Replay: true and acts nothing again, the key claimed before the act and its outcome recorded after the act's last commit, so a resubmission while the first attempt holds the key waits up to 5 s for its answer, then is idempotency.in_progress; the same key on another request is idempotency.digest_mismatch (ADR-0070 d3 layer 4). Since v0.6.4.
          */
         post: operations["closeWebDeletion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/web/users/{user}/relink-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pass a disabled person's linked keys, and the agent and service keys they issued, to a successor.
+         * @description Requires: admin key role (ADR-0097, amendment of 2026-12-05, S2, S9). The standalone relink_keys act for a person already disabled: one disabled before v0.9.2, one who deactivated their own account, or one whose earlier act was declined or expired. successor is the acting admin person when absent: then the act is consent and takes effect at once (200); to another person it is widening and waits (202) on a second admin person and the successor's acceptance from their own console session. Refused, journalling nothing, with request.validation: a person who is not disabled (details.reason person_not_disabled), one with no covered key (no_linked_keys), a re-link of them pending already (relink_pending), and a successor that is unknown, disabled or the person (details.field successor). reason is required, scanned and journalled with the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since v0.9.2.
+         */
+        post: operations["relinkWebUserKeys"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/web/users/{user}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enable a disabled person who is not an admin, so they sign in again.
+         * @description Requires: admin key role (ADR-0097, note of 2026-12-08, E1 to E5). One enable_user act, widening: it takes effect at once under sole_admin, marked (200), and otherwise waits (202) on a second admin person, who confirms it at POST /v2/admin/acts/{act}/confirm. In the commit it takes effect the person's entries sign in again (web.user_enabled) and a pending re-link of them is declined. A re-link in force stays: the keys stay with their successor. With relink_back true, the same commit begins, for each person who holds keys an earlier re-link passed from this person, a relink_keys act passing them back, widening, which a second admin person confirms (marked under sole_admin) and the enabled person accepts from their own console session; relink_back lists those acts, empty while the enable waits; a holder whose own re-link is pending is skipped, begins no act, and is listed in relink_back_skipped. The keys the disable cut off on universe stay cut off: each is lifted by its own act. Refused, journalling nothing, with request.validation: a person who is not disabled (details.reason person_not_disabled), an admin person (admin_person), a person whose own deletion request closed their account (deletion_closed), and an enable of them pending already (enable_pending); a name no entry holds is access.not_found. reason is required outside sole_admin, scanned and journalled with the act. Idempotency-Key as POST /v2/web/users/{user}/disable. Since v0.9.2.
+         */
+        post: operations["enableWebUser"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1784,6 +1824,26 @@ export interface paths {
          * @description Requires: a key that counts as the notice's recipient. Journals notice.dismissed; it is the person's own act, not an admin act. A notice that is not the person's, or is already dismissed, answers access.not_found (ADR-0097 d20). An import_erasure notice is not dismissed: request.validation with details.field notice, since the erasure of the version it names or POST /v2/web/notices/{notice}/keep clears it (ADR-0084 d13; since v0.9.0). No body. Since v0.8.6.
          */
         post: operations["dismissNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/web/notices/{notice}/keys/{key}/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The successor keeps a key a relinked_keys notice names that is not paused.
+         * @description Requires: a key that counts as a recipient of the relinked_keys notice, the successor. Journals notice.key_kept; the notice leaves To do once each paused key it names is rotated or revoked and each other key revoked or kept (ADR-0097, amendment of 2026-12-05, S8). A paused or revoked key is refused request.validation, details.reason paused_or_revoked, since a paused key is rotated or revoked, never kept. A notice that is not the person's, or a key it does not name, answers access.not_found. No body. Since v0.9.2.
+         */
+        post: operations["keepRelinkedKey"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2418,6 +2478,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/operator/journal-key/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The operator, from the host, starts a check of every tenant's chain under the journal key in force, the pre-flight of a key rotation.
+         * @description Authenticated by the deployment token of this start alone, sent as OML-Operator-Token: at each start the server writes it to <operator.token_dir>/deployment.token, mode 0600, beside the tenants' operator tokens, and oml doctor --journal-key, run as root on the host, reads it (ADR-0002 d7i; the note of 2026-12-06 on ADR-0097 answer 13). Every bearer key, maintenance and admin keys included, and every tenant's operator token are refused access.verb_ceiling with details.reason deployment_token_only; no token, auth.missing; a start that wrote no deployment token admits no caller, auth.invalid with details.reason deployment_token_unwritten. Not an admin act: it seals nothing on any chain, journals nothing, and runs while writes are closed. The run verifies every tenant's chain from its verification checkpoint to its head under the key in force at each seq, and writes each verified tenant's checkpoint, signed by the running key (d7j); full ignores every checkpoint and verifies each chain from seq 1. With rotation, the running lead first checks what the restart will: previous_public_key is its own key, else the run fails previous_key_mismatch; the cross-signature verifies under it over the new key's rotation message, else cross_sig_invalid; the new key is not its own, else same_key; a chain that does not verify fails it previous_chain_unverified. A run that finds an event that does not verify closes writes at once through the one writes-open state, detail chain_unverified, until a start whose check passes, before it checks the next tenant, and deletes that tenant's checkpoint at or above it; a delete that fails three times is counted in checkpoint_invalidate_failed; and every break it finds leaves a chain-unverified marker in operator.token_dir, which keeps writes closed at every start until a passing full run removes it (the note of 2026-12-08, J2, J3, J6). One run at a time per deployment: a second is refused journal.verify_running (409, retryable). A full run starts at most once an hour per process, a placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
+         */
+        post: operations["operatorJournalKeyVerify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/operator/journal-key/verify/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One journal check's state and counts.
+         * @description Authenticated as operatorJournalKeyVerify is, by the deployment token alone (ADR-0002 d7i). Counts only: tenant ids go to the lead's log alone. The lead answers its last 16 runs since it started; any other run_id is not_found. Since v0.9.2.
+         */
+        get: operations["operatorJournalKeyRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/operator/journal-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The journal key in force, whether writes are open, and what the start found of each chain.
+         * @description Authenticated as operatorJournalKeyVerify is, by the deployment token alone (ADR-0002 d7i). chains counts the tenants whose chain head was the lead's key's at the start (current), those rotated at it (rotated_at_start), and those it refused (refused). detail names why writes are closed: chain_unverified (a run found an event that does not verify, d7j) or the start's journal key refusal, or null. checkpoints are the start's: rows ignored by reason, the most events any chain held past its checkpoint (behind), rows that could not be written (write_failed), and rows above a break that could not be deleted (invalidate_failed); markers counts the chain-unverified markers in operator.token_dir now, markers_unknown those naming no tenant the server holds, markers_unread whether they could be read, and marker_unwritten those this process could not write (the note of 2026-12-08, J6); last_run is the latest run. oml doctor --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_invalidate_failed, journal.unverified_marker, journal.unverified_marker_unknown, journal.unverified_marker_unread, journal.unverified_marker_unwritten, journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it. Since v0.9.2.
+         */
+        get: operations["operatorJournalKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/admin/acts/{act}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The named successor accepts a pending re-link of a disabled person's keys.
+         * @description Requires: the console session of the person a pending relink_keys act names as successor (ADR-0097, amendment of 2026-12-05, S4). A bearer key or an OAuth connection is refused access.verb_ceiling, details.reason session_only; any other person's session, the actor's and the confirming admin's included, details.reason not_successor. The acceptance records the provider subject and the session's age (d7). Read after the chain head, a person enabled since, a successor disabled since or covered keys that changed answer request.validation, details.reason changed_since with details.detail target_enabled, successor_disabled or keys_changed, and the act waits. The act takes effect here when a second admin person confirmed it already, or the tenant is sole_admin; otherwise the acceptance is kept in the act's confirmations, journalled as admin.act with the state unchanged. Decline at POST /v2/admin/acts/{act}/decline, the successor's own session included. No body. Since v0.9.2.
+         */
+        post: operations["acceptAdminAct"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/admin/acts/{act}/decline": {
         parameters: {
             query?: never;
@@ -2429,7 +2569,7 @@ export interface paths {
         put?: never;
         /**
          * Decline a pending admin act, which then never takes effect, or undo a widening act a sole_admin tenant took at once.
-         * @description Requires: admin key role, the act's own actor included. Declining is narrowing (ADR-0097 d3), journalled as an admin.act decline_act of its own before the declined act's admin.act with state declined. In the same commit the decline undoes what the act applied, each event naming the decline's act_id: a key the act issued is revoked (key.revoked, a pending issuance's key included), grants it added are revoked (grant.revoked), a connect code it minted is voided (connection.code_voided) or the connection opened from it revoked (connection.revoked), a raised limit is set back to the limits the act found (key.limits_set), and an admin flag is taken off its entry (web.email_changed) under the last-admin guard (ADR-0097 d10, the operator's decision of 2026-11-27). Declined is final (ADR-0097 d23). Refused with request.validation, details.field act and details.reason: not_pending (already settled, or took effect and is not widening under sole_admin) or expired. reason is optional and scanned. Since v0.8.6.
+         * @description Requires: admin key role, the act's own actor included; for a pending relink_keys act, also the named successor's own console session (ADR-0097, amendment of 2026-12-05, S9). Declining is narrowing (ADR-0097 d3), journalled as an admin.act decline_act of its own before the declined act's admin.act with state declined. In the same commit the decline undoes what the act applied, each event naming the decline's act_id: a key the act issued is revoked (key.revoked, a pending issuance's key included), grants it added are revoked (grant.revoked), a connect code it minted is voided (connection.code_voided) or the connection opened from it revoked (connection.revoked), a raised limit is set back to the limits the act found (key.limits_set), and an admin flag is taken off its entry (web.email_changed) under the last-admin guard (ADR-0097 d10, the operator's decision of 2026-11-27). Declined is final (ADR-0097 d23). Refused with request.validation, details.field act and details.reason: not_pending (already settled, or took effect and is not widening under sole_admin) or expired. reason is optional and scanned. Since v0.8.6.
          */
         post: operations["declineAdminAct"];
         delete?: never;
@@ -2818,10 +2958,10 @@ export interface components {
             /** Format: uuid */
             notice_id: string;
             /**
-             * @description import_erasure since v0.9.0: its detail names the target's artifact_id and version alone, and act_id is null (ADR-0084 d13).
+             * @description import_erasure since v0.9.0: its detail names the target's artifact_id and version alone, and act_id is null (ADR-0084 d13). relinked_keys since v0.9.2: to the successor, its detail naming the departed person, each key (key_id, name, role, used_by, binding, kind linked or issued, paused) and the keys kept; listed until each paused key is rotated or revoked and each other key revoked or kept, never dismissed (ADR-0097, amendment of 2026-12-05, S8).
              * @enum {string}
              */
-            kind: "act_against_admin" | "offensive_narrowing" | "root_reach" | "recovery" | "settlement" | "import_erasure";
+            kind: "act_against_admin" | "offensive_narrowing" | "root_reach" | "recovery" | "settlement" | "import_erasure" | "relinked_keys";
             /**
              * Format: uuid
              * @description The admin act the notice tells about.
@@ -2833,6 +2973,32 @@ export interface components {
             at: string;
             /** Format: date-time */
             dismissed_at: string | null;
+        };
+        /** @description The relink_keys act a disable or a standalone re-link took; null where no key was covered (ADR-0097, amendment of 2026-12-05, S9). Since v0.9.2. */
+        Relink: {
+            /** Format: uuid */
+            act_id: string;
+            /** @enum {string} */
+            state: "effective" | "pending_confirmation" | "confirmed";
+            successor: string;
+            /** @description The linked keys that pass and pause until rotated. */
+            linked: number;
+            /** @description The agent and service keys whose issuer person is re-pointed. */
+            issued: number;
+            /** @description The user keys issued through a linked key, which count as no person from the re-link. */
+            uncounted: number;
+        } | null;
+        /** @description What POST /v2/web/users/{user}/enable did (ADR-0097, note of 2026-12-08, E1, E5): the enable_user act, its state, the seq of its last event, the re-links back it began, and the holders it skipped, both empty while it waits. Since v0.9.2. */
+        UserEnabled: {
+            /** Format: uuid */
+            act_id: string;
+            /** @enum {string} */
+            state: "effective" | "pending_confirmation";
+            journal_seq: number;
+            /** @description The relink_keys acts passing keys back to the person, one for each person who holds keys an earlier re-link passed from them; each waits on the person's acceptance. */
+            relink_back: components["schemas"]["Relink"][];
+            /** @description The holders of such keys the enable began no re-link back for, because a re-link of their own keys was pending; the keys stay with them, and oml doctor names them under keys.relink_back_skipped. */
+            relink_back_skipped: string[];
         };
         /** @description One admin act (ADR-0097 d2): the confirm screen of d23 reads target (the key's role, principal, used_by, the root's person as user, and principal_names_person where the principal spells a person's name) and grants. Since v0.8.6. */
         AdminAct: {
@@ -3344,7 +3510,7 @@ export interface components {
          * @description The closed error vocabulary; identical to docs/api/errors.md by construction. The oauth codes other than oauth.connect_refused and oauth.attach_refused travel inside RFC error bodies on the OAuth endpoints, at the start of error_description, or on the authorization page; oauth.connect_refused answers on /v2 in this envelope, and oauth.attach_refused, an /mcp tool result, is answered by no served tool since oml_attach left the catalog (ADR-0031, ADR-0039 d2, d9).
          * @enum {string}
          */
-        ErrorCode: "auth.missing" | "auth.invalid" | "access.verb_ceiling" | "admin.investigation_required" | "admin.read_requires_person" | "admin.fix_requires_person" | "gate.override_not_ratifier" | "gate.run_scope_insufficient" | "admin.fix_target_not_promoted" | "admin.fix_held_by_scan" | "admin.fix_superseded" | "admin.fix_not_revertible" | "admin.fix_settled" | "access.grant_refused" | "access.not_found" | "access.author_only" | "access.issuer_ceiling" | "access.role_exclusive" | "access.banned" | "request.validation" | "request.idempotency_key_required" | "request.payload_too_large" | "request.workspace_unresolved" | "request.unsupported_media" | "oauth.client_invalid" | "oauth.redirect_refused" | "oauth.pkce_required" | "oauth.resource_mismatch" | "oauth.authorization_expired" | "oauth.connect_code_invalid" | "oauth.authorization_code_invalid" | "oauth.refresh_invalid" | "oauth.origin_refused" | "oauth.attach_refused" | "oauth.connect_refused" | "idempotency.in_progress" | "idempotency.digest_mismatch" | "submission.scan_veto" | "submission.format_invalid" | "submission.attachment_missing" | "submission.simulation_id_required" | "submission.lineage_required" | "submission.tip_conflict" | "submission.version_conflict" | "submission.claim_key_conflict" | "submission.similar_exists" | "submission.universe_refused" | "submission.user_root_refused" | "workspace.frozen" | "workspace.in_progress_refused" | "workspace.held_remaining" | "workspace.admin_key_under_root" | "workspace.public_refused" | "workspace.release_refused" | "operator.recover_refused" | "workspace.transition_refused" | "review.author_in_lineage" | "review.person_required" | "review.ratifier_is_proposer" | "review.serve_invalid" | "release.none_published" | "release.notes_key_taken" | "simulation.audience_refused" | "simulation.ended" | "simulation.taint_refused" | "simulation.tip_refused" | "vocab.cycle_refused" | "vocab.prefix_conflict" | "vocab.unknown_curie" | "vocab.inactive_curie" | "upload.session_invalid" | "upload.digest_mismatch" | "upload.expired" | "upload.too_large" | "upload.part_size" | "upload.part_number" | "upload.incomplete" | "upload.session_limit" | "upload.tenant_limit" | "upload.storage_failed" | "bundle.format_unknown" | "bundle.layout" | "bundle.path_unsafe" | "bundle.too_large" | "bundle.line_too_long" | "bundle.depth" | "bundle.duplicate" | "bundle.unreferenced_body" | "bundle.malformed" | "bundle.digest_mismatch" | "bundle.signature_invalid" | "bundle.signature_unexpected" | "bundle.unencrypted" | "bundle.decrypt_failed" | "bundle.io" | "import.target_frozen" | "import.copy_target_protected" | "import.over_quota" | "import.bundle_older" | "import.since_mismatch" | "import.source_key_changed" | "import.busy" | "export.disabled" | "export.not_readable" | "export.busy" | "export.too_large" | "memory.not_held" | "lifecycle.erased" | "name.taken" | "limit.rate" | "limit.quota" | "proposal.pending" | "export.not_ready" | "settings.retired_key" | "settings.invalid" | "system.internal" | "system.unavailable";
+        ErrorCode: "auth.missing" | "auth.invalid" | "access.verb_ceiling" | "admin.investigation_required" | "admin.read_requires_person" | "admin.fix_requires_person" | "gate.override_not_ratifier" | "gate.run_scope_insufficient" | "admin.fix_target_not_promoted" | "admin.fix_held_by_scan" | "admin.fix_superseded" | "admin.fix_not_revertible" | "admin.fix_settled" | "access.grant_refused" | "access.not_found" | "access.author_only" | "access.issuer_ceiling" | "access.role_exclusive" | "access.banned" | "request.validation" | "request.idempotency_key_required" | "request.payload_too_large" | "request.workspace_unresolved" | "request.unsupported_media" | "oauth.client_invalid" | "oauth.redirect_refused" | "oauth.pkce_required" | "oauth.resource_mismatch" | "oauth.authorization_expired" | "oauth.connect_code_invalid" | "oauth.authorization_code_invalid" | "oauth.refresh_invalid" | "oauth.origin_refused" | "oauth.attach_refused" | "oauth.connect_refused" | "idempotency.in_progress" | "idempotency.digest_mismatch" | "submission.scan_veto" | "submission.format_invalid" | "submission.attachment_missing" | "submission.simulation_id_required" | "submission.lineage_required" | "submission.tip_conflict" | "submission.version_conflict" | "submission.claim_key_conflict" | "submission.similar_exists" | "submission.universe_refused" | "submission.user_root_refused" | "workspace.frozen" | "workspace.in_progress_refused" | "workspace.held_remaining" | "workspace.admin_key_under_root" | "workspace.public_refused" | "workspace.release_refused" | "operator.recover_refused" | "journal.verify_running" | "journal.verify_rate_limited" | "workspace.transition_refused" | "review.author_in_lineage" | "review.person_required" | "review.ratifier_is_proposer" | "review.serve_invalid" | "release.none_published" | "release.notes_key_taken" | "simulation.audience_refused" | "simulation.ended" | "simulation.taint_refused" | "simulation.tip_refused" | "vocab.cycle_refused" | "vocab.prefix_conflict" | "vocab.unknown_curie" | "vocab.inactive_curie" | "upload.session_invalid" | "upload.digest_mismatch" | "upload.expired" | "upload.too_large" | "upload.part_size" | "upload.part_number" | "upload.incomplete" | "upload.session_limit" | "upload.tenant_limit" | "upload.storage_failed" | "bundle.format_unknown" | "bundle.layout" | "bundle.path_unsafe" | "bundle.too_large" | "bundle.line_too_long" | "bundle.depth" | "bundle.duplicate" | "bundle.unreferenced_body" | "bundle.malformed" | "bundle.digest_mismatch" | "bundle.signature_invalid" | "bundle.signature_unexpected" | "bundle.unencrypted" | "bundle.decrypt_failed" | "bundle.io" | "import.target_frozen" | "import.copy_target_protected" | "import.over_quota" | "import.bundle_older" | "import.since_mismatch" | "import.source_key_changed" | "import.busy" | "export.disabled" | "export.not_readable" | "export.busy" | "export.too_large" | "memory.not_held" | "lifecycle.erased" | "name.taken" | "limit.rate" | "limit.quota" | "proposal.pending" | "export.not_ready" | "settings.retired_key" | "settings.invalid" | "system.internal" | "system.unavailable";
         ExportRequest: {
             /**
              * @description history is the default in a user root and release elsewhere; release mode in a user root is request.validation, details.reason user_root.
@@ -5024,6 +5190,14 @@ export interface components {
         };
         Key: {
             binding?: components["schemas"]["KeyBinding"];
+            /** @description The person a tenant key's accepted link names; with issuer_person, who manages the key, as the admin Keys page shows Managed by (ADR-0097, amendment of 2026-12-05, S9). Since v0.9.2. */
+            linked_person?: string | null;
+            /** @description The person the issuing key counted as at issuance, or the successor a re-link re-pointed it to (S1(b)). Since v0.9.2. */
+            issuer_person?: string | null;
+            /** @description The disabled person the key passed from, while that re-link is in force (S6). Since v0.9.2. */
+            relinked_from?: string | null;
+            /** @description relink while the key authenticates nothing until its successor rotates it (S5). Since v0.9.2. */
+            paused?: string | null;
             key_id: string;
             /** @description Unique in the key's namespace, never changed, never released (ADR-0026 d1, d10). */
             name: string;
@@ -5441,6 +5615,10 @@ export interface components {
              * @description The id of the key that issued the key; null for a key the server issued itself, such as a session key. The Personal Keys page acts as the <user>-web session key on a key it issued, and as <user>-review otherwise (ADR-0085 d7, note of 2026-12-03). Since v0.9.1.
              */
             issued_by?: string | null;
+            /** @description For a key passed to this person from a disabled one, that person's user name; such keys are listed beside the person's own (ADR-0097, amendment of 2026-12-05, S8, S9). Since v0.9.2. */
+            relinked_from?: string | null;
+            /** @description relink while the key authenticates nothing until its successor rotates it (S5). Since v0.9.2. */
+            paused?: string | null;
             grants: {
                 role: components["schemas"]["Role"];
                 /** Format: uuid */
@@ -5677,6 +5855,11 @@ export interface components {
              * @enum {string}
              */
             operator_tokens?: "written" | "none" | "failed";
+            /**
+             * @description Whether this start wrote the deployment token to operator.token_dir: written, none (a composition that writes none), or failed, which doctor names operator.deployment_token_unwritten (the note of 2026-12-06 on ADR-0097 answer 13). Since v0.9.2.
+             * @enum {string}
+             */
+            deployment_token?: "written" | "none" | "failed";
             /**
              * @description The client identity oml-web proves when it presents a capacity credential (web.client_secret), or none; with none every capacity credential is refused and doctor warns (ADR-0070 d2).
              * @enum {string}
@@ -5958,6 +6141,22 @@ export interface components {
             /** @description The last failed delivery's reason, naming the SMTP stage and code and never an address. Since v0.8.6. */
             mail_last_failure?: string | null;
         };
+        /** @description One journal check (ADR-0002 d7i): its state, whether it ignored every checkpoint (full) and checked a rotation, the chains it will verify and has, the events verified, and the checkpoints at or above a break it found that it could not delete (checkpoint_invalidate_failed, the note of 2026-12-08, J3), which the next start would trust. detail names why a failed run failed: previous_key_mismatch, cross_sig_invalid, same_key, previous_chain_unverified, chain_unverified or journal_unread. Since v0.9.2. */
+        JournalKeyRun: {
+            /** Format: uuid */
+            run_id: string;
+            /** @enum {string} */
+            state: "running" | "passed" | "failed";
+            full: boolean;
+            rotation: boolean;
+            chains: {
+                total: number;
+                verified: number;
+            };
+            events_verified: number;
+            checkpoint_invalidate_failed: number;
+            detail: string | null;
+        };
         /** @description The build that answered (http-api.md "Health"). Times are UTC, YYYY-MM-DDTHH:MM:SSZ; a field nothing could supply is the string unknown. */
         Build: {
             /** @description The workspace version the binary was built at. */
@@ -6111,6 +6310,8 @@ export interface components {
         XCorrelationId: string;
         /** @description Seconds to wait before retrying; present on every retryable refusal. */
         RetryAfter: number;
+        /** @description Present on every response while the server's writes are closed, authenticated or not: the cause, fork_check_failed or journal_key_changed, then "; detail=" and the detail (chain_unverified, no_previous_key, previous_key_mismatch, cross_sig_invalid or previous_chain_unverified) where there is one. The console draws its "Writes are paused on this server" banner from it (ADR-0002 d7k). */
+        OMLWritesClosed: string;
     };
     pathItems: never;
 }
@@ -11119,7 +11320,12 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": {
+                    /** @description The admin's reason, scanned and journalled with the act; required when the person is an admin person (ADR-0097 d8, d26) or has a key the re-link covers, which is consent or widening. */
+                    reason?: string;
+                    /** @description The person the disabled person's linked keys, and the agent and service keys they issued, pass to; the acting admin person when absent. Refused request.validation, details.field successor, details.reason successor_unknown, successor_disabled or successor_is_target, journalling neither act (ADR-0097, amendment of 2026-12-05, S3, S10). Since v0.9.2. */
+                    successor?: string;
+                };
             };
         };
         responses: {
@@ -11136,6 +11342,7 @@ export interface operations {
                         keys_cut_off: number;
                         /** @description The seq of web.user_disabled. */
                         journal_seq: number;
+                        relink: components["schemas"]["Relink"];
                     };
                 };
             };
@@ -11173,6 +11380,10 @@ export interface operations {
                 "application/json": {
                     /** @enum {string} */
                     outcome: "deleted";
+                    /** @description The admin's reason, required when the person has a key the re-link covers. Since v0.9.2. */
+                    reason?: string;
+                    /** @description As POST /v2/web/users/{user}/disable's successor. Since v0.9.2. */
+                    successor?: string;
                 };
             };
         };
@@ -11188,7 +11399,138 @@ export interface operations {
                     "application/json": {
                         /** @description The seq of web.deletion_closed. */
                         journal_seq: number;
+                        relink: components["schemas"]["Relink"];
                     };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    relinkWebUserKeys: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+                /** @description Claims an idempotency record (key_id, workspace, idem_key) before side effects. On the provider ring the workspace component is the RESOLVED target — the body's workspace, else the key's default_workspace (ADR-0039 d7); for supersede the workspace component is the fixed nil value (ADR-0025 d10), and the record is looked up after step 1 of the supersede rule and before step 2, so a committed supersession always replays, and claimed only after step 2 passes. The request digest is SHA-256 over the RFC 8785 JSON of {method, route, path_params, body} (docs/api/http-api.md, Idempotency). Replay of the same request returns the stored response with header Idempotency-Replay: true; the same key with a different request digest is refused (idempotency.digest_mismatch). A committed record is retained for at least 24 hours — the replay-window setting may only raise that floor — and after it expires the same key is processed as a fresh request (expiry-then-reprocess is documented behavior, not a defect). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The disabled person's user name. */
+                user: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "successor": "alice",
+                 *       "reason": "rhea left the team"
+                 *     }
+                 */
+                "application/json": {
+                    successor?: string;
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The keys passed at once. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        relink: components["schemas"]["Relink"];
+                    };
+                };
+            };
+            /** @description The act waits on a second admin person and the successor's acceptance. */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        relink: components["schemas"]["Relink"];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    enableWebUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+                /** @description Claims an idempotency record (key_id, workspace, idem_key) before side effects. On the provider ring the workspace component is the RESOLVED target — the body's workspace, else the key's default_workspace (ADR-0039 d7); for supersede the workspace component is the fixed nil value (ADR-0025 d10), and the record is looked up after step 1 of the supersede rule and before step 2, so a committed supersession always replays, and claimed only after step 2 passes. The request digest is SHA-256 over the RFC 8785 JSON of {method, route, path_params, body} (docs/api/http-api.md, Idempotency). Replay of the same request returns the stored response with header Idempotency-Replay: true; the same key with a different request digest is refused (idempotency.digest_mismatch). A committed record is retained for at least 24 hours — the replay-window setting may only raise that floor — and after it expires the same key is processed as a fresh request (expiry-then-reprocess is documented behavior, not a defect). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The disabled person's user name. */
+                user: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "reason": "rhea is back from leave",
+                 *       "relink_back": true
+                 *     }
+                 */
+                "application/json": {
+                    reason?: string;
+                    /**
+                     * @description Pass back the keys an earlier re-link passed from this person, each holder's by a relink_keys act the person accepts.
+                     * @default false
+                     */
+                    relink_back?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The person is enabled at once, under sole_admin. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserEnabled"];
+                };
+            };
+            /** @description The enable waits on a second admin person. */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserEnabled"];
                 };
             };
             403: components["responses"]["Forbidden"];
@@ -11288,6 +11630,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Notice"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    keepRelinkedKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                notice: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Kept. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        notice_id: string;
+                        /** Format: uuid */
+                        key_id: string;
+                        kept: boolean;
+                    };
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -12916,6 +13299,202 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    operatorJournalKeyVerify: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+                /** @description The deployment token of this start; never logged. */
+                "OML-Operator-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                /**
+                 * @example {
+                 *       "full": false
+                 *     }
+                 */
+                "application/json": {
+                    /**
+                     * @description Ignore every checkpoint and verify each chain from seq 1.
+                     * @default false
+                     */
+                    full?: boolean;
+                    /** @description The two settings the restart will read, and the new key they name, as oml admin journal-key rotate prints them. */
+                    rotation?: {
+                        new_public_key: string;
+                        previous_public_key: string;
+                        previous_key_cross_sig: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The run, started. */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        run_id: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
+            default: components["responses"]["Error"];
+        };
+    };
+    operatorJournalKeyRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+                /** @description The deployment token of this start; never logged. */
+                "OML-Operator-Token": string;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalKeyRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    operatorJournalKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+                /** @description The deployment token of this start; never logged. */
+                "OML-Operator-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The journal key and the start's counts. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The running key's fingerprint. */
+                        key_id: string;
+                        /** @description The running key, 64 hex characters. */
+                        public_key: string;
+                        writes_open: boolean;
+                        chains: {
+                            current: number;
+                            rotated_at_start: number;
+                            refused: number;
+                        };
+                        detail: string | null;
+                        checkpoints: {
+                            /** @description By reason: signature_unknown, retired_key, beyond_head, hash_mismatch. */
+                            ignored: {
+                                [key: string]: number;
+                            };
+                            behind: number;
+                            write_failed: number;
+                            /** @description Rows at or above a break the start found that it could not delete (the note of 2026-12-08 on ADR-0002, J3). */
+                            invalidate_failed: number;
+                            /** @description Chain-unverified markers in operator.token_dir now, one per tenant whose chain a check found broken: each keeps writes closed at every start until a passing full run removes it (the note of 2026-12-08 on ADR-0002, J6). */
+                            markers: number;
+                            /** @description Of those, the markers naming no tenant this server holds, which no run removes (J6). */
+                            markers_unknown: number;
+                            /** @description The markers could not be read, so writes stay closed (J6). */
+                            markers_unread: boolean;
+                            /** @description Markers this process could not write: a restart would forget their break (J6). */
+                            marker_unwritten: number;
+                        };
+                        last_run: components["schemas"]["JournalKeyRun"] | null;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Error"];
+        };
+    };
+    acceptAdminAct: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A request id the caller chose: honoured when it is one instance of 1 to 128 characters from A-Z, a-z, 0-9, '-', '_', '.' and ':'; otherwise replaced by a minted one, and the request goes on. Never an idempotency key nor an input to any decision (ADR-0042 d4, d5). */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description A task id grouping several requests, under the X-Request-Id rule; absent or not admitted, the correlation id is the request id (ADR-0042 d6). */
+                "X-Correlation-Id"?: components["parameters"]["XCorrelationId"];
+                /** @description W3C Trace Context, version 00, read only while the deployment exports traces (server.otlp_endpoint): a valid value makes the server's span its child, an invalid one starts a new trace. tracestate is not read, and no response carries traceparent (ADR-0042 d13). */
+                traceparent?: components["parameters"]["Traceparent"];
+            };
+            path: {
+                act: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The act, confirmed if it took effect, else still pending with the acceptance kept. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["XRequestId"];
+                    "X-Correlation-Id": components["headers"]["XCorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAct"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             default: components["responses"]["Error"];
         };
     };

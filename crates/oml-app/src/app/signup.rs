@@ -100,6 +100,9 @@ pub struct UserDisabled {
     pub keys_cut_off: usize,
     pub keys_skipped: Vec<Uuid>,
     pub journal_seq: u64,
+    /// The `relink_keys` act taken in the disable's commit, `None` where the
+    /// person has no covered key (ADR-0097, amendment of 2026-12-05, S2, S9).
+    pub relink: Option<super::relink::RelinkSummary>,
 }
 
 /// What `GET /v2/whoami` reads of the person beside the key's record: the
@@ -542,7 +545,26 @@ where
         user: &Name,
         reason: Option<&str>,
     ) -> Result<UserDisabled, AppError> {
-        self.disable_person(admin, user, reason, false).await
+        self.disable_person(admin, user, reason, false, None).await
+    }
+
+    /// [`Self::disable_web_user_with_reason`] whose person's linked keys,
+    /// and the agent and service keys they issued, pass to `successor`, the
+    /// acting admin person where `None`, in the disable's commit (ADR-0097,
+    /// amendment of 2026-12-05, S2, S3).
+    ///
+    /// # Errors
+    /// As [`Self::disable_web_user_with_reason`], S10's successor
+    /// refusals, and a covered key with no reason.
+    pub async fn disable_web_user_relinking(
+        &self,
+        admin: &Caller,
+        user: &Name,
+        successor: Option<&Name>,
+        reason: Option<&str>,
+    ) -> Result<UserDisabled, AppError> {
+        self.disable_person(admin, user, reason, false, successor)
+            .await
     }
 
     /// The disable of `user`, `consented` for a closed deletion request,
@@ -554,6 +576,7 @@ where
         user: &Name,
         reason: Option<&str>,
         consented: bool,
+        successor: Option<&Name>,
     ) -> Result<UserDisabled, AppError> {
         require_role(admin, Role::Admin, "web_users")?;
         let tenant_id = admin.key.tenant_id;
@@ -611,16 +634,28 @@ where
             (Some(_), false) if own => return Err(AppError::NotFound),
             (Some(_), false) => AdminActKind::DisableAdmin,
         };
+        // The keys the disable passes to a successor, named in its notice
+        // (S1, S8's d24 notice).
+        let covered = self.relink_covered(tenant_id, user).await?;
+        let mut disable_target = json!({
+            "user": user.as_str(),
+            // Disabling a person is offensive narrowing, loud at
+            // once (ADR-0097 d24).
+            "offensive": true,
+        });
+        if !covered.is_empty() {
+            let named = match successor {
+                Some(named) => Some(named.clone()),
+                None => self.counted_person_of(&admin.key).await?,
+            };
+            disable_target["relink_successor"] = json!(named.as_ref().map(Name::as_str));
+            disable_target["relinked_keys"] = json!(covered.linked.len() + covered.issued.len());
+        }
         let mut act = self
             .begin_admin_act(
                 &admin.key,
                 kind,
-                json!({
-                    "user": user.as_str(),
-                    // Disabling a person is offensive narrowing, loud at
-                    // once (ADR-0097 d24).
-                    "offensive": true,
-                }),
+                disable_target,
                 reason,
                 json!({}),
                 prev.as_ref(),
@@ -662,6 +697,27 @@ where
                 self.standing_links(&admin.key, act.act_id(), standing, user, &event)
                     .await?,
             );
+        }
+        // The re-link, after the disable in its commit, so a commit that
+        // fails leaves neither (S2).
+        let mut relink = None;
+        if !covered.is_empty() {
+            let last = links.last().map(|(e, _)| e.clone());
+            if let Some((relink_act, relink_links, covered)) = self
+                .begin_relink(
+                    admin,
+                    user,
+                    successor,
+                    reason,
+                    last.as_ref(),
+                    Some(act.act_id()),
+                )
+                .await?
+            {
+                relink = Some(super::relink::summary_of(&relink_act.record, &covered)?);
+                links.push(relink_act.link());
+                links.extend(relink_links);
+            }
         }
         let receipt = self.commit_with_act(Some(act), links).await?;
         let mut cut = 0;
@@ -710,6 +766,7 @@ where
             keys_cut_off: cut,
             keys_skipped: skipped,
             journal_seq: receipt.seq,
+            relink,
         })
     }
 
@@ -753,6 +810,26 @@ where
     /// retries alone on a chain-head conflict, as the disable's denials do
     /// (#266).
     pub async fn close_web_deletion(&self, admin: &Caller, user: &Name) -> Result<u64, AppError> {
+        Ok(self
+            .close_web_deletion_relinking(admin, user, None, None)
+            .await?
+            .0)
+    }
+
+    /// [`Self::close_web_deletion`], the person's covered keys passing to
+    /// `successor`, the acting admin person where `None`, with `reason`
+    /// (ADR-0097, amendment of 2026-12-05, S2, S9). Answers the closing seq
+    /// and the re-link.
+    ///
+    /// # Errors
+    /// As [`Self::close_web_deletion`], and S10's successor refusals.
+    pub async fn close_web_deletion_relinking(
+        &self,
+        admin: &Caller,
+        user: &Name,
+        successor: Option<&Name>,
+        reason: Option<&str>,
+    ) -> Result<(u64, Option<super::relink::RelinkSummary>), AppError> {
         require_role(admin, Role::Admin, "web_users")?;
         let tenant_id = admin.key.tenant_id;
         if !self
@@ -765,8 +842,10 @@ where
             return Err(AppError::NotFound);
         }
         // The person's own request is the consent (ADR-0097 d3, d21).
-        self.disable_person(admin, user, None, true).await?;
-        later_step(|| async {
+        let disabled = self
+            .disable_person(admin, user, reason, true, successor)
+            .await?;
+        let seq = later_step(|| async {
             let prev = self.head_event(tenant_id).await?;
             let event = self.seal(
                 prev.as_ref(),
@@ -785,7 +864,8 @@ where
                 .await?
                 .seq)
         })
-        .await
+        .await?;
+        Ok((seq, disabled.relink))
     }
 
     /// `GET /v2/web/users`, admin by key role (ADR-0068 d5, d6, d11): the

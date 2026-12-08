@@ -134,3 +134,30 @@ pub async fn admin_counts(app: &TestApp, admin: &str) {
         Err(e) => panic!("the self-link: {e:?}"),
     }
 }
+
+/// `user` disabled by `by` while their linked and issued keys stay theirs:
+/// the re-link names another person, `heir`, whose acceptance it waits on,
+/// so until then R7, N14 and N19 hold for the keys as they did before the
+/// re-link was built (ADR-0097, amendment of 2026-12-05, S2, S4; ADR-0085
+/// R8). A person with no covered key is disabled with no re-link at all.
+pub async fn disable_keys_unpassed(
+    app: &TestApp,
+    admin: &str,
+    by: &Caller,
+    user: &str,
+    reason: &str,
+) -> oml_app::app::UserDisabled {
+    let heir = entry_of(app, admin, "heir", false).await;
+    let done = app
+        .disable_web_user_relinking(by, &name(user), Some(&heir.user), Some(reason))
+        .await
+        .expect("the person is disabled");
+    if let Some(relink) = &done.relink {
+        assert_eq!(
+            relink.state,
+            oml_app::domain::admin_act::AdminActState::PendingConfirmation,
+            "the re-link waits on heir"
+        );
+    }
+    done
+}

@@ -98,6 +98,68 @@ pub fn write_operator_tokens(dir: &Path, tenants: &[Uuid]) -> Result<OperatorTok
     Ok(OperatorTokens::new(tokens))
 }
 
+/// The file the deployment token is written to under `dir` (the note of
+/// 2026-12-06 on ADR-0097 answer 13).
+#[must_use]
+pub fn deployment_token_path(dir: &Path) -> PathBuf {
+    dir.join("deployment.token")
+}
+
+/// The `event` field of the log line a start that could not write its
+/// deployment token writes; `/readyz` then reports `deployment_token:
+/// failed`, which doctor names `operator.deployment_token_unwritten`.
+pub const EVENT_DEPLOYMENT_TOKEN_WRITE_FAILED: &str = "deployment_token_write_failed";
+
+/// Writes one fresh deployment token to `<dir>/deployment.token`, as
+/// [`write_operator_tokens`] writes the tenants': 32 random bytes in hex
+/// behind `omlop_`, 0600 in a 0700 directory, renamed over the previous
+/// start's, and answers the token the lead admits on the journal-key routes
+/// alone (the note of 2026-12-06 on ADR-0097 answer 13; ADR-0002 d7i).
+///
+/// # Errors
+///
+/// As [`write_operator_tokens`]; no token value is in the reason.
+pub fn write_deployment_token(
+    dir: &Path,
+) -> Result<oml_transport_http::journal_key::DeploymentToken, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {}", dir.display(), e.kind()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("{}: {}", dir.display(), e.kind()))?;
+    }
+    let mut raw = [0_u8; 32];
+    getrandom::getrandom(&mut raw).map_err(|e| format!("random token: {e}"))?;
+    let token = format!(
+        "omlop_{}",
+        raw.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    );
+    let path = deployment_token_path(dir);
+    let staged = dir.join("deployment.token.new");
+    let _ = std::fs::remove_file(&staged);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    {
+        use std::io::Write as _;
+        let mut file = options
+            .open(&staged)
+            .map_err(|e| format!("{}: {}", staged.display(), e.kind()))?;
+        file.write_all(format!("{token}\n").as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|e| format!("{}: {}", staged.display(), e.kind()))?;
+    }
+    std::fs::rename(&staged, &path).map_err(|e| format!("{}: {}", path.display(), e.kind()))?;
+    Ok(oml_transport_http::journal_key::DeploymentToken::new(
+        &token,
+    ))
+}
+
 /// The one local mail relay (`mail.host`, `mail.port`, `mail.from`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SmtpRelay {

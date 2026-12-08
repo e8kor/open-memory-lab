@@ -13,7 +13,7 @@ brief's recommendations, and this record re-derives every rule that rested on th
 recommendations (marked **re-derived** where it appears). The operator answered the five tensions
 those answers created, and three readings, the same day; each answer is recorded where it applies
 and marked **decided by the operator, 2026-11-25**. Readings this record takes beyond the answers
-were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator). Amended 2026-11-29 by the operator (the order of #539 and v0.9.0's two rollbacks; the amendment of 2026-11-29 at the end of this record). Readings of 2026-12-04 for the review of #594 (N15 to N18 and the root-reach row's marker), taken autonomously overnight, for operator confirmation, at the end of this record.
+were marked **reading, for the operator to confirm**; the operator decided the last two on 2026-11-26. Amended by [ADR-0098](ADR-0098-a-protected-or-frozen-workspace-can-be-marked-public-and-then-every-reading-key-in-the-tenant-reads-its-approved-items.md) (d3, d5, 2026-11-26, decided by the operator). Amended 2026-11-29 by the operator (the order of #539 and v0.9.0's two rollbacks; the amendment of 2026-11-29 at the end of this record). Readings of 2026-12-04 for the review of #594 (N15 to N18 and the root-reach row's marker), taken autonomously overnight, for operator confirmation, at the end of this record; N15 and N16 confirmed by the operator on 2026-12-05. Amended 2026-12-05 by the operator's decision that a disabled person's linked keys pass to a successor, the admin by default, with the act specified as S1 to S11, decided by the operator on 2026-12-06 and revised the same day after the review of #605 (#603; at the end of this record). Amended 2026-12-06 by a deployment operator token for the journal-key routes (answer 13; ADR-0002 d7i; taken by the design lane, for operator confirmation; at the end of this record). Noted 2026-12-08: the enable act and the proposer's recorded person (item 7 and B10 of #603; decided by the operator on 2026-12-08, with readings for operator confirmation; at the end of this record).
 
 **Release:** built in v0.8.6; four pieces were built in v0.8.5 (d27). Not built in v0.8.6: the
 production migration's root-reach rows (keys, grants and connections in another person's root made
@@ -1492,7 +1492,8 @@ takes it. Readings the build takes beyond the answers are marked **reading**.
 
 The operator asked on 2026-12-03 for the backlog to be worked autonomously overnight. The review
 of #594 found the defects these readings close. Each reading is **taken autonomously overnight,
-for operator confirmation**, and is recorded here before the code that takes it.
+for operator confirmation**, and is recorded here before the code that takes it. N15 and N16 were
+confirmed by the operator on 2026-12-05; the other readings here still wait.
 
 - **R-34a — The root-reach row reads the issuer (answer 34; review finding admin-1).** Answer 34
   names grants an admin key added. The row takes a grant only when its `grant.issued` names no act
@@ -1501,14 +1502,14 @@ for operator confirmation**, and is recorded here before the code that takes it.
   is sealed by the creating key itself, so no start takes it. A grant a person's own key issued
   is no admin's, and is not taken either. Every admin key's grant names its act since v0.8.6, so
   the issuer is a marker that does not move: a later start finds nothing.
-- **N15 — Only the reviewer person's own key confirms (answer 33; review finding admin-2).** A
+- **N15 — Only the reviewer person's own key confirms (answer 33; review finding admin-2).** Confirmed by the operator on 2026-12-05. A
   reviewer person's confirmation is accepted only from a key `used_by: person` that is in no crew
   and has no profile, presented by its own value or as a web session: the person's web or review
   session key, or a key they use themselves. An agent key the person issued, and any OAuth
   connection's access token, are refused `not_admin_person`. So the key that receives a widened
   grant can never confirm it.
 - **N16 — A subtree grant waits on every in-progress subtree it reaches (answer 33; d13; review
-  finding admin-3).** A grant covering a subtree reaches each in-progress subtree below its node.
+  finding admin-3).** Confirmed by the operator on 2026-12-05. A grant covering a subtree reaches each in-progress subtree below its node.
   The act's `in_progress` names the node when it lies inside one, and each in-progress root below
   it when the grant covers the subtree. The reviewer person must review every node named. One
   reach computation serves this and the time-box check of d13, which refuses a box that reaches
@@ -1541,3 +1542,600 @@ as autonomously as possible over this night"). It amends the build of answer 33 
   `web_console_reads.rs` measures it with the reason. It stays unconditional: no count the page
   already reads says whether an act waits on this person as a reviewer, and adding one to
   `GET /v2/todo/counts` would move the same walk into the badge read that every page makes.
+
+## Amendment of 2026-12-05: a disabled person's linked keys pass to a successor (#603; recommendations and 605-1, 605-6 decided by the operator on 2026-12-06, other review corrections for operator confirmation)
+
+The operator decided on 2026-12-05, answering N14 and N19 of ADR-0085 ("management should be
+passed to successor, for now, by default to admin"; the choice was *re-link + manage*). The
+decision is **decided by the operator, 2026-12-05**:
+
+- When a person is disabled, each tenant key linked to them is re-linked to a successor person in
+  one journalled admin act. The successor is the admin by default, or another person named at the
+  disable.
+- The successor may rotate, narrow, widen or revoke the key, and approves through it again. The key
+  regains `tip` only if the successor's standing allows (ADR-0085 R1, R4).
+- Until the act takes effect, N14's and N19's refusals stay.
+
+Everything below the decision is this record's specification of it, written 2026-12-05 and
+**decided by the operator on 2026-12-06** as to the recommendations listed under "Decided by
+the operator on 2026-12-06" at the end of this amendment. It was revised on 2026-12-06 after the
+independent review of #605 (findings 605-1 to 605-17): the operator decided 605-1 and 605-6 that
+day (items 9 and 10 of that list); the other findings (605-7 to 605-17 here) are corrected in the
+text by the design lane and are **for operator confirmation**. S1(c) is a **reading** taken to close finding 605-11. ADR-0085 R8 records what the
+re-link changes on the read and review paths.
+
+- **S1 — The keys the act covers (605-1, decided by the operator, 2026-12-06; 605-11, reading).**
+  At the act's seq, two sets, and a third the act names but does not move:
+  - **(a) Linked keys.** Every key whose link to the person is accepted (ADR-0085 d16) and that is
+    not revoked or expired. d16 links only a live tenant bearer key with `used_by: person`
+    (`linkable_key` refuses `not_used_by_person`), so every linked key is one the person used
+    themselves, and every one pauses (S5).
+  - **(b) Issued keys.** Every live agent or service key (`used_by: agent` or `service`) whose
+    `issuer_person` is the person and that is not a user, admin or session key. Each keeps its
+    value and keeps working. Its `issuer_person` is re-pointed to the successor in the same act, so
+    ADR-0085 R4 reads the successor and the key reads at `tip` again only where the successor
+    qualifies.
+  - **(c) Keys counted through a covered key.** A user key counts as the linked person of the
+    tenant key that issued it (d12's counted walk). From the re-link's seq, a user key issued
+    through an (a) key before that seq counts as no person: the seq of its `key.issued` is compared
+    with the re-link's seq recorded on the (a) key's row, and a lower one counts as no person. It
+    keeps working for what its grants allow. It counts in no two-person check as anyone; d12's acts
+    that need a counted person (instruction verdicts, fix settlements, ratifications) refuse it as
+    they refuse any key that counts as no person; and a knowledge verdict by it is refused
+    `access.verb_ceiling`, `details.reason: counts_as_no_person`, so it approves nothing. *Reading:* the
+    conservative choice, since its value is not the successor's and no one confirmed that it acts
+    as the successor; pausing it would stop work its holder, a third party, still does. A user key
+    the (a) key issues after the re-link counts as the successor, as any key it issues.
+
+  Not covered: user keys in the person's own root, which the disable already cuts off (ADR-0068
+  d8); admin keys, which d21 suspends or revokes with their person; session keys (`<user>-web`,
+  `<user>-review`), which end with the person's sessions; and a link still pending to the person,
+  which takes effect only when the person accepts it from their own console session, which the
+  disable ended.
+- **S2 — One act, `relink_keys`, at the disable or on its own.** The act journals `admin.act {act:
+  "relink_keys", target: {person, successor, linked, issued, uncounted}}` (d2): `linked` lists
+  the (a) keys, all of which pause, `issued` the (b) keys and `uncounted` the (c) keys. It is
+  taken:
+  - in the commit of the act that disables the person, after it: `disable_user` for a person who
+    is not an admin (d3), `disable_admin` for an admin person (d8), and `close_deletion`, which
+    disables first;
+  - on its own, for a person already disabled (`POST /v2/web/users/{user}/relink-keys`): a person
+    disabled before v0.9.2, a person who deactivated their own account with no admin acting, or a
+    person whose earlier act was declined or expired.
+
+  A disable that covers no key journals no `relink_keys` act. A pending re-link never holds the
+  disable back: the disable is in force from its commit, and N14 and N19 hold until the re-link
+  takes effect. The two acts share one commit, so a commit that fails leaves neither, and the
+  admin retries both.
+- **S3 — The default successor is the acting admin person.** With no `successor` named, the
+  successor is the person the acting admin key counts as (d12). That person is accountable for the
+  act and present at it, and the act itself carries their consent (S4), so the keys pass in the
+  disable's commit with nothing left waiting. In a `sole_admin` tenant the acting admin person is
+  the only one. The standalone act (S2) has the same default.
+  - *Rejected:* the tenant's longest-standing admin person (the oldest `admin_since`), who must
+    then accept separately, may be dormant (d19), and leaves the keys under N14 and N19
+    meanwhile; and the key's issuer, most often the disabled person themselves.
+- **S4 — The act's class depends on the successor.**
+  - **To the acting admin person: `consent`, effective at once (605-7).** d7 asks the consent of
+    the person a key will act as. Here that person is the actor, and the act is that consent. This
+    is the one exception to ADR-0085 d16's `self_link` refusal and its console-only link: a link
+    through `POST /v2/keys/{key}/link` keeps both refusals unchanged, and only `relink_keys` to its
+    own actor passes. It is safe because no covered key gives the actor a credential or a reach
+    without a second person: every (a) key pauses until a rotation that a second admin person
+    confirms (S5), except under `sole_admin`; the (b) keys are agent and service keys, which
+    approve only knowledge, at key level (ADR-0001 R2), where the issuer person enters no check, and
+    read, inside their own grants, nothing the actor does not read already, since an admin person
+    reads every workspace's tip (ADR-0085 R1(a)); and the (c) keys count as
+    no person. The act may come from the actor's console session or from their person-linked
+    admin key (d21), as every admin act may. From a session it records the provider subject and
+    the session's age, as d7's acceptance events do; from a bearer key it records `via: bearer`
+    and no session evidence.
+  - **To another person: `widening`, then that person's acceptance (605-8).** A second admin
+    person who counts (d11) confirms (d5), and the named successor accepts from their own console
+    session (their `<user>-web` session key), as `accept_key_link` takes a link's acceptance, with
+    the provider subject and the session's age recorded (d7). A bearer key or an OAuth connection
+    is refused `access.verb_ceiling`, `details.reason: session_only`; any other person's session,
+    the actor's and the confirming admin's included, is refused `details.reason: not_successor`.
+    The act takes effect at the later of the two and stays `pending_confirmation` until then, each
+    step journalled as `admin.act` with the state unchanged and kept in the act's
+    `confirmations`, as answer 33's reading has it. One admin alone does not choose the person a
+    key acts as, as d5 has one admin alone not issue it. Under `sole_admin` the confirmation is
+    taken at once, marked (d10), and the successor's acceptance is still asked: d7 holds under
+    `sole_admin`.
+  - **Checked again where it takes effect (605-10).** At the confirmation and at the acceptance,
+    after the chain head, the act reads again the person's disabled state, the successor's
+    standing and the covered sets. When one changed since the act, the step is refused
+    `request.validation`, `details.reason: changed_since`, `details.detail` `target_enabled`,
+    `successor_disabled` or `keys_changed`, and the act waits until it is declined or expires.
+    Enabling the person declines a pending re-link in the enable's commit.
+  - A declined or expired act is final (d23). The keys stay under N14 and N19, and the acting
+    admin's To do offers a new act.
+- **S5 — A linked key pauses until rotated (605-9, 605-15).** Each (a) key is re-linked and
+  suspended in the same commit (`key.suspended {cause: relink, act_id}`), and authenticates nothing
+  until it is rotated. Its value is in the departed person's hands, and once re-linked it would
+  count as the successor in every check that reads a person, approvals and two-person checks
+  included (d12).
+  - **The rotation.** The successor asks for it at `POST /v2/keys/{key}/rotate`, from their console
+    session or a key of theirs, for a paused key of any role whose linked person is theirs; the
+    personal Keys page posts there. It is the act `rotate_held_key` (answer 32), with
+    `actor_person` the successor: an admin successor's waits on a second admin person who counts,
+    other than the successor; a successor who is not an admin person waits on one admin person who
+    counts; under `sole_admin` it takes effect at once, marked, and its value is shown once. A
+    caller whose person is no longer the key's linked person is refused `access.verb_ceiling`,
+    `details.reason: not_key_manager`.
+  - **The pause ends only at the rotation.** The rotation's effect commit journals
+    `key.suspension_lifted {cause: relink, act_id}`. No other path lifts a `relink` suspension,
+    except the reversal of S11. The suspension cause `relink` is added to the cause enum and to the
+    suspensions table's `CHECK`, with its `act_id`.
+  - **A decline under answer 32(a) pauses the key again.** Declining a rotation that took effect
+    under `sole_admin` and lifted a `relink` pause sets the key's previous hash back, as 32(a)
+    says, and journals `key.suspended {cause: relink, act_id}` in the decline's commit, so the
+    departed person's value never works again unpaused.
+  - The rotation's confirm screen says that the key's held rows, written by the departed person,
+    are readable through it as their author.
+- **S6 — What the re-link changes, and what it keeps.** In the commit the act takes effect, each
+  (a) key gets `key.relinked {key_id, from_user, to_user, act_id, paused: true}` and each (b) key
+  `key.issuer_relinked {key_id, from_user, to_user, act_id}`, journal events in ADR-0090 d4's
+  class. An (a) key's linked person becomes the successor, and a (b) key's `issuer_person`; each
+  row records the re-link's seq. From that seq an (a) key counts as the successor (d12) wherever a
+  person is read, ADR-0085 R4 reads a (b) key's re-pointed `issuer_person`, and the counted walk
+  stops at an (a) key for the (c) keys. Nothing before it is rewritten: every earlier event, and
+  each held row, verdict and proposal, keeps the person in force at its own seq.
+- **S7 — Pending acts the key started.** The re-link cancels, re-attributes and settles nothing:
+  - held rows the key wrote stay held, authored by the key and counted as the departed person; a
+    reviewer person, the successor included, reviews them as before;
+  - proposals the key made that wait on another person (a release candidate, a gate-list
+    proposal, a ladder move, an edge proposal) stay pending with the departed person as proposer.
+    The successor may withdraw or reject them, which narrows, through the key or a key of their
+    own. They may ratify or publish one only through a key of their own: a key never settles what
+    it started, whatever person it now counts as, and such an attempt is refused
+    `access.verb_ceiling`, `details.reason: own_proposal` (605-16);
+  - admin acts pending with the key as their target (a grant to it, a raised limit) stay pending,
+    and their confirm screen names the key's person now. A confirmation reads the key's linked
+    person and `issuer_person` again after the chain head, and refuses `request.validation`,
+    `details.reason: changed_since` when either changed since the act, as answer 32's reading
+    refuses a rotation. A rotation of the key pending under answer 32 at the re-link is refused
+    the same way.
+  - S1 leaves admin keys out, so no admin act the key started is pending.
+- **S8 — The notice to the successor.** In the commit the re-link takes effect, the successor gets
+  a To do item, `relinked_keys`, in-product (d20). It names the departed person and each key with
+  its name, role, grants, binding, `used_by`, whether it is paused and when it last authenticated,
+  and for an issued key says: "The previous person may still hold this key's value." It offers
+  Rotate and Revoke for each paused key, and Reads, Revoke and Keep for each key that is not
+  paused (605-17). The item stays until each paused key is rotated or revoked and each other key
+  is revoked or kept. A named successor who is not the actor first gets "Accept management of <n>
+  keys from <person>", with Accept and Decline. d24's notice for the disable names the successor
+  and the number of keys. No mail is sent (d20).
+- **S9 — Surfaces.**
+  - **API.** `POST /v2/web/users/{user}/disable` and `.../deletion/close` take an optional
+    `successor` (a user name; the actor's person when absent) and a `reason` (d26). Each answers
+    `relink {act_id, state, successor, linked, issued, uncounted}` beside its fields today, with
+    `relink: null` when no key is covered. `POST /v2/web/users/{user}/relink-keys {successor?,
+    reason}` is the standalone act. The named successor accepts at a new `POST
+    /v2/admin/acts/{act}/accept`, from their console session alone (S4), and declines at `POST
+    /v2/admin/acts/{act}/decline`; the second admin person confirms at `POST
+    /v2/admin/acts/{act}/confirm`. `GET /v2/keys` serves each re-linked key's `relinked_from`, the
+    departed person's user name, and `paused: "relink"` while paused.
+  - **CLI.** `oml web disable <user> [--successor <person>] --reason <why>` and `oml keys relink
+    --from <user> [--to <person>] --reason <why>`. `oml admin acts` lists the act and `oml admin
+    confirm` confirms it. The successor's acceptance stays in the console (S4).
+  - **Console.** The admin Users page's disable form gains "Successor for linked keys", a select
+    of live persons whose default is "The acting admin". It shows "<n> linked keys pass to the
+    successor and pause until rotated; <m> keys issued by this person pass to the successor" before
+    the post. A disabled person's row with covered keys and no re-link offers "Pass linked keys".
+    The admin Keys page shows "Managed by" and, for a re-linked key, "from <person>". The
+    successor's personal Keys page lists the keys under "Passed to this user", each with the
+    actions S8 names, and a paused key reads "Paused until rotated". The copy follows the neutral
+    voice.
+  - **MCP.** No tool: an agent re-links nothing (ADR-0085 R1).
+- **S10 — Refusals (605-16).** Each journals nothing:
+  - a successor that is unknown, disabled or removed, or is the disabled person:
+    `request.validation`, `details.field: successor`, `details.reason` `successor_unknown`,
+    `successor_disabled` or `successor_is_target`;
+  - the standalone act on a person who is not disabled: `request.validation`, `details.reason:
+    person_not_disabled`; on a person with no covered key: `details.reason: no_linked_keys`;
+  - a second act while one covering the same person is pending: `request.validation`,
+    `details.reason: relink_pending`;
+  - an acceptance from a bearer key or an OAuth connection: `access.verb_ceiling`,
+    `details.reason: session_only`; from any session but the named successor's:
+    `details.reason: not_successor`;
+  - a confirmation or acceptance after the target, the successor or the covered sets changed:
+    `request.validation`, `details.reason: changed_since` (S4);
+  - a rotation by a caller who no longer manages the key: `access.verb_ceiling`,
+    `details.reason: not_key_manager` (S5);
+  - a settlement through the key of a proposal it made: `access.verb_ceiling`,
+    `details.reason: own_proposal` (S7);
+  - a knowledge verdict by a key that counts as no person under S1(c): `access.verb_ceiling`,
+    `details.reason: counts_as_no_person`.
+- **S11 — A reversed disable of an admin person undoes the re-link (605-6, decided by the operator,
+  2026-12-06).** A `relink_keys` act taken in the commit of `disable_admin` (d8) takes effect at
+  once, as S4 says. When that act against an admin is settled reversed, by a contest's settlement
+  under d8 or by `oml operator settle --reverse` (d19), the settlement's commit undoes the re-link,
+  each step journalled:
+  - each (a) key is re-linked back to the restored admin person (`key.relinked {cause: reversal}`);
+    a key never rotated since the re-link has its pause lifted (`key.suspension_lifted {cause:
+    relink}`), and a key rotated since stays paused, since its value is now the successor's, until
+    the restored person rotates it;
+  - each (b) key's `issuer_person` is re-pointed back (`key.issuer_relinked {cause: reversal}`);
+  - the (c) keys count again through their (a) key;
+  - a key the successor revoked stays revoked, and the restored person gets S8's notice for the
+    keys that returned.
+
+**Enabling a person who is not an admin** leaves the re-link in force: the keys stay with the
+successor, and the enable form offers a re-link back to the person, which is S4's act to another
+person.
+
+**Doctor lines.** `admin.relink_pending` (count and oldest age of re-link acts waiting on a
+confirmation or an acceptance); `keys.disabled_person_unmanaged` (warning: keys linked to or issued
+by a disabled person with no re-link act in force, with the count and the persons, which read and
+review as N14 and N19 say); `keys.relink_paused` (count and oldest age of re-linked keys paused
+until rotated). `binding.reviewer_tip_lapsed` keeps naming each key that reads as `latest`.
+
+**Bottleneck register.** The disable's commit reads the person's linked keys by `(tenant,
+linked_user)` and their issued keys by `(tenant, issuer_person)`, both indexed, and writes one event
+per covered key: a person with many keys makes one commit of that many events, bounded by the
+tenant's `keys` quota (ADR-0068). The re-link adds no read to authentication: the linked person,
+the issuer person and the re-link's seq are on the key row read today (ADR-0085, note of
+2026-12-04, #587).
+
+**Tests by sentence.** Each red first:
+`a_disable_relinks_each_linked_key_to_the_acting_admin_in_its_own_commit`,
+`a_relink_to_the_acting_admin_takes_effect_at_once_as_consent`,
+`a_link_through_the_link_route_still_refuses_a_self_link`,
+`a_relink_to_another_person_waits_on_a_second_admin_and_the_successors_acceptance`,
+`a_relink_acceptance_from_a_bearer_key_is_refused`,
+`the_actor_cannot_accept_for_the_successor`,
+`a_relink_under_sole_admin_still_waits_on_the_named_successors_acceptance`,
+`a_declined_relink_leaves_the_keys_refused_as_n14_and_n19_say`,
+`a_relink_confirmation_refuses_changed_since_after_the_person_is_enabled`,
+`a_relink_acceptance_refuses_changed_since_after_the_successor_is_disabled`,
+`enabling_the_person_declines_a_pending_relink`,
+`a_linked_key_pauses_until_rotated`,
+`the_rotation_of_a_paused_key_lifts_the_pause_with_suspension_lifted_cause_relink`,
+`the_rotation_of_a_paused_key_waits_on_an_admin_person_other_than_the_successor`,
+`a_non_admin_successor_rotates_a_paused_reviewer_key_from_the_keys_page`,
+`a_decline_of_a_sole_admin_rotation_pauses_the_key_again`,
+`an_issued_agent_key_keeps_its_value_and_reads_at_tip_where_the_successor_qualifies`,
+`an_issued_agent_key_reads_as_latest_where_the_successor_does_not_qualify`,
+`a_user_key_issued_through_a_relinked_key_counts_as_no_person`,
+`a_knowledge_verdict_by_a_user_key_counting_as_no_person_is_refused`,
+`a_user_key_issued_through_a_relinked_key_after_the_relink_counts_as_the_successor`,
+`a_relinked_key_never_ratifies_a_proposal_it_made_before_the_relink`,
+`a_confirmation_refuses_changed_since_when_the_keys_person_changed`,
+`a_reversed_disable_of_an_admin_returns_the_keys_and_lifts_only_unrotated_pauses`,
+`the_successor_gets_a_relinked_keys_notice_in_the_acts_commit`,
+`keep_is_not_offered_for_a_paused_key`,
+`admin_and_session_keys_are_not_relinked`,
+`a_relink_names_no_unknown_successor`,
+`a_relink_names_no_disabled_successor`,
+`a_relink_names_no_successor_that_is_the_target`,
+`a_standalone_relink_of_a_person_not_disabled_is_refused`,
+`a_standalone_relink_of_a_person_with_no_covered_key_is_refused`,
+`a_second_relink_while_one_is_pending_is_refused`,
+`a_rotation_by_a_caller_who_no_longer_manages_the_key_is_refused`,
+`enabling_a_person_who_is_not_an_admin_leaves_the_relink_in_force`,
+`doctor_names_keys_of_a_disabled_person_with_no_relink`.
+
+### Decided by the operator on 2026-12-06
+
+The operator accepted each recommendation of 2026-12-05 (items 1 to 8) and answered two findings of
+the review of #605 (items 9 and 10); the specification above takes each one.
+
+1. **The class split (S4).** The re-link to the acting admin person is consent, effective at once;
+   to another person it is widening, then that person's acceptance.
+2. **The default successor (S3)** is the acting admin person.
+3. **A linked key pauses until rotated (S5),** so the departed person's copy of its value never
+   acts as the successor.
+4. **Agent and service keys keep their value (S1(b)),** and the successor's notice (S8) says the
+   departed person may still hold it.
+5. **No "no successor" option at the disable (S2).** To end a key, the successor revokes it, which
+   narrows at once.
+6. **A self-deactivation passes nothing until an admin acts (S2),** and
+   `keys.disabled_person_unmanaged` names the person meanwhile.
+7. **Enabling a person again leaves the re-link in force,** and the enable form offers a re-link
+   back to the person; a reversed disable of an admin person is item 10.
+8. **The rotation of a paused key by a successor who is not an admin waits on one admin person
+   (S5).**
+9. **The act covers the linked keys and the issued keys (605-1; S1).** The person's linked keys
+   pass to the successor and pause until rotated; every live agent or service key the person
+   issued has its issuer person re-pointed to the successor in the same act, keeps its value and
+   keeps working, and reads at `tip` again only where the successor qualifies.
+10. **A reversed disable of an admin person undoes the re-link (605-6; S11).** The re-link takes
+    effect at once, as item 1 says; a reversed settlement undoes it in its own commit: the keys
+    return to the restored admin person, a paused key is unpaused only if it was never rotated,
+    and every step is journalled.
+
+Not decided by the operator, and **taken by the design lane, for operator confirmation**: the
+corrections 605-7 (the consent class at the acting admin person), 605-8 (widening to another
+person), 605-10 (the re-check where it takes effect), 605-15 (the pause), 605-16 (`own_proposal`
+and the refusals of S10) and 605-17 (the notice that stays until each paused key is rotated or
+revoked), each in the text of S4 to S10 above.
+
+## Note of 2026-12-06: a deployment operator token for the journal-key routes (amends answer 13; ADR-0002 d7i; taken by the design lane, for operator confirmation)
+
+Written 2026-12-06 to close finding 605-5 of the review of #605. It amends answer 13 and changes who
+may run the pre-flight that ADR-0002 d7i first gave to a `maintenance` or admin key, so it is
+**taken by the design lane, for operator confirmation**. The pre-flight and the journal-key status (ADR-0002 d7i) act on
+every tenant's chain, so no tenant's key may reach them. At each start the lead writes, beside
+answer 13's per-tenant operator tokens, one deployment token under the same rules: a 0600 file only
+root reads, bound to that process start, never printed, logged or journalled. The file is
+`deployment.token` in `operator.token_dir`, beside the per-tenant `<tenant>.token` files, written
+as they are written; the server keeps only its SHA-256 digest in memory, as it keeps the per-tenant
+tokens'. The caller presents it in the `OML-Operator-Token` header, the header answer 13's routes
+read. Only `/v2/operator/journal-key*` accepts it, and those routes refuse every bearer key and
+every per-tenant token. A start that cannot write it logs `deployment_token_write_failed`, and
+`oml doctor` warns `operator.deployment_token_unwritten`, as `operator.token_unwritten` warns for
+the per-tenant tokens; the journal-key routes then accept no caller until a start writes it. d18's
+list of `maintenance` routes is unchanged: a `maintenance` key reaches no journal-key route.
+
+## Note of 2026-12-06: the re-link's build readings (#603; taken by the build lane, for operator confirmation)
+
+The build of the amendment of 2026-12-05 took the readings below where the specification is silent.
+Each is the conservative one and is **taken by the build lane, for operator confirmation**; the
+operator accepted B1 and B4 as built on 2026-12-08, and B2, B3, B5 to B9 and B11 still await
+confirmation. B10 was answered on 2026-12-08 (E6 below).
+
+- **B1 — One act name, its class read from its successor** (accepted as built by the operator, 2026-12-08). d2 gives an act whose class depends on
+  its target two names (`revoke_key`, `revoke_admin_key`); S2 and S4 name one act, `relink_keys`,
+  whose class depends on its successor. The build keeps the one name: the record's class is consent
+  when `target.successor` is the actor person and widening otherwise, and the `class` column and
+  `admin.act.class` carry it. *Rejected:* a second name, which S2's journal shape does not have.
+- **B2 — No default successor for a key that counts as no person.** An acting admin key that
+  counts as no person has no person to default to (S3); the act is refused `successor_unknown` and
+  the admin names a successor.
+- **B3 — The successor does not confirm the admin step.** The second admin person who confirms is
+  neither the actor nor the named successor, refused `own_act`: one admin alone does not choose the
+  person a key acts as (S4), and an admin successor accepting and confirming would be one.
+- **B4 — A covered key makes the disable's reason required** (accepted as built by the operator, 2026-12-08). The re-link is consent or widening,
+  both of which require a reason (d26), so a disable or a closed deletion of a person with a covered
+  key without one is refused `AdminActReasonRequired` and journals neither act. The close route
+  takes `reason` and `successor` for this.
+- **B5 — S11 undoes every re-link in force that was taken in the disable's commit.** The undo
+  reads the re-link acts whose target names the disable's act and that are effective or confirmed;
+  a re-link still pending at the reversal is declined by the enable, as S4 says.
+- **B6 — The ask and the notice are one kind.** A named successor's "Accept management" item is a
+  `relinked_keys` notice written in the act's commit with `pending: true`, listed while the act
+  waits; the notice the effect writes lists each key with its name, role, `used_by`, binding,
+  kind (`linked` or `issued`) and whether it is paused. A key's grants and last authentication are
+  not copied into the notice; the Keys page shows the key as it stands.
+- **B7 — Keep is an event per key.** Keep journals `notice.key_kept {notice_id, key_id, kept_by}`, where `kept_by` names the person who kept it, and the
+  notice is listed while a paused key it names is live and paused, or another key it names is live
+  and not kept; it is never dismissed. A paused key is refused Keep, `paused_or_revoked`.
+- **B8 — The console counts after the post.** The disable form names the consequence in words and
+  the successor; the counts come back in the answer's `relink`. "Pass linked keys" is offered on
+  every disabled person's row, and the API refuses a person with no covered key by name. Reading the
+  counts before the post would add per-person key reads to the Users page.
+- **B9 — A paused key's rotation is its linked person's alone.** Every other caller, another admin
+  person included, is refused `not_key_manager` while the key is paused by a re-link (S5).
+- **B10 — `own_proposal` names the key itself.** A re-linked key's settlement of a proposal it
+  made is refused `own_proposal`. The ladder's and the edges' same-person checks still read the
+  proposing key's person now, which after the re-link is the successor, so the successor's own key
+  is refused there as the same person; S7's "a key of their own" ratifying such a proposal is
+  therefore not open in this build, the conservative side. The release and gate-list checks read
+  the proposer person recorded at the proposal and admit it.
+- **B11 — S7's `changed_since`** is read as the key's re-link act being newer than the pending act;
+  a re-link a reversal has cleared is not seen there. *Superseded by F1 of the note of 2026-12-08
+  (the fix lane's readings), which builds S7 as written.*
+- **Not built here, built by the note of 2026-12-08 (#609): the enable form's re-link back (item 7); its test, `enabling_a_person_who_is_not_an_admin_leaves_the_relink_in_force`, is built there too.** The product has no route that enables a
+  person who is not an admin; only a contest or a reversed settlement enables an admin person. The
+  standalone act refuses a person who is not disabled, so a re-link back to an enabled person waits
+  on that route. `enabling_a_person_who_is_not_an_admin_leaves_the_relink_in_force` is not built.
+
+## Note of 2026-12-08: the enable act and the proposer's recorded person (item 7 and B10 of #603; decided by the operator on 2026-12-08, with readings taken by the build lane, for operator confirmation)
+
+On 2026-12-08 the operator answered two questions the re-link's build left open (the note of
+2026-12-06, "Not built" and B10). **Decided by the operator, 2026-12-08:** (item 7) `POST
+/v2/web/users/{user}/enable`, with the console and the CLI, is its own journalled admin act that
+re-enables a person who is not an admin; the re-link stays in force, and the enable form offers
+the re-link back, which is S4's act to another person; (B10) the proposer's person is recorded
+when a ladder move or an edge is proposed, as releases and gate lists already record it, and the
+same-person checks read that recorded value. Everything below the two answers is this record's
+specification of them; each point marked *reading* is **taken by the build lane, for operator
+confirmation**.
+
+- **E1 — `enable_user` is widening (reading).** d2 fixes one class per act and gives no rule for
+  an act that undoes a narrowing one. The disable (d3) cut the person's sign-in and sessions;
+  enabling gives them back, so it restores reach, which d5 treats as widening wherever an act
+  gives a person or a key access it does not hold now. The act is therefore widening: a second
+  admin person who counts (d11) confirms it, it takes effect at once marked `sole_admin` in a
+  `sole_admin` tenant (d10), it requires a reason except where it takes effect at once under
+  `sole_admin` (d26), and unconfirmed it expires as declined after seven days (d23). The API and the
+  console take no reason in that one case; `oml web enable` always asks for one (`--reason` is
+  required when the command is parsed, as it is for `oml web disable`), the stricter side, so a
+  `sole_admin` enable through the CLI carries a reason the API would not have required. Declining an
+  enable taken under `sole_admin` disables the person again, in the decline's commit, journalled
+  `web.user_disabled` naming the decline's act (d10: a declined `sole_admin` act is revoked, which
+  is narrowing). *Rejected:* narrowing, as d3 lists "lifting a denial" (decided 2026-11-27), which
+  would let one admin restore a person a second admin disabled, the act d5 exists to stop;
+  neutral, which d9 keeps for acts that reach no person.
+- **E2 — What it applies.** In the commit it takes effect: `admin.act {act: "enable_user",
+  target: {user, relink_back}}`, then `web.user_enabled {user, act_id}`, which clears every
+  entry's `disabled_at` so the person signs in again; each pending `relink_keys` act whose
+  `person` is the enabled person is declined in the same commit (S4); and, where the enable asked
+  for it, the re-link back (E5). Nothing else moves. The re-link in force stays (item 7). The
+  `key.denied` on `universe` that the disable journalled for each bearer and connector key in the
+  person's root (ADR-0068 d8) stay: each is lifted by its own act (d3). A tenant key still linked to
+  the person, never re-linked, reads at its binding again, since R7 reads the person's state at
+  each request (ADR-0085 R7). *Reading:* the disable's denials are not lifted by the enable, the
+  conservative side, since a key cut off by name is restored by name.
+- **E3 — Who and when (refusals).** Each journals nothing:
+  - a name no entry holds: `access.not_found`;
+  - a person who is not disabled: `request.validation`, `details.reason: person_not_disabled`;
+  - an admin person: `request.validation`, `details.reason: admin_person`; an admin person is
+    enabled only by a contest or a reversed settlement (d8, d19);
+  - a person whose last disable was the close of their own deletion request:
+    `request.validation`, `details.reason: deletion_closed`. *Reading:* the person asked to leave
+    (ADR-0068 d6), and no admin act brings them back against that request; they sign up again
+    under a new root where sign-up is open;
+  - a second enable of the person while one is pending: `request.validation`, `details.reason:
+    enable_pending`;
+  - outside `sole_admin`, no reason: `AdminActReasonRequired` (d26).
+- **E4 — Checked again where it takes effect.** The confirmation reads the chain head first
+  (lesson (a) of the v0.8.6 reviews), then the person: one enabled since the act, or made an
+  admin person since, is refused `request.validation`, `details.reason: changed_since`,
+  `details.detail: target_enabled`, and the act waits until it is declined or expires, as S4's
+  re-check does.
+- **E5 — The re-link back is S4's act to another person (reading of item 7).** The enable takes
+  `relink_back: true` (the console's "Pass the keys back" box, `--relink-back` on the CLI). In the
+  commit the enable takes effect, after `web.user_enabled`, one `relink_keys` act is begun for
+  each person who now holds keys an earlier re-link passed from the enabled person: its `person`
+  is that holder, its `successor` the enabled person, its `target.back` `true` and
+  `target.enable_act_id` the enable's act. It covers exactly those keys: each linked key live and
+  linked to the holder whose re-link in force names the enabled person as `relinked_from`, each
+  agent or service key whose `issuer_person` is the holder and whose re-link in force names the
+  enabled person, and the user keys counted through such a linked key (S1(c)). The holder is
+  read from each effective or confirmed `relink_keys` act whose `person` is the enabled person. The
+  act's actor is the key that completed the enable: the acting admin under `sole_admin`, the
+  confirming admin otherwise. Its successor is not its actor, so it is widening (S4, B1): a second
+  admin person who counts and is not the enabled person confirms it (B3), taken at once and marked
+  under `sole_admin`, and the enabled person accepts it from their own console session, now that
+  they sign in; each linked key pauses again until the enabled person rotates it (S5), since the
+  holder may hold its value. A holder with none of those keys left begins no act. Its re-checks
+  (S4) read the successor's sign-in and the covered set, and not the holder's disabled state, which
+  a re-link back does not ask. The enable answers `relink_back`, the list of the acts begun, empty
+  where none was asked or none was begun, and empty while the enable itself waits. The
+  standalone route (S2) is unchanged: it still refuses a person who is not disabled. Declining an
+  enable taken under `sole_admin` declines each pending re-link back it began.
+  *Rejected:* a separate route for the re-link back, which the operator's answer does not name;
+  beginning it at the enable's request while the enable waits, when the enabled person cannot yet
+  accept it.
+- **E6 — The proposer's person is recorded (B10, decided by the operator, 2026-12-08).** A ladder
+  move (`workspace_transitions`), a claim edge (`claim_edges`) and a brief edge (`brief_edges`)
+  record `proposer_person`, the person the proposing key counts as at the proposal (d12), null for a
+  key that counts as no person, and `workspace.status_proposed`, `claim_edge.proposed` and
+  `brief_edge.proposed` carry it, null on the events tail to every key, as the release events'
+  persons are (ADR-0085 d12). The same-person checks read the recorded value: d17's ratification
+  and the ladder's rejection; the brief edge's R2 by person, which also reads the person whose root
+  the proposing key was issued in, fixed for the key's life, as a version's `author_person` is
+  read (#448); and the `same_user` marks of a claim edge's and a brief edge's ratification and of
+  the brief's proposals list. A withdrawal still reads the proposing key's person now, so the
+  successor withdraws a proposal a re-linked key made (S7). With this, S7's "a key of their own"
+  ratifies such a proposal, and the 2026-12-06 reading B10 is superseded; a key still never
+  settles what it started (`own_proposal`).
+- **E7 — Rows written before migration 0100 (reading).** Migration 0100 adds the three columns and
+  fills each existing row per tenant, under the owner role with row security forced and
+  `oml.tenant_id` set, as 0061 filled `author_person`: the person the proposing key counts as when
+  the migration runs, walked up `issued_by` as `counted_person_of` walks it (a session key's user,
+  a linked key's person, a user key through the key that issued it, a user key issued through a
+  re-linked key before its re-link as no person); where the proposing key, or the linked key its
+  walk ends at, carries a re-link whose seq is above the proposal's, the person it was re-linked
+  from. A row whose key the walk counts as no person stays null and reads as no person, as today.
+- **Doctor lines.** `admin.act_pending_confirmation` already counts a pending enable, and
+  `admin.relink_pending` a pending re-link back; no state is new.
+- **Tests by sentence.**
+  `enabling_a_person_who_is_not_an_admin_leaves_the_relink_in_force`,
+  `an_enable_is_widening_and_waits_on_a_second_admin_person`,
+  `an_enable_under_sole_admin_takes_effect_at_once_marked`,
+  `a_declined_sole_admin_enable_disables_the_person_again`,
+  `the_enable_offers_the_relink_back_as_widening_to_the_enabled_person`,
+  `the_relink_back_waits_on_the_enabled_persons_acceptance_and_pauses_the_keys`,
+  `an_enable_of_a_person_not_disabled_is_refused`,
+  `an_enable_of_an_admin_person_is_refused`,
+  `an_enable_of_a_person_whose_deletion_was_closed_is_refused`,
+  `a_second_enable_while_one_is_pending_is_refused`,
+  `an_enable_confirmation_reads_the_person_after_the_chain_head`,
+  `a_relinked_keys_proposal_is_ratified_by_the_successors_own_key`,
+  `a_same_person_ratification_is_still_refused`,
+  `a_brief_edge_reads_the_proposers_recorded_person`,
+  `a_proposals_recorded_person_is_journalled_and_withheld_on_the_tail`,
+  and, on PostgreSQL, `migration_0100_fills_the_proposer_person_of_rows_written_before_it`.
+
+## Note of 2026-12-08: the fix lane's readings (review round 1 of #594, #611; taken by the fix lane, for operator confirmation)
+
+The independent review of #594 found that the build of the amendment of 2026-12-05 and of the note
+of 2026-12-08 read S4, S7 and S11 more narrowly than they are written (findings relink-1 to
+relink-7, data-1 to data-6). The fix builds the specification as written. Where it is silent, the
+fix takes the conservative reading below; each is **taken by the fix lane, for operator
+confirmation**.
+
+- **F1 — S7 as written, replacing B11 (relink-1, relink-2).** A widening act naming a key
+  (`target.key_id`: a rotation under answer 32, a raised limit, a connect code, any act) records the
+  key's person when it begins, `target.key_person`: the linked person and its root, the issuer
+  person, the seq of the re-link in force and the end of a reversed re-link's window (F2). Its
+  confirmation reads the key again after the chain head and refuses `request.validation`,
+  `details.reason: changed_since`, `details.detail: key_person` when any of these differs, so a
+  re-link that began before the act and took effect after it, a re-link back and a reversal are
+  each seen. An act begun before this build recorded nothing; it is refused where the key carries a
+  re-link in force or a reversed one at all. In the commit where a re-link takes effect, where a
+  reversal returns keys (S11), and where F6 undoes a re-link back, every pending `rotate_held_key`
+  act naming a key that commit moves is declined, journalled as `admin.act` with state `declined`.
+  *Rejected:* comparing the begin time of the key's re-link act (B11), which misses a re-link begun
+  first and a reversal; refusing only, with no decline, which leaves the rotation pending a week
+  under a person it no longer names.
+- **F2 — A returned key keeps the re-link's window (relink-3).** S11 has the (c) keys "count again
+  through their (a) key", which is silent on the user keys the successor issued through the key
+  while it was theirs. The reversal keeps, on the key's row, the window the re-link held it
+  (`relink_window_from`, the re-link's seq, to `relink_window_until`, the reversal's seq; a second
+  reversal widens it from the earliest re-link). A user key issued through the key inside that
+  window counts as no person, as S1(c)'s keys do: its value is the successor's, and it acted as the
+  successor. Keys issued before the re-link count as the restored person again, as S11 says, and
+  keys issued after the reversal count as the restored person. *Rejected:* counting them as the
+  successor, which the row no longer names after the reversal.
+- **F3 — Where a consent re-link records its evidence (relink-4).** S4's session evidence, or `via:
+  bearer`, is journalled on the act's `target.consent` (`via: session` with the provider subject
+  digests and the session's age, or `{via: bearer}`), since a consent act keeps no `effect` and its
+  `admin.act` payload carries the target.
+- **F4 — The enable skips a holder whose own re-link is pending (relink-5).** E5's re-link back is
+  begun for each holder; a holder with a pending re-link of their own begins none, as a holder with
+  none of those keys does, and the enable is not refused. The enable answers the skipped holders,
+  `relink_back_skipped`, and `oml doctor` warns `keys.relink_back_skipped` with the count of keys an
+  enable in force asked to pass back that a holder still holds with no re-link back begun or in
+  force, and the holders. *Rejected:* refusing the enable by a new E3 reason, which keeps the
+  person disabled for something that concerns only the re-link back.
+- **F5 — The re-check compares only the moved sets (relink-7).** S4's `keys_changed` compares the
+  act's `linked` and `issued` lists with the keys covered now; the `uncounted` list is not compared,
+  since a user key issued or revoked under a covered key changes it while the act waits, and the
+  effect reads it again. *Rejected:* refusing issuance through a key linked to a disabled person,
+  which N14 does not ask.
+- **F6 — A declined `sole_admin` enable undoes an accepted re-link back (relink-6).** E1 disables
+  the person again and E5 declines a pending re-link back; a re-link back the person already
+  accepted is undone in the decline's commit, as S11 undoes a re-link: each linked key returns to
+  the holder, re-linked from the person by the act that first passed it, so S1(c) and S6 read as
+  they did before the re-link back, and each issued key's issuer person returns. A key the re-link
+  back paused and that was never rotated since is unpaused, its value the holder's; one rotated
+  since is paused, its value the person's; one still paused by the first re-link stays paused. Each
+  step is journalled with `cause: enable_declined`, and the holder gets S8's notice for the keys
+  that returned. The re-link in force carries the undo's seq, so a user key the holder issued
+  through a returned key before the undo counts as no person (the conservative side).
+- **F7 — The link guard returns a key only to `relinked_from` (data-1).** Migration 0098's guard
+  admits the update that clears a re-link only where the link moves back to the root of
+  `relinked_from` and the re-link's act was taken in the commit of a `disable_admin` act settled
+  with no confirming person, as a reversed settlement is.
+- **F8 — The link guard moves a key only on an act in effect, to its successor (data-2).** The
+  guard admits a re-link only on a `relink_keys` act that is `effective` or `confirmed`, folded at
+  or before the update's seq, that names the key's old person as `relinked_from`, and only to the
+  root of the act's `successor`.
+- **F9 — The proposer's recorded person on rows before 0100 is derived in the twin (data-4).** An
+  event written before migration 0100 carries no `proposer_person`, so the column on a row it
+  proposed is filled by 0100's backfill alone. Its ADR-0090 d4 class is derived: a rebuild replays
+  the event, which leaves the column NULL, then runs 0100's backfill over the rebuilt rows, as the
+  live upgrade ran it, so d14's equality holds on the same key rows. Rows proposed from v0.9.2 on
+  are journal class: their events carry the value. *Rejected:* staging the value as a part, which
+  needs the twin's staging table this build does not have.
+- **Bottleneck register (data-5).** The disable's walk of the user keys each linked key issued
+  reads by `(tenant_id, issued_by)`, indexed since migration 0098, as the two reads above it are.
+- **F10 — A settlement records its outcome (data-8, re-review of #614).** An operator's settlement
+  names no confirming person either way, so the act's row cannot tell an upheld disable from a
+  reversed one by `confirmed_by_person`. Both settlement paths record `effect.outcome`, `upheld` or
+  `reversed`, folded onto the row and journalled on the settled `admin.act` as `outcome`; F7's
+  return admits only a disable whose outcome is `reversed`.
+- **F11 — A re-link act moves only the keys it lists, and never after a reversal (data-9).** A
+  `relink_keys` act stays `effective` after a reversal returns its keys. The guard's re-link branch
+  admits a move only from the root of the act's `person`, of a key in the act's `linked` list, and
+  not where the act was taken with a disable whose outcome is `reversed`.
+- **F12 — 0100 records what it filled, and the rebuild restores from that record (data-10; refines
+  F9).** Re-running 0100's backfill at a rebuild would read each key's link as of the cut and fill
+  rows proposed after 0100, so F9's derived class did not keep d14's equality. 0100 writes one
+  `proposer_person_backfill` row per proposal it found, its value NULL included; the table is a twin
+  part, and a rebuild, after its replay, runs `oml_restore_proposer_persons()` under each tenant,
+  which fills exactly those rows from it and no other. *Not built:* the lake writer's staging of the
+  table and the rebuild itself, which ADR-0090 designs and this build does not have; the table is
+  what they read. *Rejected:* re-running the backfill at the rebuild (F9), for the reasons above.
+- **F13 — A superseded re-link act moves no key (data-11, re-review of #614).** A `relink_keys` act
+  stays `effective` after a later act supersedes it: a re-link back (E5) or a second re-link. The
+  guard's re-link branch admits only an act begun after the key's last re-link (`relinked_seq`) and
+  its last reversal (`relink_window_until`). The one exception is F6's undo: where the key's re-link
+  in force is a re-link back whose enable is declined, the update may cite the act that re-link
+  back superseded, which names the re-link back's successor as its person and its person as its
+  successor.
+

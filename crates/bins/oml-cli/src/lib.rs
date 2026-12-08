@@ -19,6 +19,8 @@ pub mod guardrails;
 pub mod hook;
 pub mod import;
 pub mod issue;
+pub mod journal_key;
+pub mod journal_preflight;
 #[cfg(feature = "lake-sync")]
 pub mod lake;
 pub mod owner_only;

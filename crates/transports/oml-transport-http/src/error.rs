@@ -196,6 +196,33 @@ impl ApiError {
         .retryable()
     }
 
+    /// A write refused while the lead's writes are closed (ADR-0002 d7f,
+    /// d7k): `system.unavailable` keeping `details.reason:
+    /// fork_check_failed`, with `details.cause`, `details.detail` (null
+    /// where there is none) and `details.remedy`, the sentence the operator
+    /// reads, which is also the message, so every page that shows a refusal
+    /// shows it.
+    pub fn writes_closed(closed: oml_app::app::WritesClosed) -> Self {
+        let cause = closed.cause.as_str();
+        let remedy = oml_page::writes_closed::remedy(cause, closed.detail);
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "system.unavailable",
+            "A replica that cannot prove its journal head accepts no writes (D1).",
+            remedy.map_or_else(
+                || format!("the replica cannot serve safely: {cause}"),
+                ToOwned::to_owned,
+            ),
+        )
+        .with_details(json!({
+            "reason": "fork_check_failed",
+            "cause": cause,
+            "detail": closed.detail,
+            "remedy": remedy,
+        }))
+        .retryable()
+    }
+
     /// A handler panicked and the panic guard turned it into this answer;
     /// the panic's text stays in the log (`event=handler_panic`).
     pub fn handler_panic() -> Self {
@@ -322,6 +349,28 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
             .with_details(json!({ "field": "/timebox", "reason": refusal.reason() })),
         AppError::AdminAct(refusal) => ApiError::validation(refusal.message())
             .with_details(json!({ "field": refusal.field(), "reason": refusal.reason() })),
+        // A re-link's refusals (ADR-0097, amendment of 2026-12-05, S10).
+        AppError::Relink(refusal) => {
+            let mut details = serde_json::Map::new();
+            details.insert("reason".to_owned(), json!(refusal.reason()));
+            if let Some(field) = refusal.field() {
+                details.insert("field".to_owned(), json!(field));
+            }
+            if let Some(detail) = refusal.detail() {
+                details.insert("detail".to_owned(), json!(detail));
+            }
+            let refused = if refusal.verb_ceiling() {
+                ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "access.verb_ceiling",
+                    "A disabled person's keys pass to a successor in one admin act; only the named successor accepts it, only the key's person rotates a paused key, and a key never settles what it started (ADR-0097 S4, S5, S7).",
+                    refusal.message(),
+                )
+            } else {
+                ApiError::validation(refusal.message())
+            };
+            refused.with_details(Value::Object(details))
+        }
         AppError::KeyPendingConfirmation => ApiError::auth_invalid("pending_confirmation"),
         AppError::KeySuspended => ApiError::auth_invalid("suspended"),
         AppError::KeyLinkPending => ApiError::auth_invalid("link_pending"),
@@ -1603,7 +1652,7 @@ pub fn map_app_error(err: AppError, ctx: ErrorContext) -> ApiError {
         // The lead's startup naming; no request reaches it, and a lead that
         // could not name its rows serves none (ADR-0026 d11).
         AppError::NamingRefused { .. } => ApiError::unavailable("names_assigned"),
-        AppError::WritesClosed => ApiError::unavailable("fork_check_failed"),
+        AppError::WritesClosed(closed) => ApiError::writes_closed(closed),
         // A stale or foreign pagination cursor (errors.md request.validation).
         AppError::Cursor(e) => ApiError::validation(e.to_string()),
         AppError::StoredResponse(e) => ApiError::internal(e),

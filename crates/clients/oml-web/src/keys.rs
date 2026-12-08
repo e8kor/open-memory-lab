@@ -110,6 +110,10 @@ const RESTRICTED: &str = "restricted";
 /// The mark of a contributor key that holds no reader grant (ADR-0093 d3).
 const NO_RECALL: &str = "no recall";
 
+/// The mark of a key passed from a disabled person, paused until its
+/// successor rotates it (ADR-0097, amendment of 2026-12-05, S9).
+const PAUSED: &str = "Paused until rotated";
+
 /// The sentence and its muted line as the pages draw them.
 pub(crate) fn denied_notice() -> String {
     format!(
@@ -294,6 +298,11 @@ fn row(key: &ListedKey, side: Side, csrf: &str, user: &str, denied: Option<&str>
     if key.without_recall {
         marks.push(NO_RECALL);
     }
+    // A key passed from a disabled person, paused until its successor
+    // rotates it (ADR-0097, amendment of 2026-12-05, S5, S9).
+    if key.paused.as_deref() == Some("relink") && !key.revoked {
+        marks.push(PAUSED);
+    }
     // The session's own key, where it carries a denial, in the word the
     // page's sentence uses: `GET /v2/keys` says `cut_off` for a denial on
     // `universe` alone, so the row would read live under that sentence
@@ -313,6 +322,20 @@ fn row(key: &ListedKey, side: Side, csrf: &str, user: &str, denied: Option<&str>
         .collect::<Vec<_>>()
         .join(r#"<span class="sr-only">,</span> "#);
     let mut limits = String::new();
+    // "Passed to this user" from a disabled person; on the admin side, who
+    // manages it now (S9).
+    if let Some(from) = &key.relinked_from {
+        let managed = if side == Side::Admin {
+            format!("Managed by {} · ", text(user))
+        } else {
+            String::new()
+        };
+        let _ = write!(
+            limits,
+            r#"<br><span class="dim">{managed}from {}</span>"#,
+            text(from)
+        );
+    }
     if let Some(at) = &key.expiry {
         let _ = write!(
             limits,
@@ -1724,8 +1747,8 @@ fn defined(side: Side, action: &str, name: &str) -> bool {
         "build_key" => crate::builder::defined(name),
         "cut_off" => matches!(name, "key" | "confirm") || (side == Side::Admin && name == "user"),
         "rotate_key" => {
-            matches!(name, "key" | "confirm" | "grace")
-                || (side == Side::Admin && matches!(name, "user" | "reason"))
+            matches!(name, "key" | "confirm" | "grace" | "reason")
+                || (side == Side::Admin && name == "user")
         }
         "link_key" => matches!(name, "key" | "user" | "reason"),
         "unlink_key" => matches!(name, "key" | "user"),
@@ -1802,7 +1825,11 @@ fn rotate_confirmation(session: &Session, side: Side, key: &str, user: Option<&s
         body.push_str(r#"<p class="desc">For another admin person's key or a person's key, the rotation waits on another admin person, and the new value works only once they confirm it.</p>"#);
         input("reason", "Reason", "", false)
     } else {
-        String::new()
+        // A key passed to this account from a disabled person waits on an
+        // admin person, and its held rows stay its departed person's
+        // (ADR-0097, amendment of 2026-12-05, S5).
+        body.push_str(r#"<p class="desc">For a key passed to this account from a disabled person, the rotation waits on an admin person, and the new value works only once they confirm it. The key's held rows, written by the previous person, stay readable through it as their author.</p>"#);
+        input("reason", "Reason (a key passed to this account)", "", false)
     };
     body.push_str(&form(
         page,
@@ -2077,7 +2104,13 @@ async fn act(
                 g @ ("3600" | "86400") => g.parse().ok(),
                 _ => return acts::invalid("grace is 0, 3600 or 86400 seconds", &calls),
             };
-            let reason = fields.given("reason").filter(|_| side == Side::Admin);
+            // An admin's reason, and a person's for a key passed to them,
+            // whose rotation waits on an admin person (ADR-0097, amendment
+            // of 2026-12-05, S5).
+            let reason = fields
+                .given("reason")
+                .map(str::trim)
+                .filter(|r| !r.is_empty());
             match web
                 .api
                 .rotate_key_with_reason(&call, &key, name, grace, reason)

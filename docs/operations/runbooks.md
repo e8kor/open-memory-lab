@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-11-14
-answers: "the steps to take for each operational alert: a failed fork check, no available reviewer, a stalled review queue, a lagging lake, repeated lead takeovers, repeated 429 answers, a usage counter that drifts from its rows, an upload store that cannot be written or lost parts, and key compromise"
+verified: 2026-12-08
+answers: "the steps to take for each operational alert: a failed fork check, no available reviewer, a stalled review queue, a lagging lake, repeated lead takeovers, repeated 429 answers, a usage counter that drifts from its rows, an upload store that cannot be written or lost parts, rotating the journal key, and key compromise"
 ---
 
 # Operational alerts
@@ -208,7 +208,7 @@ A drift on `writes` is the month's alone and ends with the month. `recalls` has 
 
 ## Rotate a signing key or a keyring
 
-Planned and emergency rotation are deployment steps. OML has no command for either. The server journals `system.signing_key_rotated` when a new signing key starts. See the [event catalog](../data/event-catalog.md).
+Planned and emergency rotation are deployment steps. OML has no command for either, except the journal key's [helper and pre-flight](#rotate-the-journal-key). The server journals `system.signing_key_rotated` when a new signing key starts. See the [event catalog](../data/event-catalog.md).
 
 1. For a compromise, stop the lead first. Writes refuse everywhere.
 2. Rebuild the lead's host or pod from a trusted image.
@@ -217,6 +217,44 @@ Planned and emergency rotation are deployment steps. OML has no command for eith
 5. Verify the chain with the new public key, by the [chain format](../data/chain-format.md) procedure run against the journal table. `oml audit verify-chain --genesis --signing-key <new-64-hex-public-key> --tenant <tenant>` checks its arguments and then refuses, because the server serves no chain export yet.
 
 Rotation does not heal the past. Anything the attacker signed still verifies under the old key. The rotation event and the last head stored outside the deployment bound the span to review.
+
+## Rotate the journal key
+
+Use this to replace the key that signs the journal. The old key makes the cross-signature that lets the new
+key take over each chain; a rotation without it stops the server at start (`journal_key_changed`).
+
+1. **Make the cross-signature, on the host that holds the old keyring.** The helper needs no server, setting or API key
+   and prints no private key:
+
+   ```bash
+   oml admin journal-key rotate --old-keyring <file> --new-keyring <file> --format toml
+   ```
+
+   A new keyring that does not exist is created with mode 0600; an existing one is never overwritten. It
+   prints `journal.previous_public_key` and `journal.previous_key_cross_sig`. `--new-public-key <hex>` replaces
+   `--new-keyring` for a key made elsewhere.
+2. **Set both settings** on the server ([configuration](configuration.md)) and put the new keyring in place. Set both: the
+   signature alone stops the server at start.
+3. **Check before the restart, as root on the host:**
+
+   ```bash
+   oml doctor --journal-key --rotation <file>
+   ```
+
+   It asks the running server to verify every tenant's chain, checks that the previous key is the running key,
+   that the cross-signature names the new key and that the new key is another key, so a break is found before the restart.
+   The restart still verifies each chain whole before its rotation: a checkpoint the old key signed is trusted only below
+   a rotation that retired it, and the chain holds none yet (ADR-0002, the note of 2026-12-08, J1). Add `--full` to ignore
+   every checkpoint; the server allows one such run an hour. The server must be named by its `https` URL, or by a loopback
+   address on its host: the check refuses any other (`insecure_server`) and follows no redirect.
+4. **Restart.** Each chain whose last event the old key signed gets `system.signing_key_rotated`, signed by the new key,
+   before anything else is written on it. `oml doctor` shows no `journal.key_changed` line when it worked.
+
+A refusal names its reason: `keyring_unreadable`, `keyring_permissions`, `keyring_corrupt`, `new_key_ambiguous`,
+`public_key_invalid` or `same_key` from the helper; `previous_key_mismatch`, `cross_sig_invalid`,
+`previous_chain_unverified` or `chain_unverified` from the check. A break (`chain_unverified`) closes writes on the
+running server: read [Failure modes](failure-modes.md) before any restart. A break also leaves a marker per tenant in `operator.token_dir`, which keeps writes closed at every start until a passing
+`oml doctor --journal-key --full` removes it (`journal.unverified_marker`).
 
 ## Revoke a key
 

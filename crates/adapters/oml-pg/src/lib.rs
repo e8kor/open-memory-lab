@@ -147,6 +147,20 @@ pub enum ForkCheckError {
     Verify(#[from] VerifyError),
 }
 
+/// One tenant's verification checkpoint, a `journal_verified` row (ADR-0002
+/// d7j): the chain verified from seq 1 to `seq`, ending at `head_hash`, with
+/// no former name unmapped by the map whose digest is `names_map`, signed by
+/// the key whose fingerprint is `signer_key_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalCheckpoint {
+    pub tenant_id: Uuid,
+    pub seq: u64,
+    pub head_hash: [u8; 32],
+    pub names_map: String,
+    pub signer_key_id: String,
+    pub sig: [u8; 64],
+}
+
 /// Why the lead refuses to serve over its two URLs (ADR-0034 d5): the
 /// `details.reason` of its `postgres.role_split` exit, before any listener
 /// binds.
@@ -2292,6 +2306,124 @@ impl PgStore {
         Ok(verify_chain(&events, keys, Some(&stated))?)
     }
 
+    /// The tenant's verification checkpoint (ADR-0002 d7j), read under its
+    /// row security, or `None`.
+    pub async fn journal_checkpoint(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Option<JournalCheckpoint>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let row = sqlx::query(
+            "SELECT seq, head_hash, names_map, signer_key_id, sig FROM journal_verified \
+             WHERE tenant_id = $1",
+        )
+        .bind(tenant_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let seq: i64 = row.try_get("seq").map_err(backend)?;
+        let head_hash: Vec<u8> = row.try_get("head_hash").map_err(backend)?;
+        let sig: Vec<u8> = row.try_get("sig").map_err(backend)?;
+        Ok(Some(JournalCheckpoint {
+            tenant_id,
+            seq: u64::try_from(seq).map_err(backend)?,
+            head_hash: hash32(&head_hash)?.0,
+            names_map: row.try_get("names_map").map_err(backend)?,
+            signer_key_id: row.try_get("signer_key_id").map_err(backend)?,
+            sig: sig
+                .as_slice()
+                .try_into()
+                .map_err(|_| StoreError::Backend("stored checkpoint sig is not 64 bytes".into()))?,
+        }))
+    }
+
+    /// Writes the tenant's verification checkpoint (ADR-0002 d7j). The
+    /// write never lowers `seq`, except with `replace`, which replaces a
+    /// row the check ignored or a run invalidated. Answers whether a row
+    /// was written.
+    pub async fn write_journal_checkpoint(
+        &self,
+        checkpoint: &JournalCheckpoint,
+        replace: bool,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, checkpoint.tenant_id).await?;
+        let written = sqlx::query(
+            "INSERT INTO journal_verified \
+                 (tenant_id, seq, head_hash, names_map, signer_key_id, sig, verified_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, now()) \
+             ON CONFLICT (tenant_id) DO UPDATE SET \
+                 seq = EXCLUDED.seq, head_hash = EXCLUDED.head_hash, \
+                 names_map = EXCLUDED.names_map, signer_key_id = EXCLUDED.signer_key_id, \
+                 sig = EXCLUDED.sig, verified_at = EXCLUDED.verified_at \
+             WHERE $7 OR journal_verified.seq <= EXCLUDED.seq",
+        )
+        .bind(checkpoint.tenant_id)
+        .bind(i64::try_from(checkpoint.seq).map_err(backend)?)
+        .bind(checkpoint.head_hash.as_slice())
+        .bind(&checkpoint.names_map)
+        .bind(&checkpoint.signer_key_id)
+        .bind(checkpoint.sig.as_slice())
+        .bind(replace)
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?
+        .rows_affected();
+        tx.commit().await.map_err(backend)?;
+        Ok(written > 0)
+    }
+
+    /// Deletes the tenant's checkpoint when its `seq` is `from_seq` or
+    /// above: a check found the chain failing at `from_seq` (ADR-0002 d7j).
+    /// Answers the rows deleted.
+    pub async fn delete_journal_checkpoint_from(
+        &self,
+        tenant_id: Uuid,
+        from_seq: u64,
+    ) -> Result<u64, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let deleted =
+            sqlx::query("DELETE FROM journal_verified WHERE tenant_id = $1 AND seq >= $2")
+                .bind(tenant_id)
+                .bind(i64::try_from(from_seq).map_err(backend)?)
+                .execute(&mut *tx)
+                .await
+                .map_err(backend)?
+                .rows_affected();
+        tx.commit().await.map_err(backend)?;
+        Ok(deleted)
+    }
+
+    /// Every `system.signing_key_rotated` of the tenant's chain at or below
+    /// `up_to_seq`, in seq order, read on the `journal_rotations` index
+    /// without reading the rest of the chain (ADR-0002 d7a, d7j).
+    pub async fn journal_rotations(
+        &self,
+        tenant_id: Uuid,
+        up_to_seq: u64,
+    ) -> Result<Vec<SignedEnvelope>, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        set_tenant(&mut tx, tenant_id).await?;
+        let rows = sqlx::query(
+            "SELECT signed_bytes, signed_bytes_hash, sig FROM journal \
+             WHERE tenant_id = $1 AND event_type = 'system.signing_key_rotated' AND seq <= $2 \
+             ORDER BY seq ASC",
+        )
+        .bind(tenant_id)
+        .bind(i64::try_from(up_to_seq).unwrap_or(i64::MAX))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        rows.iter().map(signed_envelope_from_row).collect()
+    }
+
     /// The rows of `tenants` that predate names, per table, the tables that
     /// hold none left out: each tenant's own `tenants` row and its
     /// `workspaces` and `api_keys` rows whose `name` is NULL. 0006 adds the
@@ -2385,7 +2517,7 @@ impl PgStore {
 /// `proposed_seq` names in the same statement (ADR-0095, amendment of
 /// 2026-11-24).
 const TRANSITION_COLUMNS: &str = "id, tenant_id, workspace_id, from_status, to_status, state, \
-     proposer_key_id, proposer_principal, ratifier_key_id, \
+     proposer_key_id, proposer_principal, ratifier_key_id, proposer_person::text AS proposer_person, \
      (SELECT to_char(j.at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
         FROM journal j \
        WHERE j.tenant_id = workspace_transitions.tenant_id \
@@ -2418,7 +2550,16 @@ fn transition_from_row(row: &PgRow) -> Result<TransitionRecord, StoreError> {
             let at: String = row.try_get("proposed_at").map_err(backend)?;
             EventTime::parse(&at).map_err(backend)?
         },
+        proposer_person: person_column(row)?,
     })
+}
+
+/// A row's `proposer_person`, read as text: the person the proposing key
+/// counted as at the proposal, `None` for none (ADR-0097, note of
+/// 2026-12-08, E6).
+fn person_column(row: &PgRow) -> Result<Option<Name>, StoreError> {
+    let person: Option<String> = row.try_get("proposer_person").map_err(backend)?;
+    person.map(|p| Name::parse(&p).map_err(backend)).transpose()
 }
 
 fn backend<E: std::fmt::Display>(e: E) -> StoreError {
@@ -3388,6 +3529,8 @@ const KEY_COLUMNS: &str = concat!(
      issued_by, hash, credential, name, crew_id, user_root_id, session_for, guardrail_scope, \
      profile, requests_per_minute, linked_user_id, link_pending_user_id, pending_act_id, \
      suspended_cause, suspended_act_id, issuer_person::text AS issuer_person, binding, \
+     issued_seq, relinked_seq, relinked_from, relinked_act_id, \
+     relink_window_from, relink_window_until, \
      to_char(suspended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS suspended_at_signed, \
      to_char(revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
@@ -3403,7 +3546,7 @@ const KEY_COLUMNS: &str = concat!(
 /// form, as a memory's does.
 const CLAIM_EDGE_COLUMNS: &str = "e.id, e.tenant_id, e.src_artifact_id, e.dst_artifact_id, \
      e.label, e.state, e.proposer_key_id, k.principal AS proposer_principal, \
-     e.ratifier_key_id, \
+     e.ratifier_key_id, e.proposer_person::text AS proposer_person, \
      to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS created_at_signed";
 
@@ -3431,6 +3574,7 @@ fn claim_edge_from_row(row: &PgRow) -> Result<ClaimEdgeRecord, StoreError> {
         proposer_principal: row.try_get("proposer_principal").map_err(backend)?,
         ratifier_key_id: row.try_get("ratifier_key_id").map_err(backend)?,
         created_at: EventTime::parse(&created).map_err(backend)?,
+        proposer_person: person_column(row)?,
     })
 }
 
@@ -3478,6 +3622,7 @@ fn import_from_row(row: &PgRow) -> Result<oml_app::types::ImportRecord, StoreErr
 
 const BRIEF_EDGE_COLUMNS: &str = "e.id, e.tenant_id, e.artifact_id, e.workspace_id, e.state, \
      e.proposer_key_id, k.principal AS proposer_principal, e.ratifier_key_id, e.ratified_seq, \
+     e.proposer_person::text AS proposer_person, \
      to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS created_at_signed";
 
@@ -3507,6 +3652,7 @@ fn brief_edge_from_row(row: &PgRow) -> Result<BriefEdgeRecord, StoreError> {
         ratified_seq: ratified_seq
             .map(|s| u64::try_from(s).map_err(backend))
             .transpose()?,
+        proposer_person: person_column(row)?,
     })
 }
 
@@ -3596,7 +3742,47 @@ fn key_from_row(row: &PgRow) -> Result<KeyRecord, StoreError> {
         )
         .map_err(|e| StoreError::Backend(format!("api_keys.binding: {e}")))?,
         linked_person_disabled: row.try_get("linked_person_disabled").map_err(backend)?,
+        issued_seq: u64::try_from(row.try_get::<i64, _>("issued_seq").map_err(backend)?)
+            .map_err(backend)?,
+        relinked: relink_from_row(row)?,
+        relink_window: relink_window_from_row(row)?,
     })
+}
+
+/// The window a reversed re-link held a key (ADR-0097 S11; 0098): both
+/// seqs or neither.
+fn relink_window_from_row(row: &PgRow) -> Result<Option<(u64, u64)>, StoreError> {
+    let from: Option<i64> = row.try_get("relink_window_from").map_err(backend)?;
+    let until: Option<i64> = row.try_get("relink_window_until").map_err(backend)?;
+    match (from, until) {
+        (Some(from), Some(until)) => Ok(Some((
+            u64::try_from(from).map_err(backend)?,
+            u64::try_from(until).map_err(backend)?,
+        ))),
+        (None, None) => Ok(None),
+        _ => Err(StoreError::Backend(
+            "api_keys.relink_window_from and relink_window_until are set together".to_owned(),
+        )),
+    }
+}
+
+/// The re-link in force on a key row (ADR-0097, amendment of 2026-12-05,
+/// S6): its seq, departed person and act, all three or none (0098).
+fn relink_from_row(row: &PgRow) -> Result<Option<oml_app::types::KeyRelink>, StoreError> {
+    let seq: Option<i64> = row.try_get("relinked_seq").map_err(backend)?;
+    let from = stored_name(row, "relinked_from")?;
+    let act_id: Option<Uuid> = row.try_get("relinked_act_id").map_err(backend)?;
+    match (seq, from, act_id) {
+        (Some(seq), Some(from), Some(act_id)) => Ok(Some(oml_app::types::KeyRelink {
+            seq: u64::try_from(seq).map_err(backend)?,
+            from,
+            act_id,
+        })),
+        (None, None, None) => Ok(None),
+        _ => Err(StoreError::Backend(
+            "api_keys.relinked_seq, relinked_from and relinked_act_id are set together".to_owned(),
+        )),
+    }
 }
 
 /// A crew row as the port's record; every crew record is created named
@@ -4536,8 +4722,8 @@ async fn propose_claim_edge(
     }
     sqlx::query(
         "INSERT INTO claim_edges (id, tenant_id, src_artifact_id, dst_artifact_id, label, \
-         state, proposer_key_id, ratifier_key_id, created_at) \
-         VALUES ($1, $2, $3, $4, $5, 'pending', $6, NULL, ($7)::timestamptz)",
+         state, proposer_key_id, ratifier_key_id, created_at, proposer_person) \
+         VALUES ($1, $2, $3, $4, $5, 'pending', $6, NULL, ($7)::timestamptz, $8)",
     )
     .bind(edge.edge_id)
     .bind(edge.tenant_id)
@@ -4546,6 +4732,7 @@ async fn propose_claim_edge(
     .bind(&edge.label)
     .bind(edge.proposer_key_id)
     .bind(at.as_str())
+    .bind(edge.proposer_person.as_ref().map(Name::as_str))
     .execute(&mut **tx)
     .await
     .map_err(backend)?;
@@ -4622,8 +4809,8 @@ async fn propose_brief_edge(
     }
     sqlx::query(
         "INSERT INTO brief_edges (id, tenant_id, artifact_id, workspace_id, state, \
-         proposer_key_id, ratifier_key_id, ratified_seq, created_at) \
-         VALUES ($1, $2, $3, $4, 'pending', $5, NULL, NULL, ($6)::timestamptz)",
+         proposer_key_id, ratifier_key_id, ratified_seq, created_at, proposer_person) \
+         VALUES ($1, $2, $3, $4, 'pending', $5, NULL, NULL, ($6)::timestamptz, $7)",
     )
     .bind(edge.edge_id)
     .bind(tenant_id)
@@ -4631,6 +4818,7 @@ async fn propose_brief_edge(
     .bind(edge.workspace_id)
     .bind(edge.proposer_key_id)
     .bind(at.as_str())
+    .bind(edge.proposer_person.as_ref().map(Name::as_str))
     .execute(&mut **tx)
     .await
     .map_err(backend)?;
@@ -4879,6 +5067,24 @@ async fn apply_fold(
                 return Err(StoreError::Backend(format!(
                     "notice {notice_id} is not an undismissed notice of {}",
                     recipient.as_str()
+                )));
+            }
+        }
+        MetadataFold::NoticeKeyKept { notice_id, key_id } => {
+            let kept = sqlx::query(
+                "UPDATE notices SET detail = jsonb_set(detail, '{kept}', \
+                        coalesce(detail->'kept', '[]'::jsonb) || to_jsonb($3::text)) \
+                  WHERE tenant_id = $1 AND id = $2 AND kind = 'relinked_keys'",
+            )
+            .bind(tenant_id)
+            .bind(notice_id)
+            .bind(key_id.to_string())
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if kept.rows_affected() == 0 {
+                return Err(StoreError::Backend(format!(
+                    "notice {notice_id} is no relinked_keys notice of this tenant"
                 )));
             }
         }
@@ -6315,6 +6521,77 @@ async fn apply_fold(
                 )));
             }
         }
+        MetadataFold::KeyRelinked {
+            key_id,
+            from_root,
+            to_root,
+            relink,
+        } => {
+            // The accepted link moves from one person's root to another's,
+            // and the re-link in force is recorded with this seq or cleared
+            // (ADR-0097, amendment of 2026-12-05, S6, S11); a reversal keeps
+            // the window the re-link held the key, from its earliest re-link
+            // (the fix lane's reading F2); anything else aborts the commit.
+            let (from, act_id) = relink.map_or((None, None), |(f, a)| (Some(f), Some(a)));
+            let set = sqlx::query(
+                "UPDATE api_keys SET linked_user_id = $4, \
+                        relink_window_from = CASE WHEN $5::text IS NULL AND relinked_seq IS NOT NULL \
+                            THEN LEAST(COALESCE(relink_window_from, relinked_seq), relinked_seq) \
+                            ELSE relink_window_from END, \
+                        relink_window_until = CASE WHEN $5::text IS NULL AND relinked_seq IS NOT NULL \
+                            THEN $7 ELSE relink_window_until END, \
+                        relinked_seq = CASE WHEN $5::text IS NULL THEN NULL ELSE $7 END, \
+                        relinked_from = $5, relinked_act_id = $6 \
+                 WHERE tenant_id = $1 AND id = $2 AND linked_user_id = $3 \
+                   AND EXISTS (SELECT 1 FROM workspaces w WHERE w.tenant_id = $1 \
+                               AND w.id = $4 AND w.user_root)",
+            )
+            .bind(tenant_id)
+            .bind(key_id)
+            .bind(from_root)
+            .bind(to_root)
+            .bind(from.as_ref().map(Name::as_str))
+            .bind(act_id)
+            .bind(seq)
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if set.rows_affected() != 1 {
+                return Err(StoreError::Backend(format!(
+                    "key {key_id} is not linked to root {from_root}, or {to_root} is no user root"
+                )));
+            }
+        }
+        MetadataFold::KeyIssuerRelinked {
+            key_id,
+            from,
+            to,
+            relink,
+        } => {
+            let (rfrom, act_id) = relink.map_or((None, None), |(f, a)| (Some(f), Some(a)));
+            let set = sqlx::query(
+                "UPDATE api_keys SET issuer_person = $4, \
+                        relinked_seq = CASE WHEN $5::text IS NULL THEN NULL ELSE $7 END, \
+                        relinked_from = $5, relinked_act_id = $6 \
+                 WHERE tenant_id = $1 AND id = $2 AND issuer_person = $3",
+            )
+            .bind(tenant_id)
+            .bind(key_id)
+            .bind(from.as_str())
+            .bind(to.as_str())
+            .bind(rfrom.as_ref().map(Name::as_str))
+            .bind(act_id)
+            .bind(seq)
+            .execute(&mut **tx)
+            .await
+            .map_err(backend)?;
+            if set.rows_affected() != 1 {
+                return Err(StoreError::Backend(format!(
+                    "key {key_id} has no issuer person {}",
+                    from.as_str()
+                )));
+            }
+        }
         MetadataFold::KeyLinkAccepted { key_id, user_root } => {
             // The pending link to this root becomes the link, on a live key
             // only; anything else aborts the commit (ADR-0085 d16, the
@@ -6518,7 +6795,8 @@ async fn apply_fold(
             sqlx::query(
                 "INSERT INTO workspace_transitions (id, tenant_id, workspace_id, from_status, \
                  to_status, state, proposer_key_id, proposer_principal, ratifier_key_id, \
-                 proposed_seq) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                 proposed_seq, proposer_person) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             )
             .bind(p.transition_id)
             .bind(tenant_id)
@@ -6530,6 +6808,7 @@ async fn apply_fold(
             .bind(&p.proposer_principal)
             .bind(p.ratifier_key_id)
             .bind(seq)
+            .bind(p.proposer_person.as_ref().map(Name::as_str))
             .execute(&mut **tx)
             .await
             .map_err(backend)?;
@@ -7455,6 +7734,9 @@ async fn meter_plan(
         | MetadataFold::KeyRotated { .. }
         | MetadataFold::KeyLinked { .. }
         | MetadataFold::KeyLinkAccepted { .. }
+        | MetadataFold::KeyRelinked { .. }
+        | MetadataFold::KeyIssuerRelinked { .. }
+        | MetadataFold::NoticeKeyKept { .. }
         | MetadataFold::ConnectCodeIssued { .. }
         | MetadataFold::ConnectCodeVoided { .. }
         | MetadataFold::VerdictRecorded { .. }
@@ -14062,7 +14344,10 @@ async fn fold_admin_act(
     let from: Vec<String> = from.iter().map(|s| (*s).to_owned()).collect();
     let moved = sqlx::query(
         "UPDATE admin_acts SET state = $3, confirmed_by_person = $4, settled_by_key_id = $5, \
-                settled_at = ($6)::timestamptz, confirm_reason = $8 \
+                settled_at = ($6)::timestamptz, confirm_reason = $8, \
+                effect = CASE WHEN $3 = 'settled' AND $9::text IS NOT NULL \
+                              THEN effect || jsonb_build_object('outcome', $9::text) \
+                              ELSE effect END \
           WHERE tenant_id = $1 AND id = $2 AND state = ANY($7) \
             AND ($3 <> 'declined' OR state = 'pending_confirmation' OR sole_admin \
                  OR target ->> 'timebox' = 'true') \
@@ -14077,6 +14362,12 @@ async fn fold_admin_act(
     .bind(at.as_str())
     .bind(&from)
     .bind(act.confirm_reason.as_deref())
+    // A settlement's outcome, which 0098's link guard reads (data-8).
+    .bind(
+        act.effect
+            .get("outcome")
+            .and_then(serde_json::Value::as_str),
+    )
     .execute(&mut **tx)
     .await
     .map_err(backend)?;
@@ -14850,6 +15141,20 @@ impl WebStore for PgStore {
             tenant_id,
             "(linked_user_id = $2 OR link_pending_user_id = $2)",
             |q| q.bind(user_root),
+        )
+        .await
+    }
+
+    async fn web_keys_of_issuer_person(
+        &self,
+        tenant_id: Uuid,
+        person: &Name,
+    ) -> Result<Vec<KeyRecord>, StoreError> {
+        // `api_keys_issuer_person` (0098) serves the read (S1(b)).
+        self.keys_where(
+            tenant_id,
+            "revoked_at IS NULL AND issuer_person = $2",
+            |q| q.bind(person.as_str().to_owned()),
         )
         .await
     }
