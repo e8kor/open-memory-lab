@@ -1,0 +1,1 @@
+- serde_json moves from 1.0.154 to 1.0.157 for RUSTSEC-2026-0649 (a RawValue built from an untrusted map could hold more than one JSON value). OML does not use RawValue; the update clears the advisory cargo deny refuses.
