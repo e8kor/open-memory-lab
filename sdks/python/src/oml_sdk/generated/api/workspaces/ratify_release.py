@@ -106,7 +106,8 @@ def sync_detailed(
     version (ADR-0085 O6; N4 to N7 of 2026-12-03); a frozen workspace gets no document, and its notes
     stay generated on read. A held or approved claim already at doc/releases/<label> refuses the publish
     409 release.notes_key_taken with details.workspace and details.claim_key, and nothing is written.
-    Since v0.9.0.
+    Since v0.9.0. A key that made the proposal never settles it, whatever person it counts as now:
+    access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -174,7 +175,8 @@ def sync(
     version (ADR-0085 O6; N4 to N7 of 2026-12-03); a frozen workspace gets no document, and its notes
     stay generated on read. A held or approved claim already at doc/releases/<label> refuses the publish
     409 release.notes_key_taken with details.workspace and details.claim_key, and nothing is written.
-    Since v0.9.0.
+    Since v0.9.0. A key that made the proposal never settles it, whatever person it counts as now:
+    access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -237,7 +239,8 @@ async def asyncio_detailed(
     version (ADR-0085 O6; N4 to N7 of 2026-12-03); a frozen workspace gets no document, and its notes
     stay generated on read. A held or approved claim already at doc/releases/<label> refuses the publish
     409 release.notes_key_taken with details.workspace and details.claim_key, and nothing is written.
-    Since v0.9.0.
+    Since v0.9.0. A key that made the proposal never settles it, whatever person it counts as now:
+    access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -303,7 +306,8 @@ async def asyncio(
     version (ADR-0085 O6; N4 to N7 of 2026-12-03); a frozen workspace gets no document, and its notes
     stay generated on read. A held or approved claim already at doc/releases/<label> refuses the publish
     409 release.notes_key_taken with details.workspace and details.claim_key, and nothing is written.
-    Since v0.9.0.
+    Since v0.9.0. A key that made the proposal never settles it, whatever person it counts as now:
+    access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved

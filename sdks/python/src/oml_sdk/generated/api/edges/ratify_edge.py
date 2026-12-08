@@ -90,7 +90,8 @@ def sync_detailed(
     workspace requires reviewer(review) effective access on BOTH endpoints and refuses the proposer
     (review.ratifier_is_proposer — R2 extends to edges). A used_by: service key is refused with
     access.verb_ceiling before any lookup (ADR-0025 d1). Each kind journals its own ratification event
-    (ADR-0039 d9).
+    (ADR-0039 d9). A key that made the proposal never settles it, whatever person it counts as now:
+    access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         edge_id (str):
@@ -131,7 +132,8 @@ def sync(
     workspace requires reviewer(review) effective access on BOTH endpoints and refuses the proposer
     (review.ratifier_is_proposer — R2 extends to edges). A used_by: service key is refused with
     access.verb_ceiling before any lookup (ADR-0025 d1). Each kind journals its own ratification event
-    (ADR-0039 d9).
+    (ADR-0039 d9). A key that made the proposal never settles it, whatever person it counts as now:
+    access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         edge_id (str):
@@ -167,7 +169,8 @@ async def asyncio_detailed(
     workspace requires reviewer(review) effective access on BOTH endpoints and refuses the proposer
     (review.ratifier_is_proposer — R2 extends to edges). A used_by: service key is refused with
     access.verb_ceiling before any lookup (ADR-0025 d1). Each kind journals its own ratification event
-    (ADR-0039 d9).
+    (ADR-0039 d9). A key that made the proposal never settles it, whatever person it counts as now:
+    access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         edge_id (str):
@@ -206,7 +209,8 @@ async def asyncio(
     workspace requires reviewer(review) effective access on BOTH endpoints and refuses the proposer
     (review.ratifier_is_proposer — R2 extends to edges). A used_by: service key is refused with
     access.verb_ceiling before any lookup (ADR-0025 d1). Each kind journals its own ratification event
-    (ADR-0039 d9).
+    (ADR-0039 d9). A key that made the proposal never settles it, whatever person it counts as now:
+    access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         edge_id (str):

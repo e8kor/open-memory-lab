@@ -2453,7 +2453,7 @@ The operator, from the host, starts a check of every tenant's chain under the jo
 | `full` | boolean | no | Ignore every checkpoint and verify each chain from seq 1. |
 | `rotation` | object | no | The two settings the restart will read, and the new key they name, as oml admin journal-key rotate prints them. |
 
-**Responses.** `202` The run, started.; `401` auth.missing or auth.invalid.; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `409` A 409-class conflict (idempotency.*, submission.tip_conflict, workspace.frozen, review.serve_invalid, …).; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
+**Responses.** `202` The run, started.; `401` auth.missing or auth.invalid.; `403` A 403-class refusal naming its rule (access.*, review.*, simulation.audience_refused).; `409` A 409-class conflict (idempotency.*, submission.tip_conflict, workspace.frozen, review.serve_invalid, …).; `429` 429 limit.rate or limit.quota — retryable; Retry-After says when.; `default` Typed error envelope; code is one of ErrorCode (docs/api/errors.md).
 
 
 ### `GET /v2/operator/journal-key/verify/{run_id}`

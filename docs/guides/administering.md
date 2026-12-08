@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-11-14
-answers: "how an administrator runs an OML server with the oml CLI: the first hour (claim the server, create a workspace, issue an agent key and a reviewer key), where admin credentials live, workspaces, crews, keys by role, denials, ending a connection, reading the journal, and the rules no admin key bypasses"
+verified: 2026-12-08
+answers: "how an administrator runs an OML server with the oml CLI: the first hour (claim the server, create a workspace, issue an agent key and a reviewer key), where admin credentials live, workspaces, crews, keys by role, denials, ending a connection, reading the journal, disabling a person and passing their keys to a successor, and the rules no admin key bypasses"
 ---
 
 # Administer an OML server
@@ -108,6 +108,32 @@ An admin key takes no denial and no expiry; another admin key revokes it with `o
 A denial on a person's `<user>-web` session key also stops their console issuing a key, minting a connect code and cutting a key off, each refused as `access.verb_ceiling` with `details.reason: session_key_denied`. It ends no session and denies none of the person's agent keys: the person still signs in, sees their keys, signs out, downloads their export and files a deletion request, and their agents keep working. The export holds every memory in the person's root, a workspace the denial names included. The Keys and Start pages draw none of the three forms for that person and say in one sentence that their web session is restricted and that an administrator can do the three for them. To stop the person and their agents together, disable them on the admin page's Quotas view.
 
 There is no way back from that denial. Any denial on `<user>-web` has this effect, on `universe`, inside the person's root or on a workspace outside it where the key holds nothing; no verb lifts a denial; and removing the person's address and adding it back changes nothing, since their next sign-in opens on the same `<user>-web`. From then on an administrator issues the person's keys (`oml keys issue-agent <name> --principal <principal> --user <user>`), mints their connect codes (`oml keys connect-code <key>`) and cuts their keys off (`oml deny set <key> universe`). So deny `<user>-web` only when the person's console is to stop issuing, connecting and cutting off keys for good. To keep one of their agents out of one workspace, deny that agent's key there: `oml deny set <key> <workspace>`. A workspace outside the person's root, `universe` aside, needs no denial on `<user>-web` or on their agents' keys: a key naming their user holds no grant there.
+
+## Disable a person and pass their keys
+
+Disabling a person (the Users view's **Disable**, or `oml web disable <user> --reason <why>`) ends their sign-in and
+sessions and cuts off their bearer keys by name. The same act passes the keys they held to a successor, so no key is left
+with no one to manage it:
+
+- Their **linked** tenant keys pass to the successor and pause. A paused key authenticates nothing until the successor
+  rotates it, so the departed person's copy of the value never acts as the successor.
+- The agent and service keys they **issued** keep their value and keep working, with the successor as their issuer
+  person. The departed person may still hold those values, so the successor revokes any key that should end.
+
+The successor is the acting admin person unless the form's **Successor for linked keys** or `--successor <person>` names
+another. A successor that is the acting admin person takes effect at once. Any other person is a widening: a second admin
+person confirms (`oml admin confirm <act>`), and the successor accepts from their own console session, in To do's
+**Accept management** item, which a bearer key or an OAuth connection cannot do. A reason is required whenever a key is covered.
+
+A person disabled before v0.9.2, or one whose earlier act was declined or expired, shows **Pass linked keys** on their row, or
+`oml keys relink --from <user> --reason <why>`; `oml doctor` names them under `keys.disabled_person_unmanaged`.
+
+**Enable.** **Enable** on a disabled person's row, or `oml web enable <user> --reason <why>`, signs the person in again. It is
+a widening act: it waits on a second admin person, except in a tenant that has only had one admin person, where it takes effect at
+once and is marked. An admin person, a person whose deletion request closed their account and a person already awaiting an enable are
+refused by name. A re-link in force stays with the successor; **Pass the keys back** (`--relink-back`) begins a second re-link
+to the person, which they accept from their own console session. The CLI always asks for a reason, where the API asks only
+outside a single-admin tenant.
 
 ## Read the journal
 
