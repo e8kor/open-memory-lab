@@ -9876,7 +9876,7 @@ fn stranded_skills_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 46] = [
+    const LINES: [(&str, &str, &str); 47] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -11817,6 +11817,7 @@ mod tests {
                 "admin.relink_pending: not read; an admin key reads it".to_owned(),
                 "keys.disabled_person_unmanaged: not read; an admin key reads it".to_owned(),
                 "keys.relink_paused: not read; an admin key reads it".to_owned(),
+                "keys.relink_back_skipped: not read; an admin key reads it".to_owned(),
                 "admin.act_without_reason: not read; an admin key reads it".to_owned(),
                 "admin.act_expired: not read; an admin key reads it".to_owned(),
                 "admin.narrowing_burst: not read; an admin key reads it".to_owned(),
