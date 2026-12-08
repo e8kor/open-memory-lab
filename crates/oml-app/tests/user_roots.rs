@@ -1632,6 +1632,9 @@ async fn a_pending_protected_proposal_in_a_user_root_is_refused_at_ratification(
             ratifier_key_id: None,
             proposed_at: oml_app::domain::EventTime::parse("2026-11-01T00:00:00.000000Z")
                 .expect("a time"),
+            // As migration 0100 fills it for alice's key (ADR-0097, note of
+            // 2026-12-08, E7).
+            proposer_person: Some(name("alice")),
         })
         .expect("a pending proposal");
     let before = store

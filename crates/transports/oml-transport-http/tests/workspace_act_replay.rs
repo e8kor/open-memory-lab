@@ -471,6 +471,7 @@ async fn a_ratification_by_a_persons_key_costs_one_request_of_its_rate() {
             ratifier_key_id: None,
             proposed_at: oml_app::domain::EventTime::parse("2026-11-01T00:00:00.000000Z")
                 .expect("a time"),
+            proposer_person: None,
         })
         .expect("a pending proposal");
     let (status, _, ratified) = send(
