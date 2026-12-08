@@ -113,19 +113,21 @@ def sync_detailed(
     (ADR-0070 d2). A caller that authenticated with a key's previous value, inside its grace, rotates
     nothing: access.verb_ceiling with details.reason previous_value, so whoever holds an old value
     cannot outlive its grace. Any other caller is access.verb_ceiling, and a person's session naming
-    another person's key is access.not_found. The key keeps its id, name, grants, denials, limits,
-    links, crew and history; only its value changes. grace_seconds, 0 to 86400, keeps the previous value
-    authenticating until previous_valid_until; omitted or 0, it stops at once, and a later rotation ends
-    any earlier grace. A session key, a connector key (mint a new connect code instead), a revoked key,
-    a cut-off key and an expired key are request.validation with details.field key and details.reason
-    session_key, connector_key, revoked, cut_off or expired; rotated_at is the key.rotated event's
-    instant and previous_valid_until that instant plus the grace; a longer grace is details.field
-    /grace_seconds, details.reason grace_too_long. The value is answered once: the Idempotency-Key is
-    claimed for the caller before the rotation, so a resubmission under it answers the recorded response
-    without value, with Idempotency-Replay: true, and rotates nothing again. Journalled as key.rotated
-    with the key, the rotating key and previous_valid_until, never a value or a hash. While a grace is
-    open, the key's whoami serves rotation_grace_until and oml doctor prints key.rotation_grace_open
-    (ADR-0096 d13, the operator's decision of 2026-11-25). Since v0.8.5.
+    another person's key is access.not_found. A key a re-link paused (ADR-0097 S5) is rotated by its
+    linked person alone: any other caller, another admin person included, is access.verb_ceiling with
+    details.reason not_key_manager, and the rotation lifts the pause. The key keeps its id, name,
+    grants, denials, limits, links, crew and history; only its value changes. grace_seconds, 0 to 86400,
+    keeps the previous value authenticating until previous_valid_until; omitted or 0, it stops at once,
+    and a later rotation ends any earlier grace. A session key, a connector key (mint a new connect code
+    instead), a revoked key, a cut-off key and an expired key are request.validation with details.field
+    key and details.reason session_key, connector_key, revoked, cut_off or expired; rotated_at is the
+    key.rotated event's instant and previous_valid_until that instant plus the grace; a longer grace is
+    details.field /grace_seconds, details.reason grace_too_long. The value is answered once: the
+    Idempotency-Key is claimed for the caller before the rotation, so a resubmission under it answers
+    the recorded response without value, with Idempotency-Replay: true, and rotates nothing again.
+    Journalled as key.rotated with the key, the rotating key and previous_valid_until, never a value or
+    a hash. While a grace is open, the key's whoami serves rotation_grace_until and oml doctor prints
+    key.rotation_grace_open (ADR-0096 d13, the operator's decision of 2026-11-25). Since v0.8.5.
 
     Args:
         key (str): A key, by its id or its name, resolved server-side like every reference; a
@@ -191,19 +193,21 @@ def sync(
     (ADR-0070 d2). A caller that authenticated with a key's previous value, inside its grace, rotates
     nothing: access.verb_ceiling with details.reason previous_value, so whoever holds an old value
     cannot outlive its grace. Any other caller is access.verb_ceiling, and a person's session naming
-    another person's key is access.not_found. The key keeps its id, name, grants, denials, limits,
-    links, crew and history; only its value changes. grace_seconds, 0 to 86400, keeps the previous value
-    authenticating until previous_valid_until; omitted or 0, it stops at once, and a later rotation ends
-    any earlier grace. A session key, a connector key (mint a new connect code instead), a revoked key,
-    a cut-off key and an expired key are request.validation with details.field key and details.reason
-    session_key, connector_key, revoked, cut_off or expired; rotated_at is the key.rotated event's
-    instant and previous_valid_until that instant plus the grace; a longer grace is details.field
-    /grace_seconds, details.reason grace_too_long. The value is answered once: the Idempotency-Key is
-    claimed for the caller before the rotation, so a resubmission under it answers the recorded response
-    without value, with Idempotency-Replay: true, and rotates nothing again. Journalled as key.rotated
-    with the key, the rotating key and previous_valid_until, never a value or a hash. While a grace is
-    open, the key's whoami serves rotation_grace_until and oml doctor prints key.rotation_grace_open
-    (ADR-0096 d13, the operator's decision of 2026-11-25). Since v0.8.5.
+    another person's key is access.not_found. A key a re-link paused (ADR-0097 S5) is rotated by its
+    linked person alone: any other caller, another admin person included, is access.verb_ceiling with
+    details.reason not_key_manager, and the rotation lifts the pause. The key keeps its id, name,
+    grants, denials, limits, links, crew and history; only its value changes. grace_seconds, 0 to 86400,
+    keeps the previous value authenticating until previous_valid_until; omitted or 0, it stops at once,
+    and a later rotation ends any earlier grace. A session key, a connector key (mint a new connect code
+    instead), a revoked key, a cut-off key and an expired key are request.validation with details.field
+    key and details.reason session_key, connector_key, revoked, cut_off or expired; rotated_at is the
+    key.rotated event's instant and previous_valid_until that instant plus the grace; a longer grace is
+    details.field /grace_seconds, details.reason grace_too_long. The value is answered once: the
+    Idempotency-Key is claimed for the caller before the rotation, so a resubmission under it answers
+    the recorded response without value, with Idempotency-Replay: true, and rotates nothing again.
+    Journalled as key.rotated with the key, the rotating key and previous_valid_until, never a value or
+    a hash. While a grace is open, the key's whoami serves rotation_grace_until and oml doctor prints
+    key.rotation_grace_open (ADR-0096 d13, the operator's decision of 2026-11-25). Since v0.8.5.
 
     Args:
         key (str): A key, by its id or its name, resolved server-side like every reference; a
@@ -264,19 +268,21 @@ async def asyncio_detailed(
     (ADR-0070 d2). A caller that authenticated with a key's previous value, inside its grace, rotates
     nothing: access.verb_ceiling with details.reason previous_value, so whoever holds an old value
     cannot outlive its grace. Any other caller is access.verb_ceiling, and a person's session naming
-    another person's key is access.not_found. The key keeps its id, name, grants, denials, limits,
-    links, crew and history; only its value changes. grace_seconds, 0 to 86400, keeps the previous value
-    authenticating until previous_valid_until; omitted or 0, it stops at once, and a later rotation ends
-    any earlier grace. A session key, a connector key (mint a new connect code instead), a revoked key,
-    a cut-off key and an expired key are request.validation with details.field key and details.reason
-    session_key, connector_key, revoked, cut_off or expired; rotated_at is the key.rotated event's
-    instant and previous_valid_until that instant plus the grace; a longer grace is details.field
-    /grace_seconds, details.reason grace_too_long. The value is answered once: the Idempotency-Key is
-    claimed for the caller before the rotation, so a resubmission under it answers the recorded response
-    without value, with Idempotency-Replay: true, and rotates nothing again. Journalled as key.rotated
-    with the key, the rotating key and previous_valid_until, never a value or a hash. While a grace is
-    open, the key's whoami serves rotation_grace_until and oml doctor prints key.rotation_grace_open
-    (ADR-0096 d13, the operator's decision of 2026-11-25). Since v0.8.5.
+    another person's key is access.not_found. A key a re-link paused (ADR-0097 S5) is rotated by its
+    linked person alone: any other caller, another admin person included, is access.verb_ceiling with
+    details.reason not_key_manager, and the rotation lifts the pause. The key keeps its id, name,
+    grants, denials, limits, links, crew and history; only its value changes. grace_seconds, 0 to 86400,
+    keeps the previous value authenticating until previous_valid_until; omitted or 0, it stops at once,
+    and a later rotation ends any earlier grace. A session key, a connector key (mint a new connect code
+    instead), a revoked key, a cut-off key and an expired key are request.validation with details.field
+    key and details.reason session_key, connector_key, revoked, cut_off or expired; rotated_at is the
+    key.rotated event's instant and previous_valid_until that instant plus the grace; a longer grace is
+    details.field /grace_seconds, details.reason grace_too_long. The value is answered once: the
+    Idempotency-Key is claimed for the caller before the rotation, so a resubmission under it answers
+    the recorded response without value, with Idempotency-Replay: true, and rotates nothing again.
+    Journalled as key.rotated with the key, the rotating key and previous_valid_until, never a value or
+    a hash. While a grace is open, the key's whoami serves rotation_grace_until and oml doctor prints
+    key.rotation_grace_open (ADR-0096 d13, the operator's decision of 2026-11-25). Since v0.8.5.
 
     Args:
         key (str): A key, by its id or its name, resolved server-side like every reference; a
@@ -340,19 +346,21 @@ async def asyncio(
     (ADR-0070 d2). A caller that authenticated with a key's previous value, inside its grace, rotates
     nothing: access.verb_ceiling with details.reason previous_value, so whoever holds an old value
     cannot outlive its grace. Any other caller is access.verb_ceiling, and a person's session naming
-    another person's key is access.not_found. The key keeps its id, name, grants, denials, limits,
-    links, crew and history; only its value changes. grace_seconds, 0 to 86400, keeps the previous value
-    authenticating until previous_valid_until; omitted or 0, it stops at once, and a later rotation ends
-    any earlier grace. A session key, a connector key (mint a new connect code instead), a revoked key,
-    a cut-off key and an expired key are request.validation with details.field key and details.reason
-    session_key, connector_key, revoked, cut_off or expired; rotated_at is the key.rotated event's
-    instant and previous_valid_until that instant plus the grace; a longer grace is details.field
-    /grace_seconds, details.reason grace_too_long. The value is answered once: the Idempotency-Key is
-    claimed for the caller before the rotation, so a resubmission under it answers the recorded response
-    without value, with Idempotency-Replay: true, and rotates nothing again. Journalled as key.rotated
-    with the key, the rotating key and previous_valid_until, never a value or a hash. While a grace is
-    open, the key's whoami serves rotation_grace_until and oml doctor prints key.rotation_grace_open
-    (ADR-0096 d13, the operator's decision of 2026-11-25). Since v0.8.5.
+    another person's key is access.not_found. A key a re-link paused (ADR-0097 S5) is rotated by its
+    linked person alone: any other caller, another admin person included, is access.verb_ceiling with
+    details.reason not_key_manager, and the rotation lifts the pause. The key keeps its id, name,
+    grants, denials, limits, links, crew and history; only its value changes. grace_seconds, 0 to 86400,
+    keeps the previous value authenticating until previous_valid_until; omitted or 0, it stops at once,
+    and a later rotation ends any earlier grace. A session key, a connector key (mint a new connect code
+    instead), a revoked key, a cut-off key and an expired key are request.validation with details.field
+    key and details.reason session_key, connector_key, revoked, cut_off or expired; rotated_at is the
+    key.rotated event's instant and previous_valid_until that instant plus the grace; a longer grace is
+    details.field /grace_seconds, details.reason grace_too_long. The value is answered once: the
+    Idempotency-Key is claimed for the caller before the rotation, so a resubmission under it answers
+    the recorded response without value, with Idempotency-Replay: true, and rotates nothing again.
+    Journalled as key.rotated with the key, the rotating key and previous_valid_until, never a value or
+    a hash. While a grace is open, the key's whoami serves rotation_grace_until and oml doctor prints
+    key.rotation_grace_open (ADR-0096 d13, the operator's decision of 2026-11-25). Since v0.8.5.
 
     Args:
         key (str): A key, by its id or its name, resolved server-side like every reference; a

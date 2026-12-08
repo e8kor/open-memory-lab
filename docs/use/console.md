@@ -1,7 +1,7 @@
 ---
 status: Stable
-verified: 2026-11-25
-answers: "how a person works in the web console day to day: what To do lists and how an item is judged, how an admin fix is confirmed, a brief and a status proposal made, a key rotated, what the Memories page's Approved and Submitted views show, how a held write is withdrawn, and where skills, guardrails and documents are built"
+verified: 2026-12-08
+answers: "how a person works in the web console day to day: what To do lists and how an item is judged, how an admin fix is confirmed, a brief and a status proposal made, a key rotated, the keys a disabled person's account passes to this one, what the Memories page's Approved and Submitted views show, how a held write is withdrawn, and where skills, guardrails and documents are built"
 ---
 
 # Work in the web console
@@ -50,6 +50,18 @@ denying a reviewer person's key), or a key, grant or connect code a sole admin t
 this account's own root. Each row names what it tells about, the act, the admin person who took
 it and when. **Dismiss** removes it from To do; the journal keeps the notice and the act
 ([ADR-0097](../adr/ADR-0097-every-admin-act-is-one-journalled-record-narrowing-takes-effect-at-once-widening-waits-on-a-second-admin-person-and-every-admin-key-belongs-to-a-person.md) d20, d24).
+
+## Keys passed to this user
+
+When an admin disables a person and names this account the successor, To do's **Notices** lists a `relinked_keys` item. A successor
+who is not the acting admin first sees **Accept management of n keys from <person>**, with **Accept** and **Decline**; nothing
+passes until the accept. The Keys page then lists the keys under **Passed to this user**, each marked with the person it came from.
+
+- A **linked** key reads **Paused until rotated** and authenticates nothing. **Rotate** gives it a new value, which lifts the pause; **Revoke** ends it.
+- A key the departed person **issued** works on. The item says the previous person may still hold its value; **Keep** accepts it as it is, and **Revoke** ends it.
+
+The item stays in To do until each paused key is rotated or revoked and each other key is revoked or kept. No mail is sent. A key
+paused this way is rotated by this account alone: another admin person's rotation is refused `not_key_manager`.
 
 ## Imported versions and erased sources
 

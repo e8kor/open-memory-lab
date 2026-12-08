@@ -79,7 +79,8 @@ def sync_detailed(
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that
     counts as a person and is not the proposer's (review.ratifier_is_proposer). A proposal already
     ratified, or one the workspace does not hold, is access.not_found. Journals workspace.gates_set.
-    Since v0.9.0.
+    Since v0.9.0. A key that made the proposal never settles it, whatever person it counts as now:
+    access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -130,7 +131,8 @@ def sync(
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that
     counts as a person and is not the proposer's (review.ratifier_is_proposer). A proposal already
     ratified, or one the workspace does not hold, is access.not_found. Journals workspace.gates_set.
-    Since v0.9.0.
+    Since v0.9.0. A key that made the proposal never settles it, whatever person it counts as now:
+    access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -176,7 +178,8 @@ async def asyncio_detailed(
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that
     counts as a person and is not the proposer's (review.ratifier_is_proposer). A proposal already
     ratified, or one the workspace does not hold, is access.not_found. Journals workspace.gates_set.
-    Since v0.9.0.
+    Since v0.9.0. A key that made the proposal never settles it, whatever person it counts as now:
+    access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -225,7 +228,8 @@ async def asyncio(
      Requires: a person's key (used_by person) with reviewer effective access on the workspace that
     counts as a person and is not the proposer's (review.ratifier_is_proposer). A proposal already
     ratified, or one the workspace does not hold, is access.not_found. Journals workspace.gates_set.
-    Since v0.9.0.
+    Since v0.9.0. A key that made the proposal never settles it, whatever person it counts as now:
+    access.verb_ceiling with details.reason own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved

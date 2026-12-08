@@ -73,7 +73,9 @@ def sync_detailed(
     extends to transitions). A used_by: service key is refused with access.verb_ceiling before any
     lookup (ADR-0025 d1). A resubmission under the same Idempotency-Key answers the recorded
     ratification with Idempotency-Replay: true and ratifies nothing again; the same key on another
-    request is idempotency.digest_mismatch (ADR-0070 d3 layer 4; since v0.6.4).
+    request is idempotency.digest_mismatch (ADR-0070 d3 layer 4; since v0.6.4). A key that made the
+    proposal never settles it, whatever person it counts as now: access.verb_ceiling with details.reason
+    own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -119,7 +121,9 @@ def sync(
     extends to transitions). A used_by: service key is refused with access.verb_ceiling before any
     lookup (ADR-0025 d1). A resubmission under the same Idempotency-Key answers the recorded
     ratification with Idempotency-Replay: true and ratifies nothing again; the same key on another
-    request is idempotency.digest_mismatch (ADR-0070 d3 layer 4; since v0.6.4).
+    request is idempotency.digest_mismatch (ADR-0070 d3 layer 4; since v0.6.4). A key that made the
+    proposal never settles it, whatever person it counts as now: access.verb_ceiling with details.reason
+    own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -160,7 +164,9 @@ async def asyncio_detailed(
     extends to transitions). A used_by: service key is refused with access.verb_ceiling before any
     lookup (ADR-0025 d1). A resubmission under the same Idempotency-Key answers the recorded
     ratification with Idempotency-Replay: true and ratifies nothing again; the same key on another
-    request is idempotency.digest_mismatch (ADR-0070 d3 layer 4; since v0.6.4).
+    request is idempotency.digest_mismatch (ADR-0070 d3 layer 4; since v0.6.4). A key that made the
+    proposal never settles it, whatever person it counts as now: access.verb_ceiling with details.reason
+    own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved
@@ -204,7 +210,9 @@ async def asyncio(
     extends to transitions). A used_by: service key is refused with access.verb_ceiling before any
     lookup (ADR-0025 d1). A resubmission under the same Idempotency-Key answers the recorded
     ratification with Idempotency-Replay: true and ratifies nothing again; the same key on another
-    request is idempotency.digest_mismatch (ADR-0070 d3 layer 4; since v0.6.4).
+    request is idempotency.digest_mismatch (ADR-0070 d3 layer 4; since v0.6.4). A key that made the
+    proposal never settles it, whatever person it counts as now: access.verb_ceiling with details.reason
+    own_proposal (ADR-0097 S10; since v0.9.2).
 
     Args:
         workspace (str): A workspace, by its node id, its name or its qualified name. Resolved

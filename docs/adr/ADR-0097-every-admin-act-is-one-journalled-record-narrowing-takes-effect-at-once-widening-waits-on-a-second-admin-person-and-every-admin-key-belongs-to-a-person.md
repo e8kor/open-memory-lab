@@ -1543,7 +1543,7 @@ as autonomously as possible over this night"). It amends the build of answer 33 
   already reads says whether an act waits on this person as a reviewer, and adding one to
   `GET /v2/todo/counts` would move the same walk into the badge read that every page makes.
 
-## Amendment of 2026-12-05: a disabled person's linked keys pass to a successor (#603; decided by the operator on 2026-12-06)
+## Amendment of 2026-12-05: a disabled person's linked keys pass to a successor (#603; recommendations and 605-1, 605-6 decided by the operator on 2026-12-06, other review corrections for operator confirmation)
 
 The operator decided on 2026-12-05, answering N14 and N19 of ADR-0085 ("management should be
 passed to successor, for now, by default to admin"; the choice was *re-link + manage*). The
@@ -1557,11 +1557,11 @@ decision is **decided by the operator, 2026-12-05**:
 - Until the act takes effect, N14's and N19's refusals stay.
 
 Everything below the decision is this record's specification of it, written 2026-12-05 and
-**decided by the operator on 2026-12-06**, who accepted each recommendation listed under "Decided by
+**decided by the operator on 2026-12-06** as to the recommendations listed under "Decided by
 the operator on 2026-12-06" at the end of this amendment. It was revised on 2026-12-06 after the
 independent review of #605 (findings 605-1 to 605-17): the operator decided 605-1 and 605-6 that
-day (items 9 and 10 of that list), and the other findings are corrected in the text, within those
-decisions. S1(c) is a **reading** taken to close finding 605-11. ADR-0085 R8 records what the
+day (items 9 and 10 of that list); the other findings (605-7 to 605-17 here) are corrected in the
+text by the design lane and are **for operator confirmation**. S1(c) is a **reading** taken to close finding 605-11. ADR-0085 R8 records what the
 re-link changes on the read and review paths.
 
 - **S1 — The keys the act covers (605-1, decided by the operator, 2026-12-06; 605-11, reading).**
@@ -1845,6 +1845,12 @@ the review of #605 (items 9 and 10); the specification above takes each one.
     return to the restored admin person, a paused key is unpaused only if it was never rotated,
     and every step is journalled.
 
+Not decided by the operator, and **taken by the design lane, for operator confirmation**: the
+corrections 605-7 (the consent class at the acting admin person), 605-8 (widening to another
+person), 605-10 (the re-check where it takes effect), 605-15 (the pause), 605-16 (`own_proposal`
+and the refusals of S10) and 605-17 (the notice that stays until each paused key is rotated or
+revoked), each in the text of S4 to S10 above.
+
 ## Note of 2026-12-06: a deployment operator token for the journal-key routes (amends answer 13; ADR-0002 d7i; taken by the design lane, for operator confirmation)
 
 Written 2026-12-06 to close finding 605-5 of the review of #605. It amends answer 13 and changes who
@@ -1865,9 +1871,11 @@ list of `maintenance` routes is unchanged: a `maintenance` key reaches no journa
 ## Note of 2026-12-06: the re-link's build readings (#603; taken by the build lane, for operator confirmation)
 
 The build of the amendment of 2026-12-05 took the readings below where the specification is silent.
-Each is the conservative one and is **taken by the build lane, for operator confirmation**.
+Each is the conservative one and is **taken by the build lane, for operator confirmation**; the
+operator accepted B1 and B4 as built on 2026-12-08, and B2, B3, B5 to B9 and B11 still await
+confirmation. B10 was answered on 2026-12-08 (E6 below).
 
-- **B1 — One act name, its class read from its successor.** d2 gives an act whose class depends on
+- **B1 — One act name, its class read from its successor** (accepted as built by the operator, 2026-12-08). d2 gives an act whose class depends on
   its target two names (`revoke_key`, `revoke_admin_key`); S2 and S4 name one act, `relink_keys`,
   whose class depends on its successor. The build keeps the one name: the record's class is consent
   when `target.successor` is the actor person and widening otherwise, and the `class` column and
@@ -1878,7 +1886,7 @@ Each is the conservative one and is **taken by the build lane, for operator conf
 - **B3 — The successor does not confirm the admin step.** The second admin person who confirms is
   neither the actor nor the named successor, refused `own_act`: one admin alone does not choose the
   person a key acts as (S4), and an admin successor accepting and confirming would be one.
-- **B4 — A covered key makes the disable's reason required.** The re-link is consent or widening,
+- **B4 — A covered key makes the disable's reason required** (accepted as built by the operator, 2026-12-08). The re-link is consent or widening,
   both of which require a reason (d26), so a disable or a closed deletion of a person with a covered
   key without one is refused `AdminActReasonRequired` and journals neither act. The close route
   takes `reason` and `successor` for this.
@@ -1890,7 +1898,7 @@ Each is the conservative one and is **taken by the build lane, for operator conf
   waits; the notice the effect writes lists each key with its name, role, `used_by`, binding,
   kind (`linked` or `issued`) and whether it is paused. A key's grants and last authentication are
   not copied into the notice; the Keys page shows the key as it stands.
-- **B7 — Keep is an event per key.** Keep journals `notice.key_kept {notice_id, key_id}`, and the
+- **B7 — Keep is an event per key.** Keep journals `notice.key_kept {notice_id, key_id, kept_by}`, where `kept_by` names the person who kept it, and the
   notice is listed while a paused key it names is live and paused, or another key it names is live
   and not kept; it is never dismissed. A paused key is refused Keep, `paused_or_revoked`.
 - **B8 — The console counts after the post.** The disable form names the consequence in words and
@@ -1907,7 +1915,7 @@ Each is the conservative one and is **taken by the build lane, for operator conf
   the proposer person recorded at the proposal and admit it.
 - **B11 — S7's `changed_since`** is read as the key's re-link act being newer than the pending act;
   a re-link a reversal has cleared is not seen there.
-- **Not built: the enable form's re-link back (item 7).** The product has no route that enables a
+- **Not built here, built by the note of 2026-12-08 (#609): the enable form's re-link back (item 7); its test, `enabling_a_person_who_is_not_an_admin_leaves_the_relink_in_force`, is built there too.** The product has no route that enables a
   person who is not an admin; only a contest or a reversed settlement enables an admin person. The
   standalone act refuses a person who is not disabled, so a re-link back to an enabled person waits
   on that route. `enabling_a_person_who_is_not_an_admin_leaves_the_relink_in_force` is not built.
@@ -1930,7 +1938,10 @@ confirmation**.
   gives a person or a key access it does not hold now. The act is therefore widening: a second
   admin person who counts (d11) confirms it, it takes effect at once marked `sole_admin` in a
   `sole_admin` tenant (d10), it requires a reason except where it takes effect at once under
-  `sole_admin` (d26), and unconfirmed it expires as declined after seven days (d23). Declining an
+  `sole_admin` (d26), and unconfirmed it expires as declined after seven days (d23). The API and the
+  console take no reason in that one case; `oml web enable` always asks for one (`--reason` is
+  required when the command is parsed, as it is for `oml web disable`), the stricter side, so a
+  `sole_admin` enable through the CLI carries a reason the API would not have required. Declining an
   enable taken under `sole_admin` disables the person again, in the decline's commit, journalled
   `web.user_disabled` naming the decline's act (d10: a declined `sole_admin` act is revoked, which
   is narrowing). *Rejected:* narrowing, as d3 lists "lifting a denial" (decided 2026-11-27), which
