@@ -1633,3 +1633,57 @@ async fn a_marker_that_cannot_be_written_is_named_and_writes_stay_closed() {
     drop_db(&db).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// J6 (journal-8): a run that finds a break and deletes the checkpoint
+/// above it still writes the tenant's marker, so a database writer that
+/// puts the deleted row back, validly signed by the lead, does not reopen
+/// writes at the restart that trusts it.
+#[tokio::test]
+async fn a_restart_after_the_deleted_checkpoint_is_put_back_keeps_writes_closed_by_its_marker() {
+    let signing = key();
+    let Some((db, store, tenant)) = seeded(&signing, 2).await else {
+        return;
+    };
+    let dir = token_dir();
+    let started = start(&store, &signing, Some(&dir), None).await;
+    started.fork_check.as_ref().expect("the chain verifies");
+    let row = store
+        .journal_checkpoint(tenant)
+        .await
+        .expect("a read")
+        .expect("the start writes the row");
+    assert_eq!(tamper(&db, BREAK_SEQ_2, tenant).await, 1);
+    let done = run(
+        &started.router,
+        &deployment_token(&dir),
+        json!({ "full": true }),
+    )
+    .await;
+    assert_eq!(done["detail"], "chain_unverified", "{done}");
+    assert_eq!(done["checkpoint_invalidate_failed"], 0, "{done}");
+    assert_eq!(
+        store.journal_checkpoint(tenant).await.expect("a read"),
+        None,
+        "the delete above the break succeeds"
+    );
+    drop(started);
+    // A database writer puts the deleted row back.
+    store
+        .write_journal_checkpoint(&row, true)
+        .await
+        .expect("the row is put back");
+
+    let restarted = start(&store, &signing, Some(&dir), None).await;
+    let (ready, journal) = writes(&restarted.router, &dir).await;
+    assert_eq!(journal["writes_open"], false, "{journal}");
+    assert_eq!(journal["detail"], "chain_unverified", "{journal}");
+    assert_eq!(
+        ready["checks"]["journal_chain"], "chain_unverified",
+        "{ready}"
+    );
+    assert!(marker(&dir, tenant).exists(), "the run wrote the marker");
+    drop(restarted);
+    drop(store);
+    drop_db(&db).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

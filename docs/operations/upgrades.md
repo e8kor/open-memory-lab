@@ -155,7 +155,7 @@ run them on the host against `http://127.0.0.1:<port>` (ADR-0002, the note of 20
 
 ### Chain-unverified markers in `operator.token_dir`
 
-A check that finds a break and cannot delete the checkpoint above it now writes
+A check that finds a break now writes
 `<operator.token_dir>/<tenant id>.chain_unverified`, mode 0600, beside `deployment.token`. Every start reads these
 markers before it opens writes and keeps writes closed (`chain_unverified`) while any is present; a passing
 `oml doctor --journal-key --full` removes those of the tenants it verified, and the start after it opens writes. A

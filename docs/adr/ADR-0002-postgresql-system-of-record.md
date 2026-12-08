@@ -598,9 +598,11 @@ lane took the readings below, each **taken by the fix lane, for operator confirm
 - **J6 — A marker outside the database keeps writes closed across a restart (journal-6).** J3's
   state lived in process memory only: a crash, an OOM kill, a systemd restart, the deployer or a
   reboot erased it, and the next start trusted the surviving row and reopened writes over the
-  break; a database writer restoring a deleted row had the same effect. Now a check, at a start or
-  in a run on the running server, whose delete above a break still fails after its three tries
-  writes one marker for that tenant outside the database, `<operator.token_dir>/<tenant
+  break; a database writer restoring a deleted row had the same effect, even after a delete that
+  succeeded, since the deleted row is validly signed by the lead (journal-8). Now every check that
+  finds a break, at a start, in d7g's check before a rotation or in a run on the running server,
+  writes one marker for that tenant outside the database before it deletes the row above the
+  break, whether or not that delete then succeeds, `<operator.token_dir>/<tenant
   id>.chain_unverified`, mode 0600 in the 0700 directory beside `deployment.token`, holding the
   tenant id and the break's seq; the log names the tenant alone (`journal_unverified_marker_written`),
   never the path or the file's text.
@@ -619,7 +621,8 @@ lane took the readings below, each **taken by the fix lane, for operator confirm
     stays: the operator removes it by hand once the tenant's removal is known to be intended. The
     run reopens no writes: they reopen at the next start, which finds no marker, as d7j says.
   - **A marker that cannot be written** is logged `journal_unverified_marker_unwritten` (error,
-    the tenant and the I/O error's kind) and counted. Writes are closed already for the process,
+    the tenant and the I/O error's kind) and counted on the status route; one d7g's check could not
+    write is logged alone, since that start is refused and closed already. Writes are closed already for the process,
     by the break; the restart would forget it, so the operator does not restart, fixes
     `operator.token_dir`, and runs `oml doctor --journal-key --full` again.
   - **Doctor.** The status route's `checkpoints` gains `markers` (on disk now), `markers_unknown`

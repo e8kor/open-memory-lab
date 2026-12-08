@@ -24,8 +24,9 @@ class OperatorJournalKeyResponse200Checkpoints:
         write_failed (int):
         invalidate_failed (int): Rows at or above a break the start found that it could not delete (the note of
             2026-12-08 on ADR-0002, J3).
-        markers (int): Chain-unverified markers in operator.token_dir now: each keeps writes closed at every start until
-            a passing full run removes it (the note of 2026-12-08 on ADR-0002, J6).
+        markers (int): Chain-unverified markers in operator.token_dir now, one per tenant whose chain a check found
+            broken: each keeps writes closed at every start until a passing full run removes it (the note of 2026-12-08 on
+            ADR-0002, J6).
         markers_unknown (int): Of those, the markers naming no tenant this server holds, which no run removes (J6).
         markers_unread (bool): The markers could not be read, so writes stay closed (J6).
         marker_unwritten (int): Markers this process could not write: a restart would forget their break (J6).

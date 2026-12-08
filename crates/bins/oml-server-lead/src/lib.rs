@@ -1829,7 +1829,7 @@ pub async fn journal_key_at_start(
     tenants: &[Uuid],
     previous: Option<oml_app::app::PreviousJournalKey>,
 ) -> Result<(), (oml_app::app::JournalKeyRefusal, String)> {
-    journal_key_at_start_counted(store, signing_key, tenants, previous)
+    journal_key_at_start_counted(store, signing_key, tenants, previous, None)
         .await
         .0
 }
@@ -1838,12 +1838,15 @@ pub async fn journal_key_at_start(
 /// the journal-key status route (ADR-0002 d7i). A chain whose head the
 /// previous key signed is verified from its checkpoint under that key
 /// before its rotation is sealed (d7g, d7j), so a start after a pre-flight
-/// reads only what was written since.
+/// reads only what was written since. A break that check finds writes the
+/// tenant's chain-unverified marker under `markers`, the server's
+/// `operator.token_dir` (ADR-0002, the note of 2026-12-08, J6).
 pub async fn journal_key_at_start_counted(
     store: &PgStore,
     signing_key: &SigningKey,
     tenants: &[Uuid],
     previous: Option<oml_app::app::PreviousJournalKey>,
+    markers: Option<&std::path::Path>,
 ) -> (
     Result<(), (oml_app::app::JournalKeyRefusal, String)>,
     journal_verify::KeyChains,
@@ -1856,8 +1859,15 @@ pub async fn journal_key_at_start_counted(
     // writes none (B5 as the note of 2026-12-08, J4, amends it).
     let mut pending = Vec::new();
     for tenant_id in tenants {
-        let verified =
-            previous_chain_verified(store, signing_key, *tenant_id, previous, &mut pending).await;
+        let verified = previous_chain_verified(
+            store,
+            signing_key,
+            *tenant_id,
+            previous,
+            &mut pending,
+            markers,
+        )
+        .await;
         let outcome = match verified {
             Err(refusal) => Ok(Err(refusal)),
             Ok(verified) => {
@@ -1915,6 +1925,7 @@ async fn previous_chain_verified(
     tenant_id: Uuid,
     previous: Option<oml_app::app::PreviousJournalKey>,
     pending: &mut Vec<(oml_pg::JournalCheckpoint, bool)>,
+    markers: Option<&std::path::Path>,
 ) -> Result<Option<oml_app::domain::ChainHead>, oml_app::app::JournalKeyRefusal> {
     use oml_app::ed25519_dalek::Verifier as _;
     use oml_app::ports::JournalStore as _;
@@ -1945,7 +1956,8 @@ async fn previous_chain_verified(
     }
     let verifier =
         journal_verify::ChainVerifier::new(store, signing_key, Some(previous.public_key))
-            .deferring();
+            .deferring()
+            .markers(markers);
     let check = verifier
         .check_tenant(
             tenant_id,
@@ -2998,8 +3010,14 @@ pub async fn start_lead_hosted<F: DocumentFetcher + 'static>(
     // A chain whose head an earlier key signed gets its rotation before the
     // fork check reads it; one that cannot fails the check, named
     // (ADR-0002, the amendment of 2026-12-03, d7b to d7d).
-    let (journal_key, key_chains) =
-        journal_key_at_start_counted(store, &signing_key, &tenants, previous_key).await;
+    let (journal_key, key_chains) = journal_key_at_start_counted(
+        store,
+        &signing_key,
+        &tenants,
+        previous_key,
+        host.token_dir.as_deref(),
+    )
+    .await;
     // Every chain from its trusted checkpoint (ADR-0002 d7j). A start
     // refused journal_key_changed reads every chain whole here and writes
     // no checkpoint (B5, as J4 of the note of 2026-12-08 amends it).

@@ -321,7 +321,7 @@ fn marker_lines(checkpoints: &Value) -> Vec<String> {
     let markers = count("markers");
     if markers > 0 {
         lines.push(format!(
-            "critical journal.unverified_marker: {markers} chain-unverified markers in operator.token_dir: a check found a break whose checkpoint it could not delete, so every start keeps writes closed (chain_unverified); fix the database fault (read the lead log's journal_unverified_marker lines), restore from a backup taken before the break where oml audit verify-chain finds one, and run oml doctor --journal-key --full, whose pass removes them; writes reopen at the next start"
+            "critical journal.unverified_marker: {markers} chain-unverified markers in operator.token_dir: a check found a break, so every start keeps writes closed (chain_unverified); fix the database fault (read the lead log's journal_unverified_marker lines), restore from a backup taken before the break where oml audit verify-chain finds one, and run oml doctor --journal-key --full, whose pass removes them; writes reopen at the next start"
         ));
     }
     let unknown = count("markers_unknown");

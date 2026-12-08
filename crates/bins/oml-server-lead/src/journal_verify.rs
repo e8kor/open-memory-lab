@@ -142,8 +142,8 @@ pub struct TenantCheck {
     /// A break was found and the row at or above it could not be deleted
     /// (d7j): the next start would trust that row.
     pub invalidate_failed: bool,
-    /// The marker of a failed delete could not be written (J6): a restart
-    /// would forget the break.
+    /// The marker of a break the check found could not be written (J6): a
+    /// restart would forget the break.
     pub marker_unwritten: bool,
     /// The row a deferring check would write, and whether it replaces
     /// the stored one: the caller writes it with [`ChainVerifier::write`]
@@ -220,7 +220,8 @@ impl<'a> ChainVerifier<'a> {
     }
 
     /// Writes a tenant's chain-unverified marker under `dir`, the server's
-    /// `operator.token_dir`, when the delete above a break fails (J6).
+    /// `operator.token_dir`, at every break a check finds, before it deletes
+    /// the row above it (J6; journal-8).
     #[must_use]
     pub fn markers(mut self, dir: Option<&'a Path>) -> Self {
         self.markers = dir;
@@ -386,12 +387,13 @@ impl<'a> ChainVerifier<'a> {
         }
         if let Some(from) = delete_from {
             check.pending = None;
-            check.invalidate_failed = !self.invalidate(tenant, from).await;
-            if check.invalidate_failed
-                && let Some(dir) = self.markers
-            {
+            // The marker first, whatever the delete then does: a deleted
+            // row is validly signed, so a database writer could put it back
+            // and the next start would trust it (J6, journal-8).
+            if let Some(dir) = self.markers {
                 check.marker_unwritten = !mark(dir, tenant, from);
             }
+            check.invalidate_failed = !self.invalidate(tenant, from).await;
         }
         check.ms = started.elapsed().as_millis();
         tracing::info!(
@@ -683,8 +685,8 @@ pub fn marker_path(dir: &Path, tenant: Uuid) -> PathBuf {
     dir.join(format!("{tenant}{MARKER_SUFFIX}"))
 }
 
-/// Writes `tenant`'s chain-unverified marker under `dir`, for a break at
-/// `seq` whose checkpoint above it could not be deleted (J6): mode 0600 in
+/// Writes `tenant`'s chain-unverified marker under `dir`, for a break a
+/// check found at `seq` (J6; journal-8): mode 0600 in
 /// a 0700 directory, written beside its final name and renamed, so a start
 /// reads it whole or not at all. It holds the tenant id and the seq.
 ///
@@ -800,7 +802,7 @@ pub fn start_markers(dir: &Path, tenants: &[Uuid]) -> MarkerFinding {
                     event = "journal_unverified_marker",
                     tenant = %tenant,
                     known = tenants.contains(tenant),
-                    "a chain-unverified marker: a check found a break whose checkpoint it could not delete, so writes stay closed until a passing oml doctor --journal-key --full removes the marker (ADR-0002 d7j, J6)"
+                    "a chain-unverified marker: a check found a break, so writes stay closed until a passing oml doctor --journal-key --full removes the marker (ADR-0002 d7j, J6)"
                 );
             }
             if markers.unparsed > 0 {
