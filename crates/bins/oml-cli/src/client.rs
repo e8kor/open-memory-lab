@@ -96,6 +96,37 @@ impl Client {
         }
     }
 
+    /// The client of the deployment token's routes (ADR-0002 d7i; the
+    /// note of 2026-12-08 on ADR-0002, J5): it follows no redirect, so the
+    /// token reaches only the server named, and it refuses a server that is
+    /// not `https` unless its host is a loopback address, so the token never
+    /// crosses a network in clear.
+    ///
+    /// # Errors
+    ///
+    /// `insecure_server`: a plain `http` server that is not loopback, or a
+    /// URL with no `http` or `https` scheme; nothing is sent.
+    pub fn operator(server: String) -> Result<Self, CliError> {
+        let server = server.trim_end_matches('/').to_owned();
+        if !secure_or_loopback(&server) {
+            return Err(CliError::local(format!(
+                "insecure_server: {server} is neither https nor a loopback address, so the deployment token is not sent to it; name the server by its https URL, or run on its host against http://127.0.0.1:<port>"
+            )));
+        }
+        let timeout = Duration::from_secs(30);
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(timeout)
+            .timeout(timeout)
+            .user_agent(USER_AGENT)
+            .redirects(0)
+            .build();
+        Ok(Self {
+            agent,
+            server,
+            key: None,
+        })
+    }
+
     #[must_use]
     pub fn server(&self) -> &str {
         &self.server
@@ -322,7 +353,7 @@ impl Client {
             .agent
             .post(&format!("{}{path}", self.server))
             .set("OML-Operator-Token", token);
-        finish(request.send_json(body.clone()))
+        finish(no_redirect(request.send_json(body.clone()))?)
     }
 
     /// GET an operator route with `token` as its `OML-Operator-Token` and
@@ -333,7 +364,7 @@ impl Client {
             .agent
             .get(&format!("{}{path}", self.server))
             .set("OML-Operator-Token", token);
-        finish(request.call())
+        finish(no_redirect(request.call())?)
     }
 
     /// POST a JSON body under the key, with `idempotency_key` as its
@@ -487,6 +518,52 @@ fn waiting_within(
     }
 }
 
+/// An operator token's call answered with a redirect is refused: the token
+/// follows no redirect to another location (the note of 2026-12-08 on
+/// ADR-0002, J5). A client built by [`Client::operator`] follows none, so
+/// the answer is the server's own `3xx`.
+fn no_redirect(
+    result: Result<ureq::Response, ureq::Error>,
+) -> Result<Result<ureq::Response, ureq::Error>, CliError> {
+    if let Ok(response) = &result
+        && (300..400).contains(&response.status())
+    {
+        return Err(CliError::local(format!(
+            "the server answered a {} redirect{}; an operator token follows no redirect, so name the server's final URL",
+            response.status(),
+            response
+                .header("location")
+                .map(|l| format!(" to {l}"))
+                .unwrap_or_default()
+        )));
+    }
+    Ok(result)
+}
+
+/// Whether `server` is an `https` URL, or an `http` one whose host is a
+/// loopback address (`localhost`, `127.0.0.0/8`, `::1`).
+fn secure_or_loopback(server: &str) -> bool {
+    let Some((scheme, rest)) = server.split_once("://") else {
+        return false;
+    };
+    if scheme.eq_ignore_ascii_case("https") {
+        return true;
+    }
+    if !scheme.eq_ignore_ascii_case("http") {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = match host_port.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host_port.split(':').next().unwrap_or(""),
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 fn finish(result: Result<ureq::Response, ureq::Error>) -> Result<(u16, Value), CliError> {
     match result {
         Ok(response) => {
@@ -613,6 +690,35 @@ mod tests {
                 .expect("an answer");
         });
         assert_eq!(agent, format!("oml-cli/{version} hook/session-start"));
+    }
+
+    /// The note of 2026-12-08 on ADR-0002, J5: the deployment token's
+    /// client takes https anywhere and plain http on loopback alone; a host
+    /// that only starts like a loopback address is not one.
+    #[test]
+    fn the_operator_client_takes_https_or_a_loopback_host_alone() {
+        for ok in [
+            "https://oml.example.com",
+            "http://127.0.0.1:8080",
+            "http://127.1.2.3",
+            "http://localhost:8080/",
+            "http://[::1]:8080",
+        ] {
+            assert!(Client::operator(ok.to_owned()).is_ok(), "{ok}");
+        }
+        for refused in [
+            "http://oml.example.com",
+            "http://10.0.0.1:8080",
+            "http://127.0.0.1.example.com",
+            "http://localhost.example.com",
+            "ftp://127.0.0.1",
+            "127.0.0.1:8080",
+        ] {
+            let Err(CliError::Local(why)) = Client::operator(refused.to_owned()) else {
+                panic!("{refused} is refused");
+            };
+            assert!(why.starts_with("insecure_server"), "{why}");
+        }
     }
 }
 

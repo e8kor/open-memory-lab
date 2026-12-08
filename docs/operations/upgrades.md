@@ -151,8 +151,10 @@ Doctor lines: `admin.relink_pending`, `keys.disabled_person_unmanaged`, `keys.re
 
 `oml doctor --journal-key --rotation <file>`, run as root on the host, reads the deployment token, checks
 against the running server what the restart will (the previous key is the running key, the
-cross-signature names the new key, and every chain verifies), and writes each tenant's checkpoint, so
-the restart under the new key verifies only what was written since. `oml doctor --journal-key --full`
+cross-signature names the new key, and every chain verifies), so a break is found before the restart.
+The restart under the new key still verifies each chain whole before its rotation: a checkpoint the old
+key signed is trusted only below a rotation that retired it, and the chain holds none yet (ADR-0002, the
+note of 2026-12-08, J1). `oml doctor --journal-key --full`
 ignores every checkpoint and verifies each chain from its first event, at most once an hour
 (`journal.verify_rate_limited` otherwise). The full guide is
 [Rotate the journal key](runbooks.md#rotate-the-journal-key).

@@ -22,11 +22,14 @@ class OperatorJournalKeyResponse200Checkpoints:
             beyond_head, hash_mismatch.
         behind (int):
         write_failed (int):
+        invalidate_failed (int): Rows at or above a break the start found that it could not delete (the note of
+            2026-12-08 on ADR-0002, J3).
     """
 
     ignored: OperatorJournalKeyResponse200CheckpointsIgnored
     behind: int
     write_failed: int
+    invalidate_failed: int
 
     def to_dict(self) -> dict[str, Any]:
         ignored = self.ignored.to_dict()
@@ -35,6 +38,8 @@ class OperatorJournalKeyResponse200Checkpoints:
 
         write_failed = self.write_failed
 
+        invalidate_failed = self.invalidate_failed
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -42,6 +47,7 @@ class OperatorJournalKeyResponse200Checkpoints:
                 "ignored": ignored,
                 "behind": behind,
                 "write_failed": write_failed,
+                "invalidate_failed": invalidate_failed,
             }
         )
 
@@ -62,10 +68,13 @@ class OperatorJournalKeyResponse200Checkpoints:
 
         write_failed = d.pop("write_failed")
 
+        invalidate_failed = d.pop("invalidate_failed")
+
         operator_journal_key_response_200_checkpoints = cls(
             ignored=ignored,
             behind=behind,
             write_failed=write_failed,
+            invalidate_failed=invalidate_failed,
         )
 
         return operator_journal_key_response_200_checkpoints

@@ -492,6 +492,151 @@ async fn a_checkpoint_signed_by_the_previous_key_past_its_rotation_is_ignored() 
     drop_db(&db).await;
 }
 
+/// d7j (605-2, as the fix of 2026-12-08 reads it): on a chain that holds
+/// no rotation naming the previous key as old, as on every tenant created
+/// after the rotation, a row that key signed is ignored `retired_key`, and
+/// the chain is verified from seq 1.
+#[tokio::test]
+async fn a_previous_key_checkpoint_on_a_chain_created_after_the_rotation_is_ignored() {
+    let old = key();
+    let new = key();
+    // The tenant is created under the new key: its chain names no rotation.
+    let Some((db, store, tenant)) = seeded(&new, 1).await else {
+        return;
+    };
+    let at = head(&store, tenant).await;
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(cross_sign_rotation(&old, &new.verifying_key())),
+    };
+    let forged = ChainVerifier::new(&store, &old, None).checkpoint_row(&at, &names_map_digest());
+    store
+        .write_journal_checkpoint(&forged, true)
+        .await
+        .expect("the row is written");
+    let started = start(&store, &new, None, Some(previous)).await;
+    started.fork_check.as_ref().expect("the chain verifies");
+    let check = &started.journal_checks[0];
+    assert_eq!(check.checkpoint, CheckpointUse::Ignored("retired_key"));
+    assert_eq!(check.from_seq, 1, "verified in full: {check:?}");
+    drop(started);
+    drop(store);
+    drop_db(&db).await;
+}
+
+/// d7j (605-2, as the fix of 2026-12-08 reads it): the rotations are read
+/// by their `event_type` column, so a chain whose rotation row's column was
+/// edited reads as holding none; a row the previous key signed past that
+/// rotation is then ignored `retired_key` and the chain is verified from
+/// seq 1, never trusted for want of the rotation.
+#[tokio::test]
+async fn a_previous_key_checkpoint_past_a_rotation_whose_event_type_was_edited_is_ignored() {
+    let old = key();
+    let Some((db, store, tenant)) = seeded(&old, 1).await else {
+        return;
+    };
+    let new = key();
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(cross_sign_rotation(&old, &new.verifying_key())),
+    };
+    let rotated = start(&store, &new, None, Some(previous)).await;
+    rotated.fork_check.as_ref().expect("the rotation verifies");
+    drop(rotated);
+    let past = head(&store, tenant).await;
+    let by_old = ChainVerifier::new(&store, &old, None);
+    store
+        .write_journal_checkpoint(&by_old.checkpoint_row(&past, &names_map_digest()), true)
+        .await
+        .expect("the row is written");
+    assert_eq!(
+        tamper(
+            &db,
+            "UPDATE journal SET event_type = 'system.other' \
+             WHERE tenant_id = $1 AND event_type = 'system.signing_key_rotated'",
+            tenant,
+        )
+        .await,
+        1
+    );
+    let started = start(&store, &new, None, Some(previous)).await;
+    let check = &started.journal_checks[0];
+    assert_eq!(check.checkpoint, CheckpointUse::Ignored("retired_key"));
+    assert_eq!(check.from_seq, 1, "verified in full: {check:?}");
+    drop(started);
+    drop(store);
+    drop_db(&db).await;
+}
+
+/// d7j B5, as the note of 2026-12-08 (J4) amends it: a start refused
+/// `journal_key_changed` writes no checkpoint, though d7g's check verified
+/// a tenant before another failed; and it deletes the row at or above the
+/// break it found, which the next start would otherwise trust.
+#[tokio::test]
+async fn a_start_refused_journal_key_changed_writes_no_checkpoint_and_deletes_the_row_above_its_break()
+ {
+    let old = key();
+    let Some((db, store, one)) = seeded(&old, 1).await else {
+        return;
+    };
+    let other = oml_server_lead::lead_app(&store, old.clone())
+        .bootstrap_tenant(&oml_app::types::BootstrapRequest {
+            tenant_name: oml_app::domain::name::Name::parse("second-tenant").expect("a name"),
+            admin_key_name: oml_app::domain::name::Name::parse("root-admin").expect("a name"),
+            admin_principal: "platform/second".to_owned(),
+        })
+        .await
+        .expect("a second tenant")
+        .tenant_id;
+    let started = start(&store, &old, None, None).await;
+    started.fork_check.as_ref().expect("both chains verify");
+    drop(started);
+    // One tenant verifies, the other is broken below its row.
+    let (good, broken) = (one, other);
+    assert_eq!(
+        tamper(
+            &db,
+            "DELETE FROM journal_verified WHERE tenant_id = $1",
+            good
+        )
+        .await,
+        1
+    );
+    assert!(
+        store
+            .journal_checkpoint(broken)
+            .await
+            .expect("a read")
+            .is_some()
+    );
+    assert_eq!(tamper(&db, BREAK_SEQ_2, broken).await, 1);
+
+    let new = key();
+    let previous = oml_app::app::PreviousJournalKey {
+        public_key: old.verifying_key(),
+        cross_sig: Some(cross_sign_rotation(&old, &new.verifying_key())),
+    };
+    let refused = start(&store, &new, None, Some(previous)).await;
+    let failure = refused
+        .fork_check
+        .as_ref()
+        .expect_err("the start is refused");
+    assert!(failure.contains("journal_key_changed"), "{failure}");
+    drop(refused);
+    assert_eq!(
+        store.journal_checkpoint(good).await.expect("a read"),
+        None,
+        "the refused start writes no row"
+    );
+    assert_eq!(
+        store.journal_checkpoint(broken).await.expect("a read"),
+        None,
+        "the row above the break is deleted"
+    );
+    drop(store);
+    drop_db(&db).await;
+}
+
 /// d7j: a row whose `head_hash` is not the stored event's at its seq,
 /// recomputed from its bytes, is ignored `hash_mismatch`; so is one past
 /// the head, `beyond_head`.
@@ -1058,6 +1203,191 @@ async fn a_run_on_the_running_server_that_finds_a_failing_event_closes_writes() 
     assert_eq!(
         headers["oml-writes-closed"], "fork_check_failed; detail=chain_unverified",
         "the one writes-open state names the run's detail"
+    );
+    drop(store);
+    drop_db(&db).await;
+}
+
+/// The run's state and the status route's `writes_open`, read together.
+async fn run_and_writes(router: &Router, token: &str, run_id: &str) -> (Value, Value) {
+    let (_, _, run) = send(
+        router,
+        "GET",
+        &format!("/v2/operator/journal-key/verify/{run_id}"),
+        &[("oml-operator-token", token)],
+        None,
+    )
+    .await;
+    let (_, _, status) = send(
+        router,
+        "GET",
+        "/v2/operator/journal-key",
+        &[("oml-operator-token", token)],
+        None,
+    )
+    .await;
+    (run, status)
+}
+
+/// d7j (605-4, journal-2): a run closes writes at the moment it finds a
+/// failing event, before it checks the tenants after it: with the first of
+/// two tenants broken and the second's check held, writes are closed while
+/// the run is still running.
+#[tokio::test]
+async fn a_run_closes_writes_at_the_break_before_it_checks_the_next_tenant() {
+    let signing = key();
+    let Some((db, store, one)) = seeded(&signing, 1).await else {
+        return;
+    };
+    let other = oml_server_lead::lead_app(&store, signing.clone())
+        .bootstrap_tenant(&oml_app::types::BootstrapRequest {
+            tenant_name: oml_app::domain::name::Name::parse("second-tenant").expect("a name"),
+            admin_key_name: oml_app::domain::name::Name::parse("root-admin").expect("a name"),
+            admin_principal: "platform/second".to_owned(),
+        })
+        .await
+        .expect("a second tenant")
+        .tenant_id;
+    // Both rows written, then the chain checked first (by id) broken.
+    let started = start(&store, &signing, None, None).await;
+    started.fork_check.as_ref().expect("both chains verify");
+    drop(started);
+    let (first, second) = if one < other {
+        (one, other)
+    } else {
+        (other, one)
+    };
+    assert_eq!(tamper(&db, BREAK_SEQ_2, first).await, 1);
+
+    // The second tenant's row is locked, so its check waits at its write.
+    let (head, _) = base_url()
+        .rsplit_once('/')
+        .map(|(h, p)| (h.to_owned(), p.to_owned()))
+        .expect("DATABASE_URL names a database path");
+    let mut holder = PgConnection::connect(&format!("{head}/{db}"))
+        .await
+        .expect("the superuser connects");
+    holder.execute("BEGIN").await.expect("begin");
+    sqlx::query("SELECT 1 FROM journal_verified WHERE tenant_id = $1 FOR UPDATE")
+        .bind(second)
+        .execute(&mut holder)
+        .await
+        .expect("the second tenant's row is held");
+
+    let router = routed(&store, &signing, true, "omlop_deployment");
+    let (status, _, started) = send(
+        &router,
+        "POST",
+        "/v2/operator/journal-key/verify",
+        &[("oml-operator-token", "omlop_deployment")],
+        Some(json!({ "full": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let run_id = started["run_id"].as_str().expect("a run id").to_owned();
+    let mut seen = (Value::Null, Value::Null);
+    for _ in 0..100 {
+        seen = run_and_writes(&router, "omlop_deployment", &run_id).await;
+        if seen.1["writes_open"] == false {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let (run_now, status_now) = seen;
+    assert_eq!(
+        run_now["state"], "running",
+        "the second tenant's check is still held: {run_now}"
+    );
+    assert_eq!(
+        status_now["writes_open"], false,
+        "writes close at the break, before the next tenant: {status_now}"
+    );
+    assert_eq!(status_now["detail"], "chain_unverified", "{status_now}");
+
+    holder.execute("COMMIT").await.expect("the hold ends");
+    let done = finished_run(&router, "omlop_deployment", &run_id).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert_eq!(done["detail"], "chain_unverified", "{done}");
+    drop(store);
+    drop_db(&db).await;
+}
+
+/// d7j (605-4, journal-3): a check that cannot delete the row above a break
+/// it found says so: the run answers `checkpoint_invalidate_failed`, writes
+/// stay closed, and the row it could not delete is the one the doctor's
+/// critical line warns the next start would trust.
+#[tokio::test]
+async fn a_run_whose_delete_above_the_break_fails_keeps_writes_closed_and_names_it() {
+    let signing = key();
+    let Some((db, store, tenant)) = seeded(&signing, 2).await else {
+        return;
+    };
+    let started = start(&store, &signing, None, None).await;
+    started.fork_check.as_ref().expect("the chain verifies");
+    drop(started);
+    let row = store
+        .journal_checkpoint(tenant)
+        .await
+        .expect("a read")
+        .expect("the start writes the row");
+    assert_eq!(tamper(&db, BREAK_SEQ_2, tenant).await, 1);
+    // Every delete of a checkpoint fails, as a lock timeout or a dropped
+    // connection would fail it.
+    let (head, _) = base_url()
+        .rsplit_once('/')
+        .map(|(h, p)| (h.to_owned(), p.to_owned()))
+        .expect("DATABASE_URL names a database path");
+    let mut superuser = PgConnection::connect(&format!("{head}/{db}"))
+        .await
+        .expect("the superuser connects");
+    superuser
+        .execute(
+            "CREATE FUNCTION refuse_checkpoint_delete() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RAISE EXCEPTION 'test: the delete fails'; END $$; \
+             CREATE TRIGGER refuse_checkpoint_delete BEFORE DELETE ON journal_verified \
+             FOR EACH ROW EXECUTE FUNCTION refuse_checkpoint_delete()",
+        )
+        .await
+        .expect("the delete is made to fail");
+    superuser.close().await.expect("close");
+
+    let keys = KeySet::new(vec![signing.verifying_key()]);
+    let check = ChainVerifier::new(&store, &signing, None)
+        .check_tenant(tenant, &keys, true, None)
+        .await;
+    assert!(
+        matches!(check.result, Err(ChainFailure::Break { seq: 2, .. })),
+        "{:?}",
+        check.result
+    );
+    assert!(check.invalidate_failed, "the check names the failed delete");
+
+    let router = routed(&store, &signing, true, "omlop_deployment");
+    let done = run(&router, "omlop_deployment", json!({ "full": true })).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert_eq!(done["detail"], "chain_unverified", "{done}");
+    assert_eq!(done["checkpoint_invalidate_failed"], 1, "{done}");
+    let (_, _, status) = send(
+        &router,
+        "GET",
+        "/v2/operator/journal-key",
+        &[("oml-operator-token", "omlop_deployment")],
+        None,
+    )
+    .await;
+    assert_eq!(status["writes_open"], false, "{status}");
+    assert_eq!(
+        status["last_run"]["checkpoint_invalidate_failed"], 1,
+        "{status}"
+    );
+    assert_eq!(
+        store
+            .journal_checkpoint(tenant)
+            .await
+            .expect("a read")
+            .map(|r| r.seq),
+        Some(row.seq),
+        "the row the delete could not remove"
     );
     drop(store);
     drop_db(&db).await;

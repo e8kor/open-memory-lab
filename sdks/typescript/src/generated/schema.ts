@@ -2489,7 +2489,7 @@ export interface paths {
         put?: never;
         /**
          * The operator, from the host, starts a check of every tenant's chain under the journal key in force, the pre-flight of a key rotation.
-         * @description Authenticated by the deployment token of this start alone, sent as OML-Operator-Token: at each start the server writes it to <operator.token_dir>/deployment.token, mode 0600, beside the tenants' operator tokens, and oml doctor --journal-key, run as root on the host, reads it (ADR-0002 d7i; the note of 2026-12-06 on ADR-0097 answer 13). Every bearer key, maintenance and admin keys included, and every tenant's operator token are refused access.verb_ceiling with details.reason deployment_token_only; no token, auth.missing; a start that wrote no deployment token admits no caller, auth.invalid with details.reason deployment_token_unwritten. Not an admin act: it seals nothing on any chain, journals nothing, and runs while writes are closed. The run verifies every tenant's chain from its verification checkpoint to its head under the key in force at each seq, and writes each verified tenant's checkpoint, signed by the running key (d7j); full ignores every checkpoint and verifies each chain from seq 1. With rotation, the running lead first checks what the restart will: previous_public_key is its own key, else the run fails previous_key_mismatch; the cross-signature verifies under it over the new key's rotation message, else cross_sig_invalid; the new key is not its own, else same_key; a chain that does not verify fails it previous_chain_unverified. A run that finds an event that does not verify deletes that tenant's checkpoint at or above it and closes writes through the one writes-open state, detail chain_unverified, until a start whose check passes. One run at a time per deployment: a second is refused journal.verify_running (409, retryable). A full run starts at most once an hour per process, a placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
+         * @description Authenticated by the deployment token of this start alone, sent as OML-Operator-Token: at each start the server writes it to <operator.token_dir>/deployment.token, mode 0600, beside the tenants' operator tokens, and oml doctor --journal-key, run as root on the host, reads it (ADR-0002 d7i; the note of 2026-12-06 on ADR-0097 answer 13). Every bearer key, maintenance and admin keys included, and every tenant's operator token are refused access.verb_ceiling with details.reason deployment_token_only; no token, auth.missing; a start that wrote no deployment token admits no caller, auth.invalid with details.reason deployment_token_unwritten. Not an admin act: it seals nothing on any chain, journals nothing, and runs while writes are closed. The run verifies every tenant's chain from its verification checkpoint to its head under the key in force at each seq, and writes each verified tenant's checkpoint, signed by the running key (d7j); full ignores every checkpoint and verifies each chain from seq 1. With rotation, the running lead first checks what the restart will: previous_public_key is its own key, else the run fails previous_key_mismatch; the cross-signature verifies under it over the new key's rotation message, else cross_sig_invalid; the new key is not its own, else same_key; a chain that does not verify fails it previous_chain_unverified. A run that finds an event that does not verify closes writes at once through the one writes-open state, detail chain_unverified, until a start whose check passes, before it checks the next tenant, and deletes that tenant's checkpoint at or above it; a delete that fails three times is counted in checkpoint_invalidate_failed (the note of 2026-12-08, J2, J3). One run at a time per deployment: a second is refused journal.verify_running (409, retryable). A full run starts at most once an hour per process, a placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
          */
         post: operations["operatorJournalKeyVerify"];
         delete?: never;
@@ -2527,7 +2527,7 @@ export interface paths {
         };
         /**
          * The journal key in force, whether writes are open, and what the start found of each chain.
-         * @description Authenticated as operatorJournalKeyVerify is, by the deployment token alone (ADR-0002 d7i). chains counts the tenants whose chain head was the lead's key's at the start (current), those rotated at it (rotated_at_start), and those it refused (refused). detail names why writes are closed: chain_unverified (a run found an event that does not verify, d7j) or the start's journal key refusal, or null. checkpoints are the start's: rows ignored by reason, the most events any chain held past its checkpoint (behind), and rows that could not be written (write_failed); last_run is the latest run. oml doctor --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it. Since v0.9.2.
+         * @description Authenticated as operatorJournalKeyVerify is, by the deployment token alone (ADR-0002 d7i). chains counts the tenants whose chain head was the lead's key's at the start (current), those rotated at it (rotated_at_start), and those it refused (refused). detail names why writes are closed: chain_unverified (a run found an event that does not verify, d7j) or the start's journal key refusal, or null. checkpoints are the start's: rows ignored by reason, the most events any chain held past its checkpoint (behind), rows that could not be written (write_failed), and rows above a break that could not be deleted (invalidate_failed); last_run is the latest run. oml doctor --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_invalidate_failed, journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it. Since v0.9.2.
          */
         get: operations["operatorJournalKey"];
         put?: never;
@@ -6139,7 +6139,7 @@ export interface components {
             /** @description The last failed delivery's reason, naming the SMTP stage and code and never an address. Since v0.8.6. */
             mail_last_failure?: string | null;
         };
-        /** @description One journal check (ADR-0002 d7i): its state, whether it ignored every checkpoint (full) and checked a rotation, the chains it will verify and has, and the events verified. detail names why a failed run failed: previous_key_mismatch, cross_sig_invalid, same_key, previous_chain_unverified, chain_unverified or journal_unread. Since v0.9.2. */
+        /** @description One journal check (ADR-0002 d7i): its state, whether it ignored every checkpoint (full) and checked a rotation, the chains it will verify and has, the events verified, and the checkpoints at or above a break it found that it could not delete (checkpoint_invalidate_failed, the note of 2026-12-08, J3), which the next start would trust. detail names why a failed run failed: previous_key_mismatch, cross_sig_invalid, same_key, previous_chain_unverified, chain_unverified or journal_unread. Since v0.9.2. */
         JournalKeyRun: {
             /** Format: uuid */
             run_id: string;
@@ -6152,6 +6152,7 @@ export interface components {
                 verified: number;
             };
             events_verified: number;
+            checkpoint_invalidate_failed: number;
             detail: string | null;
         };
         /** @description The build that answered (http-api.md "Health"). Times are UTC, YYYY-MM-DDTHH:MM:SSZ; a field nothing could supply is the string unknown. */
@@ -13441,6 +13442,8 @@ export interface operations {
                             };
                             behind: number;
                             write_failed: number;
+                            /** @description Rows at or above a break the start found that it could not delete (the note of 2026-12-08 on ADR-0002, J3). */
+                            invalidate_failed: number;
                         };
                         last_run: components["schemas"]["JournalKeyRun"] | null;
                     };

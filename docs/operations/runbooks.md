@@ -242,8 +242,11 @@ key take over each chain; a rotation without it stops the server at start (`jour
    ```
 
    It asks the running server to verify every tenant's chain, checks that the previous key is the running key,
-   that the cross-signature names the new key and that the new key is another key, and writes each tenant's checkpoint so
-   the restart verifies only what was written since. Add `--full` to ignore every checkpoint; the server allows one such run an hour.
+   that the cross-signature names the new key and that the new key is another key, so a break is found before the restart.
+   The restart still verifies each chain whole before its rotation: a checkpoint the old key signed is trusted only below
+   a rotation that retired it, and the chain holds none yet (ADR-0002, the note of 2026-12-08, J1). Add `--full` to ignore
+   every checkpoint; the server allows one such run an hour. The server must be named by its `https` URL, or by a loopback
+   address on its host: the check refuses any other (`insecure_server`) and follows no redirect.
 4. **Restart.** Each chain whose last event the old key signed gets `system.signing_key_rotated`, signed by the new key,
    before anything else is written on it. `oml doctor` shows no `journal.key_changed` line when it worked.
 

@@ -261,6 +261,13 @@ pub fn journal_lines(status: &Value, run: &Value, rotation: bool) -> (Vec<String
                 .to_owned(),
         );
     }
+    let invalidate_failed = run["checkpoint_invalidate_failed"].as_u64().unwrap_or(0)
+        + checkpoints_invalidate_failed(status);
+    if invalidate_failed > 0 {
+        lines.push(format!(
+            "critical journal.checkpoint_invalidate_failed: {invalidate_failed} checkpoints above a failing event could not be deleted, so the next start would trust them and skip the break; do not restart: fix the database fault (read the lead log's journal_checkpoint_invalidate_failed lines) and run oml doctor --journal-key --full again, which deletes them"
+        ));
+    }
     let refused = status["chains"]["refused"].as_u64().unwrap_or(0);
     lines.push(format!(
         "{} journal.key: {} ({}), writes {}, chains {} current, {} rotated at start, {} refused",
@@ -296,8 +303,16 @@ pub fn journal_lines(status: &Value, run: &Value, rotation: bool) -> (Vec<String
             "warn journal.checkpoint_write_failed: {write_failed} checkpoints could not be written at the last start; the next start verifies more (read the start log's journal_checkpoint_write_failed lines)"
         ));
     }
-    let ok = passed && (rotation || (writes_open && refused == 0));
+    let ok = passed && invalidate_failed == 0 && (rotation || (writes_open && refused == 0));
     (lines, ok)
+}
+
+/// The start's rows above a break it could not delete, from the status
+/// route's `checkpoints` (ADR-0002, the note of 2026-12-08, J3).
+fn checkpoints_invalidate_failed(status: &Value) -> u64 {
+    status["checkpoints"]["invalidate_failed"]
+        .as_u64()
+        .unwrap_or(0)
 }
 
 /// The pre-flight: one run, polled once a second, then the journal lines;
@@ -413,5 +428,43 @@ mod tests {
         let stray = format!("{}\nSOMETHING_ELSE=1\n", comment());
         let refused = parse_rotation("r.env", &stray).expect_err("a stray line");
         assert!(format!("{refused:?}").contains("line 2"), "{refused:?}");
+    }
+
+    /// ADR-0002 d7j (journal-3): a run that could not delete the row above
+    /// a break it found prints a critical line that says the next start
+    /// would trust that row, and the doctor fails; so does a start that
+    /// could not.
+    #[test]
+    fn the_doctor_names_a_checkpoint_the_run_could_not_invalidate_as_critical() {
+        let status = json!({
+            "writes_open": false, "detail": "chain_unverified", "key_id": "k",
+            "public_key": "p", "chains": {"current": 1, "rotated_at_start": 0, "refused": 0},
+            "checkpoints": {"ignored": {}, "behind": 0, "write_failed": 0, "invalidate_failed": 0},
+        });
+        let run = json!({
+            "state": "failed", "detail": "chain_unverified",
+            "chains": {"total": 1, "verified": 0}, "events_verified": 0,
+            "checkpoint_invalidate_failed": 1,
+        });
+        let (lines, ok) = journal_lines(&status, &run, false);
+        assert!(!ok);
+        let line = lines
+            .iter()
+            .find(|l| l.starts_with("critical journal.checkpoint_invalidate_failed"))
+            .unwrap_or_else(|| panic!("no critical line: {lines:?}"));
+        assert!(line.contains("do not restart"), "{line}");
+
+        let mut at_start = status.clone();
+        at_start["checkpoints"]["invalidate_failed"] = json!(1);
+        let passed = json!({
+            "state": "passed", "chains": {"total": 1, "verified": 1}, "events_verified": 0,
+        });
+        let (lines, _) = journal_lines(&at_start, &passed, false);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("critical journal.checkpoint_invalidate_failed")),
+            "{lines:?}"
+        );
     }
 }

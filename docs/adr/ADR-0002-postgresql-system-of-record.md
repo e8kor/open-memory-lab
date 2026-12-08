@@ -285,7 +285,9 @@ operator's six decisions below are the only part decided.
     key is not its own, else `same_key`; and every tenant's chain verifies from its checkpoint
     (d7j) to its head under the key in force, else `previous_chain_unverified`. Each tenant it
     verifies gets its checkpoint written, signed by the running key, so the restart verifies only
-    what was written after the pre-flight.
+    what was written after the pre-flight. (*The note of 2026-12-08, J1:* the restart no longer
+    trusts those rows, which the old key signed on chains that hold no rotation yet, and verifies
+    each chain whole before its rotation.)
   - **After the restart, against the rehearsal.** With no `--rotation`, the run verifies every
     chain under the key in force, and `GET /v2/operator/journal-key` answers `{key_id,
     public_key, writes_open, chains: {current, rotated_at_start, refused}, detail}`. The doctor
@@ -323,8 +325,10 @@ operator's six decisions below are the only part decided.
   - **How it is trusted (605-2, 605-12).** A start uses a row only when all three hold:
     - its `sig` verifies under the lead's key, at any `seq`; or under the configured
       `journal.previous_public_key`, and then only when `seq` is below the seq of the tenant's
-      `system.signing_key_rotated` that names that key as old, or when the chain holds no such
-      rotation yet. A retired key vouches for nothing it did not sign;
+      `system.signing_key_rotated` that names that key as old, and the stored event at `seq`
+      verifies under that key; a chain that holds no such rotation trusts no row that key signed
+      (the note of 2026-12-08, J1, which withdraws "or when the chain holds no such rotation
+      yet"). A retired key vouches for nothing it did not sign;
     - its `seq` is at most the stored head's;
     - the stored event at `seq` hashes to `head_hash`, recomputed from its bytes.
 
@@ -490,7 +494,8 @@ each **taken by the build lane, for operator confirmation**.
   mixes keys at the checkpoint with no rotation between still fails (d7a).
 - **B5 — A start refused `journal_key_changed` touches no checkpoint.** It reads every chain whole,
   as before d7j, and neither writes nor deletes a row, so the rows a pre-flight wrote under the
-  previous key still serve the start that has the settings.
+  previous key still serve the start that has the settings. *Amended by J4 of the note of 2026-12-08:* such a start
+  writes no row, and deletes only a row at or above a break it found.
 - **B6 — The journal-key routes' refusals.** A request that sends any `Authorization` header, a
   key sent beside the deployment token included, or a tenant's operator token, is
   `access.verb_ceiling` with `details.reason` `deployment_token_only`; no token is `auth.missing`;
@@ -539,3 +544,48 @@ The build of d7h and d7k (#604) took these readings where the text is silent:
 5. **One table.** The six sentences live in `oml-page`, which the lead and `oml-web` link, so
    the error and the banner cannot differ. `oml-cli`, whose default dependency tree is held
    fixed, keeps its own copy, and a test holds it equal to `oml-page`'s.
+
+#### Note of 2026-12-08: the review of #594, journal-1 to journal-5 (taken by the fix lane, for operator confirmation)
+
+An independent review of #594 found five defects in the build of d7i and d7j. The fix lane (#611)
+took the readings below, each **taken by the fix lane, for operator confirmation**.
+
+- **J1 — A previous-key row is trusted only below the rotation that retired its key (journal-1).**
+  It amends d7j's first trust check. A row whose `sig` verifies under
+  `journal.previous_public_key` is used only when all three hold: the chain holds a
+  `system.signing_key_rotated` naming that key as old, the row's `seq` is below that rotation's,
+  and the stored event at the row's `seq` verifies under the previous key. The words "or when the
+  chain holds no such rotation yet" are withdrawn: a tenant created after the rotation holds no
+  such rotation, and an edited `event_type` column hides one from the rotations index (B3), so the
+  absence of a rotation proves nothing, and a holder of the retired key could vouch for a chain it
+  never signed. A row on a chain with no such rotation is ignored `retired_key`.
+  *Cost:* d7g's check before a rotation, at the restart after a pre-flight, finds the pre-flight's
+  rows signed by the old key on chains that hold no rotation yet, so it ignores them and verifies
+  each chain whole; decision 4's saving at that restart is lost, though the pre-flight still finds
+  a break before the restart. *Alternative, not taken:* trust such a row in d7g's check alone,
+  where the head verifies under the previous key and the cross-signature names the lead. A holder
+  of the retired key can re-sign a post-rotation tenant's tail and head with it, which makes d7g's
+  check run, and from such a row it would verify only the re-signed tail.
+- **J2 — A run closes writes at the finding (journal-2).** The running server's run closes writes
+  through d7f's one state the moment a tenant's check finds a failing event, before it deletes the
+  row above the break and before it checks the next tenant, so the lead signs nothing on top of a
+  chain it knows fails while the rest of the run goes on.
+- **J3 — "In the same transaction as the finding" (journal-3).** The finding is made in memory
+  over reads that span many transactions, so there is no transaction to share. The delete runs at
+  the finding, before the check returns, and is tried three times. A delete that still fails logs
+  `journal_checkpoint_invalidate_failed` (error) naming the tenant and seq; the check's failure
+  stands and writes stay closed; the run answers `checkpoint_invalidate_failed` with the count, and
+  the status route's `checkpoints.invalidate_failed` gives the start's. The doctor prints
+  `journal.checkpoint_invalidate_failed` as `critical`: the row above the break survives, so the
+  next start would trust it and skip the break; the operator does not restart, fixes the database
+  fault, and runs `oml doctor --journal-key --full` again, which deletes it.
+- **J4 — B5 amended (journal-4).** Deferring every effect of d7g's check is unsafe: a row kept at
+  or above a break that check found would be trusted by the next start with the same settings,
+  which would then skip the break. So the check's writes wait until the start's refusal is known,
+  and a refused start writes none; its deletes do not wait. B5 now reads: a start refused
+  `journal_key_changed` writes no checkpoint, and deletes only a row at or above a break it found
+  (d7j).
+- **J5 — The doctor's token goes only to the server named (journal-5).** `oml doctor
+  --journal-key` refuses, before any call, a server URL that is not `https` unless its host is a
+  loopback address (`localhost`, `127.0.0.0/8`, `::1`), naming `insecure_server`; and it follows no
+  redirect: a `3xx` answer is refused naming the redirect, and the host it names is never called.
