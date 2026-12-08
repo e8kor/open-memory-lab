@@ -201,7 +201,7 @@ overnight, for operator confirmation**.
     leaves the new key's signature on the forged head and an extra event in the state an operator
     restores from.
 
-### Note of 2026-12-05: the rotation is made, checked and explained in four pieces (#604; decided by the operator on 2026-12-06)
+### Note of 2026-12-05: the rotation is made, checked and explained in four pieces (#604; recommendations decided by the operator on 2026-12-06, review corrections for operator confirmation)
 
 The operator answered N20 and N21 on 2026-12-05 by asking that the rotation be performant and
 easy to run, and chose all four pieces: a CLI helper that makes the cross-signature, so the old key
@@ -212,7 +212,9 @@ same remedy text in API errors. That choice is **decided by the operator, 2026-1
 specify the four pieces, written 2026-12-05 and **decided by the operator on 2026-12-06**, who
 accepted each recommendation listed under "Decided by the operator on 2026-12-06" at the end of
 this note. It was revised on 2026-12-06 after the independent review of #605 (findings
-605-2 to 605-5 and 605-12 to 605-14), each corrected in the text within those decisions.
+605-2 to 605-5 and 605-12 to 605-14): the operator answered none of those findings, so each
+correction in the text is **taken by the design lane, for operator confirmation**, and the
+operator's six decisions below are the only part decided.
 
 - **d7h — The cross-sign helper, `oml admin journal-key rotate`.** It runs on the host that holds
   the old keyring, with no server: it reads no setting, no `OML_URL` and no API key, and opens no
@@ -432,7 +434,8 @@ hour.
 
 #### Decided by the operator on 2026-12-06
 
-The operator accepted each recommendation of 2026-12-05; d7h to d7k take each one.
+The operator accepted each recommendation of 2026-12-05; d7h to d7k take each one. Nothing else in
+this note is decided: the review corrections below are not.
 
 1. **The checkpoint serves every start (d7j),** not only a rotation's, which amends d7's full check
    at each start; `--full` runs on each rehearsal. The cost stands: an owner-role edit below a
@@ -446,6 +449,21 @@ The operator accepted each recommendation of 2026-12-05; d7h to d7k take each on
 5. **A full check runs on each rehearsal (`--full` on the copy) and on demand,** with no scheduled
    full check on the running server; a `full` run on demand is held to one an hour.
 6. **The banner shows to every person, not only to admins (d7k).**
+
+#### Review corrections of 2026-12-06, taken by the design lane, for operator confirmation
+
+These come from the review of #605 and the operator has not answered them. Each is in the text of
+d7i to d7k above, and each changes what a doctor run can do:
+
+- **605-2, 605-12 (d7j).** How a checkpoint is trusted: its signature, its rotation bound and its
+  event's hash.
+- **605-3 (d7i).** Every rehearsal runs `oml doctor --journal-key --full`; on a break, the deployer
+  runs it against the live server before any restart.
+- **605-4 (d7j).** A check that finds a break deletes the rows above it and, on the running server,
+  closes writes with `chain_unverified`.
+- **605-5 (d7i).** The pre-flight takes a deployment token, not a tenant's operator token (ADR-0097,
+  note of 2026-12-06).
+- **605-13, 605-14 (d7h, d7k).** The helper's three output forms and the banner's omitted null detail.
 
 #### Note of 2026-12-06: the build's readings of d7i and d7j (taken by the build lane, for operator confirmation)
 
@@ -515,9 +533,9 @@ The build of d7h and d7k (#604) took these readings where the text is silent:
    created is refused `keyring_unreadable`, naming the file and the fault, since d7h names no
    refusal of its own for it.
 4. **The doctor's sentence (d7k).** `oml doctor` prints the sentence under `journal.key_changed`
-   and under a new `fork_check` line read from `/readyz`. `/readyz` does not name d7j's
-   `chain_unverified`, so the `fork_check` line gives that sentence once the checkpoint's build
-   names it there; the header and the errors already carry it.
+   and under a new `fork_check` line read from `/readyz`. *Superseded by reading B9 of the note
+   above:* `/readyz` names d7j's `chain_unverified` as `checks.journal_chain`, so the `fork_check`
+   line gives that sentence; the header and the errors carry it too.
 5. **One table.** The six sentences live in `oml-page`, which the lead and `oml-web` link, so
    the error and the banner cannot differ. `oml-cli`, whose default dependency tree is held
    fixed, keeps its own copy, and a test holds it equal to `oml-page`'s.
