@@ -116,12 +116,13 @@ def sync_detailed(
     restart will: previous_public_key is its own key, else the run fails previous_key_mismatch; the
     cross-signature verifies under it over the new key's rotation message, else cross_sig_invalid; the
     new key is not its own, else same_key; a chain that does not verify fails it
-    previous_chain_unverified. A run that finds an event that does not verify deletes that tenant's
-    checkpoint at or above it and closes writes through the one writes-open state, detail
-    chain_unverified, until a start whose check passes. One run at a time per deployment: a second is
-    refused journal.verify_running (409, retryable). A full run starts at most once an hour per process,
-    a placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since
-    v0.9.2.
+    previous_chain_unverified. A run that finds an event that does not verify closes writes at once
+    through the one writes-open state, detail chain_unverified, until a start whose check passes, before
+    it checks the next tenant, and deletes that tenant's checkpoint at or above it; a delete that fails
+    three times is counted in checkpoint_invalidate_failed (the note of 2026-12-08, J2, J3). One run at
+    a time per deployment: a second is refused journal.verify_running (409, retryable). A full run
+    starts at most once an hour per process, a placeholder: an earlier one is refused
+    journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
 
     Args:
         x_request_id (str | Unset):
@@ -179,12 +180,13 @@ def sync(
     restart will: previous_public_key is its own key, else the run fails previous_key_mismatch; the
     cross-signature verifies under it over the new key's rotation message, else cross_sig_invalid; the
     new key is not its own, else same_key; a chain that does not verify fails it
-    previous_chain_unverified. A run that finds an event that does not verify deletes that tenant's
-    checkpoint at or above it and closes writes through the one writes-open state, detail
-    chain_unverified, until a start whose check passes. One run at a time per deployment: a second is
-    refused journal.verify_running (409, retryable). A full run starts at most once an hour per process,
-    a placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since
-    v0.9.2.
+    previous_chain_unverified. A run that finds an event that does not verify closes writes at once
+    through the one writes-open state, detail chain_unverified, until a start whose check passes, before
+    it checks the next tenant, and deletes that tenant's checkpoint at or above it; a delete that fails
+    three times is counted in checkpoint_invalidate_failed (the note of 2026-12-08, J2, J3). One run at
+    a time per deployment: a second is refused journal.verify_running (409, retryable). A full run
+    starts at most once an hour per process, a placeholder: an earlier one is refused
+    journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
 
     Args:
         x_request_id (str | Unset):
@@ -237,12 +239,13 @@ async def asyncio_detailed(
     restart will: previous_public_key is its own key, else the run fails previous_key_mismatch; the
     cross-signature verifies under it over the new key's rotation message, else cross_sig_invalid; the
     new key is not its own, else same_key; a chain that does not verify fails it
-    previous_chain_unverified. A run that finds an event that does not verify deletes that tenant's
-    checkpoint at or above it and closes writes through the one writes-open state, detail
-    chain_unverified, until a start whose check passes. One run at a time per deployment: a second is
-    refused journal.verify_running (409, retryable). A full run starts at most once an hour per process,
-    a placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since
-    v0.9.2.
+    previous_chain_unverified. A run that finds an event that does not verify closes writes at once
+    through the one writes-open state, detail chain_unverified, until a start whose check passes, before
+    it checks the next tenant, and deletes that tenant's checkpoint at or above it; a delete that fails
+    three times is counted in checkpoint_invalidate_failed (the note of 2026-12-08, J2, J3). One run at
+    a time per deployment: a second is refused journal.verify_running (409, retryable). A full run
+    starts at most once an hour per process, a placeholder: an earlier one is refused
+    journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
 
     Args:
         x_request_id (str | Unset):
@@ -298,12 +301,13 @@ async def asyncio(
     restart will: previous_public_key is its own key, else the run fails previous_key_mismatch; the
     cross-signature verifies under it over the new key's rotation message, else cross_sig_invalid; the
     new key is not its own, else same_key; a chain that does not verify fails it
-    previous_chain_unverified. A run that finds an event that does not verify deletes that tenant's
-    checkpoint at or above it and closes writes through the one writes-open state, detail
-    chain_unverified, until a start whose check passes. One run at a time per deployment: a second is
-    refused journal.verify_running (409, retryable). A full run starts at most once an hour per process,
-    a placeholder: an earlier one is refused journal.verify_rate_limited (429, Retry-After). Since
-    v0.9.2.
+    previous_chain_unverified. A run that finds an event that does not verify closes writes at once
+    through the one writes-open state, detail chain_unverified, until a start whose check passes, before
+    it checks the next tenant, and deletes that tenant's checkpoint at or above it; a delete that fails
+    three times is counted in checkpoint_invalidate_failed (the note of 2026-12-08, J2, J3). One run at
+    a time per deployment: a second is refused journal.verify_running (409, retryable). A full run
+    starts at most once an hour per process, a placeholder: an earlier one is refused
+    journal.verify_rate_limited (429, Retry-After). Since v0.9.2.
 
     Args:
         x_request_id (str | Unset):

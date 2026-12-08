@@ -86,8 +86,9 @@ def sync_detailed(
     (rotated_at_start), and those it refused (refused). detail names why writes are closed:
     chain_unverified (a run found an event that does not verify, d7j) or the start's journal key
     refusal, or null. checkpoints are the start's: rows ignored by reason, the most events any chain
-    held past its checkpoint (behind), and rows that could not be written (write_failed); last_run is
-    the latest run. oml doctor --journal-key prints journal.verify, journal.chain_unverified,
+    held past its checkpoint (behind), rows that could not be written (write_failed), and rows above a
+    break that could not be deleted (invalidate_failed); last_run is the latest run. oml doctor
+    --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_invalidate_failed,
     journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it.
     Since v0.9.2.
 
@@ -134,8 +135,9 @@ def sync(
     (rotated_at_start), and those it refused (refused). detail names why writes are closed:
     chain_unverified (a run found an event that does not verify, d7j) or the start's journal key
     refusal, or null. checkpoints are the start's: rows ignored by reason, the most events any chain
-    held past its checkpoint (behind), and rows that could not be written (write_failed); last_run is
-    the latest run. oml doctor --journal-key prints journal.verify, journal.chain_unverified,
+    held past its checkpoint (behind), rows that could not be written (write_failed), and rows above a
+    break that could not be deleted (invalidate_failed); last_run is the latest run. oml doctor
+    --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_invalidate_failed,
     journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it.
     Since v0.9.2.
 
@@ -177,8 +179,9 @@ async def asyncio_detailed(
     (rotated_at_start), and those it refused (refused). detail names why writes are closed:
     chain_unverified (a run found an event that does not verify, d7j) or the start's journal key
     refusal, or null. checkpoints are the start's: rows ignored by reason, the most events any chain
-    held past its checkpoint (behind), and rows that could not be written (write_failed); last_run is
-    the latest run. oml doctor --journal-key prints journal.verify, journal.chain_unverified,
+    held past its checkpoint (behind), rows that could not be written (write_failed), and rows above a
+    break that could not be deleted (invalidate_failed); last_run is the latest run. oml doctor
+    --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_invalidate_failed,
     journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it.
     Since v0.9.2.
 
@@ -223,8 +226,9 @@ async def asyncio(
     (rotated_at_start), and those it refused (refused). detail names why writes are closed:
     chain_unverified (a run found an event that does not verify, d7j) or the start's journal key
     refusal, or null. checkpoints are the start's: rows ignored by reason, the most events any chain
-    held past its checkpoint (behind), and rows that could not be written (write_failed); last_run is
-    the latest run. oml doctor --journal-key prints journal.verify, journal.chain_unverified,
+    held past its checkpoint (behind), rows that could not be written (write_failed), and rows above a
+    break that could not be deleted (invalidate_failed); last_run is the latest run. oml doctor
+    --journal-key prints journal.verify, journal.chain_unverified, journal.checkpoint_invalidate_failed,
     journal.checkpoint_ignored, journal.checkpoint_behind and journal.checkpoint_write_failed from it.
     Since v0.9.2.
 

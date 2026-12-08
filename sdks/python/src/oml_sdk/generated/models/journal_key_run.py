@@ -18,8 +18,10 @@ T = TypeVar("T", bound="JournalKeyRun")
 @_attrs_define
 class JournalKeyRun:
     """One journal check (ADR-0002 d7i): its state, whether it ignored every checkpoint (full) and checked a rotation, the
-    chains it will verify and has, and the events verified. detail names why a failed run failed: previous_key_mismatch,
-    cross_sig_invalid, same_key, previous_chain_unverified, chain_unverified or journal_unread. Since v0.9.2.
+    chains it will verify and has, the events verified, and the checkpoints at or above a break it found that it could
+    not delete (checkpoint_invalidate_failed, the note of 2026-12-08, J3), which the next start would trust. detail
+    names why a failed run failed: previous_key_mismatch, cross_sig_invalid, same_key, previous_chain_unverified,
+    chain_unverified or journal_unread. Since v0.9.2.
 
         Attributes:
             run_id (UUID):
@@ -28,6 +30,7 @@ class JournalKeyRun:
             rotation (bool):
             chains (JournalKeyRunChains):
             events_verified (int):
+            checkpoint_invalidate_failed (int):
             detail (None | str):
     """
 
@@ -37,6 +40,7 @@ class JournalKeyRun:
     rotation: bool
     chains: JournalKeyRunChains
     events_verified: int
+    checkpoint_invalidate_failed: int
     detail: None | str
 
     def to_dict(self) -> dict[str, Any]:
@@ -52,6 +56,8 @@ class JournalKeyRun:
 
         events_verified = self.events_verified
 
+        checkpoint_invalidate_failed = self.checkpoint_invalidate_failed
+
         detail: None | str
         detail = self.detail
 
@@ -65,6 +71,7 @@ class JournalKeyRun:
                 "rotation": rotation,
                 "chains": chains,
                 "events_verified": events_verified,
+                "checkpoint_invalidate_failed": checkpoint_invalidate_failed,
                 "detail": detail,
             }
         )
@@ -88,6 +95,8 @@ class JournalKeyRun:
 
         events_verified = d.pop("events_verified")
 
+        checkpoint_invalidate_failed = d.pop("checkpoint_invalidate_failed")
+
         def _parse_detail(data: object) -> None | str:
             if data is None:
                 return data
@@ -102,6 +111,7 @@ class JournalKeyRun:
             rotation=rotation,
             chains=chains,
             events_verified=events_verified,
+            checkpoint_invalidate_failed=checkpoint_invalidate_failed,
             detail=detail,
         )
 
