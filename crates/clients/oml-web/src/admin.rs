@@ -715,7 +715,10 @@ fn enable_confirmation(session: &Session, user: &str) -> Response {
         "Enable the person",
         true,
     ));
-    let _ = write!(body, r#"<p><a href="{USERS_PATH}">Keep them disabled</a></p>"#);
+    let _ = write!(
+        body,
+        r#"<p><a href="{USERS_PATH}">Keep them disabled</a></p>"#
+    );
     page(session, "Confirm", USERS_PATH, None, &body)
 }
 

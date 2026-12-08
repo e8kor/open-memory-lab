@@ -426,7 +426,10 @@ where
         let mut holders: Vec<Name> = Vec::new();
         for act in self.journal.admin_acts(tenant_id, None).await? {
             if act.act == AdminActKind::RelinkKeys
-                && matches!(act.state, AdminActState::Effective | AdminActState::Confirmed)
+                && matches!(
+                    act.state,
+                    AdminActState::Effective | AdminActState::Confirmed
+                )
                 && name_at(&act.target, "person").as_ref() == Some(person)
                 && let Some(successor) = name_at(&act.target, "successor")
                 && !holders.contains(&successor)

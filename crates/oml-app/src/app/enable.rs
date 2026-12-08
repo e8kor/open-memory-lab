@@ -152,7 +152,10 @@ where
                 return Ok(false);
             };
             after = Some(last.email.digest());
-            if page.iter().any(|e| &e.user == user && e.admin && !e.pending) {
+            if page
+                .iter()
+                .any(|e| &e.user == user && e.admin && !e.pending)
+            {
                 return Ok(true);
             }
             if page.len() < 500 {
@@ -213,14 +216,7 @@ where
                 AppError::StoredResponse(format!("enable {} sealed nothing", act.act_id))
             })?;
             if let Some((back, back_links, covered)) = self
-                .begin_relink_back(
-                    by,
-                    &holder,
-                    &user,
-                    act.reason.as_deref(),
-                    &last,
-                    act.act_id,
-                )
+                .begin_relink_back(by, &holder, &user, act.reason.as_deref(), &last, act.act_id)
                 .await?
             {
                 relinked.push(summary_of(&back.record, &covered)?);

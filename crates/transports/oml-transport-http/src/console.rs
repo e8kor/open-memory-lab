@@ -1649,12 +1649,8 @@ where
         claim
             .run(async move {
                 let done = retry_chain(|| {
-                    st.app.enable_web_user(
-                        &caller,
-                        &user,
-                        req.reason.as_deref(),
-                        req.relink_back,
-                    )
+                    st.app
+                        .enable_web_user(&caller, &user, req.reason.as_deref(), req.relink_back)
                 })
                 .await
                 .map_err(|e| ActFailure::first(map_app_error(e, ErrorContext::Write)))?;

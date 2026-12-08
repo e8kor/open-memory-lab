@@ -7149,7 +7149,9 @@ fn enable_line(user: &str, result: &Value) -> String {
             "enabling {user} waits on a second admin person: oml admin confirm {act} --reason <why>"
         )
     } else {
-        format!("enabled {user}; they sign in again, and keys a re-link passed stay with their successor")
+        format!(
+            "enabled {user}; they sign in again, and keys a re-link passed stay with their successor"
+        )
     }
 }
 
