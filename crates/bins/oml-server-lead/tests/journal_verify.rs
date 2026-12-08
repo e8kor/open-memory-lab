@@ -1139,6 +1139,110 @@ async fn a_run_on_the_running_server_that_finds_a_failing_event_closes_writes() 
     drop_db(&db).await;
 }
 
+/// The run's state and the status route's `writes_open`, read together.
+async fn run_and_writes(router: &Router, token: &str, run_id: &str) -> (Value, Value) {
+    let (_, _, run) = send(
+        router,
+        "GET",
+        &format!("/v2/operator/journal-key/verify/{run_id}"),
+        &[("oml-operator-token", token)],
+        None,
+    )
+    .await;
+    let (_, _, status) = send(
+        router,
+        "GET",
+        "/v2/operator/journal-key",
+        &[("oml-operator-token", token)],
+        None,
+    )
+    .await;
+    (run, status)
+}
+
+/// d7j (605-4, journal-2): a run closes writes at the moment it finds a
+/// failing event, before it checks the tenants after it: with the first of
+/// two tenants broken and the second's check held, writes are closed while
+/// the run is still running.
+#[tokio::test]
+async fn a_run_closes_writes_at_the_break_before_it_checks_the_next_tenant() {
+    let signing = key();
+    let Some((db, store, one)) = seeded(&signing, 1).await else {
+        return;
+    };
+    let other = oml_server_lead::lead_app(&store, signing.clone())
+        .bootstrap_tenant(&oml_app::types::BootstrapRequest {
+            tenant_name: oml_app::domain::name::Name::parse("second-tenant").expect("a name"),
+            admin_key_name: oml_app::domain::name::Name::parse("root-admin").expect("a name"),
+            admin_principal: "platform/second".to_owned(),
+        })
+        .await
+        .expect("a second tenant")
+        .tenant_id;
+    // Both rows written, then the chain checked first (by id) broken.
+    let started = start(&store, &signing, None, None).await;
+    started.fork_check.as_ref().expect("both chains verify");
+    drop(started);
+    let (first, second) = if one < other {
+        (one, other)
+    } else {
+        (other, one)
+    };
+    assert_eq!(tamper(&db, BREAK_SEQ_2, first).await, 1);
+
+    // The second tenant's row is locked, so its check waits at its write.
+    let (head, _) = base_url()
+        .rsplit_once('/')
+        .map(|(h, p)| (h.to_owned(), p.to_owned()))
+        .expect("DATABASE_URL names a database path");
+    let mut holder = PgConnection::connect(&format!("{head}/{db}"))
+        .await
+        .expect("the superuser connects");
+    holder.execute("BEGIN").await.expect("begin");
+    sqlx::query("SELECT 1 FROM journal_verified WHERE tenant_id = $1 FOR UPDATE")
+        .bind(second)
+        .execute(&mut holder)
+        .await
+        .expect("the second tenant's row is held");
+
+    let router = routed(&store, &signing, true, "omlop_deployment");
+    let (status, _, started) = send(
+        &router,
+        "POST",
+        "/v2/operator/journal-key/verify",
+        &[("oml-operator-token", "omlop_deployment")],
+        Some(json!({ "full": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let run_id = started["run_id"].as_str().expect("a run id").to_owned();
+    let mut seen = (Value::Null, Value::Null);
+    for _ in 0..100 {
+        seen = run_and_writes(&router, "omlop_deployment", &run_id).await;
+        if seen.1["writes_open"] == false {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let (run_now, status_now) = seen;
+    assert_eq!(
+        run_now["state"], "running",
+        "the second tenant's check is still held: {run_now}"
+    );
+    assert_eq!(
+        status_now["writes_open"], false,
+        "writes close at the break, before the next tenant: {status_now}"
+    );
+    assert_eq!(status_now["detail"], "chain_unverified", "{status_now}");
+
+    holder.execute("COMMIT").await.expect("the hold ends");
+    let done = finished_run(&router, "omlop_deployment", &run_id).await;
+    assert_eq!(done["state"], "failed", "{done}");
+    assert_eq!(done["detail"], "chain_unverified", "{done}");
+    drop(store);
+    drop_db(&db).await;
+}
+
 /// d7i: `--full` ignores every checkpoint and verifies each chain from seq
 /// 1.
 #[tokio::test]

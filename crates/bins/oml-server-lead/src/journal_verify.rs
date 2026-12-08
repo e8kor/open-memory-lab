@@ -148,6 +148,7 @@ pub struct ChainVerifier<'a> {
     previous: Option<VerifyingKey>,
     names_map: String,
     every: u64,
+    on_break: Option<&'a (dyn Fn() + Send + Sync)>,
 }
 
 fn break_seq(error: &VerifyError, window_first: u64) -> u64 {
@@ -181,7 +182,18 @@ impl<'a> ChainVerifier<'a> {
             previous,
             names_map: names_map_digest(),
             every: CHECKPOINT_EVERY,
+            on_break: None,
         }
+    }
+
+    /// Calls `on_break` the moment a check finds a failing chain, before
+    /// it deletes the row above the break and before the caller checks the
+    /// next tenant: the running server closes writes there (ADR-0002 d7j;
+    /// the note of 2026-12-08, J2).
+    #[must_use]
+    pub fn on_break(mut self, on_break: &'a (dyn Fn() + Send + Sync)) -> Self {
+        self.on_break = Some(on_break);
+        self
     }
 
     /// Checkpoints every `every` events in place of [`CHECKPOINT_EVERY`].
@@ -320,6 +332,11 @@ impl<'a> ChainVerifier<'a> {
             Err(ChainFailure::NoChain) => Some(1),
             _ => None,
         };
+        if delete_from.is_some()
+            && let Some(on_break) = self.on_break
+        {
+            on_break();
+        }
         if let Some(from) = delete_from
             && let Err(e) = self
                 .store
@@ -723,7 +740,12 @@ impl LeadJournalVerifier {
         self
     }
 
-    async fn run_inner(&self, request: RunRequest, progress: Arc<RunProgress>) -> RunOutcome {
+    async fn run_inner(
+        &self,
+        request: RunRequest,
+        progress: Arc<RunProgress>,
+        on_break: Arc<dyn Fn() + Send + Sync>,
+    ) -> RunOutcome {
         let lead = self.signing.verifying_key();
         let failed = |detail: &str, break_found: bool| RunOutcome::Failed {
             detail: detail.to_owned(),
@@ -756,8 +778,9 @@ impl LeadJournalVerifier {
             }
         };
         progress.total.store(tenants.len() as u64, Ordering::SeqCst);
-        let verifier =
-            ChainVerifier::new(&self.store, &self.signing, self.previous).every(self.every);
+        let verifier = ChainVerifier::new(&self.store, &self.signing, self.previous)
+            .every(self.every)
+            .on_break(&*on_break);
         let keys = KeySet::new(vec![lead]);
         let started = Instant::now();
         let (mut broke, mut unread, mut events) = (false, false, 0_u64);
@@ -826,7 +849,8 @@ impl JournalVerifier for LeadJournalVerifier {
         &'a self,
         request: RunRequest,
         progress: Arc<RunProgress>,
+        on_break: Arc<dyn Fn() + Send + Sync>,
     ) -> Pin<Box<dyn Future<Output = RunOutcome> + Send + 'a>> {
-        Box::pin(self.run_inner(request, progress))
+        Box::pin(self.run_inner(request, progress, on_break))
     }
 }
