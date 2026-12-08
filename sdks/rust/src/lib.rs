@@ -1522,6 +1522,10 @@ pub struct UserEnabled {
     pub journal_seq: i64,
     #[serde(default)]
     pub relink_back: Vec<Relink>,
+    /// The holders the enable skipped because a re-link of their own was
+    /// pending; `keys.relink_back_skipped` names them too.
+    #[serde(default)]
+    pub relink_back_skipped: Vec<String>,
 }
 
 /// `POST /v2/web/notices/{notice}/keys/{key}/keep`'s answer.

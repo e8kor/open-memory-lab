@@ -19,7 +19,8 @@ T = TypeVar("T", bound="UserEnabled")
 @_attrs_define
 class UserEnabled:
     """What POST /v2/web/users/{user}/enable did (ADR-0097, note of 2026-12-08, E1, E5): the enable_user act, its state,
-    the seq of its last event, and the re-links back it began, empty while it waits. Since v0.9.2.
+    the seq of its last event, the re-links back it began, and the holders it skipped, both empty while it waits. Since
+    v0.9.2.
 
         Attributes:
             act_id (UUID):
@@ -27,12 +28,16 @@ class UserEnabled:
             journal_seq (int):
             relink_back (list[None | RelinkType0]): The relink_keys acts passing keys back to the person, one for each
                 person who holds keys an earlier re-link passed from them; each waits on the person's acceptance.
+            relink_back_skipped (list[str]): The holders of such keys the enable began no re-link back for, because a re-
+                link of their own keys was pending; the keys stay with them, and oml doctor names them under
+                keys.relink_back_skipped.
     """
 
     act_id: UUID
     state: UserEnabledState
     journal_seq: int
     relink_back: list[None | RelinkType0]
+    relink_back_skipped: list[str]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +58,8 @@ class UserEnabled:
                 relink_back_item = relink_back_item_data
             relink_back.append(relink_back_item)
 
+        relink_back_skipped = self.relink_back_skipped
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -61,6 +68,7 @@ class UserEnabled:
                 "state": state,
                 "journal_seq": journal_seq,
                 "relink_back": relink_back,
+                "relink_back_skipped": relink_back_skipped,
             }
         )
 
@@ -98,11 +106,14 @@ class UserEnabled:
 
             relink_back.append(relink_back_item)
 
+        relink_back_skipped = cast(list[str], d.pop("relink_back_skipped"))
+
         user_enabled = cls(
             act_id=act_id,
             state=state,
             journal_seq=journal_seq,
             relink_back=relink_back,
+            relink_back_skipped=relink_back_skipped,
         )
 
         user_enabled.additional_properties = d

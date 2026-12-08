@@ -3753,6 +3753,7 @@ where
             linked_person_disabled: false,
             issued_seq: 0,
             relinked: None,
+            relink_window: None,
         };
         (record, value)
     }
@@ -6805,10 +6806,11 @@ where
                 // amendment of 2026-12-05, S1(c)).
                 Some(next)
                     if next.linked_user.is_some()
-                        && next
+                        && (next
                             .relinked
                             .as_ref()
-                            .is_some_and(|r| key.issued_seq < r.seq) =>
+                            .is_some_and(|r| key.issued_seq < r.seq)
+                            || relink::in_relink_window(&next, key.issued_seq)) =>
                 {
                     return Ok(None);
                 }

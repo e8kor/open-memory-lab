@@ -182,6 +182,13 @@ pub struct KeyRecord {
     /// disabled person (S6). `None` for a key never re-linked, and after a
     /// reversed disable returned it (S11).
     pub relinked: Option<KeyRelink>,
+    /// The seqs from which and until which a reversed re-link held the
+    /// key, a linked key a reversed disable returned (S11): a user key
+    /// issued through it in that window counts as no person, since the
+    /// successor holds its value (ADR-0097, note of 2026-12-08, the fix
+    /// lane's reading F2). A second reversal widens it from the earliest
+    /// re-link. `None` for a key never returned.
+    pub relink_window: Option<(u64, u64)>,
 }
 
 /// A re-link in force on a key (ADR-0097, amendment of 2026-12-05, S6).

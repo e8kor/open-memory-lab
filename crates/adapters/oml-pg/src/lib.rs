@@ -3530,6 +3530,7 @@ const KEY_COLUMNS: &str = concat!(
      profile, requests_per_minute, linked_user_id, link_pending_user_id, pending_act_id, \
      suspended_cause, suspended_act_id, issuer_person::text AS issuer_person, binding, \
      issued_seq, relinked_seq, relinked_from, relinked_act_id, \
+     relink_window_from, relink_window_until, \
      to_char(suspended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      AS suspended_at_signed, \
      to_char(revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
@@ -3744,7 +3745,25 @@ fn key_from_row(row: &PgRow) -> Result<KeyRecord, StoreError> {
         issued_seq: u64::try_from(row.try_get::<i64, _>("issued_seq").map_err(backend)?)
             .map_err(backend)?,
         relinked: relink_from_row(row)?,
+        relink_window: relink_window_from_row(row)?,
     })
+}
+
+/// The window a reversed re-link held a key (ADR-0097 S11; 0098): both
+/// seqs or neither.
+fn relink_window_from_row(row: &PgRow) -> Result<Option<(u64, u64)>, StoreError> {
+    let from: Option<i64> = row.try_get("relink_window_from").map_err(backend)?;
+    let until: Option<i64> = row.try_get("relink_window_until").map_err(backend)?;
+    match (from, until) {
+        (Some(from), Some(until)) => Ok(Some((
+            u64::try_from(from).map_err(backend)?,
+            u64::try_from(until).map_err(backend)?,
+        ))),
+        (None, None) => Ok(None),
+        _ => Err(StoreError::Backend(
+            "api_keys.relink_window_from and relink_window_until are set together".to_owned(),
+        )),
+    }
 }
 
 /// The re-link in force on a key row (ADR-0097, amendment of 2026-12-05,
@@ -6510,11 +6529,17 @@ async fn apply_fold(
         } => {
             // The accepted link moves from one person's root to another's,
             // and the re-link in force is recorded with this seq or cleared
-            // (ADR-0097, amendment of 2026-12-05, S6, S11); anything else
-            // aborts the commit.
+            // (ADR-0097, amendment of 2026-12-05, S6, S11); a reversal keeps
+            // the window the re-link held the key, from its earliest re-link
+            // (the fix lane's reading F2); anything else aborts the commit.
             let (from, act_id) = relink.map_or((None, None), |(f, a)| (Some(f), Some(a)));
             let set = sqlx::query(
                 "UPDATE api_keys SET linked_user_id = $4, \
+                        relink_window_from = CASE WHEN $5::text IS NULL AND relinked_seq IS NOT NULL \
+                            THEN LEAST(COALESCE(relink_window_from, relinked_seq), relinked_seq) \
+                            ELSE relink_window_from END, \
+                        relink_window_until = CASE WHEN $5::text IS NULL AND relinked_seq IS NOT NULL \
+                            THEN $7 ELSE relink_window_until END, \
                         relinked_seq = CASE WHEN $5::text IS NULL THEN NULL ELSE $7 END, \
                         relinked_from = $5, relinked_act_id = $6 \
                  WHERE tenant_id = $1 AND id = $2 AND linked_user_id = $3 \
@@ -14319,7 +14344,10 @@ async fn fold_admin_act(
     let from: Vec<String> = from.iter().map(|s| (*s).to_owned()).collect();
     let moved = sqlx::query(
         "UPDATE admin_acts SET state = $3, confirmed_by_person = $4, settled_by_key_id = $5, \
-                settled_at = ($6)::timestamptz, confirm_reason = $8 \
+                settled_at = ($6)::timestamptz, confirm_reason = $8, \
+                effect = CASE WHEN $3 = 'settled' AND $9::text IS NOT NULL \
+                              THEN effect || jsonb_build_object('outcome', $9::text) \
+                              ELSE effect END \
           WHERE tenant_id = $1 AND id = $2 AND state = ANY($7) \
             AND ($3 <> 'declined' OR state = 'pending_confirmation' OR sole_admin \
                  OR target ->> 'timebox' = 'true') \
@@ -14334,6 +14362,12 @@ async fn fold_admin_act(
     .bind(at.as_str())
     .bind(&from)
     .bind(act.confirm_reason.as_deref())
+    // A settlement's outcome, which 0098's link guard reads (data-8).
+    .bind(
+        act.effect
+            .get("outcome")
+            .and_then(serde_json::Value::as_str),
+    )
     .execute(&mut **tx)
     .await
     .map_err(backend)?;

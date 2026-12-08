@@ -2209,3 +2209,455 @@ async fn a_proposals_recorded_person_is_journalled_and_withheld_on_the_tail() {
         served.payload
     );
 }
+
+// -- Fix round 1 of #611 (relink-1 to relink-7) -------------------------------
+
+/// Whether the confirmation of a pending rotation, refused, left the key's
+/// value as it was: declined in the commit that moved the key, or refused
+/// `changed_since` (S7).
+fn rotation_refused(err: &AppError) -> bool {
+    matches!(
+        err,
+        AppError::AdminAct(AdminActRefusal::NotPending)
+            | AppError::Relink(RelinkRefusal::ChangedSince(RelinkChange::KeyPerson))
+    )
+}
+
+/// relink-1 (1): a rotation of a linked key asked while a re-link of its
+/// person waits is declined in the commit the re-link takes effect, and its
+/// confirmation is refused, so its requester never holds the only working
+/// value of a key that counts as the successor.
+#[tokio::test]
+async fn a_pending_rotation_is_refused_changed_since_after_a_relink_takes_effect() {
+    let (r, key) = two().await;
+    r.disable("alice", "rhea", Some("sam"))
+        .await
+        .expect("disabled");
+    let relink = r.last_act("relink_keys").await;
+    let alice = r.session("alice", Capacity::Admin).await;
+    let rotated = r
+        .app
+        .rotate_key_with_reason(Bearer::Session(&alice), key.key_id.into(), None, Some("x"))
+        .await
+        .expect("a pending rotation");
+    let (rotation, state) = rotated.admin_act.expect("an act");
+    assert_eq!(state, AdminActState::PendingConfirmation);
+    let sam = r.session("sam", Capacity::Web).await;
+    r.app
+        .accept_relink(Bearer::Session(&sam), relink.act_id)
+        .await
+        .expect("sam accepts");
+    let bob = r.session("bob", Capacity::Admin).await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), relink.act_id, Some("sam"))
+        .await
+        .expect("the re-link takes effect");
+    assert_eq!(
+        r.last_act("rotate_held_key").await.state,
+        AdminActState::Declined,
+        "declined in the re-link's commit"
+    );
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), rotation, Some("ok"))
+        .await
+        .unwrap_err();
+    assert!(rotation_refused(&err), "{err:?}");
+    let record = r.key(key.key_id).await;
+    assert_eq!(
+        record.suspended.map(|s| s.cause),
+        Some(SuspensionCause::Relink),
+        "still paused"
+    );
+    assert!(r.app.whoami(rotated.value.as_str()).await.is_err());
+}
+
+/// relink-1 (3): a rotation asked of a re-linked key is declined by the
+/// reversal that returns the key to the restored admin person, and its
+/// confirmation is refused.
+#[tokio::test]
+async fn a_pending_rotation_is_refused_changed_since_after_a_reversal() {
+    let Three {
+        r, carols_second, ..
+    } = three().await;
+    r.disable("alice", "carol", None)
+        .await
+        .expect("carol disabled");
+    let disable = r.last_act("disable_admin").await;
+    let alice = r.session("alice", Capacity::Admin).await;
+    let rotated = r
+        .app
+        .rotate_key_with_reason(
+            Bearer::Session(&alice),
+            carols_second.key_id.into(),
+            None,
+            Some("mine"),
+        )
+        .await
+        .expect("asked");
+    let (rotation, state) = rotated.admin_act.expect("an act");
+    assert_eq!(state, AdminActState::PendingConfirmation);
+    let bob = r.session("bob", Capacity::Admin).await;
+    r.app
+        .settle_admin_act(Bearer::Session(&bob), disable.act_id, false)
+        .await
+        .expect("bob settles it reversed");
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), rotation, Some("ok"))
+        .await
+        .unwrap_err();
+    assert!(rotation_refused(&err), "{err:?}");
+    assert!(
+        r.app.whoami(rotated.value.as_str()).await.is_err(),
+        "alice holds no value of carol's key"
+    );
+}
+
+/// relink-1 (2): a rotation the holder asked of a paused key after a
+/// re-link back began is refused once the re-link back takes effect.
+#[tokio::test]
+async fn a_pending_rotation_is_refused_changed_since_after_a_relink_back() {
+    let (r, key) = two().await;
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    r.enable("alice", "rhea", Some("back"), true)
+        .await
+        .expect("asked");
+    let enable = r.last_act("enable_user").await;
+    let bob = r.session("bob", Capacity::Admin).await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), enable.act_id, Some("welcome"))
+        .await
+        .expect("enabled");
+    let back = r.last_act("relink_keys").await;
+    assert_eq!(back.target["back"], true);
+    let alice = r.session("alice", Capacity::Admin).await;
+    let rotated = r
+        .app
+        .rotate_key_with_reason(Bearer::Session(&alice), key.key_id.into(), None, Some("x"))
+        .await
+        .expect("alice asks");
+    let (rotation, _) = rotated.admin_act.expect("an act");
+    r.app
+        .confirm_admin_act(Bearer::Session(&alice), back.act_id, Some("back to rhea"))
+        .await
+        .expect("the admin step");
+    let rhea = r.session("rhea", Capacity::Web).await;
+    r.app
+        .accept_relink(Bearer::Session(&rhea), back.act_id)
+        .await
+        .expect("rhea accepts");
+    assert_eq!(
+        root_of(&r.key(key.key_id).await),
+        Some(root(&r, "rhea").await)
+    );
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), rotation, Some("ok"))
+        .await
+        .unwrap_err();
+    assert!(rotation_refused(&err), "{err:?}");
+    assert!(r.app.whoami(rotated.value.as_str()).await.is_err());
+    assert!(r.key(key.key_id).await.suspended.is_some(), "still paused");
+}
+
+/// relink-2: a raised limit asked of a key after a re-link of its person
+/// began, and confirmed after the re-link took effect, is refused
+/// `changed_since`: its confirm screen named the departed person (S7). A
+/// grant reaches a linked key by no route (grants go to session keys), so
+/// the raised limit stands for every act naming a key.
+#[tokio::test]
+async fn a_pending_limit_is_refused_changed_since_when_a_relink_begun_before_it_takes_effect() {
+    let (r, key) = two().await;
+    r.disable("alice", "rhea", Some("sam"))
+        .await
+        .expect("disabled");
+    let relink = r.last_act("relink_keys").await;
+    let alice = r.session("alice", Capacity::Admin).await;
+    r.app
+        .set_key_limits_with_reason(
+            Bearer::Session(&alice),
+            key.key_id.into(),
+            oml_app::types::KeyLimitsChange {
+                expiry: None,
+                requests_per_minute: Some(Some(600)),
+            },
+            Some("a busier reviewer"),
+        )
+        .await
+        .expect("a pending raise");
+    let pending = r.last_act("raise_limits").await;
+    assert_eq!(pending.state, AdminActState::PendingConfirmation);
+    assert_eq!(pending.target["key_person"]["linked"], "rhea");
+    let sam = r.session("sam", Capacity::Web).await;
+    r.app
+        .accept_relink(Bearer::Session(&sam), relink.act_id)
+        .await
+        .expect("sam accepts");
+    let bob = r.session("bob", Capacity::Admin).await;
+    r.app
+        .confirm_admin_act(Bearer::Session(&bob), relink.act_id, Some("sam"))
+        .await
+        .expect("the re-link takes effect");
+    let err = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), pending.act_id, Some("ok"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AppError::Relink(RelinkRefusal::ChangedSince(RelinkChange::KeyPerson))
+        ),
+        "{err:?}"
+    );
+}
+
+/// relink-3: after a reversal, a user key the successor issued through a
+/// returned key while it was theirs counts as no person, and one issued
+/// before the re-link counts as the restored person again (S11, S1(c)).
+#[tokio::test]
+async fn a_user_key_the_successor_issued_through_a_returned_key_does_not_count_as_the_restored_person()
+ {
+    let Three { r, carols, .. } = three().await;
+    let (_, before) = user_key_through(&r, carols.key_id, "sam").await;
+    r.disable("alice", "carol", None)
+        .await
+        .expect("carol disabled");
+    let disable = r.last_act("disable_admin").await;
+    let (_, during) = user_key_through(&r, carols.key_id, "sam").await;
+    r.app
+        .notices(Bearer::Key(&during), false)
+        .await
+        .expect("while carol's key is alice's, it counts as alice");
+    let bob = r.session("bob", Capacity::Admin).await;
+    r.app
+        .settle_admin_act(Bearer::Session(&bob), disable.act_id, false)
+        .await
+        .expect("bob settles it reversed");
+    let err = r
+        .app
+        .notices(Bearer::Key(&during), false)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, AppError::NotFound),
+        "counts as no person, not carol: {err:?}"
+    );
+    r.app
+        .notices(Bearer::Key(&before), false)
+        .await
+        .expect("a key issued before the re-link counts as carol again");
+    let (_, after) = user_key_through(&r, carols.key_id, "sam").await;
+    r.app
+        .notices(Bearer::Key(&after), false)
+        .await
+        .expect("one issued after the reversal counts as carol");
+}
+
+/// relink-4: a re-link to the acting admin person records how the consent
+/// was given: from a session, `via: session` with the provider subjects and
+/// the session's age (S4).
+#[tokio::test]
+async fn a_consent_relink_from_a_session_records_its_session_evidence() {
+    let (r, _) = sole().await;
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    let act = r.last_act("relink_keys").await;
+    assert_eq!(act.class(), AdminActClass::Consent);
+    assert_eq!(act.target["consent"]["via"], "session");
+    assert!(act.target["consent"]["provider_subject_digests"].is_array());
+    assert!(act.target["consent"]["session_age_seconds"].is_u64());
+    let journalled = r
+        .journal()
+        .await
+        .into_iter()
+        .rev()
+        .find(|e| {
+            e.envelope.event_type == event_types::ADMIN_ACT
+                && e.envelope.payload["act_id"] == act.act_id.to_string()
+        })
+        .expect("the act's event");
+    assert_eq!(
+        journalled.envelope.payload["target"]["consent"]["via"],
+        "session"
+    );
+}
+
+/// relink-4: from the acting admin person's own bearer admin key, `via:
+/// bearer` and no session evidence (S4).
+#[tokio::test]
+async fn a_consent_relink_from_a_bearer_key_records_via_bearer() {
+    let (r, _) = sole().await;
+    let issued = r
+        .app
+        .issue_key(
+            r.admin(),
+            &IssueKeyRequest {
+                role: Role::Admin,
+                grants: Vec::new(),
+                used_by: Some(UsedBy::Person),
+                person: Some(name("alice")),
+                ..agent_req()
+            },
+        )
+        .await
+        .expect("alice's admin key");
+    let web = r.session("alice", Capacity::Web).await;
+    r.app
+        .accept_key_link(Bearer::Session(&web), issued.key_id.into())
+        .await
+        .expect("the link is accepted");
+    let caller = r
+        .app
+        .caller(Bearer::Key(issued.value.as_str()))
+        .await
+        .expect("alice's bearer caller");
+    r.app
+        .disable_web_user_relinking(&caller, &name("rhea"), None, Some("left"))
+        .await
+        .expect("disabled");
+    let act = r.last_act("relink_keys").await;
+    assert_eq!(act.class(), AdminActClass::Consent);
+    assert_eq!(act.target["consent"], json!({ "via": "bearer" }));
+}
+
+/// relink-5: an enable with the re-link back skips a holder whose own
+/// re-link is pending, names the holder in its answer and in doctor, and
+/// enables the person.
+#[tokio::test]
+async fn the_enable_skips_a_holder_whose_own_relink_is_pending_and_names_it() {
+    let (r, key) = sole().await;
+    r.person("tom").await;
+    r.disable("alice", "rhea", Some("sam"))
+        .await
+        .expect("rhea disabled");
+    let relink = r.last_act("relink_keys").await;
+    let sam = r.session("sam", Capacity::Web).await;
+    r.app
+        .accept_relink(Bearer::Session(&sam), relink.act_id)
+        .await
+        .expect("sam accepts");
+    assert_eq!(
+        root_of(&r.key(key.key_id).await),
+        Some(root(&r, "sam").await)
+    );
+    r.disable("alice", "sam", Some("tom"))
+        .await
+        .expect("sam disabled, the re-link to tom pending");
+    let enabled = r
+        .enable("alice", "rhea", None, true)
+        .await
+        .expect("the enable takes effect");
+    assert_eq!(enabled.state, AdminActState::Effective);
+    assert!(enabled.relink_back.is_empty());
+    assert_eq!(enabled.relink_back_skipped, vec![name("sam")]);
+    assert!(!r.disabled("rhea").await, "rhea signs in again");
+    let stats = r.app.fix_stats(r.tenant()).await.expect("stats");
+    assert_eq!(stats.keys_relink_back_skipped, 1);
+    assert_eq!(stats.relink_back_skipped_holders, vec!["sam".to_owned()]);
+}
+
+/// relink-6: declining a `sole_admin` enable undoes a re-link back the
+/// person already accepted: the key returns to the holder, unpaused where
+/// the holder had rotated it before the re-link back.
+#[tokio::test]
+async fn a_declined_sole_admin_enable_returns_the_keys_an_accepted_relink_back_passed() {
+    let (r, key) = sole().await;
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    let alice = r.session("alice", Capacity::Admin).await;
+    let rotated = r
+        .app
+        .rotate_key_with_reason(
+            Bearer::Session(&alice),
+            key.key_id.into(),
+            None,
+            Some("mine"),
+        )
+        .await
+        .expect("alice rotates it");
+    assert!(r.key(key.key_id).await.suspended.is_none());
+    let enabled = r
+        .enable("alice", "rhea", None, true)
+        .await
+        .expect("enabled");
+    let back = enabled.relink_back[0].act_id;
+    let rhea = r.session("rhea", Capacity::Web).await;
+    r.app
+        .accept_relink(Bearer::Session(&rhea), back)
+        .await
+        .expect("rhea accepts");
+    assert_eq!(
+        root_of(&r.key(key.key_id).await),
+        Some(root(&r, "rhea").await)
+    );
+    let act = r.last_act("enable_user").await;
+    r.app
+        .decline_admin_act(Bearer::Session(&alice), act.act_id, Some("too soon"))
+        .await
+        .expect("declined");
+    assert!(r.disabled("rhea").await, "disabled again");
+    let record = r.key(key.key_id).await;
+    assert_eq!(root_of(&record), Some(root(&r, "alice").await));
+    assert!(record.suspended.is_none(), "alice's value works again");
+    assert_eq!(record.relinked.map(|k| k.from), Some(name("rhea")));
+    r.app
+        .whoami(rotated.value.as_str())
+        .await
+        .expect("alice's rotated value authenticates");
+}
+
+/// relink-6: the undo keeps a key paused that the holder never rotated,
+/// since its value is the departed person's.
+#[tokio::test]
+async fn a_declined_sole_admin_enable_returns_an_unrotated_key_paused() {
+    let (r, key) = sole().await;
+    r.disable("alice", "rhea", None).await.expect("disabled");
+    let enabled = r
+        .enable("alice", "rhea", None, true)
+        .await
+        .expect("enabled");
+    let back = enabled.relink_back[0].act_id;
+    let rhea = r.session("rhea", Capacity::Web).await;
+    r.app
+        .accept_relink(Bearer::Session(&rhea), back)
+        .await
+        .expect("rhea accepts");
+    let act = r.last_act("enable_user").await;
+    let alice = r.session("alice", Capacity::Admin).await;
+    r.app
+        .decline_admin_act(Bearer::Session(&alice), act.act_id, Some("too soon"))
+        .await
+        .expect("declined");
+    let record = r.key(key.key_id).await;
+    assert_eq!(root_of(&record), Some(root(&r, "alice").await));
+    assert_eq!(
+        record.suspended.map(|s| s.cause),
+        Some(SuspensionCause::Relink),
+        "paused until alice rotates it"
+    );
+}
+
+/// relink-7: a user key issued through a covered key while the re-link
+/// waits changes only the uncounted list, so the successor's acceptance
+/// still takes it.
+#[tokio::test]
+async fn issuing_a_user_key_under_a_covered_key_no_longer_blocks_the_acceptance() {
+    let (r, key) = two().await;
+    r.disable("alice", "rhea", Some("sam"))
+        .await
+        .expect("disabled");
+    let relink = r.last_act("relink_keys").await;
+    user_key_through(&r, key.key_id, "sam").await;
+    let sam = r.session("sam", Capacity::Web).await;
+    r.app
+        .accept_relink(Bearer::Session(&sam), relink.act_id)
+        .await
+        .expect("sam accepts");
+    let bob = r.session("bob", Capacity::Admin).await;
+    let done = r
+        .app
+        .confirm_admin_act(Bearer::Session(&bob), relink.act_id, Some("sam"))
+        .await
+        .expect("bob confirms");
+    assert_eq!(done.state, AdminActState::Confirmed);
+}

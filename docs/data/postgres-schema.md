@@ -61,6 +61,7 @@ Three roles reach the database. The owner role owns every table and runs the mig
 | [`oauth_tokens`](#oauth_tokens) | owns | SELECT, INSERT, UPDATE, DELETE |  |
 | [`operator_recoveries`](#operator_recoveries) | owns | SELECT, INSERT, UPDATE |  |
 | [`outbox`](#outbox) | owns | INSERT | SELECT |
+| [`proposer_person_backfill`](#proposer_person_backfill) | owns |  |  |
 | [`recall_events`](#recall_events) | owns | SELECT, INSERT, UPDATE, DELETE | SELECT |
 | [`recall_outcomes`](#recall_outcomes) | owns | SELECT, INSERT, UPDATE, DELETE | SELECT |
 | [`release_gates`](#release_gates) | owns | SELECT, INSERT, UPDATE |  |
@@ -439,6 +440,8 @@ Kind: table.
 | `relinked_seq` | `bigint` | null |  | The seq of the key.relinked or key.issuer_relinked in force: a user key issued through this key before it counts as no person (S1(c), S6). |
 | `relinked_from` | `text` | null |  | The disabled person the key passed from to a successor, while that re-link is in force (S6). |
 | `relinked_act_id` | `uuid` | null |  |  |
+| `relink_window_from` | `bigint` | null |  | The seq of the earliest re-link a reversal returned the key from: a user key issued through it from this seq until relink_window_until counts as no person (S11). |
+| `relink_window_until` | `bigint` | null |  | The seq of the latest reversal that returned the key (S11). |
 
 Checks:
 
@@ -450,6 +453,7 @@ Checks:
 - `api_keys_link_pending`: `CHECK (link_pending_user_id IS NULL OR linked_user_id IS NULL AND user_root_id IS NULL AND credential <> 'session'::text)`
 - `api_keys_linked_user`: `CHECK (linked_user_id IS NULL OR user_root_id IS NULL AND credential <> 'session'::text)`
 - `api_keys_profile`: `CHECK (profile IS NULL OR profile = 'curator'::text AND role = 'reviewer'::text AND used_by = 'agent'::text)`
+- `api_keys_relink_window`: `CHECK (relink_window_from IS NULL AND relink_window_until IS NULL OR relink_window_from IS NOT NULL AND relink_window_until IS NOT NULL AND relink_window_from < relink_window_until)`
 - `api_keys_relinked`: `CHECK (relinked_seq IS NULL AND relinked_from IS NULL AND relinked_act_id IS NULL OR relinked_seq IS NOT NULL AND relinked_from IS NOT NULL AND relinked_act_id IS NOT NULL)`
 - `api_keys_requests_per_minute_check`: `CHECK (requests_per_minute >= 1 AND requests_per_minute <= 1000000)`
 - `api_keys_role_check`: `CHECK (role = ANY (ARRAY['reader'::text, 'contributor'::text, 'submitter'::text, 'reviewer'::text, 'admin'::text, 'operator'::text, 'maintenance'::text]))`
@@ -1616,6 +1620,36 @@ Row-level security: enabled and forced, so the owner is bound too.
     - with check `tenant_id = NULLIF(current_setting('oml.tenant_id'::text, true), ''::text)::uuid`
 
 Grants: serving: INSERT; lake writer: SELECT.
+
+### proposer_person_backfill
+
+What this migration filled into proposer_person, one row per proposal written before it, NULL included; a rebuild restores those rows from it with oml_restore_proposer_persons, since their events carry none.
+
+Kind: table.
+
+| Column | Type | Null | Default | Purpose |
+|---|---|---|---|---|
+| `tenant_id` | `uuid` | not null |  |  |
+| `proposal_table` | `text` | not null |  |  |
+| `row_id` | `uuid` | not null |  |  |
+| `proposer_person` | `oml_name` | null |  |  |
+
+Checks:
+
+- `proposer_person_backfill_proposal_table_check`: `CHECK (proposal_table = ANY (ARRAY['workspace_transitions'::text, 'claim_edges'::text, 'brief_edges'::text]))`
+
+Keys:
+
+- `proposer_person_backfill_tenant_id_fkey` (foreign key): `FOREIGN KEY (tenant_id) REFERENCES tenants(id)`
+- `proposer_person_backfill_pkey` (primary key): `PRIMARY KEY (tenant_id, proposal_table, row_id)`
+
+Row-level security: enabled and forced, so the owner is bound too.
+
+- Policy `tenant_isolation`, ALL for PUBLIC, permissive:
+    - using `tenant_id = NULLIF(current_setting('oml.tenant_id'::text, true), ''::text)::uuid`
+    - with check `tenant_id = NULLIF(current_setting('oml.tenant_id'::text, true), ''::text)::uuid`
+
+Grants: none beyond the owner.
 
 ### recall_events
 

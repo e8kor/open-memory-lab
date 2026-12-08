@@ -52,7 +52,11 @@ impl Covered {
         ids
     }
 
-    /// Whether `target`'s three lists name exactly these keys.
+    /// Whether `target`'s linked and issued lists name exactly these keys:
+    /// the sets the act moves (S4's `keys_changed`). The uncounted list is
+    /// not compared: a user key issued or revoked under a covered key
+    /// changes it, and the effect reads it again (the fix lane's reading
+    /// F5, relink-7).
     fn same_as(&self, target: &Value) -> bool {
         let listed = |field: &str| -> Vec<String> {
             let mut ids: Vec<String> = target
@@ -66,9 +70,7 @@ impl Covered {
             ids.sort();
             ids
         };
-        listed("linked") == Self::ids(&self.linked)
-            && listed("issued") == Self::ids(&self.issued)
-            && listed("uncounted") == Self::ids(&self.uncounted)
+        listed("linked") == Self::ids(&self.linked) && listed("issued") == Self::ids(&self.issued)
     }
 }
 
@@ -82,6 +84,17 @@ pub struct RelinkSummary {
     pub linked: usize,
     pub issued: usize,
     pub uncounted: usize,
+}
+
+/// What a re-link back from one holder came to (E5).
+pub(crate) enum RelinkBack {
+    /// The holder holds none of the keys now: no act.
+    None,
+    /// A re-link of the holder is pending: no act, and the enable names
+    /// the holder (the fix lane's reading F4, relink-5).
+    Skipped,
+    /// The act begun, its ask, and the keys it covers.
+    Begun(Box<(BegunAct, Links, Covered)>),
 }
 
 /// Who seals the effect's events: the key that completed the act, or, for a
@@ -252,7 +265,7 @@ where
 
     /// Whether a `relink_keys` act of `person` waits on a confirmation or
     /// an acceptance (S10's `relink_pending`).
-    async fn relink_pending_of(
+    pub(crate) async fn relink_pending_of(
         &self,
         tenant_id: Uuid,
         person: &Name,
@@ -275,16 +288,20 @@ where
     /// what it applies where it takes effect at once, or `None` where the
     /// person has no covered key (S2, S3, S4). `disable_act` names the act
     /// in whose commit it is taken, which a reversed disable of an admin
-    /// person undoes (S11).
+    /// person undoes (S11). A re-link to the acting admin person is consent
+    /// and records how it was given, `target.consent` (S4): from a session
+    /// the provider subjects and the session's age, from a bearer key
+    /// `via: bearer` and no session evidence.
     pub(crate) async fn begin_relink(
         &self,
-        actor: &KeyRecord,
+        caller: &Caller,
         person: &Name,
         successor: Option<&Name>,
         reason: Option<&str>,
         prev: Option<&SignedEnvelope>,
         disable_act: Option<Uuid>,
     ) -> Result<Option<(BegunAct, Links, Covered)>, AppError> {
+        let actor = &caller.key;
         let tenant_id = actor.tenant_id;
         let covered = self.relink_covered(tenant_id, person).await?;
         if covered.is_empty() {
@@ -304,6 +321,9 @@ where
         });
         if let Some(disable) = disable_act {
             target["disable_act_id"] = json!(disable.to_string());
+        }
+        if self.counted_person_of(actor).await?.as_ref() == Some(&successor) {
+            target["consent"] = self.consent_evidence(caller).await?;
         }
         let act = self
             .begin_admin_act(
@@ -331,6 +351,20 @@ where
                 .await?;
         }
         Ok(Some((act, links, covered)))
+    }
+
+    /// How the acting admin person consented to a re-link to themselves
+    /// (S4): from their console session, `via: session` with the provider
+    /// subjects and the session's age, as d7's acceptance records them;
+    /// from a bearer key, `via: bearer` and no session evidence.
+    async fn consent_evidence(&self, caller: &Caller) -> Result<Value, AppError> {
+        if caller.session.is_some() && caller.key.credential == Credential::Session {
+            let mut evidence = self.acceptance_evidence(caller).await?;
+            evidence["via"] = json!("session");
+            Ok(evidence)
+        } else {
+            Ok(json!({ "via": "bearer" }))
+        }
     }
 
     /// The ask a pending re-link writes its named successor in its own
@@ -370,8 +404,9 @@ where
     /// The re-link back an enable offers (ADR-0097, note of 2026-12-08,
     /// E5): a `relink_keys` act by `actor` passing to `person` the keys an
     /// earlier re-link passed from them to `holder`, sealed after `prev`,
-    /// with its ask to `person`, or `None` where `holder` holds none of
-    /// them now. Its successor is never its actor, so it is widening and
+    /// with its ask to `person`; [`RelinkBack::None`] where `holder` holds
+    /// none of them now, and [`RelinkBack::Skipped`] where a re-link of
+    /// `holder` is pending. Its successor is never its actor, so it is widening and
     /// waits on `person`'s acceptance (S4). The enable in whose commit it is
     /// taken has enabled `person` already, so `person`'s sign-in is not read
     /// here: the store has not seen that commit yet.
@@ -383,14 +418,17 @@ where
         reason: Option<&str>,
         prev: &SignedEnvelope,
         enable_act: Uuid,
-    ) -> Result<Option<(BegunAct, Links, Covered)>, AppError> {
+    ) -> Result<RelinkBack, AppError> {
         let tenant_id = actor.tenant_id;
         let covered = self.relink_back_covered(tenant_id, holder, person).await?;
         if covered.is_empty() {
-            return Ok(None);
+            return Ok(RelinkBack::None);
         }
+        // A holder whose own re-link is pending is skipped, not the enable
+        // refused: the enable answers the holder, and doctor names them
+        // (`keys.relink_back_skipped`; the fix lane's reading F4, relink-5).
         if !self.relink_pending_of(tenant_id, holder).await?.is_empty() {
-            return Err(AppError::Relink(RelinkRefusal::RelinkPending));
+            return Ok(RelinkBack::Skipped);
         }
         let ids = |keys: &[KeyRecord]| json!(Covered::ids(keys));
         let act = self
@@ -412,7 +450,7 @@ where
             )
             .await?;
         let links = vec![self.relink_ask(&act, &covered, holder, person)?];
-        Ok(Some((act, links, covered)))
+        Ok(RelinkBack::Begun(Box::new((act, links, covered))))
     }
 
     /// The persons who hold, by a re-link in force, keys passed from
@@ -542,6 +580,19 @@ where
             )?;
             described.push(describe(key, "issued", false));
         }
+        // A rotation of a key the re-link moves, pending at its effect, is
+        // declined in this commit (S7): it was asked of a person the key no
+        // longer acts for.
+        let moved: BTreeSet<Uuid> = covered
+            .linked
+            .iter()
+            .chain(&covered.issued)
+            .map(|k| k.key_id)
+            .collect();
+        for link in self.rotation_declines(by, &moved, &last).await? {
+            last = link.0.clone();
+            links.push(link);
+        }
         links.push(self.notice_link(
             &last,
             Some(act.act_id),
@@ -556,6 +607,52 @@ where
                 }),
             },
         )?);
+        Ok(links)
+    }
+
+    /// The declines, sealed after `prev` by `by`, of each pending
+    /// `rotate_held_key` act naming one of `keys`, journalled in the commit
+    /// of a re-link's effect, a reversal or a re-link back's undo, which
+    /// moves the key to another person (S7, answer 32).
+    pub(crate) async fn rotation_declines(
+        &self,
+        by: &RelinkSealer,
+        keys: &BTreeSet<Uuid>,
+        prev: &SignedEnvelope,
+    ) -> Result<Links, AppError> {
+        let now = self.clock.now();
+        let mut links: Links = Vec::new();
+        let mut last = prev.clone();
+        for mut act in self
+            .journal
+            .admin_acts(by.tenant_id, Some(AdminActState::PendingConfirmation))
+            .await?
+        {
+            let names = act
+                .target
+                .get("key_id")
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .is_some_and(|k| keys.contains(&k));
+            if act.act != AdminActKind::RotateHeldKey
+                || act.state_at(&now) != AdminActState::PendingConfirmation
+                || !names
+            {
+                continue;
+            }
+            act.state = AdminActState::Declined;
+            act.settled_by_key_id = by.key_id;
+            let event = self.seal(
+                Some(&last),
+                by.tenant_id,
+                event_types::ADMIN_ACT,
+                &by.principal,
+                by.key_id,
+                act_payload(&act),
+            )?;
+            last = event.clone();
+            links.push((event, MetadataFold::AdminAct(Box::new(act))));
+        }
         Ok(links)
     }
 
@@ -629,7 +726,7 @@ where
             return Err(AppError::Relink(RelinkRefusal::PersonNotDisabled));
         }
         let Some((act, links, covered)) = self
-            .begin_relink(&admin.key, user, successor, reason, prev.as_ref(), None)
+            .begin_relink(admin, user, successor, reason, prev.as_ref(), None)
             .await?
         else {
             return Err(AppError::Relink(RelinkRefusal::NoLinkedKeys));
@@ -1046,6 +1143,15 @@ where
                 )?;
                 returned.push(describe(&key, "issued", false));
             }
+            let moved: BTreeSet<Uuid> = returned
+                .iter()
+                .filter_map(|k| k.get("key_id").and_then(Value::as_str))
+                .filter_map(|s| Uuid::parse_str(s).ok())
+                .collect();
+            if let Some(prev) = links.last().map(|(e, _)| e.clone()) {
+                let declines = self.rotation_declines(by, &moved, &prev).await?;
+                links.extend(declines);
+            }
             if !returned.is_empty()
                 && let Some(prev) = links.last().map(|(e, _)| e.clone())
             {
@@ -1168,6 +1274,9 @@ where
             let Some(next) = self.journal.key(below.tenant_id, issuer).await? else {
                 return Ok(false);
             };
+            if next.linked_user.is_some() && in_relink_window(&next, below.issued_seq) {
+                return Ok(true);
+            }
             if next.linked_user.is_some()
                 && let Some(relink) = &next.relinked
             {
@@ -1178,9 +1287,38 @@ where
         Ok(false)
     }
 
+    /// What a pending act naming `key` records of the key's person when it
+    /// begins, `target.key_person` (S7): its linked person, its issuer
+    /// person, and the seqs of the re-link in force and of the window a
+    /// reversal kept, so any re-link, re-link back or reversal since moves
+    /// it (the fix lane's reading F1, relink-1 and relink-2).
+    pub(crate) async fn key_person_snapshot(&self, key: &KeyRecord) -> Result<Value, AppError> {
+        let linked = match key.linked_user {
+            Some(root) => self
+                .journal
+                .workspace(key.tenant_id, root)
+                .await?
+                .filter(|w| w.user_root)
+                .map(|w| w.name.as_str().to_owned()),
+            None => None,
+        };
+        Ok(json!({
+            "linked": linked,
+            "linked_root": key.linked_user.map(|r| r.to_string()),
+            "issuer": key.issuer_person.as_ref().map(Name::as_str),
+            "relinked_seq": key.relinked.as_ref().map(|r| r.seq),
+            "window_until": key.relink_window.map(|(_, until)| until),
+        }))
+    }
+
     /// Whether the key `act` names has had its linked person or issuer
-    /// person moved by a re-link taken after `act` (S7): its confirmation
-    /// then reads a person no one reviewed, and is refused `changed_since`.
+    /// person moved since the act began (S7), read after the chain head by
+    /// its caller: the key's person now differs from `target.key_person`,
+    /// by a re-link, a re-link back or a reversal. Its confirmation then
+    /// reads a person no one reviewed, and is refused `changed_since`. An
+    /// act begun before this build recorded nothing; it is refused where
+    /// the key carries a re-link or a reversed one at all, the
+    /// conservative side.
     pub(crate) async fn key_person_moved_since(
         &self,
         tenant_id: Uuid,
@@ -1194,19 +1332,13 @@ where
         else {
             return Ok(false);
         };
-        let Some(relink) = self
-            .journal
-            .key(tenant_id, key_id)
-            .await?
-            .and_then(|k| k.relinked)
-        else {
+        let Some(key) = self.journal.key(tenant_id, key_id).await? else {
             return Ok(false);
         };
-        Ok(self
-            .journal
-            .admin_act(tenant_id, relink.act_id)
-            .await?
-            .is_some_and(|r| r.at.unix_micros() > act.at.unix_micros()))
+        match act.target.get("key_person") {
+            Some(recorded) => Ok(&self.key_person_snapshot(&key).await? != recorded),
+            None => Ok(key.relinked.is_some() || key.relink_window.is_some()),
+        }
     }
 
     /// Whether a `relinked_keys` notice still asks something of its
@@ -1331,4 +1463,14 @@ pub(crate) fn relink_admin_step_taken(act: &AdminActRecord) -> bool {
                 .get("confirmations")
                 .and_then(|c| c.get("admin"))
                 .is_some_and(|a| a.as_str().is_some()))
+}
+
+/// Whether a user key issued at `issued_seq` through `issuer` was issued
+/// while a re-link a reversal later undid held `issuer` (S11): it counts as
+/// no person, since the successor holds its value (the fix lane's reading
+/// F2, relink-3).
+pub(crate) fn in_relink_window(issuer: &KeyRecord, issued_seq: u64) -> bool {
+    issuer
+        .relink_window
+        .is_some_and(|(from, until)| issued_seq >= from && issued_seq < until)
 }

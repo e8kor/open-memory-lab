@@ -705,7 +705,7 @@ where
             let last = links.last().map(|(e, _)| e.clone());
             if let Some((relink_act, relink_links, covered)) = self
                 .begin_relink(
-                    &admin.key,
+                    admin,
                     user,
                     successor,
                     reason,

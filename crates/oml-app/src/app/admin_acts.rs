@@ -253,7 +253,7 @@ pub(crate) fn in_progress_of(act: &AdminActRecord) -> Vec<Uuid> {
 
 /// The `admin.act` payload of `record` (ADR-0097 d2).
 pub(crate) fn act_payload(record: &AdminActRecord) -> Value {
-    json!({
+    let mut payload = json!({
         "act_id": record.act_id.to_string(),
         "act": record.act.as_str(),
         "class": record.class().as_str(),
@@ -265,7 +265,16 @@ pub(crate) fn act_payload(record: &AdminActRecord) -> Value {
         "confirm_reason": record.confirm_reason,
         "sole_admin": record.sole_admin,
         "cause": record.cause.map(oml_domain::admin_act::AdminActCause::as_str),
-    })
+    });
+    // A settlement journals its outcome (the fix lane's reading F10).
+    if let Some(outcome) = record
+        .effect
+        .get("outcome")
+        .filter(|_| record.state == oml_domain::admin_act::AdminActState::Settled)
+    {
+        payload["outcome"] = outcome.clone();
+    }
+    payload
 }
 
 impl<J, S, C, I, Sc> App<J, S, C, I, Sc>
@@ -349,6 +358,19 @@ where
         };
         if reason.is_none() && act.requires_reason() && !sole_admin {
             return Err(AppError::AdminActReasonRequired);
+        }
+        // A widening act naming a key records the key's person, which its
+        // confirmation reads again (S7; the fix lane's reading F1).
+        let mut target = target;
+        if class == AdminActClass::Widening
+            && act != AdminActKind::RelinkKeys
+            && let Some(key_id) = target
+                .get("key_id")
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+            && let Some(key) = self.journal.key(tenant_id, key_id).await?
+        {
+            target["key_person"] = self.key_person_snapshot(&key).await?;
         }
         // During a freeze both parties lose widening and the initiator acts
         // against an admin (ADR-0097 d8).

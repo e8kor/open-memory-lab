@@ -9885,7 +9885,7 @@ fn stranded_skills_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
 /// out. A server before a count does not report it, and its line is then
 /// absent; a count that is no unsigned integer is named, never read as zero.
 fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
-    const LINES: [(&str, &str, &str); 46] = [
+    const LINES: [(&str, &str, &str); 47] = [
         (
             "held_successors_stranded",
             "memory.held_successor_stranded",
@@ -9990,6 +9990,11 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
             "keys_relink_paused",
             "keys.relink_paused",
             "re-linked key(s) authenticate nothing until their successor rotates them on the console's Keys page or with oml keys rotate <key>",
+        ),
+        (
+            "keys_relink_back_skipped",
+            "keys.relink_back_skipped",
+            "key(s) an enable asked to pass back stay with a holder whose own re-link was pending at the enable, or whose re-link back was declined; the re-link in force stays, and the enabled person acts through none of them",
         ),
         (
             "admin_acts_without_reason",
@@ -10210,6 +10215,14 @@ fn lifecycle_doctor(read: Option<&Result<Value, String>>) -> Vec<String> {
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
                     format!("warn {line}: {n} {what}; the oldest is {oldest} s old")
+                }
+                Some(n) if *field == "keys_relink_back_skipped" => {
+                    let holders: Vec<&str> = report
+                        .get("keys_relink_back_skipped_holders")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    format!("warn {line}: {n} {what}; holders: {}", holders.join(", "))
                 }
                 Some(n) if *field == "keys_disabled_person_unmanaged" => {
                     let persons: Vec<&str> = report
@@ -11813,6 +11826,7 @@ mod tests {
                 "admin.relink_pending: not read; an admin key reads it".to_owned(),
                 "keys.disabled_person_unmanaged: not read; an admin key reads it".to_owned(),
                 "keys.relink_paused: not read; an admin key reads it".to_owned(),
+                "keys.relink_back_skipped: not read; an admin key reads it".to_owned(),
                 "admin.act_without_reason: not read; an admin key reads it".to_owned(),
                 "admin.act_expired: not read; an admin key reads it".to_owned(),
                 "admin.narrowing_burst: not read; an admin key reads it".to_owned(),
