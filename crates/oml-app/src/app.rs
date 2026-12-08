@@ -54,6 +54,7 @@ mod widen;
 mod writes;
 pub use auth::{Callback, CallbackRefusal, ContestGrant, WEB_SESSION_TTL_SECS};
 pub use bindings::BindingNames;
+pub use enable::UserEnabled;
 pub use exports::{ExportCounts, ExportRequest, Exported};
 pub use federation::WideKey;
 pub use fixes::{
@@ -73,7 +74,6 @@ pub use pages::{
 };
 pub use public::{PublicNodeStats, PublicStats};
 pub use release_todo::{RELEASE_TODO_MAX, ReleaseTodo, UnreleasedRow};
-pub use enable::UserEnabled;
 pub use relink::RelinkSummary;
 pub use rescan::{
     RESCAN_MAX_EVENTS, RescanHit, RescanReport, STRANDED_SKILLS_NAMED, StrandedSkill,
@@ -7038,6 +7038,32 @@ where
         }
     }
 
+    /// Whether a proposal's proposer and `reviewer` act for one person, the
+    /// proposer read as the proposal recorded it (`proposer_person`) or as
+    /// the person whose user root the proposing key was issued in, which is
+    /// fixed for the key's life, never as the key's link stands now: a key
+    /// re-linked to a successor since is not the successor's here
+    /// (ADR-0097, note of 2026-12-08, E6; as [`Self::same_person_as_author`]
+    /// reads a version's `author_person`, #448).
+    async fn same_person_as_proposer(
+        &self,
+        tenant_id: Uuid,
+        proposer_key_id: Uuid,
+        proposer_person: Option<&Name>,
+        reviewer: &KeyRecord,
+    ) -> Result<bool, AppError> {
+        let Some(r) = self.person_of(reviewer).await? else {
+            return Ok(false);
+        };
+        if proposer_person == Some(&r) {
+            return Ok(true);
+        }
+        match self.journal.key(tenant_id, proposer_key_id).await? {
+            Some(proposer) => self.issued_in_root_of(&proposer, &r).await,
+            None => Ok(false),
+        }
+    }
+
     /// Whether `memory`'s author and `reviewer` act for one person, the
     /// author read as recorded at the write (`author_person`), so an unlink
     /// of the author key between the write and this act clears neither the
@@ -7445,12 +7471,17 @@ where
         }
         let transition_id = self.ids.new_id();
         let prev = self.head_event(key.tenant_id).await?;
+        // The person the proposing key counts as now, recorded with the
+        // proposal: the ladder's same-person checks read it, whatever the
+        // key counts as later (ADR-0097 d17; note of 2026-12-08, E6).
+        let proposer_person = self.counted_person_of(key).await?;
         let mut payload = json!({
             "workspace_id": workspace_id.to_string(),
             "from": node.status.as_str(),
             "to": to.as_str(),
             "transition_id": transition_id.to_string(),
             "proposed_by_key_id": key.key_id.to_string(),
+            "proposer_person": proposer_person.as_ref().map(Name::as_str),
         });
         with_reason(self, key.tenant_id, &mut payload, reason)?;
         let event = self.seal(
@@ -7472,6 +7503,7 @@ where
             proposer_principal: key.principal.clone(),
             ratifier_key_id: None,
             proposed_at: event.envelope.at.clone(),
+            proposer_person,
         };
         self.commit(
             event,
@@ -7586,7 +7618,14 @@ where
                 "proposed_by_key_id": proposal.proposer_key_id.to_string(),
                 "ratified_by_key_id": key.key_id.to_string(),
                 "policy_snapshot": policy_snapshot,
-                "same_user": self.same_person(key.tenant_id, proposal.proposer_key_id, key).await?,
+                "same_user": self
+                    .same_person_as_proposer(
+                        key.tenant_id,
+                        proposal.proposer_key_id,
+                        proposal.proposer_person.as_ref(),
+                        key,
+                    )
+                    .await?,
             }),
         )?;
         // A `sole_admin` ratification by the proposer's own person is
@@ -7913,10 +7952,11 @@ where
             .journal
             .key(key.tenant_id, proposal.proposer_key_id)
             .await?;
-        let proposer_person = match &proposer {
-            Some(p) => self.counted_person_of(p).await?,
-            None => None,
-        };
+        // The proposer's person as the proposal recorded it, not as the key
+        // counts now: a key re-linked since counts as its successor, who
+        // ratifies through a key of their own (S7; the note of 2026-12-08,
+        // E6).
+        let proposer_person = proposal.proposer_person.clone();
         let same = if proposer_person.as_ref() == Some(&ratifier) {
             Some(false)
         } else if proposer_person.is_none() {
@@ -9855,7 +9895,12 @@ where
                 .await?
                 .map(|w| w.name);
             let same_user = self
-                .same_person(tenant_id, edge.proposer_key_id, key)
+                .same_person_as_proposer(
+                    tenant_id,
+                    edge.proposer_key_id,
+                    edge.proposer_person.as_ref(),
+                    key,
+                )
                 .await?;
             items.push(BriefProposal {
                 claim_key: claim.as_ref().map(|m| m.claim_key.clone()),
@@ -14048,12 +14093,16 @@ where
         check_edge_label(&req.label, src, dst)?;
 
         let edge_id = self.ids.new_id();
+        // The proposer's person, recorded with the edge (ADR-0097, note of
+        // 2026-12-08, E6).
+        let proposer_person = self.counted_person_of(key).await?;
         let payload = json!({
             "edge_id": edge_id.to_string(),
             "src_artifact_id": src.memory_id.to_string(),
             "dst_artifact_id": dst.memory_id.to_string(),
             "label": req.label,
             "proposer_key_id": key.key_id.to_string(),
+            "proposer_person": proposer_person.as_ref().map(Name::as_str),
         });
         let event = self.seal(
             prev.as_ref(),
@@ -14074,6 +14123,7 @@ where
             proposer_principal: key.principal.clone(),
             ratifier_key_id: None,
             created_at: event.envelope.at.clone(),
+            proposer_person,
         };
         let proposal = ClaimEdgeProposal::from(&edge);
         let idempotency = match &scope {
@@ -14200,11 +14250,15 @@ where
             });
         }
         let edge_id = self.ids.new_id();
+        // The proposer's person, recorded with the edge: R2 by person reads
+        // it at ratification (ADR-0097, note of 2026-12-08, E6).
+        let proposer_person = self.counted_person_of(key).await?;
         let mut payload = json!({
             "edge_id": edge_id.to_string(),
             "artifact_id": memory.memory_id.to_string(),
             "workspace_id": workspace_id.to_string(),
             "proposer_key_id": key.key_id.to_string(),
+            "proposer_person": proposer_person.as_ref().map(Name::as_str),
         });
         with_reason(self, key.tenant_id, &mut payload, req.reason.as_deref())?;
         let event = self.seal(
@@ -14226,6 +14280,7 @@ where
             ratifier_key_id: None,
             created_at: event.envelope.at.clone(),
             ratified_seq: None,
+            proposer_person,
         };
         let proposal = BriefEdgeView::from(&edge);
         let idempotency = idempotency_put(scope.as_ref(), &request_digest, &proposal)?;
@@ -14323,7 +14378,12 @@ where
         // save in a `sole_admin` tenant, where it is admitted and marked
         // (ADR-0097 build notes and d17; ADR-0001 d5; ADR-0082 d7).
         let same_user = self
-            .same_person(key.tenant_id, edge.proposer_key_id, key)
+            .same_person_as_proposer(
+                key.tenant_id,
+                edge.proposer_key_id,
+                edge.proposer_person.as_ref(),
+                key,
+            )
             .await?;
         let sole_admin = if same_user && !self.in_own_root(key, edge.workspace_id).await? {
             if !self.journal.admin_standing(key.tenant_id).await?.sole_admin {
@@ -14680,7 +14740,14 @@ where
             // verdict precedes it.
             "verdict_event_ids": [],
             "ratifier_key_id": key.key_id.to_string(),
-            "same_user": self.same_person(key.tenant_id, edge.proposer_key_id, key).await?,
+            "same_user": self
+                .same_person_as_proposer(
+                    key.tenant_id,
+                    edge.proposer_key_id,
+                    edge.proposer_person.as_ref(),
+                    key,
+                )
+                .await?,
             "policy_snapshot": {
                 "k": 1,
                 "required_roles": ["reviewer"],
@@ -16409,8 +16476,8 @@ fn judged_subject(envelope: &Envelope, subject: Option<&SubjectRow>) -> Option<J
 /// The payload as the tail serves it (http-api.md#events-tail, what a
 /// served event names): to a key outside the actor's own key set every
 /// field naming a key — `proposer_key_id`, `ratifier_key_id` and each
-/// `*_by_key_id` — is null, a release event's `*_person` is null to every
-/// key, and a claim subject's `workspace_id` on a node where the key holds
+/// `*_by_key_id` — is null, a release event's `*_person` and every
+/// `proposer_person` is null to every key, and a claim subject's `workspace_id` on a node where the key holds
 /// no role is null (roles-and-keys.md#own, naming a node).
 fn served_payload(envelope: &Envelope, claim: bool, names_actor: bool, names_node: bool) -> Value {
     let mut payload = envelope.payload.clone();
@@ -16421,8 +16488,11 @@ fn served_payload(envelope: &Envelope, claim: bool, names_actor: bool, names_nod
                 || field.ends_with("_by_key_id");
             // A release's events name no person to any reader (A5 of
             // 2026-11-30; ADR-0085 d12).
-            let names_person =
-                envelope.event_type.starts_with("workspace.release_") && field.ends_with("_person");
+            let names_person = (envelope.event_type.starts_with("workspace.release_")
+                && field.ends_with("_person"))
+                // A proposal's person is named to no reader either (ADR-0097,
+                // note of 2026-12-08, E6).
+                || field == "proposer_person";
             let withheld_node =
                 claim && oml_domain::former_names::read_key(field) == "workspace_id" && !names_node;
             if (names_key && !names_actor) || names_person || withheld_node {

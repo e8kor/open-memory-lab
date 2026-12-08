@@ -1722,6 +1722,10 @@ pub struct TransitionRecord {
     /// The instant of its `workspace.status_proposed` (ADR-0095, amendment
     /// of 2026-11-24).
     pub proposed_at: EventTime,
+    /// The person the proposing key counted as at the proposal, `None` for
+    /// one that counted as no person: the ladder's same-person checks read
+    /// it (ADR-0097 d17; note of 2026-12-08, E6).
+    pub proposer_person: Option<oml_domain::name::Name>,
 }
 
 /// A workspace's status read (http-api.md workspaces, `GET
@@ -3768,6 +3772,9 @@ pub struct ClaimEdgeRecord {
     /// any other value for: the listing's order key (http-api.md
     /// pagination).
     pub created_at: EventTime,
+    /// The person the proposing key counted as at the proposal, `None` for
+    /// one that counted as no person (ADR-0097, note of 2026-12-08, E6).
+    pub proposer_person: Option<oml_domain::name::Name>,
 }
 
 /// `GET /v2/edges?kind=claim`'s predicates, re-applied on every page; `None`
@@ -4171,6 +4178,10 @@ pub struct BriefEdgeRecord {
     /// The seq of the `review.ratify` that ratified it, the brief's order
     /// key; `None` while pending.
     pub ratified_seq: Option<u64>,
+    /// The person the proposing key counted as at the proposal, `None` for
+    /// one that counted as no person: R2 by person reads it (ADR-0097, note
+    /// of 2026-12-08, E6).
+    pub proposer_person: Option<oml_domain::name::Name>,
 }
 
 /// `POST /v2/edges` with `kind: brief` as the use case takes it.

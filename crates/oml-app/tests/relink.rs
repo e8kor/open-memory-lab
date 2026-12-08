@@ -2169,3 +2169,43 @@ async fn a_brief_edge_reads_the_proposers_recorded_person() {
         .expect("alice's own key ratifies");
     assert!(ratified.journal_seq.is_some());
 }
+
+/// The proposal journals its proposer's person, and the events tail serves
+/// it to no reader, as a release's persons (E6; ADR-0085 d12).
+#[tokio::test]
+async fn a_proposals_recorded_person_is_journalled_and_withheld_on_the_tail() {
+    let Proposers {
+        r, first, second, ..
+    } = proposers().await;
+    r.app
+        .propose_transition(
+            first.value.as_str(),
+            by_name("crew"),
+            oml_app::domain::WorkspaceStatus::Protected,
+        )
+        .await
+        .expect("rhea's key proposes");
+    let journalled = r
+        .journal()
+        .await
+        .into_iter()
+        .rev()
+        .find(|e| e.envelope.event_type == event_types::WORKSPACE_STATUS_PROPOSED)
+        .expect("the proposal");
+    assert_eq!(journalled.envelope.payload["proposer_person"], "rhea");
+    let page = r
+        .app
+        .tail_events(second.value.as_str(), Some(by_name("crew")), 0, 1000)
+        .await
+        .expect("the tail");
+    let served = page
+        .events
+        .iter()
+        .find(|e| e.event.envelope.event_type == event_types::WORKSPACE_STATUS_PROPOSED)
+        .expect("the proposal on the tail");
+    assert!(
+        served.payload["proposer_person"].is_null(),
+        "{:?}",
+        served.payload
+    );
+}
