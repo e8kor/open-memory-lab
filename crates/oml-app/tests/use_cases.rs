@@ -11539,6 +11539,9 @@ async fn an_admin_proposes_development_to_committed_and_it_stays_pending_with_on
             "to": "protected",
             "transition_id": proposal.transition_id.to_string(),
             "proposed_by_key_id": boot.admin_key.key_id.to_string(),
+            // The bootstrap key counts as no person (ADR-0097, note of
+            // 2026-12-08, E6).
+            "proposer_person": null,
         })
     );
 }
@@ -12895,6 +12898,7 @@ fn pending_edge(tenant: Uuid, proposer: &IssuedKey, src: Uuid, dst: Uuid) -> Cla
         ratifier_key_id: None,
         // Stamped with the proposal event's at when it is committed.
         created_at: EventTime::parse("2026-10-29T12:00:00.000000Z").expect("a fixed-width time"),
+        proposer_person: None,
     }
 }
 
@@ -13168,6 +13172,7 @@ async fn a_reviewer_proposes_a_claim_edge_and_it_is_journalled_pending_as_claim_
             "dst_artifact_id": b.to_string(),
             "label": "acme:supports",
             "proposer_key_id": pat.key_id.to_string(),
+            "proposer_person": "pat",
         }),
         "the event-catalog payload, nothing more"
     );
